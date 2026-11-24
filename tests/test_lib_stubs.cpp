@@ -1,6 +1,7 @@
 // Every starter library must load, expose its NID table, and fail loudly on stubs.
 
 #include <cstring>
+#include <set>
 #include <string>
 
 #include "ps4/libSceAudioOut.h"
@@ -11,26 +12,38 @@
 
 namespace {
 
-void check_all_stubs(const ps4::NidEntry* table, std::size_t count, std::size_t expected) {
+// Every NID from the database is registered exactly once, none is implemented yet, and
+// `name` (hand-written) carries its real NID instead of PS4_NID_PENDING.
+void check_all_stubs(const ps4::NidEntry* table, std::size_t count, std::size_t expected,
+                     const char* name, const char* nid) {
     CHECK(table != nullptr);
     CHECK_EQ(count, expected);
+    std::set<std::string> nids;
+    bool found = false;
     for (std::size_t i = 0; i < count; ++i) {
         CHECK(!table[i].implemented);
         CHECK(table[i].address != nullptr);
-        CHECK(std::strlen(table[i].nid) > 0);
+        CHECK_EQ(std::strlen(table[i].nid), std::size_t{11});
+        nids.insert(table[i].nid);
+        if (std::strcmp(table[i].name, name) == 0) {
+            found = true;
+            CHECK_EQ(std::string(table[i].nid), std::string(nid));
+        }
     }
+    CHECK_EQ(nids.size(), count);
+    CHECK(found);
 }
 
 }  // namespace
 
 TEST_CASE(video_out_stubs_fail_loudly) {
     CHECK_THROWS_WITH(ps4::libSceVideoOut::sceVideoOutOpen(0, 0, 0, nullptr),
-                      "UNIMPLEMENTED: libSceVideoOut::sceVideoOutOpen (nid-pending)");
+                      "UNIMPLEMENTED: libSceVideoOut::sceVideoOutOpen (Up36PTk687E)");
     CHECK_THROWS_WITH(ps4::libSceVideoOut::sceVideoOutSubmitFlip(1, 0, 1, 0),
                       "libSceVideoOut::sceVideoOutSubmitFlip");
     std::size_t n = 0;
     const auto* t = ps4_libSceVideoOut_nid_table(&n);
-    check_all_stubs(t, n, 4);
+    check_all_stubs(t, n, 35, "sceVideoOutOpen", "Up36PTk687E");
 }
 
 TEST_CASE(gnm_driver_stubs_fail_loudly) {
@@ -38,7 +51,7 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
                       "UNIMPLEMENTED: libSceGnmDriver::sceGnmSubmitDone");
     std::size_t n = 0;
     const auto* t = ps4_libSceGnmDriver_nid_table(&n);
-    check_all_stubs(t, n, 3);
+    check_all_stubs(t, n, 41, "sceGnmSubmitDone", "yvZ73uQUqrk");
 }
 
 TEST_CASE(audio_out_stubs_fail_loudly) {
@@ -46,7 +59,7 @@ TEST_CASE(audio_out_stubs_fail_loudly) {
                       "UNIMPLEMENTED: libSceAudioOut::sceAudioOutInit");
     std::size_t n = 0;
     const auto* t = ps4_libSceAudioOut_nid_table(&n);
-    check_all_stubs(t, n, 3);
+    check_all_stubs(t, n, 8, "sceAudioOutInit", "JfEPXVxhFqA");
 }
 
 TEST_CASE(pad_stubs_fail_loudly) {
@@ -55,7 +68,7 @@ TEST_CASE(pad_stubs_fail_loudly) {
                       "UNIMPLEMENTED: libScePad::scePadReadState");
     std::size_t n = 0;
     const auto* t = ps4_libScePad_nid_table(&n);
-    check_all_stubs(t, n, 3);
+    check_all_stubs(t, n, 13, "scePadInit", "hv1luiJrqQM");
 }
 
 int main() { return tf::run_all(); }

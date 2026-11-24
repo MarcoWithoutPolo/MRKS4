@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.21)
 project(ps4-relinker
   VERSION 0.1.0
   DESCRIPTION "Clean-room AOT PS4 static relinker and binary translator"
-  LANGUAGES CXX)
+  LANGUAGES C CXX)  # C: Zydis
 
 # ---------------------------------------------------------------------------
 # Global settings
@@ -70,14 +70,43 @@ include(cmake/Ps4Library.cmake)
 add_subdirectory(libs)
 
 # ---------------------------------------------------------------------------
+# Zydis x86-64 disassembler (MIT) - confirms patch sites before rewriting.
+# Offline builds: -DFETCHCONTENT_SOURCE_DIR_ZYDIS=<path to a zydis checkout with submodules>
+# ---------------------------------------------------------------------------
+include(FetchContent)
+set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_DOXYGEN OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_MAN OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
+set(ZYDIS_FEATURE_ENCODER OFF CACHE BOOL "" FORCE)
+set(ZYCORE_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(zydis
+  GIT_REPOSITORY https://github.com/zyantific/zydis.git
+  GIT_TAG        v4.1.1
+  GIT_SHALLOW    TRUE
+  GIT_SUBMODULES_RECURSE TRUE)
+# Zydis' own cmake_minimum_required(VERSION 3.9) triggers a deprecation notice in CMake 4;
+# raise its policy floor for that subproject only (ignored by CMake < 4.0).
+set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+FetchContent_MakeAvailable(zydis)
+unset(CMAKE_POLICY_VERSION_MINIMUM)
+
+# ---------------------------------------------------------------------------
 # Relinker core + CLI (relinker/)
 # ---------------------------------------------------------------------------
 add_library(relinker_core STATIC
   relinker/elf_parser.cpp
   relinker/patcher.cpp
-  relinker/pe_emitter.cpp)
+  relinker/pe_emitter.cpp
+  relinker/nid_resolver.cpp)
 target_include_directories(relinker_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/relinker)
-target_link_libraries(relinker_core PUBLIC ps4rl_build_flags)
+# ps4_common: shared runtime ABI (ps4/runtime_abi.hpp) and the NidEntry layout.
+target_link_libraries(relinker_core PUBLIC ps4rl_build_flags ps4_common PRIVATE Zydis)
+if(NOT WIN32)
+  target_link_libraries(relinker_core PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
 add_executable(ps4-relinker relinker/main.cpp)
 target_link_libraries(ps4-relinker PRIVATE relinker_core)

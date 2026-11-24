@@ -2,12 +2,15 @@
 //
 //   ps4-relinker <input.elf> --dump-imports
 //   ps4-relinker <input.elf> --dump-segments
-//   ps4-relinker <input.elf> -o <output.exe> [--target windows|linux]
+//   ps4-relinker <input.elf> -o <output.exe> [--target windows|linux] [--lib-dir <dir>]
+//                [--allow-unpatched]
 //
 // Exit codes: 0 ok, 1 usage error, 2 invalid input, 3 unimplemented stage reached.
 
 #include <cstdio>
 #include <exception>
+#include <filesystem>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -15,9 +18,17 @@
 #include <vector>
 
 #include "elf_parser.hpp"
+#include "nid_resolver.hpp"
 #include "patcher.hpp"
 #include "pe_emitter.hpp"
 #include "unimplemented.hpp"
+
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#endif
 
 #ifndef PS4RL_VERSION
 #define PS4RL_VERSION "dev"
@@ -38,9 +49,17 @@ void print_usage(std::FILE* to) {
                  "  ps4-relinker <input.elf> --dump-imports    list required modules, libraries and NIDs\n"
                  "  ps4-relinker <input.elf> --dump-segments   list program headers\n"
                  "  ps4-relinker <input.elf> -o <output.exe> [--target windows|linux]\n"
+                 "               [--lib-dir <dir>] [--allow-unpatched]\n"
                  "  ps4-relinker --help | --version\n"
                  "\n"
-                 "The input must be a decrypted PS4 ELF (eboot.elf), not a SELF/PKG.\n",
+                 "  --lib-dir <dir>      folder with the native libs/*.dll; their NID tables decide\n"
+                 "                       which export each import binds to (default: the folder\n"
+                 "                       containing ps4-relinker)\n"
+                 "  --allow-unpatched    turn syscall/fs sites that cannot be rewritten safely into\n"
+                 "                       ud2 traps instead of failing\n"
+                 "\n"
+                 "The input must be a decrypted PS4 ELF (eboot.elf), not a SELF/PKG.\n"
+                 "Copy the native DLLs next to the output .exe to run it.\n",
                  PS4RL_VERSION);
 }
 
@@ -48,6 +67,8 @@ struct Options {
     std::string input;
     std::string output;
     std::string target = "windows";
+    std::string lib_dir;
+    bool allow_unpatched = false;
     bool dump_imports = false;
     bool dump_segments = false;
 };
@@ -105,12 +126,20 @@ void dump_imports(const ps4rl::ElfImage& image) {
     std::printf("\n%zu unique NIDs, %zu import relocations\n", unique, image.imports().size());
 }
 
-int translate(const ps4rl::ElfImage& image, const Options& opt) {
-    const auto sites = ps4rl::scan_image(image);
-    std::size_t syscalls = 0, tls = 0;
-    for (const auto& s : sites) (s.kind == ps4rl::PatchKind::Syscall ? syscalls : tls)++;
-    std::printf("patch candidates: %zu syscall, %zu fs-tls-load (byte scan)\n", syscalls, tls);
+std::filesystem::path executable_dir(const char* argv0) {
+#if defined(_WIN32)
+    wchar_t buf[32768];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+    if (n > 0 && n < std::size(buf)) return std::filesystem::path(buf).parent_path();
+#else
+    std::error_code ec;
+    const auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec) return self.parent_path();
+#endif
+    return std::filesystem::absolute(argv0).parent_path();
+}
 
+int translate(const ps4rl::ElfImage& image, const Options& opt, const std::filesystem::path& lib_dir) {
     if (opt.target == "linux") {
         ps4rl::relinker_unimplemented("ElfEmitter::emit (--target linux)");
     }
@@ -119,18 +148,42 @@ int translate(const ps4rl::ElfImage& image, const Options& opt) {
         return kExitUsage;
     }
 
-    ps4rl::PeEmitter emitter;
-    const auto layout = emitter.plan(image);
-    std::printf("PE layout: ImageBase 0x%llx, entry RVA 0x%x, %zu sections, SizeOfImage 0x%x\n",
+    ps4rl::PeEmitOptions options;
+    options.allow_unpatched = opt.allow_unpatched;
+    const ps4rl::PeEmitter emitter(options);
+    const ps4rl::DllNidResolver resolver(lib_dir);
+    ps4rl::EmitReport report;
+    emitter.emit(image, resolver, opt.output, &report);
+
+    const auto& layout = report.layout;
+    std::printf("patch sites: %zu byte-scan candidates, %zu rejected by Zydis, "
+                "%zu syscall + %zu fs-load rewritten, %zu unpatchable\n",
+                report.patch_candidates, report.false_positives, report.patched_syscalls,
+                report.patched_fs_loads, report.unpatchable.size());
+    for (const auto& u : report.unpatchable) {
+        std::printf("  UNPATCHED (ud2) %s at 0x%llx: %s\n",
+                    std::string(ps4rl::patch_kind_name(u.site.kind)).c_str(),
+                    static_cast<unsigned long long>(u.site.vaddr), u.reason.c_str());
+    }
+    std::printf("PE: ImageBase 0x%llx, entry RVA 0x%x, %zu sections, SizeOfImage 0x%x, "
+                "%zu import fixups\n",
                 static_cast<unsigned long long>(layout.image_base), layout.entry_rva,
-                layout.sections.size(), layout.size_of_image);
+                layout.sections.size(), layout.size_of_image, report.import_fixups);
     for (const auto& lib : layout.imports) {
-        std::printf("  import %-20s %zu NIDs\n", lib.dll.c_str(), lib.nids.size());
+        std::printf("  import %-20s %zu symbols\n", lib.dll.c_str(), lib.nids.size());
     }
-    for (const auto& lib : layout.unsupported_libraries) {
-        std::printf("  MISSING native module: %s\n", lib.c_str());
+    if (!report.stubbed.empty()) {
+        std::printf("%zu imported function(s) are PS4_UNIMPLEMENTED stubs (abort if called):\n",
+                    report.stubbed.size());
+        for (const auto& s : report.stubbed) std::printf("  %s\n", s.c_str());
     }
-    emitter.emit(image, opt.output);
+    if (!report.unresolved.empty()) {
+        std::printf("%zu import(s) have no native export (loud stub / NULL):\n",
+                    report.unresolved.size());
+        for (const auto& s : report.unresolved) std::printf("  %s\n", s.c_str());
+    }
+    for (const auto& w : report.warnings) std::fprintf(stderr, "warning: %s\n", w.c_str());
+    std::printf("wrote %s\n", opt.output.c_str());
     return kExitOk;
 }
 
@@ -151,12 +204,15 @@ int main(int argc, char** argv) {
             opt.dump_imports = true;
         } else if (a == "--dump-segments") {
             opt.dump_segments = true;
-        } else if (a == "-o" || a == "--target") {
+        } else if (a == "--allow-unpatched") {
+            opt.allow_unpatched = true;
+        } else if (a == "-o" || a == "--target" || a == "--lib-dir") {
             if (i + 1 >= args.size()) {
                 std::fprintf(stderr, "error: %s needs a value\n", std::string(a).c_str());
                 return kExitUsage;
             }
-            (a == "-o" ? opt.output : opt.target) = std::string(args[++i]);
+            std::string& dest = a == "-o" ? opt.output : a == "--target" ? opt.target : opt.lib_dir;
+            dest = std::string(args[++i]);
         } else if (!a.empty() && a.front() == '-') {
             std::fprintf(stderr, "error: unknown option '%s'\n", std::string(a).c_str());
             print_usage(stderr);
@@ -181,7 +237,11 @@ int main(int argc, char** argv) {
         }
         if (opt.dump_segments) dump_segments(image);
         if (opt.dump_imports) dump_imports(image);
-        if (!opt.output.empty()) return translate(image, opt);
+        if (!opt.output.empty()) {
+            const auto lib_dir = opt.lib_dir.empty() ? executable_dir(argv[0])
+                                                     : std::filesystem::path(opt.lib_dir);
+            return translate(image, opt, lib_dir);
+        }
         return kExitOk;
     } catch (const ps4rl::ElfError& e) {
         std::fprintf(stderr, "error: %s: %s\n", opt.input.c_str(), e.what());

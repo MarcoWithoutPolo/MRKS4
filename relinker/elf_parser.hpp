@@ -159,11 +159,24 @@ struct ImportedSymbol {
     std::string module;   ///< resolved module name, empty if unknown id
     std::uint32_t reloc_type = 0;
     std::uint64_t reloc_offset = 0;  ///< guest virtual address of the slot to patch
+    std::int64_t addend = 0;         ///< r_addend
     std::uint8_t symbol_type = 0;    ///< STT_* of the symbol
 
     bool is_function() const {
         return reloc_type == elf::R_X86_64_JUMP_SLOT || symbol_type == elf::STT_FUNC;
     }
+};
+
+/// Any dynamic relocation (DT_SCE_JMPREL and DT_SCE_RELA), in table order.
+struct Relocation {
+    std::uint64_t offset = 0;  ///< r_offset (ELF virtual address)
+    std::uint32_t type = 0;    ///< R_X86_64_*
+    std::int64_t addend = 0;
+    std::uint32_t symbol_index = 0;  ///< 0 = no symbol (e.g. R_X86_64_RELATIVE)
+    bool symbol_defined = false;     ///< symbol is defined in this image (st_shndx != UNDEF)
+    std::uint64_t symbol_value = 0;  ///< st_value of a defined symbol
+    std::uint8_t symbol_type = 0;    ///< STT_*
+    std::int32_t import_index = -1;  ///< index into ElfImage::imports() for imported symbols
 };
 
 class ElfImage {
@@ -179,6 +192,7 @@ public:
     const std::vector<ModuleInfo>& needed_modules() const { return modules_; }
     const std::vector<LibraryInfo>& imported_libraries() const { return libraries_; }
     const std::vector<ImportedSymbol>& imports() const { return imports_; }
+    const std::vector<Relocation>& relocations() const { return relocations_; }
     const std::vector<std::uint8_t>& bytes() const { return bytes_; }
 
     /// True for SCE e_type values (ET_SCE_*).
@@ -202,6 +216,7 @@ private:
     std::vector<ModuleInfo> modules_;
     std::vector<LibraryInfo> libraries_;
     std::vector<ImportedSymbol> imports_;
+    std::vector<Relocation> relocations_;
 };
 
 /// Decodes the SCE base64 numbers used in "<nid>#<lib>#<mod>" symbol names.

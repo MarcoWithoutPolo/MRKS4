@@ -1,6 +1,6 @@
 #pragma once
-// PE32+ emitter: lays out PS4 segments as PE sections and (eventually) writes a native
-// Windows executable whose Import Address Table binds to our libs/*.dll.
+// PE32+ emitter: turns a PS4 ELF into a native Windows executable whose imports bind to our
+// libs/*.dll.
 //
 // Base address: PS4 code is linked to run at guest address 0x400000 (ET_SCE_EXEC uses
 // absolute vaddrs; ET_SCE_DYNEXEC vaddrs are relative and the PS4 kernel loads them there).
@@ -10,7 +10,19 @@
 // PE headers must sit at RVA 0, which would overlap guest address 0x400000, so ImageBase is
 // placed `header_reserve` (64 KiB, the PE ImageBase granularity) below the guest base:
 // ImageBase = 0x3F0000 and guest 0x400000 == RVA 0x10000.
-
+//
+// Output image (RVA order):
+//   headers | .gap ... | guest segments at their guest addresses (pages shared by two
+//   segments are merged into one section) | .ps4rt | .ps4tr
+//
+//   .ps4rt (RW data): ps4::rt::StartInfo, the import fixup table, the import directory,
+//          ILT/IAT, hint/name table and diagnostic strings.
+//   .ps4tr (RX code): patch trampolines (patcher.hpp), the process entry stub
+//          (calls libkernel's ps4_start), and one loud stub per unresolved import.
+//
+// Relocations are applied statically (the base never changes) except imports, which become
+// ImportFixups: the Windows loader fills the IAT, then ps4_start copies each IAT entry into
+// the guest GOT slot before the guest entry point runs.
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -19,6 +31,8 @@
 #include <vector>
 
 #include "elf_parser.hpp"
+#include "nid_resolver.hpp"
+#include "patcher.hpp"
 
 namespace ps4rl {
 
@@ -51,6 +65,11 @@ struct PeEmitOptions {
     std::uint32_t section_alignment = 0x1000;
     std::uint32_t file_alignment = 0x200;
     std::uint16_t subsystem = pe::IMAGE_SUBSYSTEM_WINDOWS_CUI;
+    std::uint64_t stack_reserve = 0x800000;  ///< 8 MiB: the guest runs on the main thread stack
+    std::uint64_t stack_commit = 0x10000;
+    /// Sites the patcher cannot rewrite safely become `ud2` (crash loudly if reached)
+    /// instead of failing the relink.
+    bool allow_unpatched = false;
 };
 
 struct PeSection {
@@ -60,8 +79,9 @@ struct PeSection {
     std::uint32_t raw_offset = 0;  ///< file offset in the output PE (0 if no raw data)
     std::uint32_t raw_size = 0;
     std::uint32_t characteristics = 0;
-    std::uint64_t source_offset = 0;  ///< offset of the data in the input ELF
-    std::uint64_t source_size = 0;    ///< bytes to copy from the input ELF
+    std::uint64_t source_offset = 0;  ///< offset of the data in the input ELF (first segment)
+    std::uint64_t source_size = 0;    ///< bytes to copy from the input ELF (first segment)
+    std::vector<std::size_t> segments;  ///< program header indices mapped by this section
 };
 
 struct PeImportLibrary {
@@ -75,8 +95,26 @@ struct PeLayout {
     std::uint32_t size_of_headers = 0;
     std::uint32_t size_of_image = 0;
     std::vector<PeSection> sections;
+    std::uint32_t import_directory_rva = 0;  ///< data directory 1
+    std::uint32_t import_directory_size = 0;
+    std::uint32_t iat_rva = 0;  ///< data directory 12
+    std::uint32_t iat_size = 0;
     std::vector<PeImportLibrary> imports;
     std::vector<std::string> unsupported_libraries;  ///< PS4 modules with no native DLL yet
+};
+
+/// What build() did, for the CLI and tests.
+struct EmitReport {
+    PeLayout layout;
+    std::size_t patch_candidates = 0;  ///< byte-scan hits
+    std::size_t false_positives = 0;   ///< candidates Zydis rejected
+    std::size_t patched_syscalls = 0;
+    std::size_t patched_fs_loads = 0;
+    std::vector<RejectedSite> unpatchable;
+    std::size_t import_fixups = 0;
+    std::vector<std::string> stubbed;     ///< imports bound to a PS4_UNIMPLEMENTED stub
+    std::vector<std::string> unresolved;  ///< imports with no native export at all
+    std::vector<std::string> warnings;
 };
 
 /// Maps a PS4 module name (DT_SCE_NEEDED_MODULE) to the native DLL that replaces it.
@@ -95,9 +133,16 @@ public:
     /// Serializes DOS header, NT headers and section table, padded to file_alignment.
     std::vector<std::uint8_t> build_headers(const PeLayout& layout) const;
 
-    /// Writes the final executable. Not implemented yet:
-    /// throws "UNIMPLEMENTED: relinker::PeEmitter::emit ...".
-    void emit(const ElfImage& image, const std::filesystem::path& output) const;
+    /// Builds the complete executable: guest sections, applied relocations, patched code,
+    /// trampolines, import table and runtime start info. Throws std::runtime_error on input
+    /// it cannot translate faithfully (and "UNIMPLEMENTED: relinker::..." for features that
+    /// are not written yet).
+    std::vector<std::uint8_t> build(const ElfImage& image, const NidResolver& resolver,
+                                    EmitReport* report = nullptr) const;
+
+    /// build() and write the result to `output`.
+    void emit(const ElfImage& image, const NidResolver& resolver,
+              const std::filesystem::path& output, EmitReport* report = nullptr) const;
 
 private:
     PeEmitOptions options_;

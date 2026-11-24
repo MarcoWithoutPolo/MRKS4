@@ -8,9 +8,10 @@ the shared to-do list for humans and AI agents.
 
 We don't implement libraries top-to-bottom. We implement what real titles actually call:
 
-1. **Generate.** `python tools/gen_stubs.py --db reference/<nid-db>.json` creates a
-   loud-failure stub (`libs/<module>/src/<module>_stubs.gen.cpp`) for every NID, and fills
-   these checklists. The database is only read for NID/name facts.
+1. **Generate.** `python tools/gen_stubs.py --db reference/dynlib/dynlib.xml` (ps4libdoc
+   JSON files/folders and CSV also work) creates a loud-failure stub
+   (`libs/<module>/src/<module>_stubs.gen.cpp`) for every NID, replaces `PS4_NID_PENDING` in
+   hand-written code, and fills these checklists. The database is only read for NID/name facts.
 2. **Translate and run.** Relink a title with `ps4-relinker` and run it.
 3. **Crash.** The first missing function throws
    `UNIMPLEMENTED: <library>::<function> (<NID>)`. At the guest boundary, `ps4::guest_call`

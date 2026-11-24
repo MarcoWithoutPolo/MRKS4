@@ -6,16 +6,16 @@
 namespace ps4::libSceGnmDriver {
 
 int32_t sceGnmSubmitCommandBuffers(uint32_t, void*[], uint32_t*, void*[], uint32_t*) {
-    PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSubmitCommandBuffers", PS4_NID_PENDING);
+    PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSubmitCommandBuffers", "zwY0YV91TTI");
 }
 
 int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t, void*[], uint32_t*, void*[], uint32_t*, uint32_t,
                                           uint32_t, uint32_t, int64_t) {
-    PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSubmitAndFlipCommandBuffers", PS4_NID_PENDING);
+    PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSubmitAndFlipCommandBuffers", "xbxNatawohc");
 }
 
 int32_t sceGnmSubmitDone() {
-    PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSubmitDone", PS4_NID_PENDING);
+    PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSubmitDone", "yvZ73uQUqrk");
 }
 
 }  // namespace ps4::libSceGnmDriver
@@ -31,7 +31,7 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitCommandBuffers(uint32_t count, void* dc
         "sceGnmSubmitCommandBuffers", count, dcb_gpu_addrs, dcb_sizes_in_bytes, ccb_gpu_addrs,
         ccb_sizes_in_bytes);
 }
-PS4_REGISTER_STUB(PS4_NID_PENDING, "sceGnmSubmitCommandBuffers", sceGnmSubmitCommandBuffers);
+PS4_REGISTER_STUB("zwY0YV91TTI", "sceGnmSubmitCommandBuffers", sceGnmSubmitCommandBuffers);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitAndFlipCommandBuffers(
     uint32_t count, void* dcb_gpu_addrs[], uint32_t* dcb_sizes_in_bytes, void* ccb_gpu_addrs[],
@@ -41,12 +41,12 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitAndFlipCommandBuffers(
         "sceGnmSubmitAndFlipCommandBuffers", count, dcb_gpu_addrs, dcb_sizes_in_bytes, ccb_gpu_addrs,
         ccb_sizes_in_bytes, video_out_handle, display_buffer_index, flip_mode, flip_arg);
 }
-PS4_REGISTER_STUB(PS4_NID_PENDING, "sceGnmSubmitAndFlipCommandBuffers", sceGnmSubmitAndFlipCommandBuffers);
+PS4_REGISTER_STUB("xbxNatawohc", "sceGnmSubmitAndFlipCommandBuffers", sceGnmSubmitAndFlipCommandBuffers);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitDone(void) {
     return ps4::guest_call<&ps4::libSceGnmDriver::sceGnmSubmitDone>("sceGnmSubmitDone");
 }
-PS4_REGISTER_STUB(PS4_NID_PENDING, "sceGnmSubmitDone", sceGnmSubmitDone);
+PS4_REGISTER_STUB("yvZ73uQUqrk", "sceGnmSubmitDone", sceGnmSubmitDone);
 
 }  // extern "C"
 

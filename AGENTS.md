@@ -43,6 +43,9 @@ emulator. Guest x86-64 code runs natively; we only relink and patch it.
      `return ps4::guest_call<&ps4::<module>::sceFoo>("sceFoo", args...);`.
   Guest code uses the System V ABI, also on Windows. MSVC `cl.exe` cannot emit it — use
   MinGW-w64 or clang-cl.
+- `libkernel` also hosts the runtime that relinker output calls (`ps4_start`, trap hooks,
+  guest TLS; `ps4/libkernel_runtime.h`). The binary contract is `ps4/runtime_abi.hpp`:
+  change both sides together and bump `kStartInfoVersion`.
 - Export symbol name = the PS4 name if it starts with `sce`; otherwise `ps4_<name>`
   (avoids interposing libc/POSIX); unknown names → `ps4_nid_<mangled NID>`.
 - Register every function with its NID: `PS4_REGISTER_NID(nid, name, fn)` for real
@@ -64,7 +67,9 @@ emulator. Guest x86-64 code runs natively; we only relink and patch it.
 ## 5. Build & verification (run before finishing ANY task)
 
 Requirements: CMake ≥ 3.21, Ninja, a C++20 compiler (GCC ≥ 12 / Clang ≥ 15 / MinGW-w64),
-Python ≥ 3.10.
+Python ≥ 3.10. The first configure fetches Zydis (offline: `-DFETCHCONTENT_SOURCE_DIR_ZYDIS`).
+On Windows put the MinGW runtime (e.g. `C:\msys64\ucrt64\bin`) first on PATH: a different
+`libstdc++-6.dll` (Git Bash ships one) makes binaries fail with 0xc0000139.
 
 ```sh
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -81,7 +86,7 @@ skip or weaken a test to make it pass. Report failures honestly.
 1. Pick ONE unchecked item (`- [ ]`) from `docs/debt/<module>.md` that nobody has claimed.
 2. Claim it by appending `— claimed: <agent-id>` to that line and commit that change alone.
 3. Implement it in a hand-written `libs/<module>/src/*.cpp` + add its unit test.
-4. Re-run `python tools/gen_stubs.py --db <nid-db>` (or `--normalize` without a DB) so the
+4. Re-run `python tools/gen_stubs.py --db reference/dynlib/dynlib.xml` (or `--normalize`) so the
    generated stub disappears, then mark the line `- [x]` and drop the claim annotation.
 5. Run the full verification in §5. One function or module per task — no drive-by
    refactors of other agents' claimed work.
@@ -104,7 +109,7 @@ to implement. Prefer the function that blocks the most titles. Never paper over 
 
 | Path | Purpose |
 |---|---|
-| `relinker/` | CLI + core: ELF parser, code patcher, PE emitter |
+| `relinker/` | CLI + core: ELF parser, Zydis-verified patcher, PE emitter, NID resolver |
 | `libs/common/` | `PS4_UNIMPLEMENTED`, ABI/export macros, NID registry (header-only) |
 | `libs/<module>/` | Native replacement for a PS4 system module |
 | `tools/` | `gen_stubs.py` (NID DB → stubs + debt), `check_repo.py` (CI guard) |

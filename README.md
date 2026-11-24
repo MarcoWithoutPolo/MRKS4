@@ -4,15 +4,26 @@ A clean-room, open-source **Ahead-of-Time static relinker and binary translator*
 decrypted PS4 x86-64 executables. It is *not* an emulator: guest code runs natively after
 its PS4-specific pieces are rewritten.
 
-Pipeline (most stages are skeletons today and fail loudly):
+Pipeline:
 
-1. **Parse** the PS4 ELF (`PT_LOAD`, `PT_DYNAMIC`, `PT_SCE_DYNLIBDATA`, `PT_SCE_RELRO`) and
-   its NID import table — *working*.
-2. **Patch** raw `syscall` (`0F 05`) and `fs:` TLS accesses into trampolines into
-   `libkernel` — *site scanning works; rewriting is TODO*.
+1. **Parse** the PS4 ELF (`PT_LOAD`, `PT_DYNAMIC`, `PT_SCE_DYNLIBDATA`, `PT_SCE_RELRO`,
+   `PT_TLS`), its NID import table and all dynamic relocations — *working*.
+2. **Patch** raw `syscall` (`0F 05`) and `mov r64, fs:[disp32]` sites: a byte scan finds
+   candidates, a [Zydis](https://github.com/zyantific/zydis) linear sweep confirms exact
+   instruction boundaries, then each site becomes a `jmp` into a trampoline that calls
+   `libkernel` (`ps4_trap_syscall` / `ps4_trap_fs_load`) — *working*. Sites that cannot be
+   rewritten safely are reported (or turned into `ud2` with `--allow-unpatched`).
 3. **Translate** AMD GCN shaders to SPIR-V — *TODO*.
-4. **Emit** a native PE32+ (`.exe`) or ELF whose imports bind to the clean-room libraries in
-   `libs/` — *layout + headers work; section/IAT emission is TODO*.
+4. **Emit** a native PE32+ `.exe` at ImageBase `0x3F0000` with guest code at its original
+   address `0x400000` (ASLR off), statically applied relocations, and an Import Address Table
+   bound to the `libs/*.dll` exports chosen by each library's own NID table. Imports without a
+   native export get a stub that aborts with `UNIMPLEMENTED: <module>::nid_<NID>` —
+   *working for Windows*; `--target linux` is TODO.
+
+At run time `libkernel`'s `ps4_start` copies resolved imports into the guest GOT, sets up the
+guest thread pointer and static TLS, and calls the guest entry point. Only a handful of
+syscalls and library functions are implemented so far: real titles stop at the first
+`UNIMPLEMENTED` call (see `docs/debt/`).
 
 ## Build
 
@@ -23,14 +34,24 @@ ctest --test-dir build --output-on-failure
 ```
 
 On Windows use MinGW-w64 (e.g. MSYS2 UCRT64) or clang-cl: the replacement libraries export
-System V ABI functions, which MSVC `cl.exe` cannot compile.
+System V ABI functions, which MSVC `cl.exe` cannot compile. With MinGW, put its runtime first
+on `PATH` (e.g. `C:\msys64\ucrt64\bin`) when running tests or translated titles.
+
+The first configure downloads Zydis v4.1.1 with `FetchContent`; for offline builds pass
+`-DFETCHCONTENT_SOURCE_DIR_ZYDIS=<path to a zydis checkout with submodules>`.
 
 ## Usage
 
 ```sh
 build/bin/ps4-relinker eboot.elf --dump-imports
 build/bin/ps4-relinker eboot.elf --dump-segments
-build/bin/ps4-relinker eboot.elf -o game.exe
+build/bin/ps4-relinker eboot.elf -o build/bin/game.exe   # keep it next to the DLLs
+```
+
+NID stubs and the `docs/debt/` checklists are generated from a NID database:
+
+```sh
+python tools/gen_stubs.py --db reference/dynlib/dynlib.xml   # or a ps4libdoc JSON folder
 ```
 
 ## Contributing

@@ -95,8 +95,14 @@ class ToolsTest(unittest.TestCase):
     def test_generates_stubs_and_debt(self):
         rc, out = self.gen_stubs("--db", str(self.db))
         self.assertEqual(rc, 0, out)
-        self.assertIn('set NID for scePadInit -> "AAAAAAAAAAA"', out)
+        self.assertIn("fill pending NIDs in", out)
         self.assertIn("skipping 1 module", out)
+
+        # PS4_NID_PENDING was replaced in both the registration and the UNIMPLEMENTED call.
+        hand = (self.root / "libs" / "libScePad" / "src" / "libScePad.cpp").read_text()
+        self.assertNotIn("PS4_NID_PENDING", hand)
+        self.assertIn('PS4_UNIMPLEMENTED("libScePad", "scePadInit", "AAAAAAAAAAA")', hand)
+        self.assertIn('PS4_REGISTER_STUB("AAAAAAAAAAA", "scePadInit", scePadInit)', hand)
 
         gen = self.gen.read_text()
         self.assertNotIn("scePadInit", gen)  # hand-written, skipped
@@ -113,6 +119,65 @@ class ToolsTest(unittest.TestCase):
 
         rc, out = self.check()
         self.assertEqual(rc, 0, out)
+
+    def test_no_fill_pending_only_reports(self):
+        rc, out = self.gen_stubs("--db", str(self.db), "--no-fill-pending")
+        self.assertEqual(rc, 0, out)
+        self.assertIn('set NID for scePadInit -> "AAAAAAAAAAA"', out)
+        hand = (self.root / "libs" / "libScePad" / "src" / "libScePad.cpp").read_text()
+        self.assertIn("PS4_NID_PENDING", hand)
+
+    def test_reads_dynlib_xml_and_folds_libraries_into_modules(self):
+        kernel = self.root / "libs" / "libkernel"
+        (kernel / "src").mkdir(parents=True)
+        (kernel / "include" / "ps4").mkdir(parents=True)
+        (kernel / "CMakeLists.txt").write_text("ps4_add_library(libkernel)\n")
+        (kernel / "include" / "ps4" / "libkernel.h").write_text("#pragma once\n")
+        (kernel / "src" / "libkernel.cpp").write_text("// nothing hand-written yet\n")
+        xml = self.root / "dynlib.xml"
+        xml.write_text(textwrap.dedent(
+            """\
+            <?xml version="1.0"?>
+            <DynlibDatabase>
+              <!-- comment -->
+              <Entry obf="AAAAAAAAAAA" lib="libScePad" sym="scePadInit"/>
+              <Entry obf="KKKKKKKKKKKextra" lib="libkernel" sym="sceKernelFoo"/>
+              <Entry obf="PPPPPPPPPPP" lib="libScePosix" sym="pthread_self"/>
+            </DynlibDatabase>
+            """))
+        rc, out = self.gen_stubs("--db", str(xml))
+        self.assertEqual(rc, 0, out)
+        debt = (self.root / "docs" / "debt" / "libkernel.md").read_text(encoding="utf-8")
+        self.assertIn("`sceKernelFoo` `KKKKKKKKKKK`", debt)  # NID truncated to 11 chars
+        self.assertIn("`pthread_self` `PPPPPPPPPPP`", debt)  # libScePosix -> libkernel
+        gen = (kernel / "src" / "libkernel_stubs.gen.cpp").read_text()
+        self.assertIn("PS4_SYSV_ABI ps4_pthread_self()", gen)
+        self.assertIn('"AAAAAAAAAAA", "scePadInit"', (self.root / "libs" / "libScePad" / "src" /
+                                                      "libScePad.cpp").read_text())
+
+    def test_reads_ps4libdoc_directory(self):
+        doc = self.root / "ps4libdoc" / "fw"
+        doc.mkdir(parents=True)
+        (doc / "libScePad.sprx.json").write_text(json.dumps({
+            "modules": [{
+                "name": "libScePad",
+                "libraries": [
+                    {"name": "libScePad", "is_export": True, "symbols": [
+                        {"id": 1, "encoded_id": "AAAAAAAAAAA", "hex_id": "x", "name": "scePadInit"},
+                        {"id": 2, "encoded_id": "QQQQQQQQQQQ", "hex_id": "y", "name": None},
+                    ]},
+                    {"name": "libkernel", "is_export": False, "symbols": [
+                        {"encoded_id": "ZZZZZZZZZZZ", "name": "imported_not_exported"},
+                    ]},
+                ],
+            }]
+        }))
+        rc, out = self.gen_stubs("--db", str(self.root / "ps4libdoc"))
+        self.assertEqual(rc, 0, out)
+        debt = self.debt.read_text(encoding="utf-8")
+        self.assertIn("`nid_QQQQQQQQQQQ` `QQQQQQQQQQQ`", debt)  # nameless NID
+        self.assertNotIn("ZZZZZZZZZZZ", debt)  # imports are not exports of the module
+        self.assertIn("ps4_nid_QQQQQQQQQQQ", self.gen.read_text())
 
     def test_preserves_state_and_normalizes_union_merge_duplicates(self):
         self.gen_stubs("--db", str(self.db))

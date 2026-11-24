@@ -14,7 +14,7 @@ ps4rl_add_test(test_patcher relinker_core)
 ps4rl_add_test(test_pe_emitter relinker_core)
 
 # Native replacement libraries
-ps4rl_add_test(test_libkernel libkernel)
+ps4rl_add_test(test_libkernel libkernel Threads::Threads)
 ps4rl_add_test(test_lib_stubs libSceVideoOut libSceGnmDriver libSceAudioOut libScePad)
 
 # Guest boundary death test: the process must abort with the FATAL/UNIMPLEMENTED line.
@@ -23,7 +23,7 @@ target_link_libraries(test_guest_boundary PRIVATE ps4rl_build_flags libSceVideoO
 add_test(NAME test_guest_boundary
   COMMAND ${CMAKE_COMMAND}
     -DEXE=$<TARGET_FILE:test_guest_boundary>
-    "-DEXPECT=FATAL: sceVideoOutOpen: UNIMPLEMENTED: libSceVideoOut::sceVideoOutOpen \\(nid-pending\\)"
+    "-DEXPECT=FATAL: sceVideoOutOpen: UNIMPLEMENTED: libSceVideoOut::sceVideoOutOpen \\(Up36PTk687E\\)"
     -DFORBID=NOT_ABORTED
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
 set_tests_properties(test_guest_boundary PROPERTIES TIMEOUT 60)
@@ -32,6 +32,29 @@ set_tests_properties(test_guest_boundary PROPERTIES TIMEOUT 60)
 add_test(NAME cli_help COMMAND ps4-relinker --help)
 add_test(NAME cli_missing_input COMMAND ps4-relinker does-not-exist.elf --dump-imports)
 set_tests_properties(cli_missing_input PROPERTIES WILL_FAIL TRUE)
+
+# End-to-end: synthetic PS4 ELF -> ps4-relinker -> runnable Windows PE32+ -> run it.
+add_executable(make_guest_elf make_guest_elf.cpp)
+target_link_libraries(make_guest_elf PRIVATE ps4rl_build_flags)
+if(WIN32)
+  set(_e2e_args
+    -DMAKER=$<TARGET_FILE:make_guest_elf>
+    -DRELINKER=$<TARGET_FILE:ps4-relinker>
+    -DOUT_DIR=$<TARGET_FILE_DIR:libkernel>)
+  add_test(NAME e2e_run_translated_guest
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=ok -DEXPECT_EXIT=42
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
+  add_test(NAME e2e_unresolved_import_aborts
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=unresolved -DEXPECT_EXIT=nonzero
+      "-DEXPECT=FATAL: unresolved import: UNIMPLEMENTED: libSceNpTrophy::nid_AAAAAAAAAAA \\(AAAAAAAAAAA\\)"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
+  add_test(NAME e2e_stubbed_import_aborts
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=stub -DEXPECT_EXIT=nonzero
+      "-DEXPECT=FATAL: sceKernelAllocateDirectMemory: UNIMPLEMENTED: libkernel::sceKernelAllocateDirectMemory \\(rTXw65xmLIA\\)"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
+  set_tests_properties(e2e_run_translated_guest e2e_unresolved_import_aborts
+    e2e_stubbed_import_aborts PROPERTIES TIMEOUT 60)
+endif()
 
 # Python tooling + repository guard
 find_package(Python3 3.10 COMPONENTS Interpreter)

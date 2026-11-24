@@ -5,4 +5,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-_No NIDs tracked yet — run `python tools/gen_stubs.py --db reference/<nid-db>.json`._
+<!-- progress: 0/8 -->
+
+- [ ] `sceAudioOutClose` `s1--uE9mBFw`
+- [ ] `sceAudioOutGetLastOutputTime` `Ptlts326pds`
+- [ ] `sceAudioOutInit` `JfEPXVxhFqA`
+- [ ] `sceAudioOutOpen` `ekNvsT22rsY`
+- [ ] `sceAudioOutOutput` `QOQtbeDqsT4`
+- [ ] `sceAudioOutOutputs` `w3PdaSTSwGE`
+- [ ] `sceAudioOutSetMixLevelPadSpk` `wVwPU50pS1c`
+- [ ] `sceAudioOutSetVolume` `b+uAV89IlxE`

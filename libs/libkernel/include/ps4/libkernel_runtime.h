@@ -1,0 +1,47 @@
+#pragma once
+// libkernel runtime: process start, trap hooks for patched instructions, guest TLS.
+// The binary contract with relinker output is ps4/runtime_abi.hpp.
+
+#include <cstddef>
+#include <cstdint>
+
+#include "ps4/common.hpp"
+#include "ps4/runtime_abi.hpp"
+
+// ---- Native C++ API (host ABI, may throw; unit tests call these) ----
+namespace ps4::libkernel::rt {
+
+/// Applies `*target = *slot + addend` for each fixup.
+PS4_API void apply_fixups(const ps4::rt::ImportFixup* fixups, std::size_t count);
+
+/// Registers the executable's PT_TLS image; threads created afterwards get a copy.
+PS4_API void set_tls_template(const void* image, std::size_t filesz, std::size_t memsz,
+                              std::size_t align);
+
+/// The calling thread's guest thread pointer (what guest code sees as fs:[0]).
+/// Created on first use: static TLS block initialised from the template, then the TCB.
+PS4_API std::uint8_t* thread_pointer();
+
+/// Handles a patched `mov r64, fs:[disp32]`: dest = *(uint64_t*)(tp + disp).
+PS4_API void handle_fs_load(ps4::rt::GuestFrame& frame, std::uint64_t info);
+
+/// Handles a patched `syscall` (FreeBSD convention: number in rax, arguments in
+/// rdi, rsi, rdx, r10, r8, r9; result in rax, carry flag set on error with rax = errno).
+/// Unknown numbers throw UNIMPLEMENTED: libkernel::syscall_<n> (syscall).
+PS4_API void handle_syscall(ps4::rt::GuestFrame& frame, std::uint64_t site);
+
+/// Validates `info`, applies fixups, sets up TLS and runs the guest entry point.
+/// Returns the guest's exit code (ps4_start passes it to exit()).
+PS4_API int run(const ps4::rt::StartInfo* info);
+
+}  // namespace ps4::libkernel::rt
+
+// ---- Hooks called by relinker-generated code (host ABI). Never throw: abort on error. ----
+extern "C" {
+
+PS4_API void ps4_start(const ps4::rt::StartInfo* info);
+PS4_API void ps4_trap_syscall(ps4::rt::GuestFrame* frame, std::uint64_t site);
+PS4_API void ps4_trap_fs_load(ps4::rt::GuestFrame* frame, std::uint64_t info);
+PS4_API void ps4_unresolved_import(const char* what);
+
+}  // extern "C"

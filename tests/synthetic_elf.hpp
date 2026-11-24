@@ -26,6 +26,7 @@ struct Options {
     std::uint16_t e_type = ps4rl::elf::ET_SCE_DYNEXEC;
     std::uint64_t vaddr_base = 0;  // 0 for ET_SCE_DYNEXEC, 0x400000 for ET_SCE_EXEC
     bool with_dynamic = true;
+    std::uint64_t data_vaddr = 0x4000;  // relative to vaddr_base; < 0x1000 shares .text's page
 };
 
 constexpr std::uint64_t kTextOffset = 0x1000;
@@ -59,6 +60,7 @@ inline std::vector<std::uint8_t> build(const Options& opt = {}) {
     namespace e = ps4rl::elf;
     Buffer b;
     const std::uint64_t base = opt.vaddr_base;
+    const std::uint64_t data = base + opt.data_vaddr;
 
     // ---- dynlib blob -------------------------------------------------------
     std::string strtab(1, '\0');
@@ -102,10 +104,10 @@ inline std::vector<std::uint8_t> build(const Options& opt = {}) {
         b.u64(at + 8, (sym << 32) | type);
         b.u64(at + 16, 0);
     };
-    put_rela(dynlib_off + jmprel_rel, base + 0x4010, 1, e::R_X86_64_JUMP_SLOT);
-    put_rela(dynlib_off + jmprel_rel + e::RELA_SIZE, base + 0x4018, 2, e::R_X86_64_JUMP_SLOT);
-    put_rela(dynlib_off + rela_rel, base + 0x4020, 3, e::R_X86_64_GLOB_DAT);
-    put_rela(dynlib_off + rela_rel + e::RELA_SIZE, base + 0x4028, 0, e::R_X86_64_RELATIVE);
+    put_rela(dynlib_off + jmprel_rel, data + 0x10, 1, e::R_X86_64_JUMP_SLOT);
+    put_rela(dynlib_off + jmprel_rel + e::RELA_SIZE, data + 0x18, 2, e::R_X86_64_JUMP_SLOT);
+    put_rela(dynlib_off + rela_rel, data + 0x20, 3, e::R_X86_64_GLOB_DAT);
+    put_rela(dynlib_off + rela_rel + e::RELA_SIZE, data + 0x28, 0, e::R_X86_64_RELATIVE);
 
     // ---- dynamic table -----------------------------------------------------
     const std::size_t dyn_off = 0x3000;
@@ -142,7 +144,7 @@ inline std::vector<std::uint8_t> build(const Options& opt = {}) {
     struct Ph { std::uint32_t type, flags; std::uint64_t off, vaddr, filesz, memsz, align; };
     std::vector<Ph> phs = {
         {e::PT_LOAD, e::PF_R | e::PF_X, kTextOffset, base + 0x0000, 0x100, 0x100, 0x4000},
-        {e::PT_LOAD, e::PF_R | e::PF_W, 0x2000, base + 0x4000, 0x40, 0x2000, 0x4000},
+        {e::PT_LOAD, e::PF_R | e::PF_W, 0x2000, data, 0x40, 0x2000, 0x4000},
         {e::PT_SCE_RELRO, e::PF_R, 0x2100, base + 0x8000, 0x20, 0x20, 0x4000},
     };
     if (opt.with_dynamic) {

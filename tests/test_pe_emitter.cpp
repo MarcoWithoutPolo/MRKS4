@@ -1,8 +1,11 @@
 #include <cstdint>
+#include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "elf_parser.hpp"
+#include "nid_resolver.hpp"
 #include "pe_emitter.hpp"
 #include "synthetic_elf.hpp"
 #include "test_framework.hpp"
@@ -95,9 +98,190 @@ TEST_CASE(headers_disable_aslr_and_pin_image_base) {
              std::string(".text"));
 }
 
-TEST_CASE(emit_fails_loudly) {
+// ---------------------------------------------------------------------------
+// Full build
+// ---------------------------------------------------------------------------
+namespace {
+
+/// Reads a built PE back through its section table (what the Windows loader does).
+struct LoadedPe {
+    struct Sec {
+        std::string name;
+        std::uint32_t rva = 0, vsize = 0, raw_off = 0, raw_size = 0, chars = 0;
+    };
+    std::vector<std::uint8_t> file;
+    std::uint64_t base = 0;
+    std::size_t oh = 0;
+    std::vector<Sec> secs;
+
+    explicit LoadedPe(std::vector<std::uint8_t> bytes) : file(std::move(bytes)) {
+        const std::size_t nt = le(file, 0x3C, 4);
+        const std::size_t fh = nt + 4;
+        const std::size_t count = le(file, fh + 2, 2);
+        oh = fh + pe::FILE_HEADER_SIZE;
+        base = le(file, oh + 24, 8);
+        std::size_t sh = oh + pe::OPTIONAL_HEADER64_SIZE;
+        for (std::size_t i = 0; i < count; ++i, sh += pe::SECTION_HEADER_SIZE) {
+            Sec s;
+            s.name = std::string(reinterpret_cast<const char*>(&file[sh]), 8).c_str();
+            s.vsize = static_cast<std::uint32_t>(le(file, sh + 8, 4));
+            s.rva = static_cast<std::uint32_t>(le(file, sh + 12, 4));
+            s.raw_size = static_cast<std::uint32_t>(le(file, sh + 16, 4));
+            s.raw_off = static_cast<std::uint32_t>(le(file, sh + 20, 4));
+            s.chars = static_cast<std::uint32_t>(le(file, sh + 36, 4));
+            secs.push_back(s);
+        }
+    }
+    const Sec* section_at(std::uint64_t addr) const {
+        for (const auto& s : secs) {
+            if (addr >= base + s.rva && addr < base + s.rva + s.vsize) return &s;
+        }
+        return nullptr;
+    }
+    std::string section_name(std::uint64_t addr) const {
+        const Sec* s = section_at(addr);
+        return s != nullptr ? s->name : std::string("<none>");
+    }
+    std::uint64_t read(std::uint64_t addr, std::size_t n) const {
+        std::uint64_t v = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const Sec* s = section_at(addr + i);
+            if (s == nullptr) throw std::runtime_error("read outside image");
+            const std::uint64_t off = addr + i - base - s->rva;
+            const std::uint8_t byte = off < s->raw_size ? file.at(s->raw_off + off) : 0;
+            v |= std::uint64_t{byte} << (8 * i);
+        }
+        return v;
+    }
+    std::string cstr(std::uint64_t addr) const {
+        std::string out;
+        while (const auto c = static_cast<char>(read(addr++, 1))) out.push_back(c);
+        return out;
+    }
+    std::uint32_t dir(std::size_t index, bool size = false) const {
+        return static_cast<std::uint32_t>(le(file, oh + 112 + 8 * index + (size ? 4 : 0), 4));
+    }
+};
+
+MapNidResolver test_resolver() {
+    MapNidResolver r;
+    r.add("libkernel", "TestNidKern", {"sceKernelUsleep", "sceKernelUsleep", true});
+    // TestNidVout (function) and TestNidData (object) stay unresolved on purpose.
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE(build_writes_a_complete_image) {
     const auto img = ElfImage::from_bytes(synth::build());
-    CHECK_THROWS_WITH(PeEmitter().emit(img, "out.exe"), "UNIMPLEMENTED: relinker::PeEmitter::emit");
+    EmitReport report;
+    const LoadedPe pe(PeEmitter().build(img, test_resolver(), &report));
+
+    CHECK_EQ(pe.base, std::uint64_t{0x3F0000});
+    CHECK_EQ(report.patch_candidates, std::size_t{3});
+    CHECK_EQ(report.patched_syscalls, std::size_t{1});
+    CHECK_EQ(report.patched_fs_loads, std::size_t{2});
+    CHECK(report.unpatchable.empty());
+    CHECK_EQ(report.import_fixups, std::size_t{1});
+    CHECK_EQ(report.unresolved.size(), std::size_t{2});
+    CHECK_EQ(report.warnings.size(), std::size_t{1});  // the data import bound to NULL
+
+    // Sections: guest layout unchanged, runtime data + trampoline code appended.
+    CHECK_EQ(pe.secs.size(), std::size_t{8});
+    CHECK_EQ(pe.secs[1].name, std::string(".text"));
+    CHECK_EQ(pe.secs[1].rva, std::uint32_t{0x10000});
+    CHECK_EQ(pe.secs[6].name, std::string(".ps4rt"));
+    CHECK_EQ(pe.secs[7].name, std::string(".ps4tr"));
+    CHECK((pe.secs[7].chars & pe::IMAGE_SCN_MEM_EXECUTE) != 0);
+    std::uint32_t cursor = 0x1000;
+    for (const auto& s : pe.secs) {
+        CHECK_EQ(s.rva, cursor);
+        cursor = s.rva + s.vsize;
+    }
+    CHECK_EQ(static_cast<std::uint32_t>(le(pe.file, pe.oh + 56, 4)), cursor);  // SizeOfImage
+
+    // Entry point: our stub in .ps4tr, not the guest entry.
+    const auto entry_rva = le(pe.file, pe.oh + 16, 4);
+    CHECK_EQ(pe.section_name(pe.base + entry_rva), std::string(".ps4tr"));
+
+    // Guest data at its guest address; relocations applied statically.
+    CHECK_EQ(pe.read(0x404000, 8), std::uint64_t{0x1122334455667788ull});
+    CHECK_EQ(pe.read(0x404028, 8), std::uint64_t{0x400000});  // R_X86_64_RELATIVE, addend 0
+    CHECK_EQ(pe.read(0x404010, 8), std::uint64_t{0});         // import: filled by ps4_start
+    CHECK_EQ(pe.read(0x404020, 8), std::uint64_t{0});         // unresolved data import
+    const std::uint64_t vout_stub = pe.read(0x404018, 8);     // unresolved function -> loud stub
+    CHECK_EQ(pe.section_name(vout_stub), std::string(".ps4tr"));
+    CHECK_EQ(pe.read(vout_stub, 2), std::uint64_t{0xB948});  // mov rcx, imm64 (message)
+    CHECK_EQ(pe.cstr(pe.read(vout_stub + 2, 8)),
+             std::string("libSceVideoOut::nid_TestNidVout (TestNidVout)"));
+
+    // Patched code: the syscall window starts with jmp rel32 into .ps4tr.
+    CHECK_EQ(pe.read(0x400007, 1), std::uint64_t{0xE9});
+    const auto rel = static_cast<std::int32_t>(pe.read(0x400008, 4));
+    CHECK_EQ(pe.section_name(0x40000C + static_cast<std::int64_t>(rel)), std::string(".ps4tr"));
+    CHECK_EQ(pe.read(0x40000C, 1), std::uint64_t{0xE9});  // fs load #1
+
+    // Import directory: one DLL (libkernel.dll) with the runtime hooks + the resolved NID.
+    const std::uint64_t idir = pe.base + pe.dir(1);
+    CHECK_EQ(pe.dir(1, true), std::uint32_t{40});  // one descriptor + terminator
+    CHECK_EQ(pe.cstr(pe.base + pe.read(idir + 12, 4)), std::string("libkernel.dll"));
+    std::vector<std::string> names;
+    const std::uint64_t ilt = pe.base + pe.read(idir, 4);
+    while (const std::uint64_t e = pe.read(ilt + 8 * names.size(), 8)) names.push_back(pe.cstr(pe.base + e + 2));
+    CHECK_EQ(names.size(), std::size_t{5});
+    CHECK_EQ(names[0], std::string("ps4_start"));
+    CHECK_EQ(names[4], std::string("sceKernelUsleep"));
+    const std::uint64_t iat = pe.base + pe.read(idir + 16, 4);
+    CHECK_EQ(std::uint64_t{pe.dir(12)}, iat - pe.base);
+
+    // StartInfo at the start of .ps4rt.
+    const std::uint64_t si = pe.base + pe.secs[6].rva;
+    CHECK_EQ(pe.read(si, 4), std::uint64_t{0x54524C50});
+    CHECK_EQ(pe.read(si + 8, 8), std::uint64_t{0x400000});  // guest entry
+    CHECK_EQ(pe.read(si + 24, 8), std::uint64_t{1});        // one fixup
+    const std::uint64_t fix = pe.read(si + 16, 8);
+    CHECK_EQ(pe.read(fix, 8), std::uint64_t{0x404010});    // GOT slot
+    CHECK_EQ(pe.read(fix + 8, 8), iat + 8 * 4);             // IAT[sceKernelUsleep]
+}
+
+TEST_CASE(build_places_absolute_sce_exec_without_bias) {
+    synth::Options opt;
+    opt.e_type = elf::ET_SCE_EXEC;
+    opt.vaddr_base = 0x400000;
+    const auto a = PeEmitter().build(ElfImage::from_bytes(synth::build(opt)), test_resolver());
+    const auto b = PeEmitter().build(ElfImage::from_bytes(synth::build()), test_resolver());
+    CHECK_EQ(a.size(), b.size());
+    const LoadedPe pe(a);
+    CHECK_EQ(pe.read(0x400007, 1), std::uint64_t{0xE9});  // same patch site
+    // R_X86_64_RELATIVE with addend 0: absolute 0 for ET_SCE_EXEC (no load bias), whereas
+    // the relocatable (ET_SCE_DYNEXEC) build above yields 0x400000.
+    CHECK_EQ(pe.read(0x404028, 8), std::uint64_t{0});
+    CHECK_EQ(LoadedPe(b).read(0x404028, 8), std::uint64_t{0x400000});
+}
+
+TEST_CASE(segments_sharing_a_page_are_merged) {
+    synth::Options opt;
+    opt.data_vaddr = 0x800;  // .data starts inside .text's page
+    const auto img = ElfImage::from_bytes(synth::build(opt));
+    const auto layout = PeEmitter().plan(img);
+    CHECK_EQ(layout.sections[1].name, std::string(".text"));
+    CHECK_EQ(layout.sections[1].segments.size(), std::size_t{2});
+    CHECK_EQ(layout.sections[1].virtual_size, std::uint32_t{0x3000});
+    const auto rwx = pe::IMAGE_SCN_MEM_EXECUTE | pe::IMAGE_SCN_MEM_WRITE;
+    CHECK_EQ(layout.sections[1].characteristics & rwx, rwx);
+
+    const LoadedPe pe(PeEmitter().build(img, test_resolver()));
+    CHECK_EQ(pe.read(0x400000, 1), std::uint64_t{0x48});                   // code
+    CHECK_EQ(pe.read(0x400800, 8), std::uint64_t{0x1122334455667788ull});  // data, same page
+    CHECK_EQ(pe.read(0x400828, 8), std::uint64_t{0x400000});               // relocated
+}
+
+TEST_CASE(emit_writes_the_file) {
+    const auto img = ElfImage::from_bytes(synth::build());
+    const auto path = std::filesystem::temp_directory_path() / "ps4rl_test_pe_emitter.exe";
+    PeEmitter().emit(img, test_resolver(), path);
+    CHECK_EQ(std::filesystem::file_size(path), PeEmitter().build(img, test_resolver()).size());
+    std::filesystem::remove(path);
 }
 
 int main() { return tf::run_all(); }

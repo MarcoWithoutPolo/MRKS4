@@ -1,22 +1,34 @@
 #!/usr/bin/env python3
 """Generate loud-failure C++ stubs and docs/debt checklists from a NID database.
 
-Input formats
+Input formats (--db may be given several times; a directory is searched recursively for
+*.json / *.xml / *.csv files)
 -------------
-JSON (the common layout found in reference/ NID dumps):
+Simple JSON:
     {"modules": [{"name": "libkernel", "symbols": [{"nid": "...", "name": "..."}]}]}
+ps4libdoc-style JSON (one file per module, symbols grouped by library):
+    {"modules": [{"name": "libkernel", "libraries": [{"name": "libkernel", "is_export": true,
+        "symbols": [{"encoded_id": "...", "name": "..." | null}]}]}]}
+dynlib XML (reference/dynlib/dynlib.xml):
+    <DynlibDatabase><Entry obf="<NID>" lib="<library>" sym="<name>"/>...</DynlibDatabase>
 CSV with a header row containing `module`, `nid`, `name` (`library` is accepted for module).
+
+Library names are folded into the module that exports them (LIBRARY_TO_MODULE), e.g. the
+POSIX library libScePosix is part of the libkernel module.
 
 For every module that has a directory in libs/ (or all with --create-missing):
   * libs/<module>/src/<module>_stubs.gen.cpp gets one PS4_UNIMPLEMENTED stub per NID that
     is not already defined in a hand-written src/*.cpp (matched by NID or name);
+  * PS4_NID_PENDING in hand-written src/*.cpp is replaced by the database NID for that
+    function name (disable with --no-fill-pending);
   * docs/debt/<module>.md is rewritten, preserving existing [x] / claimed / noop state.
 
 The NID database is only *read*; nothing from reference/ is copied besides NID/name facts.
 
 Examples
 --------
-    python tools/gen_stubs.py --db reference/nids.json
+    python tools/gen_stubs.py --db reference/dynlib/dynlib.xml
+    python tools/gen_stubs.py --db reference/ps4libdoc --db extra.csv
     python tools/gen_stubs.py --db nids.csv --modules libkernel,libScePad --dry-run
     python tools/gen_stubs.py --normalize          # dedupe debt files, no database needed
 """
@@ -28,6 +40,7 @@ import csv
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 
@@ -46,42 +59,130 @@ NID_RE = re.compile(r"^[A-Za-z0-9+\-]{1,16}$")
 REGISTER_RE = re.compile(
     r'PS4_REGISTER_(?P<kind>NID|STUB)\(\s*(?:PS4_NID_PENDING|"(?P<nid>[^"]*)")\s*,\s*"(?P<name>[^"]+)"'
 )
+# Hand-written uses of the placeholder that --fill-pending rewrites, keyed by function name.
+PENDING_REGISTER_RE = re.compile(
+    r'(?P<head>PS4_REGISTER_(?:NID|STUB)\(\s*)PS4_NID_PENDING(?P<tail>\s*,\s*"(?P<name>[^"]+)")'
+)
+PENDING_UNIMPL_RE = re.compile(
+    r'(?P<head>PS4_UNIMPLEMENTED\(\s*"[^"]*"\s*,\s*"(?P<name>[^"]+)"\s*,\s*)PS4_NID_PENDING(?P<tail>\s*\))'
+)
+
+# PS4 libraries that are exported by a differently named module.
+LIBRARY_TO_MODULE = {
+    "libScePosix": "libkernel",
+}
+
+DB_SUFFIXES = (".json", ".xml", ".csv")
 
 
 # ---------------------------------------------------------------------------
 # Database loading
 # ---------------------------------------------------------------------------
-def load_db(path: Path) -> dict[str, list[tuple[str, str]]]:
-    """Returns {module: [(nid, name), ...]} with NIDs de-duplicated per module."""
-    modules: dict[str, dict[str, str]] = defaultdict(dict)
-    if path.suffix.lower() == ".csv":
-        # utf-8-sig: tolerate the BOM many Windows tools write.
-        with path.open(newline="", encoding="utf-8-sig") as fh:
-            reader = csv.DictReader(fh)
-            fields = {f.lower(): f for f in (reader.fieldnames or [])}
-            mod_key = fields.get("module") or fields.get("library")
-            if not mod_key or "nid" not in fields:
-                raise SystemExit(f"{path}: CSV needs 'module' (or 'library') and 'nid' columns")
-            for row in reader:
-                nid = (row[fields["nid"]] or "").strip()
-                name = (row.get(fields.get("name", ""), "") or "").strip()
-                modules[row[mod_key].strip()][nid] = name
-    else:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-        if not isinstance(data, dict) or not isinstance(data.get("modules"), list):
-            raise SystemExit(f"{path}: expected {{\"modules\": [...]}}")
-        for mod in data["modules"]:
-            for sym in mod.get("symbols", []):
-                nid = str(sym.get("nid", "")).strip()
-                modules[str(mod["name"]).strip()][nid] = str(sym.get("name") or "").strip()
+class Db:
+    """Accumulates {module: {nid: name}} across files; first non-empty name wins."""
 
-    out: dict[str, list[tuple[str, str]]] = {}
-    for module, syms in modules.items():
-        bad = [n for n in syms if not NID_RE.match(n)]
-        if bad:
-            raise SystemExit(f"module {module}: invalid NID(s) {bad[:5]}")
-        out[normalize_module(module)] = sorted(syms.items(), key=lambda kv: (kv[1].lower(), kv[0]))
-    return out
+    def __init__(self) -> None:
+        self.modules: dict[str, dict[str, str]] = defaultdict(dict)
+        self.conflicts = 0
+
+    def add(self, module: str, nid: str, name: str | None) -> None:
+        module = module_for(module.strip())
+        nid = nid.strip()
+        name = (name or "").strip()
+        if not module or not nid:
+            return
+        syms = self.modules[module]
+        old = syms.get(nid)
+        if old is None or (not old and name):
+            syms[nid] = name
+        elif name and old != name:
+            self.conflicts += 1
+
+    def result(self) -> dict[str, list[tuple[str, str]]]:
+        out: dict[str, list[tuple[str, str]]] = {}
+        for module, syms in self.modules.items():
+            bad = [n for n in syms if not NID_RE.match(n)]
+            if bad:
+                raise SystemExit(f"module {module}: invalid NID(s) {bad[:5]}")
+            out[module] = sorted(syms.items(), key=lambda kv: (kv[1].lower(), kv[0]))
+        return out
+
+
+def load_csv(path: Path, db: Db) -> None:
+    # utf-8-sig: tolerate the BOM many Windows tools write.
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        fields = {f.lower(): f for f in (reader.fieldnames or [])}
+        mod_key = fields.get("module") or fields.get("library")
+        if not mod_key or "nid" not in fields:
+            raise SystemExit(f"{path}: CSV needs 'module' (or 'library') and 'nid' columns")
+        for row in reader:
+            db.add(row[mod_key] or "", row[fields["nid"]] or "", row.get(fields.get("name", ""), ""))
+
+
+def load_json(path: Path, db: Db) -> None:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if isinstance(data, dict) and isinstance(data.get("modules"), list):
+        modules = data["modules"]
+    elif isinstance(data, dict) and "name" in data and ("libraries" in data or "symbols" in data):
+        modules = [data]  # a single module object
+    else:
+        raise SystemExit(f"{path}: expected {{\"modules\": [...]}} (simple or ps4libdoc layout)")
+
+    def add_symbols(module: str, symbols) -> None:
+        for sym in symbols or []:
+            if not isinstance(sym, dict):
+                continue
+            nid = sym.get("encoded_id", sym.get("nid"))
+            if nid:
+                db.add(module, str(nid), sym.get("name"))
+
+    for mod in modules:
+        module = str(mod.get("name", ""))
+        add_symbols(module, mod.get("symbols"))
+        for lib in mod.get("libraries") or []:
+            # ps4libdoc lists the module's own exports and its imports; keep exports only.
+            if lib.get("is_export") is False:
+                continue
+            add_symbols(module, lib.get("symbols"))
+
+
+def load_xml(path: Path, db: Db) -> None:
+    # Local, trusted reference file; ElementTree does not resolve external entities.
+    root = ET.parse(path).getroot()
+    if root.tag != "DynlibDatabase":
+        raise SystemExit(f"{path}: expected a <DynlibDatabase> root element")
+    for entry in root.iter("Entry"):
+        obf = entry.get("obf", "")
+        # Per the format's own documentation, characters past the 11th are ignored.
+        db.add(entry.get("lib", ""), obf[:11], entry.get("sym"))
+
+
+def load_db(paths: list[Path]) -> dict[str, list[tuple[str, str]]]:
+    """Returns {module: [(nid, name), ...]} with NIDs de-duplicated per module."""
+    db = Db()
+    files: list[Path] = []
+    for p in paths:
+        if p.is_dir():
+            files += sorted(f for f in p.rglob("*") if f.suffix.lower() in DB_SUFFIXES)
+        elif p.is_file():
+            files.append(p)
+        else:
+            raise SystemExit(f"{p}: no such file or directory")
+    if not files:
+        raise SystemExit("no NID database files found")
+    for f in files:
+        suffix = f.suffix.lower()
+        if suffix == ".csv":
+            load_csv(f, db)
+        elif suffix == ".xml":
+            load_xml(f, db)
+        else:
+            load_json(f, db)
+    if db.conflicts:
+        print(f"note: {db.conflicts} NID(s) have different names in different sources "
+              "(kept the first)", file=sys.stderr)
+    return db.result()
 
 
 def normalize_module(name: str) -> str:
@@ -89,6 +190,11 @@ def normalize_module(name: str) -> str:
         if name.endswith(suffix):
             name = name[: -len(suffix)]
     return name
+
+
+def module_for(name: str) -> str:
+    name = normalize_module(name)
+    return LIBRARY_TO_MODULE.get(name, name)
 
 
 # ---------------------------------------------------------------------------
@@ -111,6 +217,33 @@ def handwritten_registrations(src_dir: Path) -> list[dict]:
                 }
             )
     return regs
+
+
+def fill_pending(root: Path, src_dir: Path, db_by_name: dict[str, str], dry_run: bool) -> list[str]:
+    """Replaces PS4_NID_PENDING with the database NID in hand-written sources.
+
+    Returns the names that are still pending (not in the database)."""
+    still_pending: list[str] = []
+    if not src_dir.is_dir():
+        return still_pending
+    for cpp in sorted(src_dir.glob("*.cpp")):
+        if cpp.name.endswith(".gen.cpp"):
+            continue
+        text = cpp.read_text(encoding="utf-8")
+
+        def repl(m: re.Match) -> str:
+            nid = db_by_name.get(m["name"])
+            if nid is None:
+                still_pending.append(m["name"])
+                return m.group(0)
+            return f'{m["head"]}{c_string(nid)}{m["tail"]}'
+
+        new = PENDING_UNIMPL_RE.sub(repl, PENDING_REGISTER_RE.sub(repl, text))
+        if new != text:
+            print(f"{'would fill' if dry_run else 'fill'} pending NIDs in {cpp.relative_to(root)}")
+            if not dry_run:
+                cpp.write_text(new, encoding="utf-8", newline="\n")
+    return sorted(set(still_pending))
 
 
 def mangle_nid(nid: str) -> str:
@@ -205,7 +338,8 @@ def update_debt(root: Path, module: str, db_syms: list[tuple[str, str]] | None,
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--db", type=Path, help="NID database (.json or .csv)")
+    ap.add_argument("--db", type=Path, action="append",
+                    help="NID database file (.json/.xml/.csv) or directory; repeatable")
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent,
                     help="repository root (default: parent of tools/)")
     ap.add_argument("--modules", help="comma-separated module filter")
@@ -213,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="also create debt files for modules without a libs/ directory")
     ap.add_argument("--normalize", action="store_true",
                     help="only dedupe/refresh docs/debt files (no database needed)")
+    ap.add_argument("--no-fill-pending", action="store_true",
+                    help="do not replace PS4_NID_PENDING in hand-written sources")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
 
@@ -241,24 +377,36 @@ def main(argv: list[str] | None = None) -> int:
         print(f"skipping {len(skipped)} module(s) without libs/ dir: {', '.join(skipped[:8])}"
               + (" ..." if len(skipped) > 8 else ""))
 
+    db_label = ", ".join(p.name for p in args.db)
     for module in sorted(targets):
         syms = db[module]
         src_dir = libs_dir / module / "src"
-        regs = handwritten_registrations(src_dir)
-        hand_nids = {r["nid"] for r in regs if r["nid"] != NID_PENDING}
-        hand_names = {r["name"] for r in regs}
+        db_by_name: dict[str, str] = {}
+        for nid, name in syms:
+            if name:
+                db_by_name.setdefault(name, nid)
 
-        db_by_name = {name: nid for nid, name in syms if name}
+        if not args.no_fill_pending and module in lib_modules:
+            for name in fill_pending(root, src_dir, db_by_name, args.dry_run):
+                print(f"warning: {module}: {name} uses PS4_NID_PENDING and is not in the database",
+                      file=sys.stderr)
+        regs = handwritten_registrations(src_dir)
+        if args.dry_run and not args.no_fill_pending:
+            for r in regs:  # what the (skipped) fill would have produced
+                if r["nid"] == NID_PENDING and r["name"] in db_by_name:
+                    r["nid"] = db_by_name[r["name"]]
         for r in regs:
             if r["nid"] == NID_PENDING and r["name"] in db_by_name:
                 print(f"note: {r['file'].relative_to(root)}: set NID for {r['name']} -> "
                       f"\"{db_by_name[r['name']]}\" (currently PS4_NID_PENDING)")
+        hand_nids = {r["nid"] for r in regs if r["nid"] != NID_PENDING}
+        hand_names = {r["name"] for r in regs}
 
         stubs = [(nid, name) for nid, name in syms if nid not in hand_nids and name not in hand_names]
         if module in lib_modules:
             gen_path = src_dir / f"{module}_stubs.gen.cpp"
             if stubs:
-                write(gen_path, render_stubs(module, args.db.name, stubs), args.dry_run)
+                write(gen_path, render_stubs(module, db_label, stubs), args.dry_run)
             elif gen_path.exists():
                 print(f"{'would remove' if args.dry_run else 'remove'} {gen_path}")
                 if not args.dry_run:

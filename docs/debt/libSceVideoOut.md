@@ -5,4 +5,40 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-_No NIDs tracked yet — run `python tools/gen_stubs.py --db reference/<nid-db>.json`._
+<!-- progress: 0/35 -->
+
+- [ ] `sceVideoOutAddFlipEvent` `HXzjK9yI30k`
+- [ ] `sceVideoOutAddVblankEvent` `Xru92wHJRmg`
+- [ ] `sceVideoOutAdjustColor_` `pv9CI5VC+R0`
+- [ ] `sceVideoOutClose` `uquVH4-Du78`
+- [ ] `sceVideoOutColorSettingsSetGamma_` `DYhhWbJSeRg`
+- [ ] `sceVideoOutConfigureOutputMode_` `N1bEoJ4SRw4`
+- [ ] `sceVideoOutCursorDisable` `fEPEwROdCwM`
+- [ ] `sceVideoOutCursorEnable` `UPZWCH8qTM4`
+- [ ] `sceVideoOutCursorIsUpdatePending` `HibOtezzT6M`
+- [ ] `sceVideoOutCursorSet2xMagnify` `Se-Zs6koGzk`
+- [ ] `sceVideoOutCursorSetHotSpot` `jr52f45OlWg`
+- [ ] `sceVideoOutCursorSetImageAddress` `u-9bhWQApq8`
+- [ ] `sceVideoOutCursorSetPosition` `N17AK88NdD0`
+- [ ] `sceVideoOutCursorSetPositionStereo` `735GfVO9v2s`
+- [ ] `sceVideoOutDeleteFlipEvent` `-Ozn0F1AFRg`
+- [ ] `sceVideoOutDeleteVblankEvent` `oNOQn3knW6s`
+- [ ] `sceVideoOutGetDeviceCapabilityInfo_` `kGVLc3htQE8`
+- [ ] `sceVideoOutGetEventCount` `Mt4QHHkxkOc`
+- [ ] `sceVideoOutGetEventData` `rWUTcKdkUzQ`
+- [ ] `sceVideoOutGetEventId` `U2JJtSqNKZI`
+- [ ] `sceVideoOutGetFlipStatus` `SbU3dwp80lQ`
+- [ ] `sceVideoOutGetResolutionStatus` `6kPnj51T62Y`
+- [ ] `sceVideoOutGetVblankStatus` `1FZBKy8HeNU`
+- [ ] `sceVideoOutIsFlipPending` `zgXifHT9ErY`
+- [ ] `sceVideoOutModeSetAny_` `pjkDsgxli6c`
+- [ ] `sceVideoOutOpen` `Up36PTk687E`
+- [ ] `sceVideoOutRegisterBuffers` `w3BY+tAEiQY`
+- [ ] `sceVideoOutRegisterStereoBuffers` `lCTCOogRbk0`
+- [ ] `sceVideoOutSetBufferAttribute` `i6-sR91Wt-4`
+- [ ] `sceVideoOutSetFlipRate` `CBiu4mCE1DA`
+- [ ] `sceVideoOutSetWindowModeMargins` `MTxxrOCeSig`
+- [ ] `sceVideoOutSubmitFlip` `U46NwOiJpys`
+- [ ] `sceVideoOutSysAddVblankEvent` `Ek+VR4lcJQI`
+- [ ] `sceVideoOutUnregisterBuffers` `N5KDtkIjjJ4`
+- [ ] `sceVideoOutWaitVblank` `j6RaAUlaLv0`

@@ -277,9 +277,18 @@ void ElfImage::parse_dynamic() {
             const std::uint64_t at = base + i * elf::RELA_SIZE;
             const auto r_offset = r.read<std::uint64_t>(at, "r_offset");
             const auto r_info = r.read<std::uint64_t>(at + 8, "r_info");
+            const auto r_addend = r.read<std::int64_t>(at + 16, "r_addend");
             const auto type = static_cast<std::uint32_t>(r_info & 0xFFFFFFFFu);
             const auto sym_index = r_info >> 32;
-            if (sym_index == 0) continue;  // e.g. R_X86_64_RELATIVE
+
+            Relocation rel;
+            rel.offset = r_offset;
+            rel.type = type;
+            rel.addend = r_addend;
+            if (sym_index == 0) {  // e.g. R_X86_64_RELATIVE
+                relocations_.push_back(rel);
+                continue;
+            }
             if (sym_index >= sym_count) {
                 throw ElfError(std::string(what) + " references symbol index " +
                                std::to_string(sym_index) + " beyond symbol table");
@@ -288,7 +297,14 @@ void ElfImage::parse_dynamic() {
             const auto st_name = r.read<std::uint32_t>(sym + 0, "st_name");
             const auto st_info = r.read<std::uint8_t>(sym + 4, "st_info");
             const auto st_shndx = r.read<std::uint16_t>(sym + 6, "st_shndx");
-            if (st_shndx != elf::SHN_UNDEF) continue;  // defined locally, not an import
+            rel.symbol_index = static_cast<std::uint32_t>(sym_index);
+            rel.symbol_type = static_cast<std::uint8_t>(st_info & 0x0F);
+            if (st_shndx != elf::SHN_UNDEF) {  // defined locally, not an import
+                rel.symbol_defined = true;
+                rel.symbol_value = r.read<std::uint64_t>(sym + 8, "st_value");
+                relocations_.push_back(rel);
+                continue;
+            }
 
             const std::string name = str_at(st_name, "symbol");
             // Expected form: "<11-char NID>#<library id>#<module id>"
@@ -311,8 +327,11 @@ void ElfImage::parse_dynamic() {
             s.module = module_name(s.module_id);
             s.reloc_type = type;
             s.reloc_offset = r_offset;
+            s.addend = r_addend;
             s.symbol_type = static_cast<std::uint8_t>(st_info & 0x0F);
+            rel.import_index = static_cast<std::int32_t>(imports_.size());
             imports_.push_back(std::move(s));
+            relocations_.push_back(rel);
         }
     };
 
