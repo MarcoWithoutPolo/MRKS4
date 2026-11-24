@@ -1,0 +1,11 @@
+# Normalize line endings for text files.
+* text=auto eol=lf
+
+# NID debt trackers are line-oriented checklists edited by many agents in
+# parallel. Union merge keeps both sides instead of producing conflicts;
+# tools/check_repo.py then flags any duplicate NID lines for cleanup
+# (run `python tools/gen_stubs.py --normalize` to dedupe).
+docs/debt/** merge=union
+
+# Generated stubs are reproducible from the NID database.
+libs/**/*.gen.cpp linguist-generated=true

@@ -1,0 +1,91 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(ps4-relinker
+  VERSION 0.1.0
+  DESCRIPTION "Clean-room AOT PS4 static relinker and binary translator"
+  LANGUAGES CXX)
+
+# ---------------------------------------------------------------------------
+# Global settings
+# ---------------------------------------------------------------------------
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Only symbols marked PS4_API leave a shared library.
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
+# Put every .exe/.dll/.so in one folder so tests find the libraries on Windows.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+endif()
+
+option(PS4RL_BUILD_TESTS "Build unit tests" ON)
+option(PS4RL_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "ps4-relinker requires a 64-bit (x86-64) toolchain.")
+endif()
+
+# PS4 guest code calls our libraries with the System V x86-64 ABI. MSVC's cl.exe
+# cannot declare sysv_abi functions; clang-cl and MinGW-w64 GCC can.
+if(MSVC AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  message(WARNING
+    "MSVC cl.exe cannot emit System V ABI exports. The libraries will build, "
+    "but translated binaries cannot call them. Use clang-cl or MinGW-w64.")
+endif()
+
+# ---------------------------------------------------------------------------
+# Shared warning / exception settings
+# ---------------------------------------------------------------------------
+add_library(ps4rl_build_flags INTERFACE)
+if(MSVC)
+  # /EHs (not /EHsc): extern "C" stubs are allowed to throw UNIMPLEMENTED errors.
+  string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+  target_compile_options(ps4rl_build_flags INTERFACE /EHs /W4 /permissive- /utf-8)
+  if(PS4RL_WARNINGS_AS_ERRORS)
+    target_compile_options(ps4rl_build_flags INTERFACE /WX)
+  endif()
+else()
+  target_compile_options(ps4rl_build_flags INTERFACE -Wall -Wextra -Wpedantic)
+  if(PS4RL_WARNINGS_AS_ERRORS)
+    target_compile_options(ps4rl_build_flags INTERFACE -Werror)
+  endif()
+endif()
+target_compile_definitions(ps4rl_build_flags INTERFACE
+  PS4RL_VERSION="${PROJECT_VERSION}")
+
+find_package(Threads REQUIRED)
+
+# ---------------------------------------------------------------------------
+# Native replacement libraries (libs/)
+# ---------------------------------------------------------------------------
+include(cmake/Ps4Library.cmake)
+add_subdirectory(libs)
+
+# ---------------------------------------------------------------------------
+# Relinker core + CLI (relinker/)
+# ---------------------------------------------------------------------------
+add_library(relinker_core STATIC
+  relinker/elf_parser.cpp
+  relinker/patcher.cpp
+  relinker/pe_emitter.cpp)
+target_include_directories(relinker_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/relinker)
+target_link_libraries(relinker_core PUBLIC ps4rl_build_flags)
+
+add_executable(ps4-relinker relinker/main.cpp)
+target_link_libraries(ps4-relinker PRIVATE relinker_core)
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+if(PS4RL_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

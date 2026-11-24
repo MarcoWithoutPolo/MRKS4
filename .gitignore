@@ -1,0 +1,44 @@
+# ---- Build artifacts --------------------------------------------------------
+build/
+out/
+generated/
+*.exe
+*.dll
+*.so
+*.dylib
+*.obj
+*.o
+*.pdb
+
+# ---- Console dumps, keys, packages (NEVER commit these) ---------------------
+dumps/
+games/
+keys/
+firmware/
+*.pkg
+*.self
+*.bin
+*.elf
+*.prx
+*.sfo
+*.gp4
+*.rif
+
+# ---- Local read-only reference repositories ---------------------------------
+reference/
+
+# ---- IDE / CMake ------------------------------------------------------------
+.cache/
+.vscode/
+.idea/
+CMakeFiles/
+CMakeCache.txt
+*.log
+
+# ---- Agent session logs -----------------------------------------------------
+.claude/
+.opencode/sessions/
+
+# ---- Python -----------------------------------------------------------------
+__pycache__/
+*.pyc
