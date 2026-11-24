@@ -4,28 +4,34 @@
 //
 //  * `syscall` (0F 05): the PS4 kernel ABI differs from the host OS; every site becomes a
 //    call to libkernel's ps4_trap_syscall.
-//  * `mov r64, fs:[disp32]` (64 [REX.W] 8B /r, SIB 0x25): PS4 code reads its thread
-//    pointer / static TLS through fs. x64 Windows user mode cannot use fs this way, so these
-//    loads become calls to libkernel's ps4_trap_fs_load.
+//  * fs: memory operands: PS4 code reaches its thread pointer / static TLS through the fs
+//    segment, which x64 Windows user mode cannot use this way.
+//      - `mov r64, fs:[disp32]` (the common TCB/TLS read) becomes one ps4_trap_fs_load call;
+//      - every other instruction with an fs: memory operand (any width, loads, stores,
+//        read-modify-write, fs:[base + index*scale + disp]) gets the thread pointer from
+//        ps4_trap_fs_load in a scratch register and is re-encoded by Zydis without the fs
+//        prefix as [scratch + base + index*scale + disp].
 //
 // Pipeline:
 //   1. scan_image()          raw byte scan -> candidates (may be false positives: the byte
 //                            pattern can sit inside another instruction's immediate).
 //   2. CodeMap::build()      Zydis linear sweep of every executable segment: instruction
-//                            boundaries + direct branch targets.
-//   3. verify_patch_sites()  a candidate is confirmed only if the sweep has an instruction
-//                            starting exactly there and Zydis decodes it as that instruction.
-//   4. rewrite_patch_sites() replaces each confirmed site (plus neighbouring instructions
-//                            when the site is shorter than a 5-byte jmp rel32) by a jump to
-//                            a generated trampoline.
+//                            boundaries, direct branch targets, every syscall and every
+//                            instruction carrying an fs segment prefix.
+//   3. find_patch_sites()    all syscall / fs-memory instructions found by the sweep;
+//      verify_patch_sites()  confirms byte-scan candidates against the sweep (diagnostics).
+//   4. rewrite_patch_sites() replaces each site (plus neighbouring instructions when the
+//                            site is shorter than a 5-byte jmp rel32) by a jump to a
+//                            generated trampoline.
 //
 // LIMITATIONS (sites are reported as unpatchable instead of being rewritten unsafely):
-//   * a 2-byte `syscall` needs 3 more bytes of whole neighbouring instructions; they must be
+//   * a short site needs whole neighbouring instructions to reach 5 bytes; they must be
 //     position-independent or RIP-relative data accesses (relative branches/calls are not
 //     relocated), and no known branch target may point inside the replaced bytes;
 //   * branch targets only come from direct branches, relocations and the entry point —
 //     computed jumps (jump tables) into a replaced window cannot be seen;
-//   * other fs-based forms (stores, fs:[reg], 32-bit loads) are not rewritten yet.
+//   * fs: instructions that use rsp (explicitly or implicitly: push/pop/call), branch
+//     through fs:, use 32-bit addressing, vector (VSIB) indices or implicit string operands.
 
 #include <cstdint>
 #include <optional>
@@ -41,6 +47,7 @@ namespace ps4rl {
 enum class PatchKind : std::uint8_t {
     Syscall,    ///< 0F 05
     FsTlsLoad,  ///< mov r64, qword ptr fs:[disp32]
+    FsAccess,   ///< any other instruction with an fs: memory operand
 };
 
 struct PatchSite {
@@ -97,6 +104,10 @@ public:
 
     std::size_t instruction_count() const { return instruction_count_; }
     std::size_t undecodable_bytes() const { return undecodable_bytes_; }
+    /// Instructions the sweep decoded as `syscall`, in address order.
+    const std::vector<std::uint64_t>& syscalls() const { return syscalls_; }
+    /// Instructions carrying an fs segment prefix, in address order.
+    const std::vector<std::uint64_t>& fs_prefixed() const { return fs_prefixed_; }
 
 private:
     struct Region {
@@ -111,6 +122,8 @@ private:
     std::vector<Region> regions_;
     std::size_t instruction_count_ = 0;
     std::size_t undecodable_bytes_ = 0;
+    std::vector<std::uint64_t> syscalls_;
+    std::vector<std::uint64_t> fs_prefixed_;
 };
 
 struct RejectedSite {
@@ -125,6 +138,24 @@ struct SiteVerification {
 
 /// Confirms byte-scan candidates with the disassembler (step 3 above).
 SiteVerification verify_patch_sites(const CodeMap& map, std::span<const PatchSite> candidates);
+
+/// Every site the sweep found (step 3): syscalls, `mov r64, fs:[disp32]` (FsTlsLoad) and
+/// any other instruction with an fs: memory operand (FsAccess). fs prefixes on instructions
+/// without a memory operand are ignored (the CPU ignores them too).
+std::vector<PatchSite> find_patch_sites(const CodeMap& map);
+
+/// Disassembly of the ELF entry point, to check the process-entry ABI of a real title.
+struct EntryProbe {
+    std::vector<std::string> lines;  ///< "vaddr  bytes  intel-syntax"
+    /// Argument registers (rdi, rsi, rdx, rcx, r8, r9) read before being written.
+    std::vector<std::string> args_read_first;
+    /// A stack slot (e.g. argc at [rsp]) is read before rsp is first modified.
+    bool reads_initial_stack = false;
+};
+
+/// Follows the code at the entry point linearly for up to `max_instructions`, stopping at
+/// the first ret / unconditional jmp. Throws std::runtime_error if the entry is not in code.
+EntryProbe probe_entry(const ElfImage& image, std::size_t max_instructions = 40);
 
 /// Where trampolines live and how they reach libkernel. All addresses are runtime addresses.
 struct TrampolineConfig {

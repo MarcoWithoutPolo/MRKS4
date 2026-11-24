@@ -134,7 +134,7 @@ def body_at(src: str, open_brace: int) -> str:
 
 
 def function_defs(src: str):
-    """Yields (name, body, is_guest_entry) for every function definition in `src`."""
+    """Yields (name, body, is_guest_entry, decl) for every function definition in `src`."""
     for m in FUNC_DEF_RE.finditer(src):
         fn = m["fn"]
         if fn in NOT_FUNCTIONS:
@@ -143,7 +143,7 @@ def function_defs(src: str):
         decl = src[decl_start : m.start()]
         if "=" in decl or "(" in decl:  # initializer, macro call, or expression, not a definition
             continue
-        yield fn, body_at(src, m.end() - 1), "PS4_SYSV_ABI" in decl
+        yield fn, body_at(src, m.end() - 1), "PS4_SYSV_ABI" in decl, decl
 
 
 def noop_names(root: Path, module: str) -> set[str]:
@@ -180,6 +180,7 @@ def check_libs(root: Path, rep: Report) -> None:
         registered: dict[str, dict] = {}        # guest export fn -> registration
         guest_defs: dict[str, tuple[str, str]] = {}   # fn -> (body, file)
         native_defs: dict[str, tuple[str, str]] = {}  # fn -> (body, file)
+        exported_guest: set[str] = set()  # PS4_API guest entries (DLL exports)
         for cpp in sources:
             rel = cpp.relative_to(root).as_posix()
             src = strip_comments(cpp.read_text(encoding="utf-8"))
@@ -190,14 +191,17 @@ def check_libs(root: Path, rep: Report) -> None:
                                        "nid": m["nid"] or NID_PENDING, "file": rel}
                 if m["nid"] is None:
                     rep.warn(f"{rel}: {m['name']} uses PS4_NID_PENDING")
-            for fn, body, is_guest in function_defs(src):
+            for fn, body, is_guest, decl in function_defs(src):
                 (guest_defs if is_guest else native_defs)[fn] = (body, rel)
+                if is_guest and "PS4_API" in decl:
+                    exported_guest.add(fn)
                 if not body.strip():
                     rep.error(f"{rel}: {fn} has an empty body — use PS4_UNIMPLEMENTED or implement it")
 
-        # Guest entry points: registered, and forwarding through ps4::guest_call only.
+        # Guest entry points: exported ones are registered; every System V function (exported
+        # or an internal callback handed to guest code) forwards through ps4::guest_call only.
         for fn, (body, rel) in guest_defs.items():
-            if fn not in registered:
+            if fn in exported_guest and fn not in registered:
                 rep.error(f"{rel}: guest entry point {fn} is not registered "
                           "(PS4_REGISTER_NID / PS4_REGISTER_STUB)")
             if not GUEST_CALL_RE.search(body):

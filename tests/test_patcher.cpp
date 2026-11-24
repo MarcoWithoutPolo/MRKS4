@@ -165,9 +165,19 @@ void fake_syscall_hook(ps4::rt::GuestFrame* f, std::uint64_t site) {
     asm volatile("xorps %%xmm0, %%xmm0" ::: "xmm0");
 }
 
+// Fake thread pointer for the fs tests; nullptr: loads return 0x10000 + disp instead.
+std::uint8_t* g_fake_tp = nullptr;
+
 void fake_fs_hook(ps4::rt::GuestFrame* f, std::uint64_t info) {
-    *ps4::rt::gpr(*f, ps4::rt::fs_load_reg(info)) =
-        0x10000 + static_cast<std::uint64_t>(ps4::rt::fs_load_disp(info));
+    std::uint64_t* dest = ps4::rt::gpr(*f, ps4::rt::fs_load_reg(info));
+    const auto disp = static_cast<std::int64_t>(ps4::rt::fs_load_disp(info));
+    if (ps4::rt::fs_is_address_only(info)) {
+        *dest = reinterpret_cast<std::uintptr_t>(g_fake_tp) + static_cast<std::uint64_t>(disp);
+    } else if (g_fake_tp != nullptr) {
+        std::memcpy(dest, g_fake_tp + disp, 8);
+    } else {
+        *dest = 0x10000 + static_cast<std::uint64_t>(disp);
+    }
     asm volatile("xorps %%xmm0, %%xmm0" ::: "xmm0");
 }
 
@@ -247,6 +257,100 @@ TEST_CASE(trampolines_run_and_preserve_guest_state) {
     CHECK_EQ(result, std::uint64_t{0x100 + 0x10010 + 0x1111 + 0x2222 + 0x1111});
     CHECK_EQ(g_syscall_site, base + 0x20);  // runtime address of the syscall instruction
 }
+
+// Every fs: form: 32-bit load, [base], [base + index*8], read-modify-write, fast-path load.
+const std::vector<std::uint8_t> kFsForms = {
+    0x53,                                            // push rbx
+    0x48, 0xC7, 0xC3, 0x10, 0x00, 0x00, 0x00,        // mov rbx, 0x10
+    0x64, 0x8B, 0x0C, 0x25, 0x08, 0x00, 0x00, 0x00,  // mov ecx, dword ptr fs:[0x8]
+    0x64, 0x48, 0x8B, 0x13,                          // mov rdx, qword ptr fs:[rbx]
+    0x48, 0xC7, 0xC6, 0x01, 0x00, 0x00, 0x00,        // mov rsi, 1
+    0x64, 0x4C, 0x8B, 0x04, 0xF3,                    // mov r8, qword ptr fs:[rbx + rsi*8]
+    0x64, 0x48, 0x83, 0x04, 0x25, 0x20, 0x00, 0x00, 0x00, 0x07,  // add qword ptr fs:[0x20], 7
+    0x64, 0x48, 0x8B, 0x04, 0x25, 0x20, 0x00, 0x00, 0x00,        // mov rax, qword ptr fs:[0x20]
+    0x48, 0x01, 0xC8,                                // add rax, rcx
+    0x48, 0x01, 0xD0,                                // add rax, rdx
+    0x4C, 0x01, 0xC0,                                // add rax, r8
+    0x5B,                                            // pop rbx
+    0xC3,                                            // ret
+};
+
+TEST_CASE(sweep_finds_every_fs_form) {
+    const auto sites = find_patch_sites(CodeMap::from_code(kFsForms, 0));
+    CHECK_EQ(sites.size(), std::size_t{5});
+    CHECK(sites[0].kind == PatchKind::FsAccess);   // 32-bit load: not the fast path
+    CHECK(sites[1].kind == PatchKind::FsAccess);   // [rbx]
+    CHECK(sites[2].kind == PatchKind::FsAccess);   // [rbx + rsi*8]
+    CHECK(sites[3].kind == PatchKind::FsAccess);   // add (read-modify-write)
+    CHECK(sites[4].kind == PatchKind::FsTlsLoad);  // mov rax, fs:[0x20]
+    CHECK_EQ(int{sites[4].dest_reg}, 0);
+    CHECK_EQ(sites[4].displacement, 0x20);
+    CHECK_EQ(sites[1].vaddr, std::uint64_t{16});
+    CHECK_EQ(int{sites[1].length}, 4);
+}
+
+TEST_CASE(fs_forms_run_against_the_thread_pointer) {
+    alignas(16) std::uint64_t tcb[8] = {};
+    tcb[1] = 0x11;     // fs:[0x08] (read as dword)
+    tcb[2] = 0x200;    // fs:[0x10] = fs:[rbx]
+    tcb[3] = 0x3000;   // fs:[0x18] = fs:[rbx + rsi*8]
+    tcb[4] = 0x40000;  // fs:[0x20] += 7
+    g_fake_tp = reinterpret_cast<std::uint8_t*>(tcb);
+
+    std::uint8_t* mem = alloc_writable(0x3000);
+    CHECK(mem != nullptr);
+    const auto base = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(mem));
+    const auto map = CodeMap::from_code(kFsForms, 0);
+    TrampolineConfig cfg;
+    cfg.load_bias = base;
+    cfg.base = base + 0x1000;
+    cfg.syscall_hook_slot = base + 0x2000;
+    cfg.fs_load_hook_slot = base + 0x2008;
+    const auto r = rewrite_patch_sites(map, find_patch_sites(map), cfg);
+    CHECK(r.unpatchable.empty());
+    CHECK_EQ(r.patched.size(), std::size_t{5});
+
+    std::memcpy(mem, kFsForms.data(), kFsForms.size());
+    for (const auto& e : r.edits) std::memcpy(mem + e.vaddr, e.bytes.data(), e.bytes.size());
+    std::memcpy(mem + 0x1000, r.trampolines.data(), r.trampolines.size());
+    void (*sys)(ps4::rt::GuestFrame*, std::uint64_t) = &fake_syscall_hook;
+    void (*fs)(ps4::rt::GuestFrame*, std::uint64_t) = &fake_fs_hook;
+    std::memcpy(mem + 0x2000, &sys, 8);
+    std::memcpy(mem + 0x2008, &fs, 8);
+    CHECK(make_executable(mem, 0x3000));
+
+    using GuestFn = std::uint64_t(PS4_SYSV_ABI*)();
+    const std::uint64_t result = reinterpret_cast<GuestFn>(mem)();
+    g_fake_tp = nullptr;
+    CHECK_EQ(tcb[4], std::uint64_t{0x40007});  // the add wrote through the thread pointer
+    CHECK_EQ(result, std::uint64_t{0x40007 + 0x11 + 0x200 + 0x3000});
+}
 #endif
+
+TEST_CASE(fs_forms_that_cannot_be_rewritten_are_reported) {
+    const std::vector<std::uint8_t> code = {
+        0x64, 0x90,                                      // fs nop: prefix without memory, ignored
+        0x64, 0xFF, 0x34, 0x25, 0x00, 0x00, 0x00, 0x00,  // push qword ptr fs:[0] (uses rsp)
+        0xC3,
+    };
+    const auto map = CodeMap::from_code(code, 0);
+    const auto sites = find_patch_sites(map);
+    CHECK_EQ(sites.size(), std::size_t{1});
+    CHECK(sites[0].kind == PatchKind::FsAccess);
+    const auto r = rewrite_patch_sites(map, sites, TrampolineConfig{});
+    CHECK(r.edits.empty());
+    CHECK_EQ(r.unpatchable.size(), std::size_t{1});
+    CHECK(r.unpatchable[0].reason.find("rsp") != std::string::npos);
+}
+
+TEST_CASE(entry_probe_reports_argument_registers) {
+    synth::Options opt;  // synthetic _start: mov rax,20; mov r10,rcx; syscall; ...
+    const auto probe = probe_entry(ElfImage::from_bytes(synth::build(opt)));
+    CHECK(probe.lines.size() >= 3);
+    CHECK(probe.lines[0].find("mov rax, 0x14") != std::string::npos);
+    CHECK_EQ(probe.args_read_first.size(), std::size_t{1});
+    CHECK_EQ(probe.args_read_first[0], std::string("rcx"));  // mov r10, rcx
+    CHECK(!probe.reads_initial_stack);
+}
 
 int main() { return tf::run_all(); }

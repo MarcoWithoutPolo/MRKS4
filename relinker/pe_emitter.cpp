@@ -478,19 +478,26 @@ std::vector<std::uint8_t> PeEmitter::build(const ElfImage& image, const NidResol
     const std::uint32_t tr_rva = to_u32(align_up(rt_rva + rt_size, o.section_alignment), "tr rva");
     const std::uint64_t tr_base = base + tr_rva;
 
+    // Sites come from the Zydis sweep (every syscall / fs: memory instruction); the byte scan
+    // is kept as a cross-check and reports how many of its hits were false positives.
     const CodeMap code_map = CodeMap::build(image);
     const auto candidates = scan_image(image);
     const auto verified = verify_patch_sites(code_map, candidates);
+    const auto sites = find_patch_sites(code_map);
     TrampolineConfig tcfg;
     tcfg.load_bias = bias;
     tcfg.base = tr_base;
     tcfg.syscall_hook_slot = slot_abs(kRuntimeDll, rt::kTrapSyscallSymbol);
     tcfg.fs_load_hook_slot = slot_abs(kRuntimeDll, rt::kTrapFsLoadSymbol);
-    const auto rewritten = rewrite_patch_sites(code_map, verified.confirmed, tcfg);
+    const auto rewritten = rewrite_patch_sites(code_map, sites, tcfg);
     report.patch_candidates = candidates.size();
     report.false_positives = verified.rejected.size();
     for (const auto& s : rewritten.patched) {
-        (s.kind == PatchKind::Syscall ? report.patched_syscalls : report.patched_fs_loads)++;
+        switch (s.kind) {
+            case PatchKind::Syscall: ++report.patched_syscalls; break;
+            case PatchKind::FsTlsLoad: ++report.patched_fs_loads; break;
+            case PatchKind::FsAccess: ++report.patched_fs_accesses; break;
+        }
     }
     report.unpatchable = rewritten.unpatchable;
     if (!rewritten.unpatchable.empty() && !o.allow_unpatched) {

@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "ps4/common.hpp"
 #include "ps4/runtime_abi.hpp"
@@ -29,6 +30,19 @@ PS4_API void handle_fs_load(ps4::rt::GuestFrame& frame, std::uint64_t info);
 /// rdi, rsi, rdx, r10, r8, r9; result in rax, carry flag set on error with rax = errno).
 /// Unknown numbers throw UNIMPLEMENTED: libkernel::syscall_<n> (syscall).
 PS4_API void handle_syscall(ps4::rt::GuestFrame& frame, std::uint64_t site);
+
+/// Builds the startup block the guest entry receives in rdi (layout: runtime_abi.hpp).
+/// The block stores the given string pointers; they must outlive the guest.
+PS4_API std::vector<std::uint64_t> build_entry_block(std::uint64_t entry,
+                                                     const std::vector<const char*>& argv,
+                                                     const std::vector<const char*>& envp);
+
+/// Address of the cleanup function passed in rsi and rdx (flushes stdio when called).
+PS4_API std::uint64_t guest_cleanup_address();
+
+/// Calls `entry` as a System V function: rdi = block, rsi = rdx = cleanup.
+/// Returns whatever the entry returns in eax (real titles normally call exit() instead).
+PS4_API int call_guest_entry(std::uint64_t entry, std::uint64_t* block);
 
 /// Validates `info`, applies fixups, sets up TLS and runs the guest entry point.
 /// Returns the guest's exit code (ps4_start passes it to exit()).

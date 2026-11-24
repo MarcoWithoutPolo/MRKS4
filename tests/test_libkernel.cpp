@@ -127,6 +127,8 @@ TEST_CASE(runtime_thread_pointer_and_static_tls) {
         ok = ok && f.r11 == self;
         rtk::handle_fs_load(f, ps4::rt::encode_fs_load(0, -16));  // mov rax, fs:[-16]
         ok = ok && f.rax == 42;
+        rtk::handle_fs_load(f, ps4::rt::encode_fs_address(3, 0x10));  // rbx = fs base + 0x10
+        ok = ok && f.rbx == self + 0x10;
     }).join();
     CHECK(ok);
 }
@@ -147,6 +149,50 @@ TEST_CASE(runtime_syscalls) {
 
     f.rax = 9999;
     CHECK_THROWS_WITH(rtk::handle_syscall(f, 0), "UNIMPLEMENTED: libkernel::syscall_9999 (syscall)");
+}
+
+TEST_CASE(runtime_entry_block_has_the_freebsd_start_layout) {
+    const char* argv0 = "eboot.bin";
+    const char* argv1 = "-x";
+    const char* env0 = "HOME=/";
+    const auto b = rtk::build_entry_block(0x400123, {argv0, argv1}, {env0});
+    const auto p = [](const char* s) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(s)); };
+    const std::vector<std::uint64_t> expected = {
+        2, p(argv0), p(argv1), 0,             // argc, argv[], NULL
+        p(env0), 0,                           // envp[], NULL
+        ps4::rt::kAtPageSize, 0x4000,         // auxv: AT_PAGESZ (16 KiB pages)
+        ps4::rt::kAtEntry, 0x400123,          //       AT_ENTRY
+        ps4::rt::kAtNull, 0,                  //       AT_NULL
+    };
+    CHECK(b == expected);
+}
+
+namespace {
+
+std::uint64_t g_entry_rdi = 0, g_entry_rsi = 0, g_entry_rdx = 0;
+std::uint64_t g_entry_argc = 0;
+
+// Stands in for a guest `_start`: System V, (rdi = block, rsi = cleanup, rdx = cleanup).
+int PS4_SYSV_ABI fake_guest_start(std::uint64_t* ap, std::uint64_t rsi, std::uint64_t rdx) {
+    g_entry_rdi = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(ap));
+    g_entry_rsi = rsi;
+    g_entry_rdx = rdx;
+    g_entry_argc = ap[0];
+    reinterpret_cast<void(PS4_SYSV_ABI*)()>(static_cast<std::uintptr_t>(rsi))();  // atexit target
+    return 42;
+}
+
+}  // namespace
+
+TEST_CASE(runtime_calls_entry_with_sysv_start_registers) {
+    auto block = rtk::build_entry_block(0, {"eboot.bin"}, {});
+    const auto entry = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&fake_guest_start));
+    CHECK_EQ(rtk::call_guest_entry(entry, block.data()), 42);
+    CHECK_EQ(g_entry_rdi, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(block.data())));
+    CHECK_EQ(g_entry_argc, std::uint64_t{1});
+    CHECK(g_entry_rsi != 0);
+    CHECK_EQ(g_entry_rsi, rtk::guest_cleanup_address());
+    CHECK_EQ(g_entry_rdx, g_entry_rsi);  // both conventions get the same cleanup function
 }
 
 TEST_CASE(runtime_start_rejects_foreign_start_info) {

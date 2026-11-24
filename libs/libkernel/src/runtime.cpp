@@ -52,6 +52,14 @@ struct ThreadBlock {
 };
 thread_local ThreadBlock t_block;
 
+// Cleanup function handed to the guest entry (rsi/rdx); the guest registers it with
+// atexit(). Nothing native needs tearing down yet besides flushing stdio.
+void run_guest_exit_cleanup() { std::fflush(nullptr); }
+
+void PS4_SYSV_ABI guest_exit_cleanup() {
+    ps4::guest_call<&run_guest_exit_cleanup>("process cleanup (atexit)");
+}
+
 std::uint64_t host_pid() {
 #if defined(_WIN32)
     return static_cast<std::uint64_t>(_getpid());
@@ -115,6 +123,12 @@ void handle_fs_load(ps4::rt::GuestFrame& frame, std::uint64_t info) {
     if (dest == nullptr) throw std::invalid_argument("fs load into rsp is not supported");
 
     std::uint8_t* tp = thread_pointer();
+    if (ps4::rt::fs_is_address_only(info)) {
+        // fs base for a re-encoded fs: instruction; the guest performs the access itself.
+        *dest = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(tp)) +
+                static_cast<std::uint64_t>(static_cast<std::int64_t>(disp));
+        return;
+    }
     std::size_t tls_offset = 0;
     {
         const std::lock_guard<std::mutex> lock(g_tls_mutex);
@@ -158,12 +172,41 @@ int run(const ps4::rt::StartInfo* info) {
                      static_cast<std::size_t>(info->tls_align));
     (void)thread_pointer();
 
-    // Our entry convention (see runtime_abi.hpp): rdi = GuestParams*, rsi = exit handler.
-    // No exit handler is registered yet, so the guest receives nullptr.
-    static ps4::rt::GuestParams params{1, {"eboot.bin", nullptr}};
-    using GuestEntry = int (PS4_SYSV_ABI*)(ps4::rt::GuestParams*, void*);
-    const auto entry = reinterpret_cast<GuestEntry>(static_cast<std::uintptr_t>(info->guest_entry));
-    return entry(&params, nullptr);
+    // The block (and the strings it points to) must stay valid for the whole process.
+    static const std::vector<const char*> argv = {"eboot.bin"};
+    static const std::vector<const char*> envp = {};
+    static std::vector<std::uint64_t> block = build_entry_block(info->guest_entry, argv, envp);
+    return call_guest_entry(info->guest_entry, block.data());
+}
+
+std::vector<std::uint64_t> build_entry_block(std::uint64_t entry, const std::vector<const char*>& argv,
+                                             const std::vector<const char*>& envp) {
+    auto ptr = [](const char* s) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(s)); };
+    std::vector<std::uint64_t> b;
+    b.push_back(argv.size());
+    for (const char* a : argv) b.push_back(ptr(a));
+    b.push_back(0);
+    for (const char* e : envp) b.push_back(ptr(e));
+    b.push_back(0);
+    b.push_back(ps4::rt::kAtPageSize);
+    b.push_back(ps4::rt::kGuestPageSize);
+    b.push_back(ps4::rt::kAtEntry);
+    b.push_back(entry);
+    b.push_back(ps4::rt::kAtNull);
+    b.push_back(0);
+    return b;
+}
+
+std::uint64_t guest_cleanup_address() {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&guest_exit_cleanup));
+}
+
+int call_guest_entry(std::uint64_t entry, std::uint64_t* block) {
+    using GuestEntry = int (PS4_SYSV_ABI*)(std::uint64_t* ap, std::uint64_t cleanup_rsi,
+                                          std::uint64_t cleanup_rdx);
+    const auto fn = reinterpret_cast<GuestEntry>(static_cast<std::uintptr_t>(entry));
+    const std::uint64_t cleanup = guest_cleanup_address();
+    return fn(block, cleanup, cleanup);  // System V: rdi, rsi, rdx
 }
 
 }  // namespace ps4::libkernel::rt

@@ -9,7 +9,11 @@
 //   4. a static TLS variable (R_X86_64_TPOFF64) holds its initial value 42 (exit 4)
 //   5. a pointer fixed up by R_X86_64_RELATIVE points at 0x1234           (exit 5)
 //   6. sceKernelGetProcessTime, imported by NID, is monotonic             (exit 6)
-// and returns 42. Variant "unresolved" then calls a NID of a module we have no library
+//   7. process-entry ABI: rdi -> {argc, argv[0]="eboot..", NULL, NULL (envp),
+//      AT_PAGESZ 0x4000, ...}, rsi == rdx == cleanup function            (exit 7)
+//   8. generic fs: forms: fs:[rcx], read-modify-write fs:[disp32],
+//      fs:[rcx + rdx*4]                                                  (exit 8)
+// then calls the cleanup function (as atexit would) and returns 42. Variant "unresolved" then calls a NID of a module we have no library
 // for; variant "stub" calls sceKernelAllocateDirectMemory (a PS4_UNIMPLEMENTED stub).
 // Both must abort loudly.
 
@@ -108,6 +112,23 @@ std::vector<std::uint8_t> guest_code(const std::string& variant) {
     // 1. params
     a.op({0x48, 0x83, 0x3F, 0x01});              // cmp qword [rdi], 1
     a.jcc(JNE, "fail1");
+    // 7. rest of the process-entry ABI (before rdi/rsi/rdx are reused)
+    a.op({0x49, 0x89, 0xF5});                    // mov r13, rsi   (cleanup, called at the end)
+    a.op({0x48, 0x39, 0xD6});                    // cmp rsi, rdx
+    a.jcc(JNE, "fail7");
+    a.op({0x48, 0x85, 0xF6});                    // test rsi, rsi
+    a.jcc(JE, "fail7");
+    a.op({0x48, 0x8B, 0x47, 0x08});              // mov rax, [rdi+8]      argv[0]
+    a.op({0x80, 0x38, 0x65});                    // cmp byte [rax], 'e'
+    a.jcc(JNE, "fail7");
+    a.op({0x48, 0x83, 0x7F, 0x10, 0x00});        // cmp qword [rdi+16], 0 argv terminator
+    a.jcc(JNE, "fail7");
+    a.op({0x48, 0x83, 0x7F, 0x18, 0x00});        // cmp qword [rdi+24], 0 empty envp
+    a.jcc(JNE, "fail7");
+    a.op({0x48, 0x83, 0x7F, 0x20, 0x06});        // cmp qword [rdi+32], 6 AT_PAGESZ
+    a.jcc(JNE, "fail7");
+    a.op({0x48, 0x81, 0x7F, 0x28, 0x00, 0x40, 0x00, 0x00});  // cmp qword [rdi+40], 0x4000
+    a.jcc(JNE, "fail7");
     // 2. getpid via raw syscall (FreeBSD wrapper shape)
     a.op({0xB8, 0x14, 0x00, 0x00, 0x00});        // mov eax, 20
     a.op({0x49, 0x89, 0xCA});                    // mov r10, rcx
@@ -125,6 +146,16 @@ std::vector<std::uint8_t> guest_code(const std::string& variant) {
     a.op({0x8B, 0x04, 0x03});                    // mov eax, [rbx + rax]
     a.op({0x83, 0xF8, 0x2A});                    // cmp eax, 42
     a.jcc(JNE, "fail4");
+    // 8. generic fs: forms against the same TLS block (tp-16: 42, tp-12: 0)
+    a.op({0x48, 0xC7, 0xC1, 0xF0, 0xFF, 0xFF, 0xFF});  // mov rcx, -16
+    a.op({0x64, 0x8B, 0x01});                    // mov eax, dword ptr fs:[rcx]
+    a.op({0x83, 0xF8, 0x2A});                    // cmp eax, 42
+    a.jcc(JNE, "fail8");
+    a.op({0x64, 0x83, 0x04, 0x25, 0xF4, 0xFF, 0xFF, 0xFF, 0x05});  // add dword ptr fs:[-12], 5
+    a.op({0xBA, 0x01, 0x00, 0x00, 0x00});        // mov edx, 1
+    a.op({0x64, 0x8B, 0x04, 0x91});              // mov eax, dword ptr fs:[rcx + rdx*4]
+    a.op({0x83, 0xF8, 0x05});                    // cmp eax, 5
+    a.jcc(JNE, "fail8");
     // 5. RELATIVE-relocated pointer
     a.op({0x48, 0x8B, 0x05});                    // mov rax, [rip + relptr]
     a.rip(kRelPtr);
@@ -142,9 +173,10 @@ std::vector<std::uint8_t> guest_code(const std::string& variant) {
         a.op({0xFF, 0x15});                      // call [rip + got_other]  (must abort)
         a.rip(kGotOther);
     }
+    a.op({0x41, 0xFF, 0xD5});                    // call r13   (cleanup, as atexit would)
     a.op({0xB8, 0x2A, 0x00, 0x00, 0x00});        // mov eax, 42
     a.jmp("done");
-    for (int i = 1; i <= 6; ++i) {
+    for (int i = 1; i <= 8; ++i) {
         a.label("fail" + std::to_string(i));
         a.op({0xB8, static_cast<std::uint8_t>(i), 0x00, 0x00, 0x00});  // mov eax, i
         a.jmp("done");

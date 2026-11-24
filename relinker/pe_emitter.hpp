@@ -109,7 +109,8 @@ struct EmitReport {
     std::size_t patch_candidates = 0;  ///< byte-scan hits
     std::size_t false_positives = 0;   ///< candidates Zydis rejected
     std::size_t patched_syscalls = 0;
-    std::size_t patched_fs_loads = 0;
+    std::size_t patched_fs_loads = 0;     ///< mov r64, fs:[disp32]
+    std::size_t patched_fs_accesses = 0;  ///< any other fs: memory instruction
     std::vector<RejectedSite> unpatchable;
     std::size_t import_fixups = 0;
     std::vector<std::string> stubbed;     ///< imports bound to a PS4_UNIMPLEMENTED stub

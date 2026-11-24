@@ -8,10 +8,12 @@ Pipeline:
 
 1. **Parse** the PS4 ELF (`PT_LOAD`, `PT_DYNAMIC`, `PT_SCE_DYNLIBDATA`, `PT_SCE_RELRO`,
    `PT_TLS`), its NID import table and all dynamic relocations — *working*.
-2. **Patch** raw `syscall` (`0F 05`) and `mov r64, fs:[disp32]` sites: a byte scan finds
-   candidates, a [Zydis](https://github.com/zyantific/zydis) linear sweep confirms exact
-   instruction boundaries, then each site becomes a `jmp` into a trampoline that calls
-   `libkernel` (`ps4_trap_syscall` / `ps4_trap_fs_load`) — *working*. Sites that cannot be
+2. **Patch** raw `syscall` (`0F 05`) and every instruction with an `fs:` memory operand
+   (`fs:[0]`, `fs:[disp32]`, `fs:[base + index*scale + disp]`, loads, stores and
+   read-modify-write): a [Zydis](https://github.com/zyantific/zydis) linear sweep finds them
+   at exact instruction boundaries, then each site becomes a `jmp` into a trampoline that
+   calls `libkernel` (`ps4_trap_syscall` / `ps4_trap_fs_load`); generic `fs:` forms are
+   re-encoded by Zydis against the guest thread pointer — *working*. Sites that cannot be
    rewritten safely are reported (or turned into `ud2` with `--allow-unpatched`).
 3. **Translate** AMD GCN shaders to SPIR-V — *TODO*.
 4. **Emit** a native PE32+ `.exe` at ImageBase `0x3F0000` with guest code at its original
@@ -21,7 +23,10 @@ Pipeline:
    *working for Windows*; `--target linux` is TODO.
 
 At run time `libkernel`'s `ps4_start` copies resolved imports into the guest GOT, sets up the
-guest thread pointer and static TLS, and calls the guest entry point. Only a handful of
+guest thread pointer and static TLS, and calls the guest entry point System V style with the
+FreeBSD process-start layout (`rdi` → `{argc, argv…, 0, envp…, 0, auxv…}`, cleanup function
+in `rsi` and `rdx`; see `libs/common/include/ps4/runtime_abi.hpp`). That layout is not yet
+confirmed on a retail title: `--dump-entry` shows what a real `_start` reads. Only a handful of
 syscalls and library functions are implemented so far: real titles stop at the first
 `UNIMPLEMENTED` call (see `docs/debt/`).
 
@@ -45,6 +50,7 @@ The first configure downloads Zydis v4.1.1 with `FetchContent`; for offline buil
 ```sh
 build/bin/ps4-relinker eboot.elf --dump-imports
 build/bin/ps4-relinker eboot.elf --dump-segments
+build/bin/ps4-relinker eboot.elf --dump-entry      # which registers/stack slots _start reads
 build/bin/ps4-relinker eboot.elf -o build/bin/game.exe   # keep it next to the DLLs
 ```
 

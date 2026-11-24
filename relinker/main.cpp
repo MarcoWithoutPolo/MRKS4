@@ -2,6 +2,7 @@
 //
 //   ps4-relinker <input.elf> --dump-imports
 //   ps4-relinker <input.elf> --dump-segments
+//   ps4-relinker <input.elf> --dump-entry
 //   ps4-relinker <input.elf> -o <output.exe> [--target windows|linux] [--lib-dir <dir>]
 //                [--allow-unpatched]
 //
@@ -48,6 +49,8 @@ void print_usage(std::FILE* to) {
                  "Usage:\n"
                  "  ps4-relinker <input.elf> --dump-imports    list required modules, libraries and NIDs\n"
                  "  ps4-relinker <input.elf> --dump-segments   list program headers\n"
+                 "  ps4-relinker <input.elf> --dump-entry      disassemble _start; show which argument\n"
+                 "                                            registers / stack slots it reads\n"
                  "  ps4-relinker <input.elf> -o <output.exe> [--target windows|linux]\n"
                  "               [--lib-dir <dir>] [--allow-unpatched]\n"
                  "  ps4-relinker --help | --version\n"
@@ -71,6 +74,7 @@ struct Options {
     bool allow_unpatched = false;
     bool dump_imports = false;
     bool dump_segments = false;
+    bool dump_entry = false;
 };
 
 void dump_segments(const ps4rl::ElfImage& image) {
@@ -126,6 +130,17 @@ void dump_imports(const ps4rl::ElfImage& image) {
     std::printf("\n%zu unique NIDs, %zu import relocations\n", unique, image.imports().size());
 }
 
+void dump_entry(const ps4rl::ElfImage& image) {
+    const auto probe = ps4rl::probe_entry(image);
+    std::printf("Entry point 0x%llx (ELF vaddr):\n", static_cast<unsigned long long>(image.header().entry));
+    for (const auto& line : probe.lines) std::printf("  %s\n", line.c_str());
+    std::string regs;
+    for (const auto& r : probe.args_read_first) regs += (regs.empty() ? "" : ", ") + r;
+    std::printf("\nArgument registers read before written: %s\n", regs.empty() ? "(none)" : regs.c_str());
+    std::printf("Reads the incoming stack before moving rsp: %s\n", probe.reads_initial_stack ? "yes" : "no");
+    std::printf("ps4_start passes: rdi = {argc, argv.., 0, envp.., 0, auxv..}, rsi = rdx = cleanup\n");
+}
+
 std::filesystem::path executable_dir(const char* argv0) {
 #if defined(_WIN32)
     wchar_t buf[32768];
@@ -157,9 +172,9 @@ int translate(const ps4rl::ElfImage& image, const Options& opt, const std::files
 
     const auto& layout = report.layout;
     std::printf("patch sites: %zu byte-scan candidates, %zu rejected by Zydis, "
-                "%zu syscall + %zu fs-load rewritten, %zu unpatchable\n",
+                "%zu syscall + %zu fs-load + %zu fs-access rewritten, %zu unpatchable\n",
                 report.patch_candidates, report.false_positives, report.patched_syscalls,
-                report.patched_fs_loads, report.unpatchable.size());
+                report.patched_fs_loads, report.patched_fs_accesses, report.unpatchable.size());
     for (const auto& u : report.unpatchable) {
         std::printf("  UNPATCHED (ud2) %s at 0x%llx: %s\n",
                     std::string(ps4rl::patch_kind_name(u.site.kind)).c_str(),
@@ -204,6 +219,8 @@ int main(int argc, char** argv) {
             opt.dump_imports = true;
         } else if (a == "--dump-segments") {
             opt.dump_segments = true;
+        } else if (a == "--dump-entry") {
+            opt.dump_entry = true;
         } else if (a == "--allow-unpatched") {
             opt.allow_unpatched = true;
         } else if (a == "-o" || a == "--target" || a == "--lib-dir") {
@@ -225,7 +242,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (opt.input.empty() || (!opt.dump_imports && !opt.dump_segments && opt.output.empty())) {
+    if (opt.input.empty() || (!opt.dump_imports && !opt.dump_segments && !opt.dump_entry && opt.output.empty())) {
         print_usage(stderr);
         return kExitUsage;
     }
@@ -237,6 +254,7 @@ int main(int argc, char** argv) {
         }
         if (opt.dump_segments) dump_segments(image);
         if (opt.dump_imports) dump_imports(image);
+        if (opt.dump_entry) dump_entry(image);
         if (!opt.output.empty()) {
             const auto lib_dir = opt.lib_dir.empty() ? executable_dir(argv[0])
                                                      : std::filesystem::path(opt.lib_dir);

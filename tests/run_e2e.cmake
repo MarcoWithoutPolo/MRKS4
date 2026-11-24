@@ -27,7 +27,7 @@ message(STATUS "ps4-relinker:\n${out}${err}")
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "ps4-relinker failed (${rc})")
 endif()
-if(NOT out MATCHES "1 syscall \\+ 1 fs-load rewritten, 0 unpatchable")
+if(NOT out MATCHES "1 syscall \\+ 1 fs-load \\+ 3 fs-access rewritten, 0 unpatchable")
   message(FATAL_ERROR "unexpected patch summary")
 endif()
 

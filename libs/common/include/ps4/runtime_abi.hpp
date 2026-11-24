@@ -70,9 +70,17 @@ inline std::uint64_t* gpr(GuestFrame& f, unsigned reg) {
 inline constexpr std::uint64_t kFlagCarry = 1;
 
 /// Second argument of ps4_trap_fs_load: destination register and fs displacement.
+///   load:    dest = *(uint64_t*)(thread_pointer + displacement)   (mov r64, fs:[disp32])
+///   address: dest = thread_pointer + displacement                 (fs base for any other
+///            fs: instruction, which the relinker re-encodes as [dest + base + index*scale])
+inline constexpr std::uint64_t kFsAddressOnly = std::uint64_t{1} << 40;
 constexpr std::uint64_t encode_fs_load(unsigned dest_reg, std::int32_t displacement) {
     return (std::uint64_t{dest_reg} << 32) | static_cast<std::uint32_t>(displacement);
 }
+constexpr std::uint64_t encode_fs_address(unsigned dest_reg, std::int32_t displacement) {
+    return encode_fs_load(dest_reg, displacement) | kFsAddressOnly;
+}
+constexpr bool fs_is_address_only(std::uint64_t info) { return (info & kFsAddressOnly) != 0; }
 constexpr unsigned fs_load_reg(std::uint64_t info) { return static_cast<unsigned>((info >> 32) & 0xF); }
 constexpr std::int32_t fs_load_disp(std::uint64_t info) {
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(info));
@@ -113,10 +121,23 @@ struct StartInfo {
 };
 static_assert(sizeof(StartInfo) == 64);
 
-/// What the guest entry point receives in rdi (our convention: argc + NULL-terminated argv).
-struct GuestParams {
-    std::uint64_t argc;
-    const char* argv[2];
-};
+// ---------------------------------------------------------------------------
+// Guest process entry (what ps4_start hands to the ELF entry point, `_start`)
+// ---------------------------------------------------------------------------
+// The PS4 OS is FreeBSD-derived, so we follow the FreeBSD amd64 process start layout:
+//
+//   rdi -> uint64_t block[] = { argc, argv[0] .. argv[argc-1], 0,
+//                               envp[0] .. envp[n-1], 0,
+//                               auxv: (type, value) pairs ..., AT_NULL, 0 }
+//   rsi == rdx == cleanup function (System V ABI, no arguments) for atexit(); FreeBSD's
+//                 loader passes it in rsi, the generic x86-64 psABI in rdx: both are set.
+//   rsp: 16-byte aligned before the call, i.e. a normal System V function call.
+//
+// Not verified against a retail PS4 `_start` yet: run `ps4-relinker <eboot.elf> --dump-entry`
+// to see which of these registers the title's entry code actually reads.
+inline constexpr std::uint64_t kAtNull = 0;
+inline constexpr std::uint64_t kAtPageSize = 6;  // AT_PAGESZ
+inline constexpr std::uint64_t kAtEntry = 9;     // AT_ENTRY
+inline constexpr std::uint64_t kGuestPageSize = 0x4000;  // PS4 pages are 16 KiB
 
 }  // namespace ps4::rt
