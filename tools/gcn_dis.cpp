@@ -1,12 +1,17 @@
-// Local check: disassemble GCN shader programs dumped with PS4RL_DUMP_SHADERS=<dir>.
+// Local check: disassemble or translate GCN shader programs dumped with PS4RL_DUMP_SHADERS=<dir>.
 //
-//   ps4rl_gcn_dis <file.bin>...   prints each program; exits 1 if one does not decode
-//   ps4rl_gcn_dis --stats <files> decodes them all and counts instructions by name
+//   ps4rl_gcn_dis <file.bin>...                 prints each program; exits 1 if one does not decode
+//   ps4rl_gcn_dis --stats <files>               decodes them all and counts instructions by name
+//   ps4rl_gcn_dis --translate [--spv <dir>] <files>
+//                                               translates vs_*/ps_* programs to SPIR-V, counts what
+//                                               translates and why the rest does not; --spv writes
+//                                               each result as <dir>/<name>.spv (check with spirv-val)
 //
-// Dumped programs come from a title; keep them out of the repository.
+// Dumped programs come from a title; keep them and their translations out of the repository.
 
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -14,34 +19,82 @@
 #include <vector>
 
 #include "ps4/gcn.h"
+#include "ps4/gcn_translate.h"
+
+namespace {
+
+std::vector<uint32_t> read_words(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<uint32_t> words(bytes.size() / 4);
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        words[i] = static_cast<uint8_t>(bytes[4 * i]) | static_cast<uint8_t>(bytes[4 * i + 1]) << 8 |
+                   static_cast<uint8_t>(bytes[4 * i + 2]) << 16 |
+                   static_cast<uint32_t>(static_cast<uint8_t>(bytes[4 * i + 3])) << 24;
+    }
+    return words;
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
-    bool stats = false;
+    bool stats = false, translate = false;
+    std::string spv_dir;
     std::map<std::string, unsigned> counts;
-    int failures = 0, programs = 0;
+    int failures = 0, programs = 0, translated = 0, skipped = 0;
     for (int a = 1; a < argc; ++a) {
         const std::string arg = argv[a];
         if (arg == "--stats") {
             stats = true;
             continue;
         }
-        std::ifstream in(arg, std::ios::binary);
-        const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        std::vector<uint32_t> words(bytes.size() / 4);
-        for (std::size_t i = 0; i < words.size(); ++i) {
-            words[i] = static_cast<uint8_t>(bytes[4 * i]) | static_cast<uint8_t>(bytes[4 * i + 1]) << 8 |
-                       static_cast<uint8_t>(bytes[4 * i + 2]) << 16 | static_cast<uint32_t>(static_cast<uint8_t>(bytes[4 * i + 3])) << 24;
+        if (arg == "--translate") {
+            translate = true;
+            continue;
         }
+        if (arg == "--spv" && a + 1 < argc) {
+            spv_dir = argv[++a];
+            std::filesystem::create_directories(spv_dir);
+            continue;
+        }
+        const auto words = read_words(arg);
         ++programs;
         try {
             const auto program = ps4::gcn::decode_program(words.data(), words.size());
+            if (translate) {
+                const std::string base = std::filesystem::path(arg).stem().string();
+                ps4::gcn::TranslateOptions options;
+                if (base.rfind("vs_", 0) == 0) {
+                    options.kind = ps4::gcn::ShaderKind::Vertex;
+                } else if (base.rfind("ps_", 0) == 0) {
+                    options.kind = ps4::gcn::ShaderKind::Pixel;
+                } else {
+                    ++skipped;  // compute shaders are not translated yet
+                    continue;
+                }
+                try {
+                    const auto t = ps4::gcn::translate(program, options);
+                    ++translated;
+                    if (!spv_dir.empty()) {
+                        std::ofstream out(std::filesystem::path(spv_dir) / (base + ".spv"), std::ios::binary);
+                        out.write(reinterpret_cast<const char*>(t.spirv.data()),
+                                  static_cast<std::streamsize>(t.spirv.size() * 4));
+                    }
+                } catch (const std::exception& e) {
+                    std::string why = e.what();
+                    const auto paren = why.find(" (");
+                    ++counts[paren == std::string::npos ? why : why.substr(0, paren)];
+                }
+                continue;
+            }
             if (!stats) std::printf("== %s (%zu dwords)\n", arg.c_str(), words.size());
             std::size_t pos = 0;
             for (const auto& inst : program) {
+                const std::string text = ps4::gcn::disassemble(inst);
                 if (stats) {
-                    ++counts[ps4::gcn::disassemble(inst).substr(0, ps4::gcn::disassemble(inst).find(' '))];
+                    ++counts[text.substr(0, text.find(' '))];
                 } else {
-                    std::printf("  %4zu: %s\n", pos, ps4::gcn::disassemble(inst).c_str());
+                    std::printf("  %4zu: %s\n", pos, text.c_str());
                 }
                 pos += inst.size;
             }
@@ -50,7 +103,11 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "%s: %s\n", arg.c_str(), e.what());
         }
     }
-    if (stats) {
+    if (translate) {
+        std::printf("%d programs: %d translated, %d compute skipped, %d not decodable\n", programs, translated, skipped,
+                    failures);
+        for (const auto& [why, n] : counts) std::printf("%7u %s\n", n, why.c_str());
+    } else if (stats) {
         std::printf("%d programs, %d failed\n", programs, failures);
         for (const auto& [name, n] : counts) std::printf("%7u %s\n", n, name.c_str());
     }

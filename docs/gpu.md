@@ -56,10 +56,46 @@ Facts the ISA document gets wrong, settled by titles' shaders:
   store or atomic.
 - The VOP3 source fields are 9 bits each: SRC0 [40:32], SRC1 [49:41], SRC2 [58:50],
   OMOD [60:59], NEG [63:61].
+- **V_SIN_F32 / V_COS_F32 take turns, not radians**: the document says `sin(S0.f)`, but every
+  use in the test title first multiplies the angle by 0x3E22F983 (1/(2π)) and takes V_FRACT,
+  so the hardware computes sin(S0 · 2π).
 
 Every PS4 program seen so far starts with `s_mov_b32 vcc_hi, <n>` (vertex shaders also with
 `s_mov_b32 m0, <hash>` and `s_ttracedata`): markers the toolchain inserts; the translator can
 treat them as ordinary instructions.
+
+## Shader translation
+
+`include/ps4/gcn_translate.h` turns a decoded program into SPIR-V 1.3 for Vulkan 1.1:
+
+- **Lanes and registers.** One GCN lane is one invocation; every scalar and vector register the
+  program uses is a Private `uint` variable (values are bit patterns; float instructions bitcast).
+- **User data.** The 16 user-data SGPRs (SPI_SHADER_USER_DATA_*) are a uniform block at set 0,
+  binding 0, copied into s0–s15 on entry.
+- **Resources.** Each V# / T# / S# the program uses becomes a binding of set 0 (storage buffer,
+  sampled image, sampler), recorded with the SGPR it came from; the draw binds what the
+  descriptor names. Buffer addresses are computed in the shader relative to the bound V# base,
+  with the stride read from the descriptor (V#: base [47:0], stride [61:48]; address = base +
+  soffset + offset + voffset + stride × index, ISA §8.1).
+- **Inputs / outputs.** Vertex shaders: v0 = vertex index, `exp pos0` = Position, `exp paramN` =
+  location N. Pixel shaders: V_INTERP of attribute N reads location N (remapped through
+  SPI_PS_INPUT_CNTL_N), `exp mrtN` = colour location N; compressed exports are unpacked halves.
+- **EXEC.** Only "every lane" is modelled: EXEC may be copied, saved and restored (also through
+  SGPR pairs) and put in whole-quad mode; anything that could clear lanes throws.
+
+Everything else throws `... is not translated yet`, so a draw that needs it is skipped loudly.
+`ps4rl_gcn_dis --translate --spv <dir>` translates dumped programs and reports why the rest do
+not; every translated program passes `spirv-val`. Test title, 275 vertex and pixel programs:
+34 translate. The remaining blockers, in order of how many programs they stop:
+
+1. Descriptors read from tables in memory (`S_LOAD_DWORDX4/X8` through a pointer in user data):
+   136 programs. Plan: the draw resolves each table load from guest memory and passes the
+   resolved words to the shader.
+2. Fetch shaders: vertex shaders begin with `S_SWAPPC_B64 s[0:1], s[0:1]`, calling a fetch
+   subroutine (address in user data) that loads the vertex attributes and returns with
+   S_SETPC_B64: 70 programs. Plan: inline the fetch program at translation; the cache key is
+   the pair of programs.
+3. Vector compares and branches (per-lane masks, control flow): about 25 programs.
 
 ## Stages
 
@@ -68,4 +104,4 @@ treat them as ordinary instructions.
 | G0 | Name every GNM import of the test title (`docs/nids_extra.csv`) | done |
 | G1 | Driver without drawing: queues, submissions, sync packets (memory writes, waits, end-of-pipe events), flips of black frames; draws/dispatches counted, not rendered | done: the test title's main loop runs at 60 flips/s (`PS4RL_STATS=1` prints the rates) |
 | G2 | First pixels: detile and present flipped buffers (applying the port gamma the title set with sceVideoOutAdjustColor_); clears and DMA packets | |
-| G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | in progress: shader registry and instruction decoder; next: SPIR-V for the loading screen's programs |
+| G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | in progress: decoder and translator (34 of 275 programs, all valid SPIR-V); next: descriptor tables, fetch shaders, control flow |
