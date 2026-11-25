@@ -17,7 +17,14 @@ inline constexpr int32_t kUserMain = 0xFF;  // SCE_VIDEO_OUT_USER_MAIN (the syst
 inline constexpr int32_t kBusMain = 0;      // SCE_VIDEO_OUT_BUS_TYPE_MAIN
 inline constexpr int32_t kErrorInvalidValue = static_cast<int32_t>(0x80290001u);
 inline constexpr int32_t kErrorInvalidAddress = static_cast<int32_t>(0x80290002u);
+inline constexpr int32_t kErrorInvalidPixelFormat = static_cast<int32_t>(0x80290003u);
+inline constexpr int32_t kErrorInvalidPitch = static_cast<int32_t>(0x80290004u);
+inline constexpr int32_t kErrorInvalidResolution = static_cast<int32_t>(0x80290005u);
+inline constexpr int32_t kErrorInvalidTilingMode = static_cast<int32_t>(0x80290007u);
+inline constexpr int32_t kErrorInvalidAspectRatio = static_cast<int32_t>(0x80290008u);
 inline constexpr int32_t kErrorResourceBusy = static_cast<int32_t>(0x80290009u);
+inline constexpr int32_t kErrorInvalidIndex = static_cast<int32_t>(0x8029000Au);
+inline constexpr int32_t kErrorSlotOccupied = static_cast<int32_t>(0x80290010u);
 inline constexpr int32_t kErrorInvalidHandle = static_cast<int32_t>(0x8029000Bu);
 inline constexpr int32_t kMainHandle = 1;  // the one port a title can open
 inline constexpr uint32_t kWindowWidth = 1280, kWindowHeight = 720;
@@ -59,13 +66,26 @@ static_assert(sizeof(BufferAttribute) == 40);
 PS4_API void sceVideoOutSetBufferAttribute(BufferAttribute* attr, uint32_t pixel_format, uint32_t tiling_mode,
                                            uint32_t aspect_ratio, uint32_t width, uint32_t height,
                                            uint32_t pitch_in_pixels);
+/// Display buffer slots per port (SCE_VIDEO_OUT_BUFFER_NUM_MAX).
+inline constexpr int32_t kBufferSlots = 16;
+/// Option the title sets on its attribute (a colorimetry hint; recorded, not acted on).
+inline constexpr uint32_t kOptionStrictColorimetry = 8;
+
+/// Registers `buffer_count` display buffers into slots start_index.. with one attribute and
+/// returns the new buffer set's index (0, 1, ...). Errors: kErrorInvalidHandle,
+/// kErrorInvalidAddress (NULL array / address / attribute), kErrorInvalidIndex (slots out of
+/// range), kErrorSlotOccupied, kErrorInvalidTilingMode / AspectRatio / Resolution / Pitch.
+/// Pixel formats and options other than the ones titles are known to use throw: not modelled.
+PS4_API int32_t sceVideoOutRegisterBuffers(int32_t handle, int32_t start_index, void* const* addresses,
+                                           int32_t buffer_count, const BufferAttribute* attribute);
+/// The buffer in `slot` and the attribute of its set (for tests and the flip path); false
+/// when the slot is empty or the port is not open.
+PS4_API bool registered_buffer(int32_t handle, int32_t slot, void** address, BufferAttribute* attribute);
 /// Frames the port's window has shown so far (0 when headless or not open).
 PS4_API uint64_t frames_presented(int32_t handle);
 
 PS4_API int32_t sceVideoOutOpen(int32_t user_id, int32_t bus_type, int32_t index, const void* param);
 PS4_API int32_t sceVideoOutClose(int32_t handle);
-PS4_API int32_t sceVideoOutRegisterBuffers(int32_t handle, int32_t start_index, void* const* addresses,
-                                           int32_t buffer_count, const void* attribute);
 PS4_API int32_t sceVideoOutSubmitFlip(int32_t handle, int32_t buffer_index, uint32_t flip_mode,
                                       int64_t flip_arg);
 
@@ -79,7 +99,7 @@ PS4_API int32_t PS4_SYSV_ABI sceVideoOutOpen(int32_t user_id, int32_t bus_type, 
 PS4_API int32_t PS4_SYSV_ABI sceVideoOutClose(int32_t handle);
 PS4_API int32_t PS4_SYSV_ABI sceVideoOutRegisterBuffers(int32_t handle, int32_t start_index,
                                                         void* const* addresses, int32_t buffer_count,
-                                                        const void* attribute);
+                                                        const ps4::libSceVideoOut::BufferAttribute* attribute);
 PS4_API int32_t PS4_SYSV_ABI sceVideoOutSubmitFlip(int32_t handle, int32_t buffer_index,
                                                    uint32_t flip_mode, int64_t flip_arg);
 

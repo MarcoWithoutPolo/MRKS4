@@ -74,6 +74,58 @@ TEST_CASE(sceVideoOutSetBufferAttribute_fills_the_structure) {
     CHECK_THROWS_WITH(vo::sceVideoOutSetBufferAttribute(nullptr, 0, 0, 0, 1, 1, 1), "null attribute");
 }
 
+TEST_CASE(sceVideoOutRegisterBuffers_fills_slots_and_returns_set_indexes) {
+    set_headless(true);
+    alignas(64) static unsigned char frames[4][64];
+    void* const pair_a[2] = {frames[0], frames[1]};
+    void* const pair_b[2] = {frames[2], frames[3]};
+    vo::BufferAttribute attr{};
+    vo::sceVideoOutSetBufferAttribute(&attr, vo::kPixelFormatA8R8G8B8Srgb, vo::kTilingModeTile,
+                                      vo::kAspectRatio16x9, 1920, 1080, 1920);
+    attr.option = vo::kOptionStrictColorimetry;
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(vo::kMainHandle, 0, pair_a, 2, &attr), vo::kErrorInvalidHandle);
+
+    const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 0, pair_a, 2, &attr), 0);  // sceVideoOutRegisterBuffers
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 2, pair_b, 2, &attr), 1);  // a second set, as the title does
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 1, pair_b, 2, &attr), vo::kErrorSlotOccupied);
+    void* addr = nullptr;
+    vo::BufferAttribute got{};
+    CHECK(vo::registered_buffer(h, 3, &addr, &got));
+    CHECK(addr == frames[3]);
+    CHECK_EQ(got.width, 1920u);
+    CHECK(!vo::registered_buffer(h, 4, &addr, &got));
+
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 15, pair_a, 2, &attr), vo::kErrorInvalidIndex);
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, -1, pair_a, 1, &attr), vo::kErrorInvalidIndex);
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 4, nullptr, 1, &attr), vo::kErrorInvalidAddress);
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, nullptr), vo::kErrorInvalidAddress);
+    vo::BufferAttribute bad = attr;
+    bad.tiling_mode = 2;
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, &bad), vo::kErrorInvalidTilingMode);
+    bad = attr;
+    bad.aspect_ratio = 1;
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, &bad), vo::kErrorInvalidAspectRatio);
+    bad = attr;
+    bad.pitch_in_pixels = 1000;
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, &bad), vo::kErrorInvalidPitch);
+    bad = attr;
+    bad.height = 0;
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, &bad), vo::kErrorInvalidResolution);
+    bad = attr;
+    bad.pixel_format = 0x12345678u;
+    CHECK_THROWS_WITH(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, &bad), "not modelled");
+    bad = attr;
+    bad.option = 1;
+    CHECK_THROWS_WITH(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, &bad), "not modelled");
+
+    CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);  // closing frees every slot
+    const int32_t h2 = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
+    CHECK(!vo::registered_buffer(h2, 0, &addr, &got));
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h2, 0, pair_a, 2, &attr), 0);
+    CHECK_EQ(vo::sceVideoOutClose(h2), PS4_OK);
+}
+
 TEST_CASE(presenter_opens_a_vulkan_window_and_shows_frames) {
     set_headless(false);
     const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);

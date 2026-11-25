@@ -3,19 +3,28 @@
 #include "ps4/libSceVideoOut.h"
 
 #include <cstdlib>
+#include <array>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "presenter.hpp"
 
 namespace {
 
+struct Slot {
+    void* address = nullptr;  // null: free
+    int32_t set = -1;
+};
+
 struct Port {
     bool open = false;
     std::unique_ptr<ps4::videoout::Presenter> presenter;  // null when headless
+    std::array<Slot, ps4::libSceVideoOut::kBufferSlots> slots{};
+    std::vector<ps4::libSceVideoOut::BufferAttribute> sets;  // indexed by buffer set
 };
 
 std::mutex g_lock;
@@ -51,7 +60,7 @@ int32_t sceVideoOutClose(int32_t handle) {
     const std::lock_guard<std::mutex> guard(g_lock);
     if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
     g_main.presenter.reset();  // closes the window
-    g_main.open = false;
+    g_main = Port{};
     return PS4_OK;
 }
 
@@ -85,8 +94,49 @@ void sceVideoOutSetBufferAttribute(BufferAttribute* attr, uint32_t pixel_format,
     attr->pitch_in_pixels = pitch_in_pixels;
 }
 
-int32_t sceVideoOutRegisterBuffers(int32_t, int32_t, void* const*, int32_t, const void*) {
-    PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutRegisterBuffers", "w3BY+tAEiQY");
+int32_t sceVideoOutRegisterBuffers(int32_t handle, int32_t start_index, void* const* addresses,
+                                   int32_t buffer_count, const BufferAttribute* attribute) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
+    if (addresses == nullptr || attribute == nullptr) return kErrorInvalidAddress;
+    if (start_index < 0 || buffer_count < 1 || start_index > kBufferSlots - buffer_count) return kErrorInvalidIndex;
+    const BufferAttribute& a = *attribute;
+    switch (a.pixel_format) {
+        case kPixelFormatA8R8G8B8Srgb:
+        case kPixelFormatA8B8G8R8Srgb:
+        case kPixelFormatA2R10G10B10Bt2020Pq: break;
+        default:
+            throw std::runtime_error("sceVideoOutRegisterBuffers: pixel format " + std::to_string(a.pixel_format) +
+                                     " is not modelled yet");
+    }
+    if (a.tiling_mode != kTilingModeTile && a.tiling_mode != kTilingModeLinear) return kErrorInvalidTilingMode;
+    if (a.aspect_ratio != kAspectRatio16x9) return kErrorInvalidAspectRatio;
+    if (a.width == 0 || a.height == 0) return kErrorInvalidResolution;
+    if (a.pitch_in_pixels < a.width) return kErrorInvalidPitch;
+    if (a.option != 0 && a.option != kOptionStrictColorimetry) {
+        throw std::runtime_error("sceVideoOutRegisterBuffers: attribute option " + std::to_string(a.option) +
+                                 " is not modelled yet");
+    }
+    for (int32_t i = 0; i < buffer_count; ++i) {
+        if (addresses[i] == nullptr) return kErrorInvalidAddress;
+        if (g_main.slots[static_cast<std::size_t>(start_index + i)].address != nullptr) return kErrorSlotOccupied;
+    }
+    const auto set = static_cast<int32_t>(g_main.sets.size());
+    g_main.sets.push_back(a);
+    for (int32_t i = 0; i < buffer_count; ++i) {
+        g_main.slots[static_cast<std::size_t>(start_index + i)] = Slot{addresses[i], set};
+    }
+    return set;
+}
+
+bool registered_buffer(int32_t handle, int32_t slot, void** address, BufferAttribute* attribute) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open || slot < 0 || slot >= kBufferSlots) return false;
+    const Slot& s = g_main.slots[static_cast<std::size_t>(slot)];
+    if (s.address == nullptr) return false;
+    if (address != nullptr) *address = s.address;
+    if (attribute != nullptr) *attribute = g_main.sets[static_cast<std::size_t>(s.set)];
+    return true;
 }
 
 int32_t sceVideoOutSubmitFlip(int32_t, int32_t, uint32_t, int64_t) {
@@ -112,11 +162,11 @@ PS4_REGISTER_NID("uquVH4-Du78", "sceVideoOutClose", sceVideoOutClose);
 
 PS4_API int32_t PS4_SYSV_ABI sceVideoOutRegisterBuffers(int32_t handle, int32_t start_index,
                                                         void* const* addresses, int32_t buffer_count,
-                                                        const void* attribute) {
+                                                        const ps4::libSceVideoOut::BufferAttribute* attribute) {
     return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutRegisterBuffers>(
         "sceVideoOutRegisterBuffers", handle, start_index, addresses, buffer_count, attribute);
 }
-PS4_REGISTER_STUB("w3BY+tAEiQY", "sceVideoOutRegisterBuffers", sceVideoOutRegisterBuffers);
+PS4_REGISTER_NID("w3BY+tAEiQY", "sceVideoOutRegisterBuffers", sceVideoOutRegisterBuffers);
 
 PS4_API int32_t PS4_SYSV_ABI sceVideoOutSubmitFlip(int32_t handle, int32_t buffer_index,
                                                    uint32_t flip_mode, int64_t flip_arg) {
