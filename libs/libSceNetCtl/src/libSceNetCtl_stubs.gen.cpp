@@ -7,9 +7,6 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_sceNetCtlCheckCallback() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlCheckCallback", "iQw3iQPhvUQ"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlCheckCallback() { return ::ps4::guest_call<&impl_sceNetCtlCheckCallback>("sceNetCtlCheckCallback"); }
-PS4_REGISTER_STUB("iQw3iQPhvUQ", "sceNetCtlCheckCallback", sceNetCtlCheckCallback);
 namespace { int64_t impl_sceNetCtlGetIfStat() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlGetIfStat", "teuK4QnJTGg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlGetIfStat() { return ::ps4::guest_call<&impl_sceNetCtlGetIfStat>("sceNetCtlGetIfStat"); }
 PS4_REGISTER_STUB("teuK4QnJTGg", "sceNetCtlGetIfStat", sceNetCtlGetIfStat);
@@ -19,9 +16,3 @@ PS4_REGISTER_STUB("JO4yuTuMoKI", "sceNetCtlGetNatInfo", sceNetCtlGetNatInfo);
 namespace { int64_t impl_sceNetCtlGetResult() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlGetResult", "0cBgduPRR+M"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlGetResult() { return ::ps4::guest_call<&impl_sceNetCtlGetResult>("sceNetCtlGetResult"); }
 PS4_REGISTER_STUB("0cBgduPRR+M", "sceNetCtlGetResult", sceNetCtlGetResult);
-namespace { int64_t impl_sceNetCtlRegisterCallback() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlRegisterCallback", "UJ+Z7Q+4ck0"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlRegisterCallback() { return ::ps4::guest_call<&impl_sceNetCtlRegisterCallback>("sceNetCtlRegisterCallback"); }
-PS4_REGISTER_STUB("UJ+Z7Q+4ck0", "sceNetCtlRegisterCallback", sceNetCtlRegisterCallback);
-namespace { int64_t impl_sceNetCtlUnregisterCallback() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlUnregisterCallback", "Rqm2OnZMCz0"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlUnregisterCallback() { return ::ps4::guest_call<&impl_sceNetCtlUnregisterCallback>("sceNetCtlUnregisterCallback"); }
-PS4_REGISTER_STUB("Rqm2OnZMCz0", "sceNetCtlUnregisterCallback", sceNetCtlUnregisterCallback);

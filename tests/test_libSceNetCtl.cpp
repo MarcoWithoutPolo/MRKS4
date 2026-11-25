@@ -41,6 +41,26 @@ TEST_CASE(sceNetCtlInit_and_sceNetCtlTerm) {
     CHECK_THROWS_WITH(ps4::libSceNetCtl::sceNetCtlTerm(), "not running");
 }
 
+namespace {
+int g_events = 0;
+void PS4_SYSV_ABI on_event(int32_t, void*) { ++g_events; }
+}  // namespace
+
+TEST_CASE(sceNetCtlRegisterCallback_and_sceNetCtlCheckCallback) {
+    namespace nc = ps4::libSceNetCtl;
+    int32_t a = 0, b = 0;
+    CHECK_EQ(nc::sceNetCtlRegisterCallback(&on_event, nullptr, &a), PS4_OK);  // sceNetCtlRegisterCallback
+    CHECK_EQ(nc::sceNetCtlRegisterCallback(&on_event, &b, &b), PS4_OK);
+    CHECK(a != b);
+    CHECK_EQ(nc::callback_count(), std::size_t{2});
+    CHECK_EQ(nc::sceNetCtlCheckCallback(), PS4_OK);  // sceNetCtlCheckCallback
+    CHECK_EQ(g_events, 0);                           // the state never changes
+    CHECK_EQ(nc::sceNetCtlUnregisterCallback(a), PS4_OK);  // sceNetCtlUnregisterCallback
+    CHECK_THROWS_WITH(nc::sceNetCtlUnregisterCallback(a), "not registered");
+    CHECK_EQ(nc::sceNetCtlUnregisterCallback(b), PS4_OK);
+    CHECK_THROWS_WITH(nc::sceNetCtlRegisterCallback(nullptr, nullptr, &a), "null argument");
+}
+
 TEST_CASE(sceNetCtlGetState_reports_disconnected) {
     int32_t state = 99;
     CHECK_EQ(ps4::libSceNetCtl::sceNetCtlGetState(&state), PS4_OK);  // sceNetCtlGetState

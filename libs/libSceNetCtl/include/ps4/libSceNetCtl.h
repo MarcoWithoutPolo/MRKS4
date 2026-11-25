@@ -6,6 +6,7 @@
 // (addresses "0.0.0.0", empty host name). Info IDs and the info union layout are
 // SCE_NET_CTL_INFO_* facts; IDs whose values we cannot ground fail loudly.
 
+#include <cstddef>
 #include <cstdint>
 
 #include "ps4/common.hpp"
@@ -44,6 +45,18 @@ inline constexpr int32_t kStateIpObtained = 3;
 /// Connection state: always kStateDisconnected (the adapter a title sees is not connected).
 /// Throws for a NULL output.
 PS4_API int32_t sceNetCtlGetState(int32_t* state);
+
+/// State-change callback: (event, arg), called from sceNetCtlCheckCallback. Guest code: System V.
+using NetCtlCallback = void(PS4_SYSV_ABI*)(int32_t event, void* arg);
+/// Registers a callback and writes its id (1, 2, ...). Throws for NULL arguments.
+PS4_API int32_t sceNetCtlRegisterCallback(NetCtlCallback func, void* arg, int32_t* cid);
+/// Removes a callback. Throws for an id that is not registered.
+PS4_API int32_t sceNetCtlUnregisterCallback(int32_t cid);
+/// Delivers pending state-change events to the callbacks. The connection state never changes
+/// (always disconnected), so there is never an event to deliver.
+PS4_API int32_t sceNetCtlCheckCallback();
+/// Registered callbacks (for tests).
+PS4_API std::size_t callback_count();
 PS4_API int32_t sceNetCtlTerm();
 
 }  // namespace ps4::libSceNetCtl

@@ -4,12 +4,22 @@
 
 #include <atomic>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 
 // ---- Native implementations -------------------------------------------------
 namespace {
 std::atomic<bool> g_running{false};
+
+struct Callback {
+    ps4::libSceNetCtl::NetCtlCallback func;
+    void* arg;
+};
+std::mutex g_callbacks_lock;
+std::map<int32_t, Callback> g_callbacks;
+int32_t g_next_cid = 1;
 }  // namespace
 
 namespace ps4::libSceNetCtl {
@@ -37,6 +47,30 @@ int32_t sceNetCtlGetState(int32_t* state) {
     if (state == nullptr) throw std::invalid_argument("sceNetCtlGetState: null state");
     *state = kStateDisconnected;
     return PS4_OK;
+}
+
+int32_t sceNetCtlRegisterCallback(NetCtlCallback func, void* arg, int32_t* cid) {
+    if (func == nullptr || cid == nullptr) throw std::invalid_argument("sceNetCtlRegisterCallback: null argument");
+    const std::lock_guard<std::mutex> guard(g_callbacks_lock);
+    *cid = g_next_cid++;
+    g_callbacks.emplace(*cid, Callback{func, arg});
+    return PS4_OK;
+}
+
+int32_t sceNetCtlUnregisterCallback(int32_t cid) {
+    const std::lock_guard<std::mutex> guard(g_callbacks_lock);
+    if (g_callbacks.erase(cid) == 0) {
+        throw std::invalid_argument("sceNetCtlUnregisterCallback: callback " + std::to_string(cid) +
+                                    " is not registered");
+    }
+    return PS4_OK;
+}
+
+int32_t sceNetCtlCheckCallback() { return PS4_OK; }  // the state never changes: no events
+
+std::size_t callback_count() {
+    const std::lock_guard<std::mutex> guard(g_callbacks_lock);
+    return g_callbacks.size();
 }
 
 int32_t sceNetCtlInit() {
@@ -73,6 +107,22 @@ PS4_API int32_t PS4_SYSV_ABI sceNetCtlGetState(int32_t* state) {
     return ps4::guest_call<&ps4::libSceNetCtl::sceNetCtlGetState>("sceNetCtlGetState", state);
 }
 PS4_REGISTER_NID("uBPlr0lbuiI", "sceNetCtlGetState", sceNetCtlGetState);
+
+PS4_API int32_t PS4_SYSV_ABI sceNetCtlRegisterCallback(ps4::libSceNetCtl::NetCtlCallback func, void* arg,
+                                                       int32_t* cid) {
+    return ps4::guest_call<&ps4::libSceNetCtl::sceNetCtlRegisterCallback>("sceNetCtlRegisterCallback", func, arg, cid);
+}
+PS4_REGISTER_NID("UJ+Z7Q+4ck0", "sceNetCtlRegisterCallback", sceNetCtlRegisterCallback);
+
+PS4_API int32_t PS4_SYSV_ABI sceNetCtlUnregisterCallback(int32_t cid) {
+    return ps4::guest_call<&ps4::libSceNetCtl::sceNetCtlUnregisterCallback>("sceNetCtlUnregisterCallback", cid);
+}
+PS4_REGISTER_NID("Rqm2OnZMCz0", "sceNetCtlUnregisterCallback", sceNetCtlUnregisterCallback);
+
+PS4_API int32_t PS4_SYSV_ABI sceNetCtlCheckCallback(void) {
+    return ps4::guest_call<&ps4::libSceNetCtl::sceNetCtlCheckCallback>("sceNetCtlCheckCallback");
+}
+PS4_REGISTER_NID("iQw3iQPhvUQ", "sceNetCtlCheckCallback", sceNetCtlCheckCallback);
 
 }  // extern "C"
 
