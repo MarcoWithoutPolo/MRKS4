@@ -4,6 +4,8 @@
 
 #include <atomic>
 
+#include "shaders.hpp"
+
 // ---- Native implementations -------------------------------------------------
 namespace {
 std::atomic<uint64_t> g_submit_done_calls{0};
@@ -19,6 +21,8 @@ int32_t sceGnmSubmitDone() {
 }
 
 uint64_t submit_done_calls() { return g_submit_done_calls.load(std::memory_order_relaxed); }
+
+uint64_t shaders_seen() { return ps4::gnm::shaders_seen(); }
 
 }  // namespace ps4::libSceGnmDriver
 

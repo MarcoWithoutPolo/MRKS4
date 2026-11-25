@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "pm4.hpp"
+#include "shaders.hpp"
 #include "ps4/common.hpp"
 
 namespace ps4::gnm {
@@ -236,6 +237,27 @@ void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
     }
 }
 
+void CommandProcessor::count_draw() {
+    // The programs this draw would run (stage G3 translates them).
+    try {
+        shader_at(ShaderStage::Vertex, shader_address(regs_[pm4::kSpiShaderPgmLoVs], regs_[pm4::kSpiShaderPgmLoVs + 1]));
+        const uint64_t ps = shader_address(regs_[pm4::kSpiShaderPgmLoPs], regs_[pm4::kSpiShaderPgmLoPs + 1]);
+        if (ps != 0) shader_at(ShaderStage::Pixel, ps);  // no pixel shader: depth-only draw
+    } catch (const std::runtime_error& e) {
+        fail(std::string("draw: ") + e.what());
+    }
+    ++draws_skipped_;
+}
+
+void CommandProcessor::count_dispatch() {
+    try {
+        shader_at(ShaderStage::Compute, shader_address(regs_[pm4::kComputePgmLo], regs_[pm4::kComputePgmLo + 1]));
+    } catch (const std::runtime_error& e) {
+        fail(std::string("dispatch: ") + e.what());
+    }
+    ++dispatches_skipped_;
+}
+
 void CommandProcessor::note_skipped(const char* kind, const std::string& first) {
     // Stage G1 (docs/gpu.md): draws and dispatches are not rendered yet. Said once per
     // queue and kind, so a run's log shows the GPU work that is being dropped.
@@ -328,12 +350,12 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             const char* name = op == pm4::kDrawIndex2 ? "DRAW_INDEX_2" : op == pm4::kDrawIndexOffset2 ? "DRAW_INDEX_OFFSET_2"
                                                                                                     : "DRAW_INDEX_INDIRECT";
             note_skipped("draw", name);
-            ++draws_skipped_;
+            count_draw();
             return;
         }
         case pm4::kDispatchIndirect:
             note_skipped("dispatch", "DISPATCH_INDIRECT at argument offset " + std::to_string(body[0]));
-            ++dispatches_skipped_;
+            count_dispatch();
             return;
         case pm4::kSetBase: {
             if (n < 3) fail("SET_BASE with " + std::to_string(n) + " body dwords");
@@ -346,14 +368,14 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
         case pm4::kDrawIndirect: {
             if (n < 4) fail("DRAW_INDIRECT with " + std::to_string(n) + " body dwords");
             note_skipped("draw", "DRAW_INDIRECT at argument offset " + std::to_string(body[0]));
-            ++draws_skipped_;
+            count_draw();
             return;
         }
         case pm4::kDispatchDirect: {
             if (n < 4) fail("DISPATCH_DIRECT with " + std::to_string(n) + " body dwords");
             note_skipped("dispatch", "DISPATCH_DIRECT of " + std::to_string(body[0]) + "x" + std::to_string(body[1]) +
                                          "x" + std::to_string(body[2]) + " groups");
-            ++dispatches_skipped_;
+            count_dispatch();
             return;
         }
         case pm4::kIndexType:
@@ -363,7 +385,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
         case pm4::kDrawIndexAuto: {
             if (n < 2) fail("DRAW_INDEX_AUTO with " + std::to_string(n) + " body dwords");
             note_skipped("draw", "DRAW_INDEX_AUTO of " + std::to_string(body[0]) + " indices");
-            ++draws_skipped_;
+            count_draw();
             return;
         }
         case pm4::kAcquireMem: return;  // cache invalidation: memory is coherent here

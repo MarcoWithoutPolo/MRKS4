@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "main loop at 60 flips/s, nothing rendered yet (stage G2)"
+    "stopped_at": "timeout after 40 s"
   }
 }

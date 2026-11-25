@@ -36,6 +36,18 @@ struct Ring {
     }
 };
 
+// A GCN program: v_mov_b32 v0, 0 then s_endpgm. Draws and dispatches look up the programs
+// bound to their stages, so the streams below bind this one first.
+alignas(256) const uint32_t kTestShader[] = {0x7E000280u, 0xBF810000u};
+
+// SET_SH_REG packets binding kTestShader as the vertex and compute program (no pixel shader).
+std::vector<uint32_t> bind_test_shaders() {
+    const uint64_t a = reinterpret_cast<uintptr_t>(kTestShader) >> 8;
+    const auto lo8 = static_cast<uint32_t>(a), hi8 = static_cast<uint32_t>(a >> 32);
+    return {type3(kSetShReg, 3), 0x48, lo8, hi8,    // SPI_SHADER_PGM_LO_VS / HI_VS
+            type3(kSetShReg, 3), 0x20C, lo8, hi8};  // COMPUTE_PGM_LO / HI
+}
+
 }  // namespace
 
 TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
@@ -59,6 +71,7 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     ib[n++] = hi(&label);
     ib[n++] = 0x89ABCDEFu;
     ib[n++] = 0x01234567u;
+    for (uint32_t d : bind_test_shaders()) ring.put({d});
     ring.put({type3(kWriteData, 5), 5u << 8, lo(out), hi(out), 11, 22});
     ring.put({type3(kNop, 2), 0xDEAD, 0xBEEF});
     ring.put({type3(kIndirectBuffer, 3), lo(ib), hi(ib) & 0xFFFF, n});
@@ -258,6 +271,7 @@ TEST_CASE(sceGnmDrawIndexAuto_writes_a_draw_the_queue_counts) {
     // The command processor accepts it (G1: counted, not rendered).
     static Ring ring;
     const int32_t q = gd::sceGnmMapComputeQueue(5, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : bind_test_shaders()) ring.put({d});
     for (uint32_t d : cmd) ring.put({d});
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     gd::wait_gpu_idle();
@@ -339,6 +353,7 @@ TEST_CASE(sceGnmSubmitAndFlipCommandBuffers_runs_the_frame_then_flips) {
     n += 7;
     const uint32_t write[] = {type3(kWriteData, 4), 5u << 8, lo(&out), hi(&out), 1234};
     for (uint32_t d : write) dcb[n++] = d;
+    for (uint32_t d : bind_test_shaders()) dcb[n++] = d;
     CHECK_EQ(gd::sceGnmDrawIndexAuto(dcb + n, 7, 3, 0), PS4_OK);
     n += 7;
     void* dcbs[1] = {dcb};
@@ -419,6 +434,7 @@ TEST_CASE(sceGnmDispatchDirect_writes_a_dispatch_the_queue_counts) {
     CHECK_THROWS_WITH(gd::sceGnmDispatchDirect(cmd, 9, 1, 1, 1, 8), "dispatch flags 8");
     static Ring ring;
     const int32_t q = gd::sceGnmMapComputeQueue(5, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : bind_test_shaders()) ring.put({d});
     for (uint32_t d : cmd) ring.put({d});
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     gd::wait_gpu_idle();
@@ -445,6 +461,7 @@ TEST_CASE(sceGnmDrawIndirect_writes_an_indirect_draw) {
     CHECK_THROWS_WITH(gd::sceGnmDrawIndexIndirect(indexed, 4, 0, 2, 0, 0, 0), "");
     static Ring ring;
     const int32_t q = gd::sceGnmMapComputeQueue(6, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : bind_test_shaders()) ring.put({d});
     for (uint32_t d : cmd) ring.put({d});
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     gd::wait_gpu_idle();
@@ -474,6 +491,29 @@ TEST_CASE(sceGnmSubmitDone_is_counted) {
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);
     CHECK_EQ(gd::submit_done_calls(), before + 2);
+}
+
+TEST_CASE(draws_and_dispatches_find_their_shader_programs) {
+    gd::set_gpu_errors_fatal(false);
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(4, 2, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : bind_test_shaders()) ring.put({d});
+    ring.put({type3(0x2D, 2), 3, 2});           // DRAW_INDEX_AUTO
+    ring.put({type3(0x15, 4), 1, 1, 1, 1});     // DISPATCH_DIRECT
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK(gd::shaders_seen() >= 2);  // shaders_seen: the program as vertex and as compute shader
+    const uint64_t seen = gd::shaders_seen();
+    ring.put({type3(0x2D, 2), 3, 2});  // the same programs again: nothing new
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(gd::shaders_seen(), seen);
+    // A stage bound to an unaligned or missing program fails loudly.
+    ring.put({type3(kSetShReg, 3), 0x48, 0, 0});
+    ring.put({type3(0x2D, 2), 3, 2});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "draw: vs shader address 0");
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
 int main() { return tf::run_all(); }
