@@ -8,8 +8,20 @@
 // ---- Native C++ API (host ABI). Unimplemented functions throw UNIMPLEMENTED. ----
 namespace ps4::libScePad {
 
+// SCE_PAD_ERROR_* values.
+inline constexpr int32_t kErrorInvalidHandle = static_cast<int32_t>(0x80920003u);
+inline constexpr int32_t kErrorAlreadyOpened = static_cast<int32_t>(0x80920004u);
+inline constexpr int32_t kErrorNotInitialized = static_cast<int32_t>(0x80920005u);
+inline constexpr int32_t kPortTypeStandard = 0;  // SCE_PAD_PORT_TYPE_STANDARD
+
+/// Initializes the library (calling it again is harmless).
 PS4_API int32_t scePadInit();
+/// Opens the standard controller port of the logged-in user (index 0, NULL param) and returns
+/// its handle (> 0). kErrorNotInitialized before scePadInit, kErrorAlreadyOpened for a port
+/// that is open. Other users, port types, indexes or a param throw: not modelled.
 PS4_API int32_t scePadOpen(int32_t user_id, int32_t type, int32_t index, const void* param);
+/// Closes a port. kErrorInvalidHandle for anything but an open port's handle.
+PS4_API int32_t scePadClose(int32_t handle);
 PS4_API int32_t scePadReadState(int32_t handle, void* data);
 
 }  // namespace ps4::libScePad

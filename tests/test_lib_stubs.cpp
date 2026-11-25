@@ -69,12 +69,11 @@ TEST_CASE(audio_out_stubs_fail_loudly) {
 }
 
 TEST_CASE(pad_stubs_fail_loudly) {
-    CHECK_THROWS_WITH(ps4::libScePad::scePadInit(), "UNIMPLEMENTED: libScePad::scePadInit");
     CHECK_THROWS_WITH(ps4::libScePad::scePadReadState(0, nullptr),
                       "UNIMPLEMENTED: libScePad::scePadReadState");
     std::size_t n = 0;
     const auto* t = ps4_libScePad_nid_table(&n);
-    check_all_stubs(t, n, 13, "scePadInit", "hv1luiJrqQM");
+    check_all_stubs(t, n, 13, "scePadReadState", "YndgXqQVV7c", {"scePadInit", "scePadOpen", "scePadClose"});
 }
 
 int main() { return tf::run_all(); }

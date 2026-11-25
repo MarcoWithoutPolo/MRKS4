@@ -5,12 +5,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 0/13 -->
+<!-- progress: 3/13 -->
 
-- [ ] `scePadClose` `6ncge5+l5Qs`
+- [x] `scePadClose` `6ncge5+l5Qs`
 - [ ] `scePadGetControllerInformation` `gjP9-KQzoUk`
-- [ ] `scePadInit` `hv1luiJrqQM`
-- [ ] `scePadOpen` `xk0AcarP3V4`
+- [x] `scePadInit` `hv1luiJrqQM`
+- [x] `scePadOpen` `xk0AcarP3V4`
 - [ ] `scePadRead` `q1cHNfGycLI`
 - [ ] `scePadReadState` `YndgXqQVV7c`
 - [ ] `scePadResetLightBar` `DscD1i9HX1w`

@@ -1,1 +1,1 @@
-ps4_add_library(libScePad)
+ps4_add_library(libScePad LINK libSceUserService)
