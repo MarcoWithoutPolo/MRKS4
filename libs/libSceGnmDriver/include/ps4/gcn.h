@@ -88,7 +88,8 @@ PS4_API const char* format_name(Format format);
 /// Decodes the instruction at code[pos]. Throws std::runtime_error for an unknown encoding or
 /// opcode, or an instruction running past `count`.
 PS4_API Instruction decode(const uint32_t* code, std::size_t count, std::size_t pos);
-/// Decodes from the start up to and including the first S_ENDPGM.
+/// Decodes from the start up to and including the first S_ENDPGM that no earlier branch
+/// jumps past (programs may end early on one path and continue after it).
 PS4_API std::vector<Instruction> decode_program(const uint32_t* code, std::size_t count);
 
 /// Text of an operand code ("s4", "v7", "vcc_lo", "-2", "0.5", "0x3f800000" for a literal...).

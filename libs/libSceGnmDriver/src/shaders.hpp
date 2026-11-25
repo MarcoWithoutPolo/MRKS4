@@ -3,7 +3,7 @@
 //
 // The PGM_LO/PGM_HI registers of a stage hold a shader's address (bits 39:8 and 47:40). A
 // GCN program is a stream of 32-bit instruction words that ends with S_ENDPGM; the registry
-// measures each program once, keeps a copy and a content hash, and is the place where stage
+// measures each program once (to the S_ENDPGM no branch jumps past), keeps a copy and a content hash, and is the place where stage
 // G3 (docs/gpu.md) will translate programs and cache the results. With PS4RL_DUMP_SHADERS
 // set to a folder, every new program is written there as <stage>_<hash>.bin for study.
 

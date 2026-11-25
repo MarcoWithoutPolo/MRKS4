@@ -23,6 +23,12 @@ namespace {
 constexpr uint32_t kEndpgm = 0xBF810000u;
 uint32_t sop1(uint32_t op, uint32_t sdst, uint32_t ssrc0) { return (0x17Du << 23) | (sdst << 16) | (op << 8) | ssrc0; }
 uint32_t sopp(uint32_t op, uint16_t imm) { return (0x17Fu << 23) | (op << 16) | imm; }
+uint32_t sop2(uint32_t op, uint32_t sdst, uint32_t s0, uint32_t s1) { return (2u << 30) | (op << 23) | (sdst << 16) | (s1 << 8) | s0; }
+uint32_t sopc(uint32_t op, uint32_t s0, uint32_t s1) { return (0x17Eu << 23) | (op << 16) | (s1 << 8) | s0; }
+uint32_t sopk(uint32_t op, uint32_t sdst, uint16_t imm) { return (0xBu << 28) | (op << 23) | (sdst << 16) | imm; }
+uint32_t vopc(uint32_t op, uint32_t src0, uint32_t vsrc1) { return (0x3Eu << 25) | (op << 17) | (vsrc1 << 9) | src0; }
+// A branch at dword `at` to dword `to`: SIMM16 counts dwords after the branch.
+uint16_t rel(int at, int to) { return static_cast<uint16_t>(to - (at + 1)); }
 uint32_t smrd(uint32_t op, uint32_t sdst, uint32_t sbase_pair, uint32_t offset) {
     return (0x18u << 27) | (op << 22) | (sdst << 15) | (sbase_pair << 9) | (1u << 8) | offset;
 }
@@ -126,12 +132,12 @@ TEST_CASE(translate_pixel_shader_sampling_a_texture) {
 }
 
 TEST_CASE(translation_names_what_it_cannot_do_yet) {
-    // A branch.
-    const std::vector<uint32_t> branch = {sopp(2, 1), kEndpgm, kEndpgm};
-    CHECK_THROWS_WITH(translate_words(branch, gcn::ShaderKind::Vertex), "S_BRANCH is not translated yet");
-    // A vector compare (per-lane masks).
-    const std::vector<uint32_t> cmp = {(0x3Eu << 25) | (0x81u << 17) | (0u << 9) | 128u, kEndpgm};
-    CHECK_THROWS_WITH(translate_words(cmp, gcn::ShaderKind::Vertex), "V_CMP_LT_I32");
+    // A branch out of the program.
+    const std::vector<uint32_t> branch = {sopp(2, 7), kEndpgm};
+    CHECK_THROWS_WITH(translate_words(branch, gcn::ShaderKind::Vertex), "ends without S_ENDPGM");  // decode_program reads on
+    // A class compare (IEEE class mask): not yet.
+    const std::vector<uint32_t> cmp = {vopc(0x88, 128, 0), kEndpgm};
+    CHECK_THROWS_WITH(translate_words(cmp, gcn::ShaderKind::Vertex), "V_CMP_CLASS_F32");
     // A descriptor the shader computed itself.
     const std::vector<uint32_t> computed = {sop1(3, 0, 128), smrd(8, 4, 0, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(computed, gcn::ShaderKind::Pixel), "computed by the shader");
@@ -258,6 +264,64 @@ TEST_CASE(image_descriptors_are_specialized) {
     check_valid(t, "ps_swizzle");
     draw.user_data[3] = 10u << 28;  // 3D
     CHECK_THROWS_WITH(gcn::translate(program, o), "image type 10");
+}
+
+namespace {
+bool has_opcode(const std::vector<uint32_t>& spirv, uint32_t opcode) {
+    for (std::size_t i = 5; i < spirv.size(); i += spirv[i] >> 16) {
+        if ((spirv[i] & 0xFFFFu) == opcode) return true;
+        if ((spirv[i] >> 16) == 0) break;
+    }
+    return false;
+}
+}  // namespace
+
+TEST_CASE(translate_divergent_if_with_masks) {
+    // if (v2 > 0.5) v3 = 1.0;  v4 = vcc ? v3 : 0;  colour = (v3, v4, 0, 0)
+    std::vector<uint32_t> w = {
+        vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 1, 0, 0),  // 0, 1: v2 = attr0.x
+        vop1(1, 3, 128),                               // 2: v_mov_b32 v3, 0
+        vopc(0x04, 240, 2),                            // 3: v_cmp_gt_f32 vcc, 0.5, v2  (0.5 > v2)
+        sop1(36, 0, 106),                              // 4: s_and_saveexec_b64 s[0:1], vcc
+        sopp(8, rel(5, 7)),                            // 5: s_cbranch_execz -> 7
+        vop1(1, 3, 242),                               // 6: v_mov_b32 v3, 1.0
+        sop2(17, 126, 126, 0),                         // 7: s_or_b64 exec, exec, s[0:1]
+        vop2(0, 4, 128, 3),                            // 8: v_cndmask_b32 v4, 0, v3, vcc
+        vop2(47, 5, 256 + 3, 4),                       // 9: v_cvt_pkrtz_f16_f32 v5, v3, v4
+    };
+    append(w, exp(0, 0xF, true, true, {5, 5}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    CHECK(has_opcode(t.spirv, 339));  // OpGroupNonUniformBallot
+    CHECK(has_opcode(t.spirv, 251));  // OpSwitch: the dispatch loop
+    check_valid(t, "ps_if");
+}
+
+TEST_CASE(translate_counted_loop) {
+    // s2 = 3; do { v1 += 1.0; s2 -= 1 } while (s2 != 0)
+    std::vector<uint32_t> w = {
+        sopk(0, 2, 3),                 // 0: s_movk_i32 s2, 3
+        vop1(1, 1, 128),               // 1: v_mov_b32 v1, 0
+        vop2(3, 1, 242, 1),            // 2: v_add_f32 v1, 1.0, v1   <- loop
+        sop2(1, 2, 2, 129),            // 3: s_sub_u32 s2, s2, 1
+        sopc(7, 2, 128),               // 4: s_cmp_lg_u32 s2, 0
+        sopp(5, rel(5, 2)),            // 5: s_cbranch_scc1 -> 2
+    };
+    append(w, exp(12, 0xF, false, true, {1, 1, 1, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Vertex);
+    CHECK(has_opcode(t.spirv, 246));  // OpLoopMerge
+    check_valid(t, "vs_loop");
+}
+
+TEST_CASE(translate_discard) {
+    // v_cmpx_lt_f32 0.5, v2 keeps lanes where 0.5 < v2; the others are discarded at exp null.
+    std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 1, 0, 0), vopc(0x11, 240, 2)};
+    append(w, exp(9, 0, false, true, {}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    CHECK(has_opcode(t.spirv, 252));  // OpKill
+    check_valid(t, "ps_discard");
 }
 
 int main() { return tf::run_all(); }

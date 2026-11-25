@@ -2,6 +2,8 @@
 
 #include "shaders.hpp"
 
+#include "ps4/gcn.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -67,8 +69,15 @@ const ShaderProgram& shader_at(ShaderStage stage, uint64_t address) {
     // Guest addresses are host pointers (gpu.hpp).
     const auto* words = reinterpret_cast<const uint32_t*>(static_cast<uintptr_t>(address));
     std::size_t n = 0;
-    while (n < kMaxShaderDwords && words[n] != kSEndpgm) ++n;
-    if (n == kMaxShaderDwords) {
+    try {
+        std::size_t dwords = 0;
+        for (const auto& in : gcn::decode_program(words, kMaxShaderDwords)) dwords += in.size;
+        n = dwords - 1;  // index of the final S_ENDPGM
+    } catch (const std::exception&) {
+        // Not decodable: the first S_ENDPGM word ends it (translation will report the cause).
+        while (n < kMaxShaderDwords && words[n] != kSEndpgm) ++n;
+    }
+    if (n >= kMaxShaderDwords) {
         g_programs.erase({stage, address});
         throw std::runtime_error(std::string(stage_name(stage)) + " shader at " + std::to_string(address) +
                                  ": no S_ENDPGM within " + std::to_string(kMaxShaderDwords) + " dwords");

@@ -93,8 +93,19 @@ treat them as ordinary instructions.
 - **Inputs / outputs.** Vertex shaders: v0 = vertex index, `exp pos0` = Position, `exp paramN` =
   location N. Pixel shaders: V_INTERP of attribute N reads the location SPI_PS_INPUT_CNTL_N's
   OFFSET [5:0] names, `exp mrtN` = colour location N; compressed exports are unpacked halves.
-- **EXEC.** Only "every lane" is modelled: EXEC may be copied, saved and restored (also through
-  SGPR pairs) and put in whole-quad mode; anything that could clear lanes throws.
+- **Lane masks.** Programs without compares, branches or EXEC changes keep EXEC as "every lane"
+  (copies, saves, restores and whole-quad mode of it). The others get real masks: a GCN wave is a
+  Vulkan subgroup, EXEC starts as the ballot of the running invocations, compares
+  (`V_CMP*`, also in VOP3) and carries (`V_ADD_I32`, `V_ADDC_U32`...) are ballots of their
+  per-lane results in active lanes, a lane reads its own bit of a mask with
+  `SubgroupLocalInvocationId` (`V_CNDMASK_B32`, carry-in), and vector writes and outputs only
+  change in active lanes. Mask ALU (`S_*_B64`, the `S_*_SAVEEXEC_B64` family, `S_WQM_B64`) runs on
+  the uniform mask words. A pixel whose lane is off at its valid-mask export is discarded
+  (`OpKill`). Needs subgroup ballot and shuffle in vertex and fragment shaders (Vulkan 1.1).
+- **Branches.** Scalar branches are uniform across the wave. Programs with branches become basic
+  blocks run by a dispatch loop (`loop { switch (pc) { ... } }`), structured for any branch
+  pattern; recognising if / loop shapes is a later optimisation. A program ends at the
+  S_ENDPGM no earlier branch jumps past (`decode_program`, and the shader registry).
 - **Vertex formats.** Typed loads convert 8/16/32-bit components and the packed 2_10_10_10.
   NFMT 6 ("snorm_ogl") is OpenGL's legacy signed-normalized mapping (2c + 1) / (2^b − 1); the
   test title stores 16-bit positions that way. 2_10_10_10 is taken as X [9:0], Y [19:10],
@@ -110,10 +121,11 @@ guarded with VirtualQuery, whose answers are cached for a second because the cal
 milliseconds in a relinked title's address space. With `PS4RL_STATS=1` the stats line reports the
 share of draws whose shaders are ready, the cost per draw, and the reasons blocking most draws.
 
-Test title, main loop (about 10,000 draws a frame): shaders ready for 75.7 % of draws, about 8 µs
-of preparation per draw (debug build). What blocks the rest, by draws blocked: vector compares
-and branches (V_CMP_*: per-lane masks and control flow), then 1D images (IMAGE_SAMPLE on T# type
-8). Offline, `ps4rl_gcn_dis --translate --spv <dir>` translates dumped programs that need no
+Test title, main loop (about 10,000 draws a frame): shaders ready for 92.7 % of draws, about 9 µs
+of preparation per draw (debug build); all 742 translations made in a 40-second run pass
+`spirv-val` (`PS4RL_DUMP_SPIRV=<dir>` writes them). What blocks the rest, by draws blocked: image
+instructions (IMAGE_SAMPLE on 1D images, IMAGE_LOAD_MIP, IMAGE_SAMPLE_C_LZ, IMAGE_GATHER4_*) and
+the cube-map helpers (V_CUBE*). Offline, `ps4rl_gcn_dis --translate --spv <dir>` translates dumped programs that need no
 draw-time values; every translated program passes `spirv-val`.
 
 ## Stages
@@ -123,4 +135,4 @@ draw-time values; every translated program passes `spirv-val`.
 | G0 | Name every GNM import of the test title (`docs/nids_extra.csv`) | done |
 | G1 | Driver without drawing: queues, submissions, sync packets (memory writes, waits, end-of-pipe events), flips of black frames; draws/dispatches counted, not rendered | done: the test title's main loop runs at 60 flips/s (`PS4RL_STATS=1` prints the rates) |
 | G2 | First pixels: detile and present flipped buffers (applying the port gamma the title set with sceVideoOutAdjustColor_); clears and DMA packets | |
-| G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | in progress: draw-time translation with descriptor tables and fetch shaders, shaders ready for 75.7 % of the test title's draws; next: control flow, then pipelines and drawing |
+| G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | in progress: draw-time translation (descriptor tables, fetch shaders, lane masks, branches), shaders ready for 92.7 % of the test title's draws; next: remaining image instructions, then pipelines and drawing |

@@ -9,7 +9,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -142,6 +145,15 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         options.draw = &draw;
         entries.push_back(std::make_unique<gcn::Translation>(gcn::translate(prog, options)));
         ++g_stats.translations;
+        // PS4RL_DUMP_SPIRV=<dir>: every translation as <stage>_<address>_<n>.spv (check with spirv-val).
+        if (const char* dir = std::getenv("PS4RL_DUMP_SPIRV"); dir != nullptr && *dir != '\0') {
+            char name[80];
+            std::snprintf(name, sizeof name, "%s_%llx_%u.spv", vs ? "vs" : "ps", static_cast<unsigned long long>(program.address),
+                          static_cast<unsigned>(g_stats.translations));
+            std::ofstream out(std::filesystem::path(dir) / name, std::ios::binary);
+            const auto& spv = entries.back()->spirv;
+            out.write(reinterpret_cast<const char*>(spv.data()), static_cast<std::streamsize>(spv.size() * 4));
+        }
         return true;
     } catch (const std::exception& e) {
         const std::string reason = e.what();

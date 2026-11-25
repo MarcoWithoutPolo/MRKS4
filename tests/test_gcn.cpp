@@ -135,4 +135,10 @@ TEST_CASE(decode_rejects_what_it_does_not_know) {
     CHECK_EQ(std::string(gcn::format_name(gcn::Format::MIMG)), std::string("MIMG"));
 }
 
+TEST_CASE(decode_program_reads_past_an_early_end) {
+    // s_cbranch_scc0 over an early S_ENDPGM: the program continues after it.
+    const std::vector<uint32_t> code = {(0x17Fu << 23) | (4u << 16) | 1u, kEndpgm, (0x3Fu << 25) | (1u << 9) | 128u, kEndpgm};
+    CHECK_EQ(gcn::decode_program(code.data(), code.size()).size(), 4u);
+}
+
 int main() { return tf::run_all(); }

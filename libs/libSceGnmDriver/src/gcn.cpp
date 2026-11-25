@@ -302,11 +302,17 @@ Instruction decode(const uint32_t* code, std::size_t count, std::size_t pos) {
 std::vector<Instruction> decode_program(const uint32_t* code, std::size_t count) {
     std::vector<Instruction> out;
     std::size_t pos = 0;
+    int64_t furthest = 0;  // the furthest branch target seen: code continues at least that far
     while (true) {
         if (pos >= count) throw std::runtime_error("GCN program ends without S_ENDPGM");
         out.push_back(decode(code, count, pos));
-        pos += out.back().size;
-        if (out.back().format == Format::SOPP && out.back().opcode == 1) return out;  // S_ENDPGM
+        const Instruction& in = out.back();
+        // SOPP 2..9: S_BRANCH and S_CBRANCH_*; the target is SIMM16 dwords after the next one.
+        if (in.format == Format::SOPP && in.opcode >= 2 && in.opcode <= 9) {
+            furthest = std::max<int64_t>(furthest, static_cast<int64_t>(pos) + 1 + in.simm16);
+        }
+        pos += in.size;
+        if (in.format == Format::SOPP && in.opcode == 1 && static_cast<int64_t>(pos) > furthest) return out;  // S_ENDPGM
     }
 }
 

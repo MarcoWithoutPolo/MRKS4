@@ -9,6 +9,7 @@
 #include <spirv/unified1/GLSL.std.450.h>
 
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -102,7 +103,7 @@ private:
 
     void write_sgpr(const Instruction& in, uint32_t code, uint32_t value,
                     std::optional<DwordSource> source = std::nullopt) {
-        if (code == op::kExecLo || code == op::kExecHi) not_translated(in, "writes EXEC");
+        if ((code == op::kExecLo || code == op::kExecHi) && !dynamic_) not_translated(in, "writes EXEC");
         full_.erase(code & ~1u);  // the pair no longer holds a known full mask
         m_.op_void(spv::OpStore, {sgpr_var(in, code), value});
         if (code <= op::kSgprLast) sources_[code] = source;
@@ -110,7 +111,50 @@ private:
     std::optional<DwordSource> source_of(uint32_t code) const {
         return code <= op::kSgprLast ? sources_[code] : std::nullopt;
     }
-    void write_vgpr(uint32_t index, uint32_t value) { m_.op_void(spv::OpStore, {vgpr_var(index), value}); }
+    void write_vgpr(uint32_t index, uint32_t value) {
+        if (dynamic_) value = select(active(), value, m_.op(spv::OpLoad, u32_, {vgpr_var(index)}), u32_);
+        m_.op_void(spv::OpStore, {vgpr_var(index), value});
+    }
+
+    // ---- lanes and masks (programs with compares, branches or EXEC changes) ----
+    // EXEC, VCC and SGPR-pair masks hold the real per-lane bits of the subgroup (ballots); a
+    // lane's own bit is tested with SubgroupLocalInvocationId. Scalar values stay uniform.
+    uint32_t lane() { return m_.op(spv::OpLoad, u32_, {lane_var_}); }
+    uint32_t lane_bit(uint32_t lo, uint32_t hi) {
+        const uint32_t l = lane();
+        const uint32_t word = select(m_.op(spv::OpUGreaterThanEqual, bool_, {l, u(32)}), hi, lo, u32_);
+        const uint32_t bit = m_.op(spv::OpBitwiseAnd, u32_,
+                                   {m_.op(spv::OpShiftRightLogical, u32_, {word, m_.op(spv::OpBitwiseAnd, u32_, {l, u(31)})}), u(1)});
+        return m_.op(spv::OpINotEqual, bool_, {bit, u(0)});
+    }
+    uint32_t load_reg(uint32_t code, const char* name) { return m_.op(spv::OpLoad, u32_, {reg_var(sgprs_, code, name)}); }
+    uint32_t active() { return lane_bit(load_reg(op::kExecLo, "exec_lo"), load_reg(op::kExecHi, "exec_hi")); }
+    std::pair<uint32_t, uint32_t> ballot(uint32_t cond) {
+        const uint32_t b = m_.op(spv::OpGroupNonUniformBallot, v4u_, {u(spv::ScopeSubgroup), cond});
+        return {m_.op(spv::OpCompositeExtract, u32_, {b, 0}), m_.op(spv::OpCompositeExtract, u32_, {b, 1})};
+    }
+    uint32_t nonzero(std::pair<uint32_t, uint32_t> v) {
+        return m_.op(spv::OpINotEqual, bool_, {m_.op(spv::OpBitwiseOr, u32_, {v.first, v.second}), u(0)});
+    }
+    std::pair<uint32_t, uint32_t> read_pair(const Instruction& in, uint32_t code) {
+        if (code <= op::kSgprLast - 1 || code == op::kVccLo || code == op::kExecLo) return {read(in, code), read(in, code + 1)};
+        if (code == op::kZero || (code >= op::kIntPosFirst && code <= op::kIntNegLast)) {  // sign-extended
+            return {read(in, code), u(code >= op::kIntNegFirst ? 0xFFFFFFFFu : 0u)};
+        }
+        if (code == op::kLiteral) return {u(in.literal), u(0)};
+        not_translated(in, "64-bit operand " + operand_text(code, in.literal));
+    }
+    void write_pair(const Instruction& in, uint32_t code, std::pair<uint32_t, uint32_t> v) {
+        if (code != op::kVccLo && code != op::kExecLo && (code > op::kSgprLast - 1 || code % 2 != 0)) {
+            not_translated(in, "64-bit destination " + operand_text(code, 0));
+        }
+        write_sgpr(in, code, v.first);
+        write_sgpr(in, code + 1, v.second);
+    }
+    bool scalar64(const Instruction& in, const std::string& name);
+    void compare(const Instruction& in);
+    void kill_inactive();
+    void emit_blocks(const std::vector<Instruction>& program);
     void write_scc(uint32_t cond) { m_.op_void(spv::OpStore, {scc_var(), select(cond, u(1), u(0), u32_)}); }
 
     // VOP3 input modifiers on float sources, output modifiers on float results.
@@ -176,6 +220,8 @@ private:
     std::optional<DwordSource> sources_[op::kSgprLast + 1];  // where each SGPR's value comes from
     std::vector<uint32_t> slot_values_;                      // table words for opt_.draw
     bool in_fetch_ = false;
+    bool dynamic_ = false;   // real lane masks (see lane_bit)
+    uint32_t lane_var_ = 0;  // SubgroupLocalInvocationId
     // 64-bit register pairs (by their even first code) known to hold "every lane": EXEC at
     // entry, and copies of it. EXEC may only ever be set from such a pair.
     std::set<uint32_t> full_{op::kExecLo};
@@ -313,7 +359,84 @@ void Translator::scalar(const Instruction& in) {
         write_sgpr(in, in.dst, u(static_cast<uint32_t>(in.simm16)));
         return;
     }
-    if (name == "S_MOV_B64" || name == "S_WQM_B64") {
+    if (scalar64(in, name)) return;
+    if (in.format == Format::SOPC) {
+        const uint32_t a = read(in, in.src[0]), b = read(in, in.src[1]);
+        static const std::map<std::string, spv::Op> cmps = {
+            {"S_CMP_EQ_I32", spv::OpIEqual},          {"S_CMP_LG_I32", spv::OpINotEqual},
+            {"S_CMP_GT_I32", spv::OpSGreaterThan},    {"S_CMP_GE_I32", spv::OpSGreaterThanEqual},
+            {"S_CMP_LT_I32", spv::OpSLessThan},       {"S_CMP_LE_I32", spv::OpSLessThanEqual},
+            {"S_CMP_EQ_U32", spv::OpIEqual},          {"S_CMP_LG_U32", spv::OpINotEqual},
+            {"S_CMP_GT_U32", spv::OpUGreaterThan},    {"S_CMP_GE_U32", spv::OpUGreaterThanEqual},
+            {"S_CMP_LT_U32", spv::OpULessThan},       {"S_CMP_LE_U32", spv::OpULessThanEqual}};
+        const auto it = cmps.find(name);
+        if (it != cmps.end()) {
+            write_scc(m_.op(it->second, bool_, {a, b}));
+            return;
+        }
+        if (name == "S_BITCMP0_B32" || name == "S_BITCMP1_B32") {
+            const uint32_t bit = m_.op(spv::OpBitwiseAnd, u32_,
+                                       {m_.op(spv::OpShiftRightLogical, u32_, {a, m_.op(spv::OpBitwiseAnd, u32_, {b, u(31)})}), u(1)});
+            write_scc(m_.op(name == "S_BITCMP1_B32" ? spv::OpINotEqual : spv::OpIEqual, bool_, {bit, u(0)}));
+            return;
+        }
+        not_translated(in);
+    }
+    if (in.format == Format::SOPK) {
+        const uint32_t d = read(in, in.dst);
+        const uint32_t k = u(static_cast<uint32_t>(in.simm16));                       // sign-extended
+        const uint32_t ku = u(static_cast<uint32_t>(static_cast<uint16_t>(in.simm16)));  // zero-extended
+        static const std::map<std::string, spv::Op> cmps = {
+            {"S_CMPK_EQ_I32", spv::OpIEqual},       {"S_CMPK_LG_I32", spv::OpINotEqual},
+            {"S_CMPK_GT_I32", spv::OpSGreaterThan}, {"S_CMPK_GE_I32", spv::OpSGreaterThanEqual},
+            {"S_CMPK_LT_I32", spv::OpSLessThan},    {"S_CMPK_LE_I32", spv::OpSLessThanEqual},
+            {"S_CMPK_EQ_U32", spv::OpIEqual},       {"S_CMPK_LG_U32", spv::OpINotEqual},
+            {"S_CMPK_GT_U32", spv::OpUGreaterThan}, {"S_CMPK_GE_U32", spv::OpUGreaterThanEqual},
+            {"S_CMPK_LT_U32", spv::OpULessThan},    {"S_CMPK_LE_U32", spv::OpULessThanEqual}};
+        const auto it = cmps.find(name);
+        if (it != cmps.end()) {
+            write_scc(m_.op(it->second, bool_, {d, name.back() == '2' && name[name.size() - 3] == 'U' ? ku : k}));
+            return;
+        }
+        if (name == "S_ADDK_I32") {
+            const uint32_t r = m_.op(spv::OpIAdd, u32_, {d, k});
+            // Signed overflow: both inputs share a sign the result does not.
+            const uint32_t ov = m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpBitwiseXor, u32_, {d, r}), m_.op(spv::OpBitwiseXor, u32_, {k, r})});
+            write_scc(m_.op(spv::OpSLessThan, bool_, {to_i(ov), m_.constant_i32(0)}));
+            write_sgpr(in, in.dst, r);
+            return;
+        }
+        if (name == "S_MULK_I32") {
+            write_sgpr(in, in.dst, m_.op(spv::OpIMul, u32_, {d, k}));
+            return;
+        }
+        if (name == "S_CMOVK_I32") {
+            write_sgpr(in, in.dst, select(m_.op(spv::OpINotEqual, bool_, {read(in, op::kScc), u(0)}), k, d, u32_));
+            return;
+        }
+        not_translated(in);
+    }
+    if (in.format == Format::SOP1 && name != "S_MOV_B64" && name != "S_WQM_B64") {
+        const uint32_t a = read(in, in.src[0]);
+        if (name == "S_NOT_B32") {
+            const uint32_t r = m_.op(spv::OpNot, u32_, {a});
+            write_scc(m_.op(spv::OpINotEqual, bool_, {r, u(0)}));
+            write_sgpr(in, in.dst, r);
+            return;
+        }
+        if (name == "S_BCNT1_I32_B32") {
+            const uint32_t r = m_.op(spv::OpBitCount, u32_, {a});
+            write_scc(m_.op(spv::OpINotEqual, bool_, {r, u(0)}));
+            write_sgpr(in, in.dst, r);
+            return;
+        }
+        if (name == "S_FF1_I32_B32") {  // lowest set bit, -1 when none (FindILsb gives -1 for 0)
+            write_sgpr(in, in.dst, ext(GLSLstd450FindILsb, u32_, {a}));
+            return;
+        }
+        not_translated(in);
+    }
+    if ((name == "S_MOV_B64" || name == "S_WQM_B64") && !dynamic_) {
         // Copies of a full mask, and whole-quad mode of one, stay full. EXEC only ever takes
         // such a value here: anything that could clear lanes is control flow (not yet).
         const uint32_t src = in.src[0];
@@ -356,6 +479,36 @@ void Translator::scalar(const Instruction& in) {
             write_scc(m_.op(spv::OpULessThan, bool_, {a, b}));  // borrow
         } else if (name == "S_MUL_I32") {
             r = m_.op(spv::OpIMul, u32_, {a, b});
+        } else if (name == "S_ADD_I32" || name == "S_SUB_I32") {
+            const bool add = name == "S_ADD_I32";
+            r = m_.op(add ? spv::OpIAdd : spv::OpISub, u32_, {a, b});
+            // Signed overflow: add when a and b share a sign r does not; sub when a and b differ
+            // in sign and r differs from a.
+            const uint32_t ov = add ? m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpBitwiseXor, u32_, {a, r}), m_.op(spv::OpBitwiseXor, u32_, {b, r})})
+                                    : m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpBitwiseXor, u32_, {a, b}), m_.op(spv::OpBitwiseXor, u32_, {a, r})});
+            write_scc(m_.op(spv::OpSLessThan, bool_, {to_i(ov), m_.constant_i32(0)}));
+        } else if (name == "S_ADDC_U32" || name == "S_SUBB_U32") {
+            const uint32_t cin = read(in, op::kScc);
+            const uint32_t st = m_.type_struct({u32_, u32_});
+            if (name == "S_ADDC_U32") {
+                const uint32_t t = m_.op(spv::OpIAddCarry, st, {a, b});
+                const uint32_t t2 = m_.op(spv::OpIAddCarry, st, {m_.op(spv::OpCompositeExtract, u32_, {t, 0}), cin});
+                r = m_.op(spv::OpCompositeExtract, u32_, {t2, 0});
+                write_scc(m_.op(spv::OpINotEqual, bool_, {m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpCompositeExtract, u32_, {t, 1}), m_.op(spv::OpCompositeExtract, u32_, {t2, 1})}), u(0)}));
+            } else {
+                const uint32_t t = m_.op(spv::OpISubBorrow, st, {a, b});
+                const uint32_t t2 = m_.op(spv::OpISubBorrow, st, {m_.op(spv::OpCompositeExtract, u32_, {t, 0}), cin});
+                r = m_.op(spv::OpCompositeExtract, u32_, {t2, 0});
+                write_scc(m_.op(spv::OpINotEqual, bool_, {m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpCompositeExtract, u32_, {t, 1}), m_.op(spv::OpCompositeExtract, u32_, {t2, 1})}), u(0)}));
+            }
+        } else if (name == "S_CSELECT_B32") {
+            r = select(m_.op(spv::OpINotEqual, bool_, {read(in, op::kScc), u(0)}), a, b, u32_);
+        } else if (name == "S_MIN_I32" || name == "S_MAX_I32" || name == "S_MIN_U32" || name == "S_MAX_U32") {
+            const bool min = name.compare(2, 3, "MIN") == 0, sgn = name.back() == '2' && name[name.size() - 3] == 'I';
+            const spv::Op cmp = min ? (sgn ? spv::OpSLessThan : spv::OpULessThan) : (sgn ? spv::OpSGreaterThan : spv::OpUGreaterThan);
+            const uint32_t pick_a = m_.op(cmp, bool_, {a, b});
+            r = select(pick_a, a, b, u32_);
+            write_scc(pick_a);  // SCC = 1 if S0 is chosen
         } else {
             if (name == "S_AND_B32") r = m_.op(spv::OpBitwiseAnd, u32_, {a, b});
             else if (name == "S_OR_B32") r = m_.op(spv::OpBitwiseOr, u32_, {a, b});
@@ -376,6 +529,157 @@ void Translator::scalar(const Instruction& in) {
         return;
     }
     not_translated(in);
+}
+
+bool Translator::scalar64(const Instruction& in, const std::string& name) {
+    using Pair = std::pair<uint32_t, uint32_t>;
+    auto each = [&](Pair a, Pair b, spv::Op o) { return Pair{m_.op(o, u32_, {a.first, b.first}), m_.op(o, u32_, {a.second, b.second})}; };
+    auto inv = [&](Pair a) { return Pair{m_.op(spv::OpNot, u32_, {a.first}), m_.op(spv::OpNot, u32_, {a.second})}; };
+    // The two-input mask logic shared by S_*_B64 and S_*_SAVEEXEC_B64.
+    auto logic = [&](const std::string& opname, Pair a, Pair b, bool* known) -> Pair {
+        *known = true;
+        if (opname == "AND") return each(a, b, spv::OpBitwiseAnd);
+        if (opname == "OR") return each(a, b, spv::OpBitwiseOr);
+        if (opname == "XOR") return each(a, b, spv::OpBitwiseXor);
+        if (opname == "ANDN2") return each(a, inv(b), spv::OpBitwiseAnd);
+        if (opname == "ORN2") return each(a, inv(b), spv::OpBitwiseOr);
+        if (opname == "NAND") return inv(each(a, b, spv::OpBitwiseAnd));
+        if (opname == "NOR") return inv(each(a, b, spv::OpBitwiseOr));
+        if (opname == "XNOR") return inv(each(a, b, spv::OpBitwiseXor));
+        *known = false;
+        return {};
+    };
+    if (name == "S_MOV_B64" && dynamic_) {  // with real masks (programs without them take the path in scalar())
+        const Pair v = read_pair(in, in.src[0]);
+        const auto lo = source_of(in.src[0]), hi = source_of(in.src[0] + 1);
+        write_pair(in, in.dst, v);
+        if (in.dst <= op::kSgprLast - 1) {  // a copied pointer or descriptor keeps its source
+            sources_[in.dst] = in.src[0] <= op::kSgprLast - 1 ? lo : std::nullopt;
+            sources_[in.dst + 1] = in.src[0] <= op::kSgprLast - 1 ? hi : std::nullopt;
+        }
+        return true;
+    }
+    if (name == "S_WQM_B64" && dynamic_) {  // a quad is on when any of its four lanes is
+        const Pair v = read_pair(in, in.src[0]);
+        auto wqm = [&](uint32_t w) {
+            uint32_t any = w;
+            for (uint32_t sh = 1; sh < 4; ++sh) any = m_.op(spv::OpBitwiseOr, u32_, {any, m_.op(spv::OpShiftRightLogical, u32_, {w, u(sh)})});
+            const uint32_t q = m_.op(spv::OpBitwiseAnd, u32_, {any, u(0x11111111u)});
+            return m_.op(spv::OpIMul, u32_, {q, u(0xF)});
+        };
+        const Pair r{wqm(v.first), wqm(v.second)};
+        write_pair(in, in.dst, r);
+        write_scc(nonzero(r));
+        return true;
+    }
+    if (name == "S_NOT_B64") {
+        const Pair r = inv(read_pair(in, in.src[0]));
+        write_pair(in, in.dst, r);
+        write_scc(nonzero(r));
+        return true;
+    }
+    if (name == "S_BCNT1_I32_B64") {
+        const Pair v = read_pair(in, in.src[0]);
+        const uint32_t r = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpBitCount, u32_, {v.first}), m_.op(spv::OpBitCount, u32_, {v.second})});
+        write_scc(m_.op(spv::OpINotEqual, bool_, {r, u(0)}));
+        write_sgpr(in, in.dst, r);
+        return true;
+    }
+    if (name == "S_FF1_I32_B64") {
+        const Pair v = read_pair(in, in.src[0]);
+        const uint32_t lo_bit = ext(GLSLstd450FindILsb, u32_, {v.first});
+        const uint32_t hi_bit = m_.op(spv::OpIAdd, u32_, {ext(GLSLstd450FindILsb, u32_, {v.second}), u(32)});
+        const uint32_t hi_or_none = select(m_.op(spv::OpINotEqual, bool_, {v.second, u(0)}), hi_bit, u(0xFFFFFFFFu), u32_);
+        write_sgpr(in, in.dst, select(m_.op(spv::OpINotEqual, bool_, {v.first, u(0)}), lo_bit, hi_or_none, u32_));
+        return true;
+    }
+    if (name == "S_CSELECT_B64") {
+        const Pair a = read_pair(in, in.src[0]), b = read_pair(in, in.src[1]);
+        const uint32_t c = m_.op(spv::OpINotEqual, bool_, {read(in, op::kScc), u(0)});
+        write_pair(in, in.dst, {select(c, a.first, b.first, u32_), select(c, a.second, b.second, u32_)});
+        return true;
+    }
+    if (name.size() > 6 && name.compare(name.size() - 4, 4, "_B64") == 0 && name.rfind("S_", 0) == 0) {
+        const std::string body = name.substr(2, name.size() - 6);  // e.g. "AND", "ANDN2_SAVEEXEC"
+        bool known = false;
+        if (body.size() > 9 && body.compare(body.size() - 9, 9, "_SAVEEXEC") == 0) {
+            // D = EXEC; EXEC = S0 op EXEC; SCC = EXEC != 0.
+            if (!dynamic_) not_translated(in, "EXEC changes need lane masks");
+            const Pair s0 = read_pair(in, in.src[0]);
+            const Pair exec{load_reg(op::kExecLo, "exec_lo"), load_reg(op::kExecHi, "exec_hi")};
+            const Pair r = logic(body.substr(0, body.size() - 9), s0, exec, &known);
+            if (!known) not_translated(in);
+            write_pair(in, in.dst, exec);
+            write_pair(in, op::kExecLo, r);
+            write_scc(nonzero(r));
+            return true;
+        }
+        if (in.format == Format::SOP2) {
+            const Pair r = logic(body, read_pair(in, in.src[0]), read_pair(in, in.src[1]), &known);
+            if (known) {
+                write_pair(in, in.dst, r);
+                write_scc(nonzero(r));
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void Translator::compare(const Instruction& in) {
+    // V_CMP{,X,S,SX}_<op>_<type>: the result is a mask of the active lanes where the comparison
+    // holds; CMPX also writes it to EXEC.
+    const std::string name = in.name;
+    const std::size_t a = name.find('_', 2), b = name.rfind('_');
+    const std::string kind = name.substr(2, a - 2), cmp = name.substr(a + 1, b - a - 1), type = name.substr(b + 1);
+    if (!dynamic_) not_translated(in, "compares need lane masks");
+    if (cmp == "CLASS" || (type != "F32" && type != "I32" && type != "U32")) not_translated(in);
+    uint32_t cond = 0;
+    if (cmp == "F") {
+        cond = m_.constant_bool(false);
+    } else if (cmp == "TRU") {
+        cond = m_.constant_bool(true);
+    } else if (type == "F32") {
+        const uint32_t x = src_f(in, 0), y = src_f(in, 1);
+        static const std::map<std::string, spv::Op> ops = {
+            {"LT", spv::OpFOrdLessThan},          {"EQ", spv::OpFOrdEqual},          {"LE", spv::OpFOrdLessThanEqual},
+            {"GT", spv::OpFOrdGreaterThan},       {"LG", spv::OpFOrdNotEqual},       {"GE", spv::OpFOrdGreaterThanEqual},
+            {"NGE", spv::OpFUnordLessThan},       {"NLG", spv::OpFUnordEqual},       {"NGT", spv::OpFUnordLessThanEqual},
+            {"NLE", spv::OpFUnordGreaterThan},    {"NEQ", spv::OpFUnordNotEqual},    {"NLT", spv::OpFUnordGreaterThanEqual}};
+        const auto it = ops.find(cmp);
+        if (it != ops.end()) {
+            cond = m_.op(it->second, bool_, {x, y});
+        } else if (cmp == "O" || cmp == "U") {
+            const uint32_t nan = m_.op(spv::OpLogicalOr, bool_, {m_.op(spv::OpIsNan, bool_, {x}), m_.op(spv::OpIsNan, bool_, {y})});
+            cond = cmp == "U" ? nan : m_.op(spv::OpLogicalNot, bool_, {nan});
+        } else {
+            not_translated(in);
+        }
+    } else {
+        const uint32_t x = src_u(in, 0), y = src_u(in, 1);
+        const bool sgn = type == "I32";
+        static const std::map<std::string, std::pair<spv::Op, spv::Op>> ops = {
+            {"LT", {spv::OpSLessThan, spv::OpULessThan}},       {"EQ", {spv::OpIEqual, spv::OpIEqual}},
+            {"LE", {spv::OpSLessThanEqual, spv::OpULessThanEqual}}, {"GT", {spv::OpSGreaterThan, spv::OpUGreaterThan}},
+            {"LG", {spv::OpINotEqual, spv::OpINotEqual}},       {"GE", {spv::OpSGreaterThanEqual, spv::OpUGreaterThanEqual}}};
+        const auto it = ops.find(cmp);
+        if (it == ops.end()) not_translated(in);
+        cond = m_.op(sgn ? it->second.first : it->second.second, bool_, {x, y});
+    }
+    const auto mask = ballot(m_.op(spv::OpLogicalAnd, bool_, {cond, active()}));
+    write_pair(in, in.format == Format::VOPC ? op::kVccLo : in.dst, mask);
+    if (kind == "CMPX" || kind == "CMPSX") write_pair(in, op::kExecLo, mask);
+}
+
+void Translator::kill_inactive() {
+    // Pixels whose lane is off at the final export (with the valid-mask bit) are discarded.
+    const uint32_t alive = active();
+    const uint32_t merge = m_.id(), kill = m_.id();
+    m_.op_void(spv::OpSelectionMerge, {merge, spv::SelectionControlMaskNone});
+    m_.op_void(spv::OpBranchConditional, {alive, merge, kill});
+    m_.block(kill);
+    m_.op_void(spv::OpKill, {});
+    m_.block(merge);
 }
 
 void Translator::smrd(const Instruction& in) {
@@ -429,7 +733,68 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
     auto shift_amount = [&](uint32_t v) { return uop(spv::OpBitwiseAnd, v, u(31)); };
 
     if (name == "V_NOP") return;
-    if (name == "V_MOV_B32") return dst_u(in, U(0));
+    if (in.format == Format::VOP3 && in.opcode < 256) return compare(in);
+    auto mask_bit = [&](uint32_t code) {  // this lane's bit of a mask operand (VCC for VOP2)
+        const auto pair = read_pair(in, code);
+        return lane_bit(pair.first, pair.second);
+    };
+    if (name == "V_CNDMASK_B32") {
+        if (!dynamic_) not_translated(in, "masks need lane masks");
+        const uint32_t c = mask_bit(in.format == Format::VOP3 ? in.src[2] : op::kVccLo);
+        if (in.format == Format::VOP3 && (in.abs | in.neg) != 0) {  // float modifiers select between floats
+            return dst_f(in, select(c, src_f(in, 1), src_f(in, 0), f32_));
+        }
+        return dst_u(in, select(c, U(1), U(0), u32_));
+    }
+    if (name == "V_ADD_I32" || name == "V_SUB_I32" || name == "V_SUBREV_I32" || name == "V_ADDC_U32" ||
+        name == "V_SUBB_U32" || name == "V_SUBBREV_U32") {
+        // Carry / borrow out goes to VCC (VOP2) or the VOP3b scalar destination, as a mask.
+        if (!dynamic_) not_translated(in, "carries need lane masks");
+        const bool rev = name == "V_SUBREV_I32" || name == "V_SUBBREV_U32";
+        const bool add = name == "V_ADD_I32" || name == "V_ADDC_U32";
+        const bool with_carry = name == "V_ADDC_U32" || name == "V_SUBB_U32" || name == "V_SUBBREV_U32";
+        uint32_t x = U(0), y = U(1);
+        if (rev) std::swap(x, y);
+        const uint32_t st = m_.type_struct({u32_, u32_});
+        const spv::Op o = add ? spv::OpIAddCarry : spv::OpISubBorrow;
+        const uint32_t t = m_.op(o, st, {x, y});
+        uint32_t r = m_.op(spv::OpCompositeExtract, u32_, {t, 0});
+        uint32_t carry = m_.op(spv::OpCompositeExtract, u32_, {t, 1});
+        if (with_carry) {
+            const uint32_t cin = select(mask_bit(in.format == Format::VOP3 ? in.src[2] : op::kVccLo), u(1), u(0), u32_);
+            const uint32_t t2 = m_.op(o, st, {r, cin});
+            r = m_.op(spv::OpCompositeExtract, u32_, {t2, 0});
+            carry = m_.op(spv::OpBitwiseOr, u32_, {carry, m_.op(spv::OpCompositeExtract, u32_, {t2, 1})});
+        }
+        const auto mask = ballot(m_.op(spv::OpLogicalAnd, bool_, {m_.op(spv::OpINotEqual, bool_, {carry, u(0)}), active()}));
+        write_pair(in, in.format == Format::VOP3 ? in.sdst : op::kVccLo, mask);
+        return dst_u(in, r);
+    }
+    if (name == "V_READFIRSTLANE_B32") {  // to an SGPR: the value of the first active lane
+        if (!dynamic_) not_translated(in, "lane reads need lane masks");
+        const uint32_t lo = load_reg(op::kExecLo, "exec_lo"), hi = load_reg(op::kExecHi, "exec_hi");
+        const uint32_t first = select(m_.op(spv::OpINotEqual, bool_, {lo, u(0)}), ext(GLSLstd450FindILsb, u32_, {lo}),
+                                      select(m_.op(spv::OpINotEqual, bool_, {hi, u(0)}),
+                                             m_.op(spv::OpIAdd, u32_, {ext(GLSLstd450FindILsb, u32_, {hi}), u(32)}), u(0), u32_),
+                                      u32_);
+        const uint32_t v = m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), U(0), first});
+        write_sgpr(in, in.dst, v);
+        return;
+    }
+    if (name == "V_MBCNT_LO_U32_B32" || name == "V_MBCNT_HI_U32_B32") {
+        // Bits of S0 below this lane's position (low or high half of the wave) + S1.
+        if (!dynamic_) not_translated(in, "lane counts need lane masks");
+        const uint32_t l = lane();
+        const uint32_t ge32 = m_.op(spv::OpUGreaterThanEqual, bool_, {l, u(32)});
+        const uint32_t below = m_.op(spv::OpISub, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {u(1), m_.op(spv::OpBitwiseAnd, u32_, {l, u(31)})}), u(1)});
+        const uint32_t mask = name == "V_MBCNT_LO_U32_B32" ? select(ge32, u(0xFFFFFFFFu), below, u32_) : select(ge32, below, u(0), u32_);
+        return dst_u(in, m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpBitCount, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {U(0), mask})}), U(1)}));
+    }
+    if (name == "V_MOV_B32") {
+        // VOP3 moves with ABS / NEG are float moves (compilers negate with them).
+        if (in.format == Format::VOP3 && ((in.abs | in.neg) & 1u) != 0) return dst_f(in, F(0));
+        return dst_u(in, U(0));
+    }
     // Float arithmetic.
     if (name == "V_ADD_F32") return dst_f(in, fop(spv::OpFAdd, F(0), F(1)));
     if (name == "V_SUB_F32") return dst_f(in, fop(spv::OpFSub, F(0), F(1)));
@@ -493,6 +858,20 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         // specified as toward zero; the difference is one half-float ulp at most.
         const uint32_t pair = m_.op(spv::OpCompositeConstruct, v2f_, {F(0), F(1)});
         return dst_u(in, ext(GLSLstd450PackHalf2x16, u32_, {pair}));
+    }
+    if (name == "V_CVT_PKNORM_U16_F32" || name == "V_CVT_PKNORM_I16_F32") {  // S0 low, S1 high
+        const uint32_t pair = m_.op(spv::OpCompositeConstruct, v2f_, {F(0), F(1)});
+        return dst_u(in, ext(name == "V_CVT_PKNORM_U16_F32" ? GLSLstd450PackUnorm2x16 : GLSLstd450PackSnorm2x16, u32_, {pair}));
+    }
+    if (name == "V_CVT_PK_U16_U32") {  // {S1[15:0], S0[15:0]}
+        return dst_u(in, m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {U(0), u(0xFFFF)}),
+                                                        m_.op(spv::OpShiftLeftLogical, u32_, {U(1), u(16)})}));
+    }
+    if (name == "V_CVT_PK_U8_F32") {  // byte S1[1:0] of S2 = u8(S0), rounded and clamped
+        const uint32_t byte = m_.op(spv::OpConvertFToU, u32_, {ext(GLSLstd450FClamp, f32_, {ext(GLSLstd450RoundEven, f32_, {F(0)}), f(0.0f), f(255.0f)})});
+        const uint32_t shift = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {U(1), u(3)}), u(3)});
+        const uint32_t cleared = m_.op(spv::OpBitwiseAnd, u32_, {U(2), m_.op(spv::OpNot, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {u(0xFF), shift})})});
+        return dst_u(in, m_.op(spv::OpBitwiseOr, u32_, {cleared, m_.op(spv::OpShiftLeftLogical, u32_, {byte, shift})}));
     }
     // Integer and bit operations.
     if (name == "V_AND_B32") return dst_u(in, uop(spv::OpBitwiseAnd, U(0), U(1)));
@@ -704,6 +1083,7 @@ void Translator::image(const Instruction& in, const std::string& name) {
 
 void Translator::export_(const Instruction& in) {
     const unsigned target = in.exp_target;
+    if (dynamic_ && opt_.kind == ShaderKind::Pixel && in.exp_vm && (target <= 7 || target == 9)) kill_inactive();
     if (target == 9) return;  // null export: no colour output
     uint32_t c[4];
     auto vg = [&](unsigned r) { return m_.op(spv::OpLoad, u32_, {vgpr_var(r)}); };
@@ -737,7 +1117,13 @@ void Translator::export_(const Instruction& in) {
     } else {
         not_translated(in, "export target " + std::to_string(target));
     }
-    m_.op_void(spv::OpStore, {var, value});
+    uint32_t stored = value;
+    if (dynamic_) {  // SPIR-V 1.3 selects vectors with a vector of conditions
+        const uint32_t a = active();
+        const uint32_t all = m_.op(spv::OpCompositeConstruct, m_.type_vector(bool_, 4), {a, a, a, a});
+        stored = select(all, value, m_.op(spv::OpLoad, v4f_, {var}), v4f_);
+    }
+    m_.op_void(spv::OpStore, {var, stored});
 }
 
 bool Translator::step(const Instruction& in) {
@@ -745,7 +1131,7 @@ bool Translator::step(const Instruction& in) {
     switch (in.format) {
         case Format::SOPP:
             if (name == "S_ENDPGM") return true;
-            if (name.rfind("S_CBRANCH", 0) == 0 || name == "S_BRANCH") not_translated(in, "control flow");
+            if (name.rfind("S_CBRANCH", 0) == 0 || name == "S_BRANCH") not_translated(in, "a branch inside the fetch shader");
             scalar(in);
             return false;
         case Format::SOP1:
@@ -778,7 +1164,7 @@ bool Translator::step(const Instruction& in) {
         case Format::VOP1:
         case Format::VOP2:
         case Format::VOP3: vector_alu(in, name); return false;
-        case Format::VOPC: not_translated(in, "vector compares write per-lane masks (control flow)");
+        case Format::VOPC: compare(in); return false;
         case Format::VINTRP: interp(in); return false;
         case Format::MUBUF:
         case Format::MTBUF: buffer_load(in, name); return false;
@@ -786,6 +1172,107 @@ bool Translator::step(const Instruction& in) {
         case Format::EXP: export_(in); return false;
         default: not_translated(in);
     }
+}
+
+void Translator::emit_blocks(const std::vector<Instruction>& program) {
+    // Branches are wave-uniform (SCC, VCCZ, EXECZ...), so the program becomes basic blocks run
+    // by a dispatch loop: loop { switch (pc) { case block: ...; pc = next } } until pc = END.
+    // This is structured for any branch pattern; recognising if / loop shapes is an
+    // optimisation for later.
+    const std::size_t n = program.size();
+    std::vector<uint32_t> pos(n + 1, 0);
+    for (std::size_t i = 0; i < n; ++i) pos[i + 1] = pos[i] + program[i].size;
+    auto index_at = [&](int64_t dword, const Instruction& from) -> std::size_t {
+        const auto it = std::lower_bound(pos.begin(), pos.begin() + static_cast<long>(n), static_cast<uint32_t>(dword));
+        if (dword < 0 || it == pos.begin() + static_cast<long>(n) || *it != static_cast<uint32_t>(dword)) {
+            not_translated(from, "branch target outside the program");
+        }
+        return static_cast<std::size_t>(it - pos.begin());
+    };
+    auto is_branch = [&](const Instruction& in) {
+        const std::string nm = in.name;
+        return in.format == Format::SOPP && (nm == "S_BRANCH" || nm.rfind("S_CBRANCH", 0) == 0);
+    };
+    std::set<std::size_t> leaders{0};
+    std::vector<std::size_t> target(n, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        const Instruction& in = program[i];
+        if (is_branch(in)) {
+            target[i] = index_at(static_cast<int64_t>(pos[i]) + 1 + in.simm16, in);
+            leaders.insert(target[i]);
+            if (i + 1 < n) leaders.insert(i + 1);
+        } else if (std::strcmp(in.name, "S_ENDPGM") == 0 && i + 1 < n) {
+            leaders.insert(i + 1);
+        }
+    }
+    const std::vector<std::size_t> starts(leaders.begin(), leaders.end());
+    std::map<std::size_t, uint32_t> block_of;
+    for (std::size_t b = 0; b < starts.size(); ++b) block_of[starts[b]] = static_cast<uint32_t>(b);
+    const uint32_t end = static_cast<uint32_t>(starts.size());
+
+    const uint32_t pc = m_.local_variable(m_.type_pointer(spv::StorageClassFunction, u32_));
+    m_.op_void(spv::OpStore, {pc, u(0)});
+    const uint32_t header = m_.id(), body = m_.id(), cont = m_.id(), merge = m_.id(), sw_merge = m_.id();
+    std::vector<uint32_t> labels(starts.size());
+    for (auto& l : labels) l = m_.id();
+    m_.op_void(spv::OpBranch, {header});
+    m_.block(header);
+    m_.op_void(spv::OpLoopMerge, {merge, cont, spv::LoopControlMaskNone});
+    m_.op_void(spv::OpBranch, {body});
+    m_.block(body);
+    std::vector<uint32_t> sw{m_.op(spv::OpLoad, u32_, {pc}), sw_merge};
+    for (std::size_t b = 0; b < starts.size(); ++b) {
+        sw.push_back(static_cast<uint32_t>(b));
+        sw.push_back(labels[b]);
+    }
+    m_.op_void(spv::OpSelectionMerge, {sw_merge, spv::SelectionControlMaskNone});
+    m_.op_void(spv::OpSwitch, sw);
+    for (std::size_t b = 0; b < starts.size(); ++b) {
+        m_.block(labels[b]);
+        const std::size_t first = starts[b], last = b + 1 < starts.size() ? starts[b + 1] : n;
+        uint32_t next = 0;
+        bool decided = false;
+        for (std::size_t i = first; i < last && !decided; ++i) {
+            const Instruction& in = program[i];
+            const std::string nm = in.name;
+            if (nm == "S_ENDPGM") {
+                next = u(end);
+                decided = true;
+            } else if (is_branch(in)) {
+                const uint32_t taken = u(block_of.at(target[i]));
+                if (nm == "S_BRANCH") {
+                    next = taken;
+                } else {
+                    uint32_t cond = 0;
+                    const uint32_t scc = m_.op(spv::OpINotEqual, bool_, {read(in, op::kScc), u(0)});
+                    if (nm == "S_CBRANCH_SCC0") cond = m_.op(spv::OpLogicalNot, bool_, {scc});
+                    else if (nm == "S_CBRANCH_SCC1") cond = scc;
+                    else if (nm == "S_CBRANCH_VCCZ") cond = m_.op(spv::OpLogicalNot, bool_, {nonzero(read_pair(in, op::kVccLo))});
+                    else if (nm == "S_CBRANCH_VCCNZ") cond = nonzero(read_pair(in, op::kVccLo));
+                    else if (nm == "S_CBRANCH_EXECZ") cond = m_.op(spv::OpLogicalNot, bool_, {nonzero(read_pair(in, op::kExecLo))});
+                    else if (nm == "S_CBRANCH_EXECNZ") cond = nonzero(read_pair(in, op::kExecLo));
+                    else not_translated(in);
+                    if (i + 1 >= n) not_translated(in, "falls off the end of the program");
+                    next = select(cond, taken, u(block_of.at(i + 1)), u32_);
+                }
+                decided = true;
+            } else {
+                step(in);
+            }
+        }
+        if (!decided) {
+            if (last >= n) throw std::runtime_error("GCN translate: program without S_ENDPGM");
+            next = u(static_cast<uint32_t>(b + 1));
+        }
+        m_.op_void(spv::OpStore, {pc, next});
+        m_.op_void(spv::OpBranch, {sw_merge});
+    }
+    m_.block(sw_merge);
+    m_.op_void(spv::OpBranch, {cont});
+    m_.block(cont);
+    const uint32_t done = m_.op(spv::OpIEqual, bool_, {m_.op(spv::OpLoad, u32_, {pc}), u(end)});
+    m_.op_void(spv::OpBranchConditional, {done, merge, header});
+    m_.block(merge);
 }
 
 Translation Translator::run(const std::vector<Instruction>& program) {
@@ -814,14 +1301,48 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     m_.name(constants_, "constants");
     out_.bindings.push_back({ShaderBinding::Kind::Constants, 0, 0, {}});
 
+    // Programs with compares, branches or EXEC changes need real lane masks.
+    auto needs_lanes = [&](const Instruction& in) {
+        const std::string n = in.name;
+        if (in.format == Format::VOPC || (in.format == Format::VOP3 && in.opcode < 256)) return true;
+        if (in.format == Format::SOPP && (n == "S_BRANCH" || n.rfind("S_CBRANCH", 0) == 0)) return true;
+        if (n.find("SAVEEXEC") != std::string::npos) return true;
+        static const std::set<std::string> lane_ops = {"V_CNDMASK_B32", "V_ADD_I32", "V_SUB_I32", "V_SUBREV_I32", "V_ADDC_U32",
+                                                       "V_SUBB_U32", "V_SUBBREV_U32", "V_READFIRSTLANE_B32",
+                                                       "V_MBCNT_LO_U32_B32", "V_MBCNT_HI_U32_B32"};
+        if (lane_ops.count(n) != 0) return true;
+        return (in.format == Format::SOP1 || in.format == Format::SOP2) && in.dst == op::kExecLo && n != "S_MOV_B64" &&
+               n != "S_WQM_B64";
+    };
+    for (const Instruction& in : program) dynamic_ = dynamic_ || needs_lanes(in);
+    if (opt_.fetch_program != nullptr) {
+        for (const Instruction& in : *opt_.fetch_program) dynamic_ = dynamic_ || needs_lanes(in);
+    }
+    if (dynamic_) {
+        m_.capability(spv::CapabilityGroupNonUniform);
+        m_.capability(spv::CapabilityGroupNonUniformBallot);
+        m_.capability(spv::CapabilityGroupNonUniformShuffle);
+        lane_var_ = m_.variable(m_.type_pointer(spv::StorageClassInput, u32_), spv::StorageClassInput);
+        m_.decorate(lane_var_, spv::DecorationBuiltIn, {spv::BuiltInSubgroupLocalInvocationId});
+        if (opt_.kind == ShaderKind::Pixel) m_.decorate(lane_var_, spv::DecorationFlat);
+        m_.name(lane_var_, "lane");
+        interface_.push_back(lane_var_);
+    }
+
     const uint32_t main = m_.begin_function(void_, m_.type_function(void_, {}));
     m_.block();
     for (uint32_t i = 0; i < opt_.user_sgprs; ++i) {
         m_.op_void(spv::OpStore, {sgpr_var(program.front(), i), constant_word(i)});
         sources_[i] = DwordSource{DwordSource::Kind::UserData, i};
     }
-    m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecLo), u(0xFFFFFFFFu)});
-    m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecHi), u(0xFFFFFFFFu)});
+    if (dynamic_) {  // EXEC: the invocations running in this subgroup
+        const auto all = ballot(m_.constant_bool(true));
+        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecLo), all.first});
+        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecHi), all.second});
+    } else {
+        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecLo), u(0xFFFFFFFFu)});
+        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecHi), u(0xFFFFFFFFu)});
+    }
     if (opt_.kind == ShaderKind::Vertex) {  // v0: the vertex index
         vertex_index_ = m_.variable(m_.type_pointer(spv::StorageClassInput, i32_), spv::StorageClassInput);
         m_.decorate(vertex_index_, spv::DecorationBuiltIn, {spv::BuiltInVertexIndex});
@@ -829,11 +1350,20 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         write_vgpr(0, to_u(m_.op(spv::OpLoad, i32_, {vertex_index_})));
     }
 
-    bool ended = false;
+    bool branches = false;
     for (const Instruction& in : program) {
-        if ((ended = step(in))) break;
+        const std::string n = in.name;
+        branches = branches || (in.format == Format::SOPP && (n == "S_BRANCH" || n.rfind("S_CBRANCH", 0) == 0));
     }
-    if (!ended) throw std::runtime_error("GCN translate: program without S_ENDPGM");
+    if (branches) {
+        emit_blocks(program);
+    } else {
+        bool ended = false;
+        for (const Instruction& in : program) {
+            if ((ended = step(in))) break;
+        }
+        if (!ended) throw std::runtime_error("GCN translate: program without S_ENDPGM");
+    }
     m_.op_void(spv::OpReturn, {});
     m_.end_function();
     if (opt_.kind == ShaderKind::Vertex) {
