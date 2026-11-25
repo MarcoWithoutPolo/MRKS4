@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 30/415 -->
+<!-- progress: 78/415 -->
 
 - [ ] `__error` `9BcDykPmo1I`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
@@ -77,8 +77,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_attr_getstack` `vQm4fDEsWi8`
 - [ ] `pthread_attr_getstackaddr` `DxmIMUQ-wXY`
 - [ ] `pthread_attr_getstacksize` `0qOtCR-ZHck`
-- [ ] `pthread_attr_init` `wtkt-teR1so`
-- [ ] `pthread_attr_setdetachstate` `E+tyo3lp5Lw`
+- [x] `pthread_attr_init` `wtkt-teR1so`
+- [x] `pthread_attr_setdetachstate` `E+tyo3lp5Lw`
 - [ ] `pthread_attr_setguardsize` `JKyG3SWyA10`
 - [ ] `pthread_attr_setinheritsched` `7ZlAakEf0Qg`
 - [ ] `pthread_attr_setschedparam` `euKRgm0Vn2M`
@@ -111,7 +111,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_condattr_setclock` `EjllaAqAPZo`
 - [ ] `pthread_condattr_setpshared` `3BpP850hBT4`
 - [ ] `pthread_create` `OxhIB8LB-PQ`
-- [ ] `pthread_create_name_np` `Jmi+9w9u0E4`
+- [x] `pthread_create_name_np` `Jmi+9w9u0E4`
 - [ ] `pthread_detach` `+U1R4WtXvoc`
 - [ ] `pthread_equal` `7Xl257M4VNI`
 - [ ] `pthread_exit` `FJrT5LuUBAU`
@@ -120,7 +120,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_getprio` `aO+WS2xWuo4`
 - [ ] `pthread_getschedparam` `FIs3-UQT9sg`
 - [ ] `pthread_getspecific` `0-KXaS70xy4`
-- [ ] `pthread_join` `h9CcP3J0oVM`
+- [x] `pthread_join` `h9CcP3J0oVM`
 - [ ] `pthread_key_create` `mqULNdimTn0`
 - [ ] `pthread_key_delete` `6BpEZuDT7YI`
 - [x] `pthread_mutex_destroy` `ltCfaGr2JGE`
@@ -155,7 +155,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_rwlockattr_getpshared` `VqEMuCv-qHY`
 - [ ] `pthread_rwlockattr_init` `xFebsA4YsFI`
 - [ ] `pthread_rwlockattr_setpshared` `OuKg+kRDD7U`
-- [ ] `pthread_self` `EotR8a3ASf4`
+- [x] `pthread_self` `EotR8a3ASf4`
 - [ ] `pthread_setcancelstate` `lZzFeSxPl08`
 - [ ] `pthread_setcanceltype` `2dEhvvjlq30`
 - [ ] `pthread_setconcurrency` `fBG1gHx1RlI`
@@ -283,29 +283,29 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelWrite` `4wSze92BhLI`
 - [ ] `sceKernelWritev` `kAt6VDbHmro`
 - [ ] `scePthreadAtfork` `i1kREW2pchs`
-- [ ] `scePthreadAttrDestroy` `62KCwEMmzcM`
-- [ ] `scePthreadAttrGet` `x1X76arYMxU`
-- [ ] `scePthreadAttrGetaffinity` `8+s5BzZjxSg`
+- [x] `scePthreadAttrDestroy` `62KCwEMmzcM`
+- [x] `scePthreadAttrGet` `x1X76arYMxU`
+- [x] `scePthreadAttrGetaffinity` `8+s5BzZjxSg`
 - [ ] `scePthreadAttrGetdetachstate` `JaRMy+QcpeU`
 - [ ] `scePthreadAttrGetguardsize` `txHtngJ+eyc`
 - [ ] `scePthreadAttrGetinheritsched` `lpMP8HhkBbg`
-- [ ] `scePthreadAttrGetschedparam` `FXPWHNk8Of0`
+- [x] `scePthreadAttrGetschedparam` `FXPWHNk8Of0`
 - [ ] `scePthreadAttrGetschedpolicy` `NMyIQ9WgWbU`
 - [ ] `scePthreadAttrGetscope` `+7B2AEKKns8`
 - [ ] `scePthreadAttrGetstack` `-quPa4SEJUw`
 - [ ] `scePthreadAttrGetstackaddr` `Ru36fiTtJzA`
 - [ ] `scePthreadAttrGetstacksize` `-fA+7ZlGDQs`
-- [ ] `scePthreadAttrInit` `nsYoNRywwNg`
-- [ ] `scePthreadAttrSetaffinity` `3qxgM4ezETA`
-- [ ] `scePthreadAttrSetdetachstate` `-Wreprtu0Qs`
+- [x] `scePthreadAttrInit` `nsYoNRywwNg`
+- [x] `scePthreadAttrSetaffinity` `3qxgM4ezETA`
+- [x] `scePthreadAttrSetdetachstate` `-Wreprtu0Qs`
 - [ ] `scePthreadAttrSetguardsize` `El+cQ20DynU`
-- [ ] `scePthreadAttrSetinheritsched` `eXbUSpEaTsA`
-- [ ] `scePthreadAttrSetschedparam` `DzES9hQF4f4`
-- [ ] `scePthreadAttrSetschedpolicy` `4+h9EzwKF4I`
+- [x] `scePthreadAttrSetinheritsched` `eXbUSpEaTsA`
+- [x] `scePthreadAttrSetschedparam` `DzES9hQF4f4`
+- [x] `scePthreadAttrSetschedpolicy` `4+h9EzwKF4I`
 - [ ] `scePthreadAttrSetscope` `YdZfEZfRnPk`
 - [ ] `scePthreadAttrSetstack` `Bvn74vj6oLo`
 - [ ] `scePthreadAttrSetstackaddr` `F+yfmduIBB8`
-- [ ] `scePthreadAttrSetstacksize` `UTXzJbWhhTE`
+- [x] `scePthreadAttrSetstacksize` `UTXzJbWhhTE`
 - [ ] `scePthreadBarrierattrDestroy` `oT-j4DqJHY8`
 - [ ] `scePthreadBarrierattrGetpshared` `SkutDtgqJ9g`
 - [ ] `scePthreadBarrierattrInit` `SDkV9xhINKI`
@@ -320,27 +320,27 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `scePthreadCondattrInit` `m5-2bsNfv7s`
 - [ ] `scePthreadCondattrSetclock` `c-bxj027czs`
 - [ ] `scePthreadCondattrSetpshared` `6xMew9+rZwI`
-- [ ] `scePthreadCondBroadcast` `JGgj7Uvrl+A`
-- [ ] `scePthreadCondDestroy` `g+PZd2hiacg`
-- [ ] `scePthreadCondInit` `2Tb92quprl0`
-- [ ] `scePthreadCondSignal` `kDh-NfxgMtE`
+- [x] `scePthreadCondBroadcast` `JGgj7Uvrl+A`
+- [x] `scePthreadCondDestroy` `g+PZd2hiacg`
+- [x] `scePthreadCondInit` `2Tb92quprl0`
+- [x] `scePthreadCondSignal` `kDh-NfxgMtE`
 - [ ] `scePthreadCondSignalto` `o69RpYO-Mu0`
-- [ ] `scePthreadCondTimedwait` `BmMjYxmew1w`
-- [ ] `scePthreadCondWait` `WKAXJ4XBPQ4`
-- [ ] `scePthreadCreate` `6UgtwV+0zb4`
-- [ ] `scePthreadDetach` `4qGrR6eoP9Y`
-- [ ] `scePthreadEqual` `3PtV6p3QNX4`
-- [ ] `scePthreadExit` `3kg7rT0NQIs`
-- [ ] `scePthreadGetaffinity` `rcrVFJsQWRY`
+- [x] `scePthreadCondTimedwait` `BmMjYxmew1w`
+- [x] `scePthreadCondWait` `WKAXJ4XBPQ4`
+- [x] `scePthreadCreate` `6UgtwV+0zb4`
+- [x] `scePthreadDetach` `4qGrR6eoP9Y`
+- [x] `scePthreadEqual` `3PtV6p3QNX4`
+- [x] `scePthreadExit` `3kg7rT0NQIs`
+- [x] `scePthreadGetaffinity` `rcrVFJsQWRY`
 - [ ] `scePthreadGetconcurrency` `zLlLc3h2Prk`
 - [ ] `scePthreadGetcpuclockid` `tWFPPuAJxks`
-- [ ] `scePthreadGetprio` `1tKyG7RlMJo`
+- [x] `scePthreadGetprio` `1tKyG7RlMJo`
 - [ ] `scePthreadGetschedparam` `P41kTWUS3EI`
-- [ ] `scePthreadGetspecific` `eoht7mQOCmo`
+- [x] `scePthreadGetspecific` `eoht7mQOCmo`
 - [ ] `scePthreadGetthreadid` `EI-5-jlq2dE`
-- [ ] `scePthreadJoin` `onNY9Byn-W8`
-- [ ] `scePthreadKeyCreate` `geDaqgH9lTg`
-- [ ] `scePthreadKeyDelete` `PrdHuuDekhY`
+- [x] `scePthreadJoin` `onNY9Byn-W8`
+- [x] `scePthreadKeyCreate` `geDaqgH9lTg`
+- [x] `scePthreadKeyDelete` `PrdHuuDekhY`
 - [x] `scePthreadMutexattrDestroy` `smWEktiyyG0`
 - [ ] `scePthreadMutexattrGetkind` `rH2mWEndluc`
 - [ ] `scePthreadMutexattrGetprioceiling` `SgjMpyH9Z9I`
@@ -350,7 +350,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `scePthreadMutexattrInit` `F8bUHwAG284`
 - [ ] `scePthreadMutexattrSetkind` `UWZbVSFze24`
 - [ ] `scePthreadMutexattrSetprioceiling` `532IaQguwMg`
-- [ ] `scePthreadMutexattrSetprotocol` `1FGvU0i9saQ`
+- [x] `scePthreadMutexattrSetprotocol` `1FGvU0i9saQ`
 - [ ] `scePthreadMutexattrSetpshared` `mxKx9bxXF2I`
 - [x] `scePthreadMutexattrSettype` `iMp8QpE+XO4`
 - [x] `scePthreadMutexDestroy` `2Of0f+3mhhE`
@@ -364,39 +364,39 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `scePthreadMutexSetspinloops` `42YkUouoMI0`
 - [ ] `scePthreadMutexSetyieldloops` `bP+cqFmBW+A`
 - [ ] `scePthreadMutexTimedlock` `IafI2PxcPnQ`
-- [ ] `scePthreadMutexTrylock` `upoVrzMHFeE`
+- [x] `scePthreadMutexTrylock` `upoVrzMHFeE`
 - [x] `scePthreadMutexUnlock` `tn3VlD0hG60`
-- [ ] `scePthreadOnce` `14bOACANTBo`
+- [x] `scePthreadOnce` `14bOACANTBo`
 - [ ] `scePthreadRename` `GBUY7ywdULE`
 - [ ] `scePthreadRwlockattrDestroy` `i2ifZ3fS2fo`
 - [ ] `scePthreadRwlockattrGetpshared` `LcOZBHGqbFk`
 - [ ] `scePthreadRwlockattrInit` `yOfGg-I1ZII`
 - [ ] `scePthreadRwlockattrSetpshared` `-ZvQH18j10c`
-- [ ] `scePthreadRwlockDestroy` `BB+kb08Tl9A`
-- [ ] `scePthreadRwlockInit` `6ULAa0fq4jA`
-- [ ] `scePthreadRwlockRdlock` `Ox9i0c7L5w0`
+- [x] `scePthreadRwlockDestroy` `BB+kb08Tl9A`
+- [x] `scePthreadRwlockInit` `6ULAa0fq4jA`
+- [x] `scePthreadRwlockRdlock` `Ox9i0c7L5w0`
 - [ ] `scePthreadRwlockTimedrdlock` `iPtZRWICjrM`
 - [ ] `scePthreadRwlockTimedwrlock` `adh--6nIqTk`
-- [ ] `scePthreadRwlockTryrdlock` `XD3mDeybCnk`
-- [ ] `scePthreadRwlockTrywrlock` `bIHoZCTomsI`
-- [ ] `scePthreadRwlockUnlock` `+L98PIbGttk`
-- [ ] `scePthreadRwlockWrlock` `mqdNorrB+gI`
-- [ ] `scePthreadSelf` `aI+OeCz8xrQ`
-- [ ] `scePthreadSetaffinity` `bt3CTBKmGyI`
+- [x] `scePthreadRwlockTryrdlock` `XD3mDeybCnk`
+- [x] `scePthreadRwlockTrywrlock` `bIHoZCTomsI`
+- [x] `scePthreadRwlockUnlock` `+L98PIbGttk`
+- [x] `scePthreadRwlockWrlock` `mqdNorrB+gI`
+- [x] `scePthreadSelf` `aI+OeCz8xrQ`
+- [x] `scePthreadSetaffinity` `bt3CTBKmGyI`
 - [ ] `scePthreadSetcancelstate` `OAmWq+OHSjw`
 - [ ] `scePthreadSetcanceltype` `sCJd99Phct0`
 - [ ] `scePthreadSetconcurrency` `gdnv6wF6hwI`
 - [ ] `scePthreadSetName` `XeTqw+0Zl10`
-- [ ] `scePthreadSetprio` `W0Hpm2X0uPE`
+- [x] `scePthreadSetprio` `W0Hpm2X0uPE`
 - [ ] `scePthreadSetschedparam` `oIRFTjoILbg`
-- [ ] `scePthreadSetspecific` `+BzXYkqYeLE`
+- [x] `scePthreadSetspecific` `+BzXYkqYeLE`
 - [ ] `scePthreadTestcancel` `LapIb799SSE`
-- [ ] `scePthreadYield` `T72hz6ffq08`
+- [x] `scePthreadYield` `T72hz6ffq08`
 - [ ] `sched_get_priority_max` `CBNtXOoef-E`
 - [ ] `sched_get_priority_min` `m0iS6jNsXds`
 - [ ] `sched_getparam` `O6gKl8uvGyE`
 - [ ] `sched_setparam` `yawdym+zDvw`
-- [ ] `sched_yield` `6XG4B33N09g`
+- [x] `sched_yield` `6XG4B33N09g`
 - [ ] `select` `T8fER+tIGgk`
 - [ ] `sem_destroy` `cDW233RAwWo`
 - [ ] `sem_getvalue` `Bq+LRV-N6Hk`

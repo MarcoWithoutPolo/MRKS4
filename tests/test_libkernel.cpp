@@ -4,6 +4,7 @@
 
 #include <x86intrin.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <set>
@@ -117,7 +118,7 @@ TEST_CASE(nid_table_lists_implemented_and_stubbed_functions) {
     // libScePosix functions live in libkernel and are exported with a ps4_ prefix.
     const auto* pthread_self = find_entry("pthread_self");
     CHECK(pthread_self != nullptr);
-    CHECK(!pthread_self->implemented);
+    CHECK(pthread_self->implemented);
     CHECK_EQ(std::string(pthread_self->export_name), std::string("ps4_pthread_self"));
 
     const auto* stub = find_entry("sceKernelReportUnpatchedFunctionCall");  // hand-written stub
@@ -417,6 +418,245 @@ TEST_CASE(sceKernelMapNamedFlexibleMemory_and_sceKernelMunmap) {
         const ps4::NidEntry* e = find_entry(n);
         CHECK(e != nullptr && e->implemented);
     }
+}
+
+// ---- threads ----------------------------------------------------------------------------
+namespace {
+int32_t sce_t(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | static_cast<uint32_t>(err)); }
+
+std::atomic<kernel::ScePthread> g_seen_self{nullptr};
+std::atomic<std::uint8_t*> g_seen_tp{nullptr};
+
+void* PS4_SYSV_ABI double_it(void* arg) {
+    g_seen_self = kernel::scePthreadSelf();
+    g_seen_tp = rtk::thread_pointer();  // every guest thread has its own TCB / TLS
+    return reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(arg) * 2);
+}
+
+void* PS4_SYSV_ABI exits_early(void* arg) {
+    kernel::scePthreadExit(arg);  // scePthreadExit: never returns
+    return nullptr;
+}
+
+std::atomic<int> g_dtor_calls{0};
+kernel::ScePthreadKey g_key = 0;
+void PS4_SYSV_ABI key_dtor(void* v) {
+    if (v == reinterpret_cast<void*>(0x1234)) ++g_dtor_calls;
+}
+void* PS4_SYSV_ABI sets_specific(void*) {
+    kernel::scePthreadSetspecific(g_key, reinterpret_cast<void*>(0x1234));
+    return kernel::scePthreadGetspecific(g_key);
+}
+
+std::atomic<int> g_once_runs{0};
+kernel::ScePthreadOnce g_once{0, 0, nullptr};
+void PS4_SYSV_ABI once_routine() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    ++g_once_runs;
+}
+void* PS4_SYSV_ABI calls_once(void*) {
+    kernel::scePthreadOnce(&g_once, &once_routine);
+    return reinterpret_cast<void*>(static_cast<std::uintptr_t>(g_once_runs.load()));
+}
+
+kernel::ScePthreadMutex g_cv_mutex = nullptr;
+kernel::ScePthreadCond g_cv = nullptr;  // static initializer: created on first use
+int g_cv_value = 0;
+void* PS4_SYSV_ABI producer(void*) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    kernel::scePthreadMutexLock(&g_cv_mutex);
+    g_cv_value = 42;
+    kernel::scePthreadCondSignal(&g_cv);
+    kernel::scePthreadMutexUnlock(&g_cv_mutex);
+    return nullptr;
+}
+}  // namespace
+
+TEST_CASE(scePthreadCreate_scePthreadJoin_and_scePthreadSelf) {
+    kernel::ScePthread t = nullptr;
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &double_it, reinterpret_cast<void*>(21), "worker"), PS4_OK);
+    CHECK(t != nullptr);
+    void* result = nullptr;
+    CHECK_EQ(kernel::scePthreadJoin(t, &result), PS4_OK);
+    CHECK_EQ(reinterpret_cast<std::uintptr_t>(result), std::uintptr_t{42});
+    CHECK(g_seen_self.load() == t);  // the thread saw its own handle
+    CHECK(g_seen_tp.load() != nullptr && g_seen_tp.load() != rtk::thread_pointer());
+    CHECK_EQ(kernel::scePthreadEqual(kernel::scePthreadSelf(), kernel::scePthreadSelf()), 1);
+    CHECK_EQ(kernel::scePthreadEqual(kernel::scePthreadSelf(), t), 0);
+    CHECK_EQ(kernel::scePthreadJoin(kernel::scePthreadSelf(), nullptr), sce_t(kernel::kEDEADLK));
+
+    // POSIX names: pthread_create_name_np / pthread_join / pthread_self, errno results.
+    kernel::ScePthread p = nullptr;
+    CHECK_EQ(kernel::pthread_create(&p, nullptr, &double_it, reinterpret_cast<void*>(5), "posix"), 0);
+    CHECK_EQ(kernel::pthread_join(p, &result), 0);
+    CHECK_EQ(reinterpret_cast<std::uintptr_t>(result), std::uintptr_t{10});
+    CHECK(kernel::pthread_self() == kernel::scePthreadSelf());
+    CHECK_EQ(kernel::sched_yield(), 0);
+    kernel::scePthreadYield();
+}
+
+TEST_CASE(scePthreadExit_and_detached_threads) {
+    kernel::ScePthread t = nullptr;
+    void* result = nullptr;
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &exits_early, reinterpret_cast<void*>(7), nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadJoin(t, &result), PS4_OK);
+    CHECK_EQ(reinterpret_cast<std::uintptr_t>(result), std::uintptr_t{7});
+    CHECK_THROWS_WITH(kernel::scePthreadExit(nullptr), "main thread");
+
+    kernel::ScePthreadAttr attr = nullptr;
+    CHECK_EQ(kernel::scePthreadAttrInit(&attr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrSetdetachstate(&attr, kernel::kThreadDetached), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrSetdetachstate(&attr, 9), sce_t(kernel::kEINVAL));
+    kernel::ScePthread d = nullptr;
+    CHECK_EQ(kernel::scePthreadCreate(&d, &attr, &double_it, nullptr, "detached"), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrDestroy(&attr), PS4_OK);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // it frees itself when done
+
+    // Detach after start: joining is then invalid.
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &double_it, nullptr, nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadDetach(t), PS4_OK);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+}
+
+TEST_CASE(scePthreadAttr_priority_and_affinity_are_recorded) {
+    kernel::ScePthreadAttr attr = nullptr;
+    CHECK_EQ(kernel::scePthreadAttrInit(&attr), PS4_OK);
+    const kernel::SceSchedParam param{512};
+    kernel::SceSchedParam out{0};
+    CHECK_EQ(kernel::scePthreadAttrSetschedparam(&attr, &param), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrGetschedparam(&attr, &out), PS4_OK);
+    CHECK_EQ(out.sched_priority, 512);
+    CHECK_EQ(kernel::scePthreadAttrSetschedpolicy(&attr, kernel::kSchedRr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrSetschedpolicy(&attr, 0), sce_t(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadAttrSetinheritsched(&attr, kernel::kExplicitSched), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrSetstacksize(&attr, 0x4000), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrSetaffinity(&attr, 0x3), PS4_OK);
+    std::uint64_t mask = 0;
+    CHECK_EQ(kernel::scePthreadAttrGetaffinity(&attr, &mask), PS4_OK);
+    CHECK_EQ(mask, std::uint64_t{0x3});
+
+    kernel::ScePthread t = nullptr;
+    CHECK_EQ(kernel::scePthreadCreate(&t, &attr, &double_it, nullptr, "prio"), PS4_OK);
+    int32_t prio = 0;
+    CHECK_EQ(kernel::scePthreadGetprio(t, &prio), PS4_OK);
+    CHECK_EQ(prio, 512);  // explicit scheduling: the attribute's priority
+    CHECK_EQ(kernel::scePthreadSetprio(t, 600), PS4_OK);
+    CHECK_EQ(kernel::scePthreadGetprio(t, &prio), PS4_OK);
+    CHECK_EQ(prio, 600);
+    CHECK_EQ(kernel::scePthreadGetaffinity(t, &mask), PS4_OK);
+    CHECK_EQ(mask, std::uint64_t{0x3});
+    CHECK_EQ(kernel::scePthreadSetaffinity(t, 0x10), PS4_OK);
+    kernel::ScePthreadAttr got = nullptr;
+    CHECK_EQ(kernel::scePthreadAttrInit(&got), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrGet(t, &got), PS4_OK);  // scePthreadAttrGet reads the thread
+    CHECK_EQ(kernel::scePthreadAttrGetaffinity(&got, &mask), PS4_OK);
+    CHECK_EQ(mask, std::uint64_t{0x10});
+    CHECK_EQ(kernel::scePthreadAttrGetschedparam(&got, &out), PS4_OK);
+    CHECK_EQ(out.sched_priority, 600);
+    CHECK_EQ(kernel::scePthreadJoin(t, nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrDestroy(&got), PS4_OK);
+    CHECK_EQ(kernel::scePthreadAttrDestroy(&attr), PS4_OK);
+
+    // The main thread has the PS4 defaults.
+    CHECK_EQ(kernel::scePthreadGetprio(kernel::scePthreadSelf(), &prio), PS4_OK);
+    CHECK_EQ(prio, kernel::kDefaultThreadPriority);
+}
+
+TEST_CASE(scePthreadKeyCreate_specific_values_and_destructors) {
+    CHECK_EQ(kernel::scePthreadKeyCreate(&g_key, &key_dtor), PS4_OK);
+    CHECK(g_key >= 1);  // 0 never names a key
+    CHECK(kernel::scePthreadGetspecific(g_key) == nullptr);
+    CHECK_EQ(kernel::scePthreadSetspecific(g_key, reinterpret_cast<void*>(0x99)), PS4_OK);
+    CHECK(kernel::scePthreadGetspecific(g_key) == reinterpret_cast<void*>(0x99));  // per thread
+    g_dtor_calls = 0;
+    kernel::ScePthread t = nullptr;
+    void* seen = nullptr;
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &sets_specific, nullptr, nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadJoin(t, &seen), PS4_OK);
+    CHECK(seen == reinterpret_cast<void*>(0x1234));
+    CHECK_EQ(g_dtor_calls.load(), 1);  // ran at thread exit
+    CHECK(kernel::scePthreadGetspecific(g_key) == reinterpret_cast<void*>(0x99));  // ours untouched
+    CHECK_EQ(kernel::scePthreadKeyDelete(g_key), PS4_OK);
+    CHECK_EQ(kernel::scePthreadKeyDelete(g_key), sce_t(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadSetspecific(g_key, nullptr), sce_t(kernel::kEINVAL));
+}
+
+TEST_CASE(scePthreadOnce_runs_the_routine_once) {
+    std::vector<kernel::ScePthread> threads(8, nullptr);
+    for (auto& t : threads) CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &calls_once, nullptr, nullptr), PS4_OK);
+    for (auto& t : threads) {
+        void* runs_seen = nullptr;
+        CHECK_EQ(kernel::scePthreadJoin(t, &runs_seen), PS4_OK);
+        CHECK_EQ(reinterpret_cast<std::uintptr_t>(runs_seen), std::uintptr_t{1});  // nobody returned early
+    }
+    CHECK_EQ(g_once_runs.load(), 1);
+    CHECK_EQ(g_once.state, 1);
+}
+
+TEST_CASE(scePthreadCond_wait_signal_and_timeout) {
+    CHECK_EQ(kernel::scePthreadMutexInit(&g_cv_mutex, nullptr, "cv"), PS4_OK);
+    kernel::ScePthread t = nullptr;
+    CHECK_EQ(kernel::scePthreadMutexLock(&g_cv_mutex), PS4_OK);
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &producer, nullptr, nullptr), PS4_OK);
+    while (g_cv_value != 42) CHECK_EQ(kernel::scePthreadCondWait(&g_cv, &g_cv_mutex), PS4_OK);
+    CHECK_EQ(kernel::scePthreadCondTimedwait(&g_cv, &g_cv_mutex, 20000), sce_t(kernel::kETIMEDOUT));
+    CHECK_EQ(kernel::scePthreadMutexUnlock(&g_cv_mutex), PS4_OK);
+    CHECK_EQ(kernel::scePthreadJoin(t, nullptr), PS4_OK);
+    // Waiting without holding the mutex is refused.
+    CHECK_EQ(kernel::scePthreadCondWait(&g_cv, &g_cv_mutex), sce_t(kernel::kEPERM));
+    CHECK_EQ(kernel::scePthreadCondBroadcast(&g_cv), PS4_OK);
+    CHECK_EQ(kernel::scePthreadCondDestroy(&g_cv), PS4_OK);
+    kernel::ScePthreadCond named = nullptr;
+    CHECK_EQ(kernel::scePthreadCondInit(&named, nullptr, "named"), PS4_OK);
+    CHECK_EQ(kernel::scePthreadCondDestroy(&named), PS4_OK);
+    CHECK_EQ(kernel::scePthreadMutexDestroy(&g_cv_mutex), PS4_OK);
+}
+
+TEST_CASE(scePthreadRwlock_readers_share_writers_exclude) {
+    kernel::ScePthreadRwlock rw = nullptr;
+    CHECK_EQ(kernel::scePthreadRwlockInit(&rw, nullptr, "rw"), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockRdlock(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockTryrdlock(&rw), PS4_OK);  // a second reader
+    CHECK_EQ(kernel::scePthreadRwlockTrywrlock(&rw), sce_t(kernel::kEBUSY));
+    CHECK_EQ(kernel::scePthreadRwlockUnlock(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockUnlock(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockWrlock(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockWrlock(&rw), sce_t(kernel::kEDEADLK));
+    int32_t other = -1;
+    std::thread([&] { other = kernel::scePthreadRwlockTryrdlock(&rw); }).join();
+    CHECK_EQ(other, sce_t(kernel::kEBUSY));
+    CHECK_EQ(kernel::scePthreadRwlockUnlock(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockDestroy(&rw), PS4_OK);
+    kernel::ScePthreadRwlock lazy = nullptr;  // static initializer
+    CHECK_EQ(kernel::scePthreadRwlockWrlock(&lazy), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockUnlock(&lazy), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockDestroy(&lazy), PS4_OK);
+}
+
+TEST_CASE(thread_functions_are_registered_as_implemented) {
+    for (const char* n :
+         {"scePthreadAttrInit", "scePthreadAttrDestroy", "scePthreadAttrSetdetachstate", "scePthreadAttrSetstacksize",
+          "scePthreadAttrSetschedparam", "scePthreadAttrGetschedparam", "scePthreadAttrSetschedpolicy",
+          "scePthreadAttrSetinheritsched", "scePthreadAttrSetaffinity", "scePthreadAttrGetaffinity",
+          "scePthreadAttrGet", "scePthreadCreate", "scePthreadJoin", "scePthreadDetach", "scePthreadSelf",
+          "scePthreadEqual", "scePthreadExit", "scePthreadYield", "sched_yield", "scePthreadGetprio",
+          "scePthreadSetprio", "scePthreadGetaffinity", "scePthreadSetaffinity", "scePthreadCondInit",
+          "scePthreadCondDestroy", "scePthreadCondSignal", "scePthreadCondBroadcast", "scePthreadCondWait",
+          "scePthreadCondTimedwait", "scePthreadKeyCreate", "scePthreadKeyDelete", "scePthreadGetspecific",
+          "scePthreadSetspecific", "scePthreadOnce", "scePthreadRwlockInit", "scePthreadRwlockDestroy",
+          "scePthreadRwlockRdlock", "scePthreadRwlockTryrdlock", "scePthreadRwlockWrlock",
+          "scePthreadRwlockTrywrlock", "scePthreadRwlockUnlock", "pthread_attr_init", "pthread_attr_setdetachstate",
+          "pthread_create_name_np", "pthread_join", "pthread_self", "scePthreadMutexattrSetprotocol",
+          "scePthreadMutexTrylock"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr);
+        if (e != nullptr) CHECK(e->implemented);
+    }
+    kernel::ScePthreadMutexattr ma = nullptr;
+    CHECK_EQ(kernel::scePthreadMutexattrInit(&ma), PS4_OK);
+    CHECK_EQ(kernel::scePthreadMutexattrSetprotocol(&ma, kernel::kPrioNone), PS4_OK);
+    CHECK_EQ(kernel::scePthreadMutexattrSetprotocol(&ma, 7), sce_t(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadMutexattrDestroy(&ma), PS4_OK);
 }
 
 TEST_CASE(runtime_start_rejects_foreign_start_info) {

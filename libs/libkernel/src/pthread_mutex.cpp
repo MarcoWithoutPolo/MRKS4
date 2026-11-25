@@ -164,9 +164,26 @@ int32_t pthread_mutex_unlock(ScePthreadMutex* mutex) {
     return 0;
 }
 
+uint32_t mutex_depth_held_by_caller(ScePthreadMutex* mutex) {
+    if (mutex == nullptr) return 0;
+    PthreadMutex* m = resolve(mutex);
+    const std::lock_guard<std::mutex> guard(m->lock);
+    return m->count != 0 && m->owner == std::this_thread::get_id() ? m->count : 0;
+}
+
+int32_t mutexattr_setprotocol(ScePthreadMutexattr* attr, int32_t protocol) {
+    if (attr == nullptr || *attr == nullptr || protocol < kPrioNone || protocol > 2) return kEINVAL;
+    (*attr)->protocol = protocol;  // recorded; host mutexes do not boost priority
+    return 0;
+}
+
 // ---- sce layer (0x80020000 | errno results) ------------------------------------------
 
 int32_t scePthreadMutexattrInit(ScePthreadMutexattr* attr) { return sce_error(pthread_mutexattr_init(attr)); }
+int32_t scePthreadMutexattrSetprotocol(ScePthreadMutexattr* attr, int32_t protocol) {
+    return sce_error(mutexattr_setprotocol(attr, protocol));
+}
+int32_t scePthreadMutexTrylock(ScePthreadMutex* mutex) { return sce_error(pthread_mutex_trylock(mutex)); }
 int32_t scePthreadMutexattrDestroy(ScePthreadMutexattr* attr) {
     return sce_error(pthread_mutexattr_destroy(attr));
 }
@@ -191,6 +208,16 @@ PS4_API int32_t PS4_SYSV_ABI scePthreadMutexattrInit(k::ScePthreadMutexattr* att
     return ps4::guest_call<&k::scePthreadMutexattrInit>("scePthreadMutexattrInit", attr);
 }
 PS4_REGISTER_NID("F8bUHwAG284", "scePthreadMutexattrInit", scePthreadMutexattrInit);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadMutexattrSetprotocol(k::ScePthreadMutexattr* attr, int32_t protocol) {
+    return ps4::guest_call<&k::scePthreadMutexattrSetprotocol>("scePthreadMutexattrSetprotocol", attr, protocol);
+}
+PS4_REGISTER_NID("1FGvU0i9saQ", "scePthreadMutexattrSetprotocol", scePthreadMutexattrSetprotocol);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadMutexTrylock(k::ScePthreadMutex* mutex) {
+    return ps4::guest_call<&k::scePthreadMutexTrylock>("scePthreadMutexTrylock", mutex);
+}
+PS4_REGISTER_NID("upoVrzMHFeE", "scePthreadMutexTrylock", scePthreadMutexTrylock);
 
 PS4_API int32_t PS4_SYSV_ABI scePthreadMutexattrDestroy(k::ScePthreadMutexattr* attr) {
     return ps4::guest_call<&k::scePthreadMutexattrDestroy>("scePthreadMutexattrDestroy", attr);
