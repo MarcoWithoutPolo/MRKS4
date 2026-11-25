@@ -17,7 +17,10 @@ PS4_API int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb_gpu_
                                                   uint32_t* ccb_sizes_in_bytes, uint32_t video_out_handle,
                                                   uint32_t display_buffer_index, uint32_t flip_mode,
                                                   int64_t flip_arg);
+/// End of this frame's submissions. The system could suspend the GPU after it; nothing is
+/// suspended here, the call is counted (submit_done_calls).
 PS4_API int32_t sceGnmSubmitDone();
+PS4_API uint64_t submit_done_calls();
 
 // ---- Command builders (src/command_builder.cpp): write packets, return dwords written ----
 /// Resets the compute (dispatch) register state. Writes a 3-dword driver packet; throws for a

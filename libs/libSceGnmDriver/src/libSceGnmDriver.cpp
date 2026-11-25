@@ -2,7 +2,13 @@
 
 #include "ps4/libSceGnmDriver.h"
 
+#include <atomic>
+
 // ---- Native implementations -------------------------------------------------
+namespace {
+std::atomic<uint64_t> g_submit_done_calls{0};
+}  // namespace
+
 namespace ps4::libSceGnmDriver {
 
 int32_t sceGnmSubmitCommandBuffers(uint32_t, void*[], uint32_t*, void*[], uint32_t*) {
@@ -15,8 +21,13 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t, void*[], uint32_t*, void*[],
 }
 
 int32_t sceGnmSubmitDone() {
-    PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSubmitDone", "yvZ73uQUqrk");
+    // The title tells the system it finished submitting for this frame, so the system may
+    // suspend the GPU. Nothing here suspends; the call is counted for frame pacing and tests.
+    g_submit_done_calls.fetch_add(1, std::memory_order_relaxed);
+    return PS4_OK;
 }
+
+uint64_t submit_done_calls() { return g_submit_done_calls.load(std::memory_order_relaxed); }
 
 }  // namespace ps4::libSceGnmDriver
 
@@ -46,7 +57,7 @@ PS4_REGISTER_STUB("xbxNatawohc", "sceGnmSubmitAndFlipCommandBuffers", sceGnmSubm
 PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitDone(void) {
     return ps4::guest_call<&ps4::libSceGnmDriver::sceGnmSubmitDone>("sceGnmSubmitDone");
 }
-PS4_REGISTER_STUB("yvZ73uQUqrk", "sceGnmSubmitDone", sceGnmSubmitDone);
+PS4_REGISTER_NID("yvZ73uQUqrk", "sceGnmSubmitDone", sceGnmSubmitDone);
 
 }  // extern "C"
 

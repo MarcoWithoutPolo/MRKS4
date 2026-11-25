@@ -140,4 +140,11 @@ TEST_CASE(init_default_state_builders_write_packets_the_queue_runs) {
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
+TEST_CASE(sceGnmSubmitDone_is_counted) {
+    const uint64_t before = gd::submit_done_calls();
+    CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone
+    CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);
+    CHECK_EQ(gd::submit_done_calls(), before + 2);
+}
+
 int main() { return tf::run_all(); }
