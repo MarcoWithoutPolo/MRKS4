@@ -36,6 +36,8 @@ public:
     uint64_t draws_skipped() const { return draws_skipped_; }
     /// Index size of indexed draws: 0 = 16-bit, 1 = 32-bit (INDEX_TYPE).
     uint32_t index_type() const { return index_type_; }
+    /// Base address of indirect draw / dispatch arguments (SET_BASE index 1).
+    uint64_t indirect_args() const { return indirect_args_; }
     uint64_t dispatches_skipped() const { return dispatches_skipped_; }
 
 private:
@@ -55,6 +57,7 @@ private:
     std::vector<uint32_t> regs_;
     uint64_t draws_skipped_ = 0;
     uint32_t index_type_ = 0;
+    uint64_t indirect_args_ = 0;
     uint64_t dispatches_skipped_ = 0;
     uint32_t current_op_ = 0;
 };

@@ -312,6 +312,14 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             return;
         }
         case pm4::kDmaData: dma_data(body, n); return;
+        case pm4::kSetBase: {
+            if (n < 3) fail("SET_BASE with " + std::to_string(n) + " body dwords");
+            if ((body[0] & 0xFu) != pm4::kBaseIndirectArgs) {
+                fail("SET_BASE index " + std::to_string(body[0] & 0xFu) + " is not modelled yet");
+            }
+            indirect_args_ = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | body[1];
+            return;
+        }
         case pm4::kDrawIndirect: {
             if (n < 4) fail("DRAW_INDIRECT with " + std::to_string(n) + " body dwords");
             note_skipped("draw", "DRAW_INDIRECT at argument offset " + std::to_string(body[0]));

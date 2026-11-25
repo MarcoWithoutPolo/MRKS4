@@ -64,6 +64,7 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     ring.put({type3(kIndirectBuffer, 3), lo(ib), hi(ib) & 0xFFFF, n});
     ring.put({type3(kSetShReg, 3), 0x10, 7, 8});
     ring.put({type3(0x2A, 1), 1});  // INDEX_TYPE: 32-bit indices
+    ring.put({type3(0x11, 3), 1, 0x6E279800u, 2});  // SET_BASE of the indirect arguments (the title's form)
     // RELEASE_MEM with an interrupt (INT_SEL 2): raises compute pipe 0's source after writing.
     ring.put({type3(kReleaseMem, 6), 0, (1u << 29) | (2u << 24), lo(out + 3), hi(out + 3), 77, 0});
     // EVENT_WRITE_EOS storing a dword (the test title's form: command 2, data 1).
