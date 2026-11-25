@@ -123,6 +123,12 @@ inline constexpr uint32_t kFlipModeVsync = 1;
 /// Vertical blanks per second of the window (the PS4's 60 Hz output).
 inline constexpr uint32_t kRefreshRate = 60;
 
+/// SCE_VIDEO_OUT_FLIP_RATE_*: flips at most every 1, 2 or 3 vertical blanks (60 / 30 / 20 Hz).
+inline constexpr int32_t kFlipRate60Hz = 0, kFlipRate30Hz = 1, kFlipRate20Hz = 2;
+/// Sets the port's flip rate: each flip waits for the vertical blank at least rate + 1 blanks
+/// after the previous flip. kErrorInvalidHandle; other rates return kErrorInvalidValue.
+PS4_API int32_t sceVideoOutSetFlipRate(int32_t handle, int32_t rate);
+
 /// The GPU side of a flip (libSceGnmDriver's SubmitAndFlip). queue_flip runs when the title
 /// submits and checks the request: kErrorInvalidHandle; a slot without a registered buffer
 /// returns kErrorInvalidIndex; flip modes other than VSYNC throw (not modelled).

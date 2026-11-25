@@ -352,6 +352,23 @@ TEST_CASE(sceGnmSubmitAndFlipCommandBuffers_runs_the_frame_then_flips) {
     CHECK_EQ(*vo::flip_pending_label(h, 1), 0u);
     CHECK_EQ(vo::flip_count(h), uint64_t{2});
 
+    // At 20 Hz (flip rate 2) three flips take at least 2 x 3 vertical blanks after the first.
+    CHECK_EQ(vo::sceVideoOutSetFlipRate(h, vo::kFlipRate20Hz), PS4_OK);  // sceVideoOutSetFlipRate
+    CHECK_EQ(vo::sceVideoOutSetFlipRate(h, 3), vo::kErrorInvalidValue);
+    static uint32_t nop[2] = {type3(kNop, 1), 0};  // frames that only flip
+    void* nops[1] = {nop};
+    uint32_t nop_sizes[1] = {8};
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int f = 0; f < 3; ++f) {
+        CHECK_EQ(gd::sceGnmSubmitAndFlipCommandBuffers(1, nops, nop_sizes, nullptr, nullptr, static_cast<uint32_t>(h),
+                                                        static_cast<uint32_t>(f % 2), 1, f),
+                 PS4_OK);
+    }
+    gd::wait_gpu_idle();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(ms >= 95);  // 6 blanks of 16.7 ms after the previous flip, minus scheduling slack
+    CHECK_EQ(vo::sceVideoOutSetFlipRate(h, vo::kFlipRate60Hz), PS4_OK);
+
     // Plain submission, and the errors.
     CHECK_EQ(gd::sceGnmSubmitCommandBuffers(1, dcbs, sizes, nullptr, nullptr), PS4_OK);  // sceGnmSubmitCommandBuffers
     gd::wait_gpu_idle();

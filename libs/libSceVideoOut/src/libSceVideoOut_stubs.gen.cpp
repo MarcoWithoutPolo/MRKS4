@@ -64,9 +64,6 @@ PS4_REGISTER_STUB("1FZBKy8HeNU", "sceVideoOutGetVblankStatus", sceVideoOutGetVbl
 namespace { int64_t impl_sceVideoOutRegisterStereoBuffers() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutRegisterStereoBuffers", "lCTCOogRbk0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutRegisterStereoBuffers() { return ::ps4::guest_call<&impl_sceVideoOutRegisterStereoBuffers>("sceVideoOutRegisterStereoBuffers"); }
 PS4_REGISTER_STUB("lCTCOogRbk0", "sceVideoOutRegisterStereoBuffers", sceVideoOutRegisterStereoBuffers);
-namespace { int64_t impl_sceVideoOutSetFlipRate() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutSetFlipRate", "CBiu4mCE1DA"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutSetFlipRate() { return ::ps4::guest_call<&impl_sceVideoOutSetFlipRate>("sceVideoOutSetFlipRate"); }
-PS4_REGISTER_STUB("CBiu4mCE1DA", "sceVideoOutSetFlipRate", sceVideoOutSetFlipRate);
 namespace { int64_t impl_sceVideoOutSetWindowModeMargins() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutSetWindowModeMargins", "MTxxrOCeSig"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutSetWindowModeMargins() { return ::ps4::guest_call<&impl_sceVideoOutSetWindowModeMargins>("sceVideoOutSetWindowModeMargins"); }
 PS4_REGISTER_STUB("MTxxrOCeSig", "sceVideoOutSetWindowModeMargins", sceVideoOutSetWindowModeMargins);

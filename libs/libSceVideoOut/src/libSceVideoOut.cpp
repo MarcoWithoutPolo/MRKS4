@@ -3,6 +3,7 @@
 #include "ps4/libSceVideoOut.h"
 
 #include <cstdlib>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <thread>
@@ -33,16 +34,21 @@ struct Port {
     int64_t last_flip_arg = 0;
     int32_t on_screen = -1;  // the display buffer shown now
     int32_t pending = 0;     // flips submitted and not shown yet
+    int32_t flip_rate = 0;   // kFlipRate*: flip at most every flip_rate + 1 vertical blanks
+    int64_t last_vblank = -1;  // vertical blank of the last flip
 };
 
 using VblankClock = std::chrono::steady_clock;
 const VblankClock::time_point g_vblank_epoch = VblankClock::now();
 
-/// Sleeps until the next vertical blank of a 60 Hz display.
-void wait_for_vblank() {
+/// Sleeps until the next vertical blank of a 60 Hz display that is at least `interval` blanks
+/// after `last` (-1: none yet) and returns its number.
+int64_t wait_for_vblank(int64_t last, int64_t interval) {
     const auto period = std::chrono::nanoseconds(1000000000 / ps4::libSceVideoOut::kRefreshRate);
-    const auto since = VblankClock::now() - g_vblank_epoch;
-    std::this_thread::sleep_until(g_vblank_epoch + (since / period + 1) * period);
+    const int64_t now = (VblankClock::now() - g_vblank_epoch) / period;
+    const int64_t target = std::max(now + 1, last < 0 ? 0 : last + interval);
+    std::this_thread::sleep_until(g_vblank_epoch + target * period);
+    return target;
 }
 
 // Flip-pending labels live outside Port so their addresses stay fixed for GPU waits.
@@ -191,6 +197,14 @@ int32_t queue_flip(int32_t handle, int32_t slot, uint32_t flip_mode, int64_t /*f
     return PS4_OK;
 }
 
+int32_t sceVideoOutSetFlipRate(int32_t handle, int32_t rate) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
+    if (rate < kFlipRate60Hz || rate > kFlipRate20Hz) return kErrorInvalidValue;
+    g_main.flip_rate = rate;
+    return PS4_OK;
+}
+
 int32_t sceVideoOutIsFlipPending(int32_t handle) {
     const std::lock_guard<std::mutex> guard(g_lock);
     if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
@@ -200,7 +214,13 @@ int32_t sceVideoOutIsFlipPending(int32_t handle) {
 void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg) {
     if (slot < 0 || slot >= kBufferSlots) return;
     g_flip_pending[slot] = 1;  // about to be on screen
-    wait_for_vblank();
+    int64_t last = -1, interval = 1;
+    {
+        const std::lock_guard<std::mutex> guard(g_lock);
+        last = g_main.last_vblank;
+        interval = g_main.flip_rate + 1;
+    }
+    const int64_t shown_at = wait_for_vblank(last, interval);
     videoout::Presenter* presenter = nullptr;
     int32_t replaced = -1;
     {
@@ -212,6 +232,7 @@ void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg) {
         g_main.last_flip_arg = flip_arg;
         replaced = g_main.on_screen;
         g_main.on_screen = slot;
+        g_main.last_vblank = shown_at;
     }
     if (presenter != nullptr) presenter->present(nullptr, 0, 0, 0);  // black until stage G2 renders
     if (replaced >= 0 && replaced != slot) g_flip_pending[replaced] = 0;  // no longer shown: free
@@ -370,6 +391,11 @@ PS4_API int32_t PS4_SYSV_ABI sceVideoOutIsFlipPending(int32_t handle) {
     return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutIsFlipPending>("sceVideoOutIsFlipPending", handle);
 }
 PS4_REGISTER_NID("zgXifHT9ErY", "sceVideoOutIsFlipPending", sceVideoOutIsFlipPending);
+
+PS4_API int32_t PS4_SYSV_ABI sceVideoOutSetFlipRate(int32_t handle, int32_t rate) {
+    return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutSetFlipRate>("sceVideoOutSetFlipRate", handle, rate);
+}
+PS4_REGISTER_NID("CBiu4mCE1DA", "sceVideoOutSetFlipRate", sceVideoOutSetFlipRate);
 
 }  // extern "C"
 
