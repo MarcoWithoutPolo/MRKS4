@@ -81,6 +81,10 @@ FetchContent_MakeAvailable(vulkan_headers)
 
 add_subdirectory(libs)
 
+# Local check: decode a title's ATRAC9 streams to .wav (tools/at9_wav.cpp).
+add_executable(ps4rl_at9_wav tools/at9_wav.cpp)
+target_link_libraries(ps4rl_at9_wav PRIVATE ps4rl_build_flags libSceAjm)
+
 # ---------------------------------------------------------------------------
 # Zydis x86-64 disassembler (MIT) - confirms patch sites before rewriting.
 # Offline builds: -DFETCHCONTENT_SOURCE_DIR_ZYDIS=<path to a zydis checkout with submodules>

@@ -27,14 +27,14 @@
     {
       "name": "Audio, input and network setup",
       "weight": 5,
-      "percent": 70,
-      "status": "in progress: audio plays, decoding is silent, network set up offline"
+      "percent": 75,
+      "status": "in progress: audio plays, ATRAC9 decoder built (AJM batches not reached), network set up offline"
     },
     {
       "name": "GPU command processing (stage G1)",
       "weight": 10,
-      "percent": 30,
-      "status": "in progress: command processor and compute queues work; no frame submitted yet"
+      "percent": 60,
+      "status": "in progress: frames submitted and flipped (black), draws counted; next: a DMA_DATA to registers"
     },
     {
       "name": "First frame on screen (stage G2)",

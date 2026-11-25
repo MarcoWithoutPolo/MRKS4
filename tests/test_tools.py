@@ -21,6 +21,7 @@ import nid as nid_tool  # noqa: E402
 import self_to_elf  # noqa: E402
 import title_progress  # noqa: E402
 import atrac9_tables  # noqa: E402
+import psarc  # noqa: E402
 
 HANDWRITTEN = textwrap.dedent(
     """\
@@ -450,6 +451,49 @@ class Atrac9TablesTest(unittest.TestCase):
         self.assertEqual(len(t["books"]), 52)
         self.assertEqual(len(t["T3_coarse"]), 16)
         self.assertEqual([len(r) for r in t["T4"]], [32, 32, 16, 8, 8])
+
+
+class PsarcTest(unittest.TestCase):
+    def test_reads_a_synthetic_archive(self):
+        import zlib
+        block = 0x10000
+        manifest = b"/sound/a.wem\n/b.bin"
+        file_a = bytes(range(256)) * 600  # 153600 bytes: 3 blocks
+        file_b = b"stored"
+        blobs, sizes, entries = [], [], []
+        def add(data: bytes, compress: bool) -> None:
+            first = len(sizes)
+            offset = sum(len(b) for b in blobs)
+            for k in range(0, len(data), block):
+                chunk = data[k:k + block]
+                z = zlib.compress(chunk) if compress else chunk
+                blobs.append(z)
+                sizes.append(len(z))
+            entries.append((first, len(data), offset))
+        add(manifest, True)
+        add(file_a, True)
+        add(file_b, False)
+        count, entry_size = len(entries), 30
+        toc_len = 32 + count * entry_size + 2 * len(sizes)
+        data_start = toc_len
+        out = bytearray(struct.pack(">4sI4sIIIII", b"PSAR", 0x10004, b"zlib", toc_len, entry_size, count, block, 0))
+        for first, size, offset in entries:
+            out += bytes(16) + struct.pack(">I", first) + size.to_bytes(5, "big") + (data_start + offset).to_bytes(5, "big")
+        for z in sizes:
+            out += z.to_bytes(2, "big")
+        for b in blobs:
+            out += b
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.psarc"
+            path.write_bytes(bytes(out))
+            a = psarc.Psarc(path)
+            self.assertEqual(a.names[1:], ["/sound/a.wem", "/b.bin"])
+            self.assertEqual(a.read(1), file_a)
+            self.assertEqual(a.read(2), file_b)
+            a.f.close()
+            rc, _ = run_quiet(psarc.main, ["extract", str(path), str(Path(tmp) / "out"), "--match", ".wem"])
+            self.assertEqual(rc, 0)
+            self.assertEqual((Path(tmp) / "out" / "sound" / "a.wem").read_bytes(), file_a)
 
 
 if __name__ == "__main__":

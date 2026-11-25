@@ -43,13 +43,13 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Boot: module start-up, memory, threads, files, clocks | 10 | done | `████████████████████` 100.0% |
 | System services: user, PSN id, trophies, save data, network state | 5 | done | `████████████████████` 100.0% |
 | Display and GPU setup: window, display buffers, compute queue | 5 | done | `████████████████████` 100.0% |
-| Audio, input and network setup | 5 | in progress: audio plays, decoding is silent, network set up offline | `██████████████░░░░░░` 70.0% |
-| GPU command processing (stage G1) | 10 | in progress: command processor and compute queues work; no frame submitted yet | `██████░░░░░░░░░░░░░░` 30.0% |
+| Audio, input and network setup | 5 | in progress: audio plays, ATRAC9 decoder built (AJM batches not reached), network set up offline | `███████████████░░░░░` 75.0% |
+| GPU command processing (stage G1) | 10 | in progress: frames submitted and flipped (black), draws counted; next: a DMA_DATA to registers | `████████████░░░░░░░░` 60.0% |
 | First frame on screen (stage G2) | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | Start menu rendered (stage G3: shaders, draws, textures) | 25 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | In-game | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Overall** | **100** | | `███████░░░░░░░░░░░░░` 36.0% |
+| **Overall** | **100** | | `████████░░░░░░░░░░░░` 40.0% |
 
 Last run (2026-11-25): stops at `exit 0xC0000409`.
 
@@ -175,6 +175,11 @@ one the keyboard is read while the game window has focus: arrows D-pad, W/A/S/D 
 sticks, Enter/Space Cross, Escape/Backspace Circle, F Square, R Triangle, Q/E L1/R1, 1/3 L2/R2,
 Z/C L3/R3, Tab Options, T touch pad. Audio plays on the default output device; relinked titles
 are offline (no PSN, no HTTP).
+
+To check audio decoding against a title's own files (output stays in `build/`):
+`python tools/psarc.py list|extract <archive.psarc> ...` unpacks PSARC archives, and
+`build/bin/ps4rl_at9_wav <file> <out_dir>` decodes every ATRAC9 stream it finds to `.wav`
+(the decoder follows the clean-room spec in `docs/audio/atrac9.md`).
 
 NID stubs and the `docs/debt/` checklists are generated from a NID database:
 
