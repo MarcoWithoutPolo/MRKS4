@@ -51,7 +51,7 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `████████░░░░░░░░░░░░` 40.0% |
 
-Last run (2026-11-25): stops at `libSceVideoOut::sceVideoOutSetFlipRate`.
+Last run (2026-11-25): stops at `libSceVideodec::nid_leCAscipfFY`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 
@@ -81,9 +81,9 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 4 / 6 | `█████████████░░░░░░░` 66.7% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 5 | `████████████████████` 100.0% |
 | libSceVideodec (no library yet) | 0 / 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 10 / 13 | `███████████████░░░░░` 76.9% |
+| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 13 | `█████████████████░░░` 84.6% |
 | Bound to bundled modules (dlcldr, libSceFios2, libc) | 148 | relinked |
-| **All imports** | **369 / 590** | `█████████████░░░░░░░` 62.5% |
+| **All imports** | **370 / 590** | `█████████████░░░░░░░` 62.7% |
 <!-- title-progress:end -->
 
 ## Library progress

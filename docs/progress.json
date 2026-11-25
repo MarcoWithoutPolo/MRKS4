@@ -134,7 +134,7 @@
         10
       ],
       "libSceSaveData": [
-        2,
+        3,
         8
       ],
       "libSceSaveDataDialog": [
@@ -158,7 +158,7 @@
         5
       ],
       "libSceVideoOut": [
-        10,
+        11,
         13
       ],
       "libSceVideodec": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "exit 0xC0000409"
+    "stopped_at": "libSceVideodec::nid_leCAscipfFY"
   }
 }
