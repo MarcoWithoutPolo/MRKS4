@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 110/427 -->
+<!-- progress: 116/427 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
@@ -182,7 +182,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelAddFileEvent` `cG3t15OK4Ow`
 - [ ] `sceKernelAddReadEvent` `VHCS3rCd0PM`
 - [ ] `sceKernelAddTimerEvent` `57ZK+ODEXWY`
-- [ ] `sceKernelAddUserEvent` `4R6-OvI2cEA`
+- [x] `sceKernelAddUserEvent` `4R6-OvI2cEA`
 - [ ] `sceKernelAddWriteEvent` `R-tyYMpYaxY`
 - [x] `sceKernelAllocateDirectMemory` `rTXw65xmLIA`
 - [ ] `sceKernelBatchMap` `2SKEx6bSq-4`
@@ -194,16 +194,16 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelClockGetres` `wRYVA5Zolso`
 - [x] `sceKernelClockGettime` `QBi7HCK03hw`
 - [x] `sceKernelClose` `UK2Tl2DWUns`
-- [ ] `sceKernelCreateEqueue` `D0OdFMjp46I`
+- [x] `sceKernelCreateEqueue` `D0OdFMjp46I`
 - [ ] `sceKernelCreateEventFlag` `BpFoboUJoZU`
 - [ ] `sceKernelCreateSema` `188x57JYp0g`
-- [ ] `sceKernelDeleteEqueue` `jpFjmgAC5AE`
+- [x] `sceKernelDeleteEqueue` `jpFjmgAC5AE`
 - [ ] `sceKernelDeleteEventFlag` `8mql9OcQnd4`
 - [ ] `sceKernelDeleteFileEvent` `UmXngHKB6is`
 - [ ] `sceKernelDeleteReadEvent` `JxJ4tfgKlXA`
 - [ ] `sceKernelDeleteSema` `R1Jvn8bSCW8`
 - [ ] `sceKernelDeleteTimerEvent` `YWQFUyXIVdU`
-- [ ] `sceKernelDeleteUserEvent` `LJDwdSNTnDg`
+- [x] `sceKernelDeleteUserEvent` `LJDwdSNTnDg`
 - [ ] `sceKernelDeleteWriteEvent` `cBGTk8S92XM`
 - [ ] `sceKernelDlsym` `LwG8g3niqwA`
 - [ ] `sceKernelFchmod` `UtszJWHrDcA`
@@ -280,13 +280,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelStat` `eV9wAD2riIA`
 - [ ] `sceKernelStopUnloadModule` `QKd0qM58Qes`
 - [ ] `sceKernelSync` `uvT2iYBBnkY`
-- [ ] `sceKernelTriggerUserEvent` `F6e0kwo4cnk`
+- [x] `sceKernelTriggerUserEvent` `F6e0kwo4cnk`
 - [x] `sceKernelTruncate` `WlyEA-sLDf0`
 - [x] `sceKernelUnlink` `AUXVxWeJU-A`
 - [x] `sceKernelUsleep` `1jfXLRVzisc`
 - [ ] `sceKernelUtimes` `0Cq8ipKr9n0`
 - [ ] `sceKernelVirtualQuery` `rVjRvHJ0X6c`
-- [ ] `sceKernelWaitEqueue` `fzyMKs9kim0`
+- [x] `sceKernelWaitEqueue` `fzyMKs9kim0`
 - [ ] `sceKernelWaitEventFlag` `JTvBflhYazQ`
 - [ ] `sceKernelWaitSema` `Zxa0VhQVTsk`
 - [x] `sceKernelWrite` `4wSze92BhLI`

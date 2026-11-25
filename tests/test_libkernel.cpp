@@ -1047,4 +1047,61 @@ TEST_CASE(pthread_mutex_functions_are_registered_as_implemented) {
     }
 }
 
+TEST_CASE(sceKernelCreateEqueue_user_events_reach_a_waiting_thread) {
+    KernelEqueue* eq = nullptr;
+    CHECK_EQ(kernel::sceKernelCreateEqueue(&eq, "trophy"), PS4_OK);  // sceKernelCreateEqueue
+    CHECK(eq != nullptr);
+    const uint32_t no_wait = 0;
+    kernel::KernelEvent ev[4]{};
+    int32_t out = -1;
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 4, &out, &no_wait), static_cast<int32_t>(0x8002003Cu));  // ETIMEDOUT
+    CHECK_EQ(out, 0);
+
+    CHECK_EQ(kernel::sceKernelTriggerUserEvent(eq, 7, nullptr), static_cast<int32_t>(0x80020002u));  // ENOENT
+    CHECK_EQ(kernel::sceKernelAddUserEvent(eq, 7), PS4_OK);  // sceKernelAddUserEvent
+    CHECK_EQ(kernel::sceKernelAddUserEvent(eq, 3), PS4_OK);
+
+    // A thread blocked in sceKernelWaitEqueue wakes up when another thread triggers.
+    int payload = 0;
+    std::thread producer([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK_EQ(kernel::sceKernelTriggerUserEvent(eq, 7, &payload), PS4_OK);  // sceKernelTriggerUserEvent
+    });
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 4, &out, nullptr), PS4_OK);  // sceKernelWaitEqueue
+    producer.join();
+    CHECK_EQ(out, 1);
+    CHECK_EQ(ev[0].ident, uint64_t{7});
+    CHECK_EQ(int{ev[0].filter}, -11);
+    CHECK(ev[0].udata == &payload);
+
+    // Level-triggered: still reported until deleted; several come back in trigger order.
+    CHECK_EQ(kernel::sceKernelTriggerUserEvent(eq, 3, nullptr), PS4_OK);
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 4, &out, &no_wait), PS4_OK);
+    CHECK_EQ(out, 2);
+    CHECK_EQ(ev[0].ident, uint64_t{7});
+    CHECK_EQ(ev[1].ident, uint64_t{3});
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 1, &out, &no_wait), PS4_OK);
+    CHECK_EQ(out, 1);
+    CHECK_EQ(kernel::sceKernelDeleteUserEvent(eq, 7), PS4_OK);  // sceKernelDeleteUserEvent
+    CHECK_EQ(kernel::sceKernelDeleteUserEvent(eq, 7), static_cast<int32_t>(0x80020002u));
+    CHECK_EQ(kernel::sceKernelDeleteUserEvent(eq, 3), PS4_OK);
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 4, &out, &no_wait), static_cast<int32_t>(0x8002003Cu));
+
+    CHECK_THROWS_WITH(kernel::sceKernelWaitEqueue(eq, ev, 0, &out, &no_wait), "not modelled");
+    CHECK_THROWS_WITH(kernel::sceKernelWaitEqueue(eq, nullptr, 1, &out, &no_wait), "null argument");
+
+    // Deleting the queue wakes a waiter with EBADF; the handle is dead afterwards.
+    std::thread waiter([&] {
+        int32_t n = -1;
+        kernel::KernelEvent e{};
+        CHECK_EQ(kernel::sceKernelWaitEqueue(eq, &e, 1, &n, nullptr), static_cast<int32_t>(0x80020009u));
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(kernel::sceKernelDeleteEqueue(eq), PS4_OK);  // sceKernelDeleteEqueue
+    waiter.join();
+    CHECK_EQ(kernel::sceKernelDeleteEqueue(eq), static_cast<int32_t>(0x80020009u));  // EBADF
+    CHECK_EQ(kernel::sceKernelAddUserEvent(eq, 1), static_cast<int32_t>(0x80020009u));
+    CHECK_THROWS_WITH(kernel::sceKernelCreateEqueue(nullptr, "x"), "null argument");
+}
+
 int main() { return tf::run_all(); }

@@ -44,7 +44,7 @@ namespace fs = std::filesystem;
 namespace ps4::libkernel {
 namespace {
 
-constexpr int32_t kEROFS = 30, kENOENT = 2, kEBADF = 9, kEEXIST = 17, kENOTDIR = 20, kEISDIR = 21, kEMFILE = 24,
+constexpr int32_t kEROFS = 30, kEEXIST = 17, kENOTDIR = 20, kEISDIR = 21, kEMFILE = 24,
                   kENOSPC = 28, kENOTEMPTY = 66, kENAMETOOLONG = 63, kEIO = 5, kEACCES = 13;
 
 int64_t sce(int32_t err) { return static_cast<int32_t>(kSceKernelErrorBase | static_cast<uint32_t>(err)); }

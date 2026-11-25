@@ -14,6 +14,7 @@ struct PthreadThread;     // opaque, libs/libkernel/src/pthread.cpp
 struct PthreadAttr;
 struct PthreadCond;
 struct PthreadRwlock;
+struct KernelEqueue;  // opaque, libs/libkernel/src/equeue.cpp (SceKernelEqueue)
 
 // ---- Native C++ API (host ABI). Unimplemented functions throw UNIMPLEMENTED. ----
 namespace ps4::libkernel {
@@ -28,6 +29,8 @@ inline constexpr int32_t kEAGAIN = 35;
 inline constexpr int32_t kESRCH = 3;
 inline constexpr int32_t kETIMEDOUT = 60;
 inline constexpr int32_t kEFAULT = 14;
+inline constexpr int32_t kENOENT = 2;
+inline constexpr int32_t kEBADF = 9;
 /// sce* functions return kSceKernelErrorBase | errno (SCE_KERNEL_ERROR_E*).
 inline constexpr uint32_t kSceKernelErrorBase = 0x80020000u;
 
@@ -382,6 +385,37 @@ PS4_API uint64_t sceKernelGetTscFrequency();
 /// A fresh stack-protector canary: 64 random bits with the low byte zeroed, so a string
 /// overflow that reaches the canary cannot copy it out (the NUL ends the string first).
 PS4_API uint64_t make_stack_guard();
+
+// ---- Event queues (src/equeue.cpp). Only user events (EVFILT_USER) are modelled. ----
+inline constexpr int16_t kEvfiltUser = -11;  // EVFILT_USER
+
+/// SceKernelEvent: FreeBSD's struct kevent (32 bytes).
+struct KernelEvent {
+    uint64_t ident;
+    int16_t filter;
+    uint16_t flags;
+    uint32_t fflags;
+    int64_t data;
+    void* udata;
+};
+static_assert(sizeof(KernelEvent) == 32);
+
+/// Creates a queue. Throws for NULL arguments.
+PS4_API int32_t sceKernelCreateEqueue(KernelEqueue** eq, const char* name);
+/// Deletes a queue; threads waiting on it return EBADF. EBADF for a handle that is not a queue.
+PS4_API int32_t sceKernelDeleteEqueue(KernelEqueue* eq);
+/// Adds the level-triggered user event `id` (adding it again changes nothing). EBADF.
+PS4_API int32_t sceKernelAddUserEvent(KernelEqueue* eq, int32_t id);
+/// Triggers user event `id` with `udata`. EBADF; ENOENT for an event that was not added.
+PS4_API int32_t sceKernelTriggerUserEvent(KernelEqueue* eq, int32_t id, void* udata);
+/// Removes user event `id`. EBADF; ENOENT for an event that was not added.
+PS4_API int32_t sceKernelDeleteUserEvent(KernelEqueue* eq, int32_t id);
+/// Waits until at least one event is triggered and reports up to `num` of them, in trigger
+/// order (ident = id, filter = kEvfiltUser, udata; flags / fflags / data are 0). Triggered
+/// events stay triggered until deleted. `timeout_us` NULL waits forever; on expiry *out = 0
+/// and ETIMEDOUT. EBADF for a bad or deleted queue. NULL events / out and num < 1 throw.
+PS4_API int32_t sceKernelWaitEqueue(KernelEqueue* eq, KernelEvent* events, int32_t num, int32_t* out,
+                                    const uint32_t* timeout_us);
 
 }  // namespace ps4::libkernel
 
