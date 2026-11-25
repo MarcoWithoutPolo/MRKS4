@@ -134,6 +134,18 @@ int32_t sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32_t num_dwords, const 
     return PS4_OK;
 }
 
+int32_t sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dwords, uint32_t groups_x, uint32_t groups_y,
+                             uint32_t groups_z, uint32_t flags) {
+    namespace pm4 = gnm::pm4;
+    if ((flags & ~kDrawFlagPredicate) != 0) {
+        throw std::runtime_error("sceGnmDispatchDirect: dispatch flags " + std::to_string(flags) + " are not modelled yet");
+    }
+    PacketWriter w("sceGnmDispatchDirect", cmd, num_dwords);
+    w.packet(pm4::kDispatchDirect, {groups_x, groups_y, groups_z, 1u}, (flags & kDrawFlagPredicate) != 0);
+    w.finish();
+    return PS4_OK;
+}
+
 int32_t sceGnmUpdateVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier) {
     return sceGnmSetVsShader(cmd, num_dwords, regs, modifier);
 }
@@ -243,5 +255,12 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32
                                                                modifier);
 }
 PS4_REGISTER_NID("Kx-h-nWQJ8A", "sceGnmSetCsShaderWithModifier", sceGnmSetCsShaderWithModifier);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dwords, uint32_t groups_x,
+                                                  uint32_t groups_y, uint32_t groups_z, uint32_t flags) {
+    return ps4::guest_call<&gd::sceGnmDispatchDirect>("sceGnmDispatchDirect", cmd, num_dwords, groups_x, groups_y,
+                                                      groups_z, flags);
+}
+PS4_REGISTER_NID("0BzLGljcwBo", "sceGnmDispatchDirect", sceGnmDispatchDirect);
 
 }  // extern "C"

@@ -396,6 +396,24 @@ TEST_CASE(sceGnmSetCsShaderWithModifier_writes_register_packets) {
     CHECK_THROWS_WITH(gd::sceGnmSetCsShaderWithModifier(cmd, 25, &cs, 5), "modifiers");
 }
 
+TEST_CASE(sceGnmDispatchDirect_writes_a_dispatch_the_queue_counts) {
+    gd::set_gpu_errors_fatal(false);
+    uint32_t cmd[9];
+    CHECK_EQ(gd::sceGnmDispatchDirect(cmd, 9, 8, 4, 1, 0), PS4_OK);  // sceGnmDispatchDirect
+    CHECK_EQ(cmd[0], type3(0x15, 4));
+    CHECK_EQ(cmd[1], 8u);
+    CHECK_EQ(cmd[4], 1u);  // compute shader enable
+    CHECK_EQ(cmd[5], type3(kNop, 3));
+    CHECK_THROWS_WITH(gd::sceGnmDispatchDirect(cmd, 9, 1, 1, 1, 8), "dispatch flags 8");
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(5, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : cmd) ring.put({d});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone

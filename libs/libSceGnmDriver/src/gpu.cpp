@@ -311,6 +311,13 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             return;
         }
         case pm4::kDmaData: dma_data(body, n); return;
+        case pm4::kDispatchDirect: {
+            if (n < 4) fail("DISPATCH_DIRECT with " + std::to_string(n) + " body dwords");
+            note_skipped("dispatch", "DISPATCH_DIRECT of " + std::to_string(body[0]) + "x" + std::to_string(body[1]) +
+                                         "x" + std::to_string(body[2]) + " groups");
+            ++dispatches_skipped_;
+            return;
+        }
         case pm4::kIndexType:
             if ((body[0] & 3u) > 1) fail("INDEX_TYPE " + std::to_string(body[0] & 3u) + " (8-bit indices) is not modelled yet");
             index_type_ = body[0] & 1u;

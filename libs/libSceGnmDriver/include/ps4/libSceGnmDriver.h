@@ -83,6 +83,12 @@ static_assert(sizeof(CsStageRegisters) == 28);
 PS4_API int32_t sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32_t num_dwords, const CsStageRegisters* regs,
                                               uint32_t modifier);
 
+/// Writes a DISPATCH_DIRECT packet of groups_x x groups_y x groups_z thread groups (5 dwords,
+/// then a NOP; titles reserve 9) and returns 0. Flag bit 0 predicates it; titles also pass
+/// values from bit 3 up whose meaning is not known yet, which throw.
+PS4_API int32_t sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dwords, uint32_t groups_x, uint32_t groups_y,
+                                     uint32_t groups_z, uint32_t flags);
+
 /// Shader changes between draws (titles reserve the same 29 / 40 dwords). The console may
 /// skip unchanged state on this path; writing every stage register, as the Set* functions do,
 /// leaves the command processor in the same register state.

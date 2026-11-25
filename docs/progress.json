@@ -94,7 +94,7 @@
         4
       ],
       "libSceGnmDriver": [
-        15,
+        16,
         85
       ],
       "libSceHttp": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceGnmDriver::sceGnmSetCsShaderWithModifier"
+    "stopped_at": "libSceGnmDriver::sceGnmDispatchDirect"
   }
 }
