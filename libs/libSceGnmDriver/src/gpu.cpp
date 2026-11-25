@@ -293,6 +293,17 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             end_of_pipe((body[2] >> 29) & 7u, (body[2] >> 24) & 3u, address, body[3], body[4]);
             return;
         }
+        case pm4::kEventWriteEos: {
+            // End of shader work: in order here, the earlier shader work is done when it runs.
+            if (n < 4) fail("EVENT_WRITE_EOS with " + std::to_string(n) + " body dwords");
+            const uint32_t command = body[2] >> 29;
+            if (command != pm4::kEosStoreData) {
+                fail("EVENT_WRITE_EOS command " + std::to_string(command) + " (GDS data) is not modelled yet");
+            }
+            const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~3u);
+            *gpu_pointer<volatile uint32_t>(address) = body[3];
+            return;
+        }
         case pm4::kReleaseMem: {
             if (n < 6) fail("RELEASE_MEM with " + std::to_string(n) + " body dwords");
             const uint64_t address = (static_cast<uint64_t>(body[3]) << 32) | (body[2] & ~3u);

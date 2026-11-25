@@ -66,6 +66,9 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     ring.put({type3(0x2A, 1), 1});  // INDEX_TYPE: 32-bit indices
     // RELEASE_MEM with an interrupt (INT_SEL 2): raises compute pipe 0's source after writing.
     ring.put({type3(kReleaseMem, 6), 0, (1u << 29) | (2u << 24), lo(out + 3), hi(out + 3), 77, 0});
+    // EVENT_WRITE_EOS storing a dword (the test title's form: command 2, data 1).
+    static uint32_t eos = 0;
+    ring.put({type3(0x48, 4), 0x630, lo(&eos), (2u << 29) | (hi(&eos) & 0xFFFF), 1});
     // EVENT_WRITE_EOP timestamps: DATA_SEL 3 (GPU counter) and 4 (system counter).
     static uint64_t stamps[2] = {};
     ring.put({type3(0x47, 5), 0, lo(&stamps[0]), (3u << 29) | (hi(&stamps[0]) & 0xFFFF), 0, 0});
@@ -78,6 +81,7 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     CHECK_EQ(label, uint64_t{0x0123456789ABCDEFull});
     CHECK_EQ(out[3], 77u);
     CHECK(stamps[1] > 0);  // both counters run
+    CHECK_EQ(eos, 1u);
     CHECK(stamps[0] > 0);
     CHECK_EQ(gd::gpu_interrupts(0), interrupts_before + 1);
     CHECK_EQ(ring.read_ptr, ring.wp);
