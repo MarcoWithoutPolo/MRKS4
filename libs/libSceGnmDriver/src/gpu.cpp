@@ -312,6 +312,28 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             return;
         }
         case pm4::kDmaData: dma_data(body, n); return;
+        case pm4::kNumInstances: instances_ = body[0]; return;
+        case pm4::kIndexBase: index_base_ = (static_cast<uint64_t>(body[1] & 0xFFFFu) << 32) | (body[0] & ~1u); return;
+        case pm4::kIndexBufferSize: index_count_ = body[0]; return;
+        case pm4::kClearState: driver_command(static_cast<uint32_t>(pm4::DriverCommand::ResetContextState)); return;
+        // Register shadowing, PFP/ME and cache synchronisation: this processor runs in order on
+        // coherent memory without shadowed state, so they have no effect.
+        case pm4::kContextControl:
+        case pm4::kPfpSyncMe:
+        case pm4::kSurfaceSync: return;
+        case pm4::kDrawIndex2:
+        case pm4::kDrawIndexOffset2:
+        case pm4::kDrawIndexIndirect: {
+            const char* name = op == pm4::kDrawIndex2 ? "DRAW_INDEX_2" : op == pm4::kDrawIndexOffset2 ? "DRAW_INDEX_OFFSET_2"
+                                                                                                    : "DRAW_INDEX_INDIRECT";
+            note_skipped("draw", name);
+            ++draws_skipped_;
+            return;
+        }
+        case pm4::kDispatchIndirect:
+            note_skipped("dispatch", "DISPATCH_INDIRECT at argument offset " + std::to_string(body[0]));
+            ++dispatches_skipped_;
+            return;
         case pm4::kSetBase: {
             if (n < 3) fail("SET_BASE with " + std::to_string(n) + " body dwords");
             if ((body[0] & 0xFu) != pm4::kBaseIndirectArgs) {

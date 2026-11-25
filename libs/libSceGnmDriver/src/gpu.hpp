@@ -58,6 +58,9 @@ private:
     uint64_t draws_skipped_ = 0;
     uint32_t index_type_ = 0;
     uint64_t indirect_args_ = 0;
+    uint32_t instances_ = 1;     // NUM_INSTANCES
+    uint64_t index_base_ = 0;    // INDEX_BASE
+    uint32_t index_count_ = 0;   // INDEX_BUFFER_SIZE
     uint64_t dispatches_skipped_ = 0;
     uint32_t current_op_ = 0;
 };

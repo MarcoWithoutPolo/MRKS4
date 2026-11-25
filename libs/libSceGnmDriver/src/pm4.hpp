@@ -19,7 +19,18 @@ inline constexpr uint32_t make_type3(uint32_t op, uint32_t body) {
 /// Type 2: a one-dword filler.
 inline constexpr uint32_t kType2Filler = 0x80000000u;
 
-// IT opcodes (type-3 packets).
+// IT opcodes (type-3 packets), as in the Linux amdgpu CIK header (cikd.h).
+inline constexpr uint32_t kClearState = 0x12;
+inline constexpr uint32_t kIndexBufferSize = 0x13;   // body: index count
+inline constexpr uint32_t kDispatchIndirect = 0x16;  // body: argument offset, initiator
+inline constexpr uint32_t kDrawIndexIndirect = 0x25;
+inline constexpr uint32_t kIndexBase = 0x26;         // body: address lo, address hi
+inline constexpr uint32_t kDrawIndex2 = 0x27;        // body: max size, base lo, base hi, count, initiator
+inline constexpr uint32_t kContextControl = 0x28;
+inline constexpr uint32_t kNumInstances = 0x2F;      // body: instance count
+inline constexpr uint32_t kDrawIndexOffset2 = 0x35;  // body: max size, offset, count, initiator
+inline constexpr uint32_t kPfpSyncMe = 0x42;
+inline constexpr uint32_t kSurfaceSync = 0x43;
 inline constexpr uint32_t kNop = 0x10;
 inline constexpr uint32_t kSetBase = 0x11;  // body: base index, address lo, address hi
 inline constexpr uint32_t kBaseIndirectArgs = 1;  // where DRAW_INDIRECT / DISPATCH_INDIRECT read arguments

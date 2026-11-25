@@ -65,6 +65,17 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     ring.put({type3(kSetShReg, 3), 0x10, 7, 8});
     ring.put({type3(0x2A, 1), 1});  // INDEX_TYPE: 32-bit indices
     ring.put({type3(0x11, 3), 1, 0x6E279800u, 2});  // SET_BASE of the indirect arguments (the title's form)
+    // Draw state and synchronisation packets the title's frames use.
+    ring.put({type3(0x2F, 1), 1});                 // NUM_INSTANCES
+    ring.put({type3(0x26, 2), 0x1000, 0});         // INDEX_BASE
+    ring.put({type3(0x13, 1), 36});                // INDEX_BUFFER_SIZE
+    ring.put({type3(0x27, 5), 36, 0x1000, 0, 36, 0});  // DRAW_INDEX_2
+    ring.put({type3(0x35, 4), 36, 0, 36, 0});      // DRAW_INDEX_OFFSET_2
+    ring.put({type3(0x28, 2), 0x80000000u, 0x80000000u});  // CONTEXT_CONTROL
+    ring.put({type3(0x12, 1), 0});                 // CLEAR_STATE
+    ring.put({type3(0x42, 1), 0});                 // PFP_SYNC_ME
+    ring.put({type3(0x43, 4), 0, 0, 0, 10});       // SURFACE_SYNC
+    ring.put({type3(0x16, 2), 0, 1});              // DISPATCH_INDIRECT
     // RELEASE_MEM with an interrupt (INT_SEL 2): raises compute pipe 0's source after writing.
     ring.put({type3(kReleaseMem, 6), 0, (1u << 29) | (2u << 24), lo(out + 3), hi(out + 3), 77, 0});
     // EVENT_WRITE_EOS storing a dword (the test title's form: command 2, data 1).
@@ -100,9 +111,9 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     CHECK_EQ(out[2], 33u);
 
     // Packets the driver does not model yet fail loudly instead of being skipped.
-    ring.put({type3(0x27, 5), 3, 0, 0, 3, 0});  // DRAW_INDEX_2: not modelled yet
+    ring.put({type3(0x1F, 3), 0, 0, 0});  // OCCLUSION_QUERY: not modelled yet
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
-    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "opcode 0x27");
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "opcode 0x1f");
     ring.put({type3(kWriteData, 4), 3u << 8, 0, 0, 1});  // WRITE_DATA to GDS
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     CHECK_THROWS_WITH(gd::wait_gpu_idle(), "destination 3");
