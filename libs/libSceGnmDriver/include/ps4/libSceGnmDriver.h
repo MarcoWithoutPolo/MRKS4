@@ -83,11 +83,12 @@ static_assert(sizeof(CsStageRegisters) == 28);
 PS4_API int32_t sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32_t num_dwords, const CsStageRegisters* regs,
                                               uint32_t modifier);
 
-/// Mode value the test title passes to sceGnmDrawIndex (its meaning is not known yet).
-inline constexpr uint32_t kDrawIndexModeSeen = 2;
-/// Writes a DRAW_INDEX_2 packet drawing `index_count` indices at `index_address` (titles keep
-/// the indices in the command buffer right after the packet) (6 dwords, then a NOP; titles
-/// reserve 10). Flags as for DrawIndexAuto; modes other than kDrawIndexModeSeen throw.
+/// sceGnmDrawIndex's last argument, as the test title's two call patterns show it: 1 = the
+/// indices are in a separate index buffer, 2 = they are stored in the command buffer right
+/// after the draw. Either way the draw reads them from `index_address`.
+inline constexpr uint32_t kDrawIndexFromBuffer = 1, kDrawIndexInline = 2;
+/// Writes a DRAW_INDEX_2 packet drawing `index_count` indices at `index_address` (6 dwords,
+/// then a NOP; titles reserve 10). Flags as for DrawIndexAuto; other modes throw.
 PS4_API int32_t sceGnmDrawIndex(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count, const void* index_address,
                                 uint32_t flags, uint32_t mode);
 /// Writes a DRAW_INDIRECT packet: the draw's arguments are read from the indirect-argument

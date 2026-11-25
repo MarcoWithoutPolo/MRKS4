@@ -449,13 +449,16 @@ TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
     gd::set_gpu_errors_fatal(false);
     static uint32_t cmd[16];
     const uint16_t* indices = reinterpret_cast<const uint16_t*>(cmd + 12);  // the title's layout: after the packet
-    CHECK_EQ(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, gd::kDrawIndexModeSeen), PS4_OK);  // sceGnmDrawIndex
+    CHECK_EQ(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, gd::kDrawIndexInline), PS4_OK);  // sceGnmDrawIndex
     CHECK_EQ(cmd[0], type3(0x27, 5));
     CHECK_EQ(cmd[1], 6u);
     CHECK_EQ(cmd[2], lo(indices));
     CHECK_EQ(cmd[4], 6u);
     CHECK_EQ(cmd[6], type3(kNop, 3));
-    CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, 1), "mode 1");
+    static const uint16_t buffer[6] = {0, 1, 2, 2, 1, 3};
+    CHECK_EQ(gd::sceGnmDrawIndex(cmd, 10, 6, buffer, 0, gd::kDrawIndexFromBuffer), PS4_OK);
+    CHECK_EQ(cmd[2], lo(buffer));
+    CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, 3), "mode 3");
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
 }
 

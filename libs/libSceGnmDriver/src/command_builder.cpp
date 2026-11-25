@@ -140,7 +140,7 @@ int32_t sceGnmDrawIndex(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count
     if ((flags & ~kDrawFlagPredicate) != 0) {
         throw std::runtime_error("sceGnmDrawIndex: draw flags " + std::to_string(flags) + " are not modelled yet");
     }
-    if (mode != kDrawIndexModeSeen) {
+    if (mode != kDrawIndexFromBuffer && mode != kDrawIndexInline) {
         throw std::runtime_error("sceGnmDrawIndex: mode " + std::to_string(mode) + " is not modelled yet");
     }
     if (index_address == nullptr) throw std::invalid_argument("sceGnmDrawIndex: null index address");
