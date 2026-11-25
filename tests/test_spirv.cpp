@@ -1,11 +1,13 @@
 // Tests for the SPIR-V module builder (libSceGnmDriver, include/ps4/spirv_module.h).
 
 #include <cstdint>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "ps4/spirv_module.h"
+#include "spirv_validate.hpp"
 #include "test_framework.hpp"
 
 namespace {
@@ -130,6 +132,27 @@ TEST_CASE(misuse_fails_loudly) {
     m.end_function();  // end_function
     CHECK_EQ(ps4::spirv::Module::string_words("abcd").size(), 2u);  // string_words: NUL needs another word
     CHECK_EQ(ps4::spirv::Module::string_words("abc").size(), 1u);
+}
+
+TEST_CASE(built_modules_pass_the_khronos_validator) {
+    if (!spirv_test::validator_available()) {
+        std::fprintf(stderr, "[spirv] validator unavailable: install the Vulkan SDK to check modules\n");
+        return;
+    }
+    ps4::spirv::Module m;
+    const auto words = constant_colour_shader(m);
+    CHECK_EQ(spirv_test::validate(words, "constant_colour"), std::string());
+    // The validator really runs: a function without a terminator is rejected.
+    ps4::spirv::Module bad;
+    bad.capability(spv::CapabilityShader);
+    bad.memory_model(spv::AddressingModelLogical, spv::MemoryModelGLSL450);
+    const uint32_t v = bad.type_void();
+    const uint32_t fn = bad.begin_function(v, bad.type_function(v, {}));
+    bad.block();
+    bad.end_function();
+    bad.entry_point(spv::ExecutionModelFragment, fn, "main", {});
+    bad.execution_mode(fn, spv::ExecutionModeOriginUpperLeft);
+    CHECK(!spirv_test::validate(bad.assemble(), "no_terminator").empty());
 }
 
 int main() { return tf::run_all(); }

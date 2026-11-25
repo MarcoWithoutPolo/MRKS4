@@ -69,7 +69,10 @@ emulator. Guest x86-64 code runs natively; we only relink and patch it.
 ## 5. Build & verification (run before finishing ANY task)
 
 Requirements: CMake ≥ 3.21, Ninja, a C++20 compiler (GCC ≥ 12 / Clang ≥ 15 / MinGW-w64),
-Python ≥ 3.10. The first configure fetches Zydis (offline: `-DFETCHCONTENT_SOURCE_DIR_ZYDIS`).
+Python ≥ 3.10. The first configure fetches Zydis, Vulkan-Headers and SPIRV-Headers (offline:
+`-DFETCHCONTENT_SOURCE_DIR_<NAME>`). Install the Vulkan SDK (https://vulkan.lunarg.com/sdk/home)
+so the SPIR-V the shader translator emits is checked with `spirv-val` in the tests (without it
+they say validation was skipped; `-DPS4RL_REQUIRE_SPIRV_VAL=ON` makes it mandatory).
 On Windows put the MinGW runtime (e.g. `C:\msys64\ucrt64\bin`) first on PATH: a different
 `libstdc++-6.dll` (Git Bash ships one) makes binaries fail with 0xc0000139.
 
