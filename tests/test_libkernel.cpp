@@ -1104,4 +1104,58 @@ TEST_CASE(sceKernelCreateEqueue_user_events_reach_a_waiting_thread) {
     CHECK_THROWS_WITH(kernel::sceKernelCreateEqueue(nullptr, "x"), "null argument");
 }
 
+TEST_CASE(sceKernelCreateEventFlag_wait_set_clear_poll) {
+    const int32_t esrch = static_cast<int32_t>(0x80020003u), ebusy = static_cast<int32_t>(0x80020010u),
+                  einval = static_cast<int32_t>(0x80020016u), etimedout = static_cast<int32_t>(0x8002003Cu),
+                  eperm = static_cast<int32_t>(0x80020001u);
+    KernelEventFlag* ef = nullptr;
+    CHECK_EQ(kernel::sceKernelCreateEventFlag(&ef, "evf", kernel::kEvfAttrMulti, 0, nullptr), PS4_OK);  // sceKernelCreateEventFlag
+    // The test title's wait: bit 0, OR | CLEAR_ALL, from another thread's set.
+    std::thread setter([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK_EQ(kernel::sceKernelSetEventFlag(ef, 0x5), PS4_OK);  // sceKernelSetEventFlag
+    });
+    uint64_t result = 0;
+    CHECK_EQ(kernel::sceKernelWaitEventFlag(ef, 1, kernel::kEvfWaitOr | kernel::kEvfClearAll, &result, nullptr), PS4_OK);  // sceKernelWaitEventFlag
+    setter.join();
+    CHECK_EQ(result, uint64_t{0x5});
+    CHECK_EQ(kernel::sceKernelPollEventFlag(ef, 1, kernel::kEvfWaitOr, &result), ebusy);  // cleared; sceKernelPollEventFlag
+    CHECK_EQ(result, uint64_t{0});
+
+    CHECK_EQ(kernel::sceKernelSetEventFlag(ef, 0x6), PS4_OK);
+    CHECK_EQ(kernel::sceKernelPollEventFlag(ef, 0x3, kernel::kEvfWaitAnd, &result), ebusy);  // bit 0 missing
+    CHECK_EQ(kernel::sceKernelPollEventFlag(ef, 0x6, kernel::kEvfWaitAnd | kernel::kEvfClearPat, &result), PS4_OK);
+    CHECK_EQ(result, uint64_t{0x6});
+    CHECK_EQ(kernel::sceKernelSetEventFlag(ef, 0xF0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelClearEventFlag(ef, 0x30), PS4_OK);  // keeps 0x30; sceKernelClearEventFlag
+    CHECK_EQ(kernel::sceKernelPollEventFlag(ef, 0xFF, kernel::kEvfWaitOr, &result), PS4_OK);
+    CHECK_EQ(result, uint64_t{0x30});
+
+    uint32_t timeout = 1000;
+    CHECK_EQ(kernel::sceKernelWaitEventFlag(ef, 0x1, kernel::kEvfWaitOr, &result, &timeout), etimedout);
+    CHECK_EQ(timeout, 0u);
+    CHECK_EQ(kernel::sceKernelWaitEventFlag(ef, 0, kernel::kEvfWaitOr, &result, nullptr), einval);
+    CHECK_EQ(kernel::sceKernelWaitEventFlag(ef, 1, kernel::kEvfWaitOr | kernel::kEvfWaitAnd, &result, nullptr), einval);
+    CHECK_EQ(kernel::sceKernelDeleteEventFlag(ef), PS4_OK);  // sceKernelDeleteEventFlag
+    CHECK_EQ(kernel::sceKernelSetEventFlag(ef, 1), esrch);
+    CHECK_EQ(kernel::sceKernelDeleteEventFlag(ef), esrch);
+
+    // A single-waiter flag refuses a second waiter.
+    KernelEventFlag* single = nullptr;
+    CHECK_EQ(kernel::sceKernelCreateEventFlag(&single, "one", kernel::kEvfAttrSingle, 0, nullptr), PS4_OK);
+    std::thread first([&] {
+        uint64_t r = 0;
+        CHECK_EQ(kernel::sceKernelWaitEventFlag(single, 1, kernel::kEvfWaitOr, &r, nullptr), PS4_OK);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    uint32_t t = 0;
+    CHECK_EQ(kernel::sceKernelWaitEventFlag(single, 1, kernel::kEvfWaitOr, &result, &t), eperm);
+    CHECK_EQ(kernel::sceKernelSetEventFlag(single, 1), PS4_OK);
+    first.join();
+    CHECK_EQ(kernel::sceKernelDeleteEventFlag(single), PS4_OK);
+    CHECK_EQ(kernel::sceKernelCreateEventFlag(&single, "bad", kernel::kEvfAttrSingle | kernel::kEvfAttrMulti, 0, nullptr),
+             einval);
+    CHECK_THROWS_WITH(kernel::sceKernelCreateEventFlag(&single, "opt", 0, 0, &t), "not modelled");
+}
+
 int main() { return tf::run_all(); }

@@ -14,7 +14,8 @@ struct PthreadThread;     // opaque, libs/libkernel/src/pthread.cpp
 struct PthreadAttr;
 struct PthreadCond;
 struct PthreadRwlock;
-struct KernelEqueue;  // opaque, libs/libkernel/src/equeue.cpp (SceKernelEqueue)
+struct KernelEqueue;
+struct KernelEventFlag;  // opaque, libs/libkernel/src/event_flag.cpp (SceKernelEventFlag)  // opaque, libs/libkernel/src/equeue.cpp (SceKernelEqueue)
 
 // ---- Native C++ API (host ABI). Unimplemented functions throw UNIMPLEMENTED. ----
 namespace ps4::libkernel {
@@ -416,6 +417,30 @@ PS4_API int32_t sceKernelDeleteUserEvent(KernelEqueue* eq, int32_t id);
 /// and ETIMEDOUT. EBADF for a bad or deleted queue. NULL events / out and num < 1 throw.
 PS4_API int32_t sceKernelWaitEqueue(KernelEqueue* eq, KernelEvent* events, int32_t num, int32_t* out,
                                     const uint32_t* timeout_us);
+
+// ---- Event flags (src/event_flag.cpp) ----
+// SCE_KERNEL_EVF_ATTR_* and SCE_KERNEL_EVF_WAITMODE_* bits.
+inline constexpr uint32_t kEvfAttrThFifo = 0x01, kEvfAttrThPrio = 0x02, kEvfAttrSingle = 0x10, kEvfAttrMulti = 0x20;
+inline constexpr uint32_t kEvfWaitAnd = 0x01, kEvfWaitOr = 0x02, kEvfClearAll = 0x10, kEvfClearPat = 0x20;
+
+/// Creates a flag with `init_pattern`. EINVAL for conflicting attribute bits; NULL arguments
+/// and option parameters throw.
+PS4_API int32_t sceKernelCreateEventFlag(KernelEventFlag** ef, const char* name, uint32_t attr,
+                                         uint64_t init_pattern, const void* opt);
+/// ESRCH for a handle that is not a flag. Deleting while threads wait throws (not modelled).
+PS4_API int32_t sceKernelDeleteEventFlag(KernelEventFlag* ef);
+/// ORs `bits` into the pattern and wakes waiters. ESRCH.
+PS4_API int32_t sceKernelSetEventFlag(KernelEventFlag* ef, uint64_t bits);
+/// ANDs the pattern with `bits` (the bits to keep). ESRCH.
+PS4_API int32_t sceKernelClearEventFlag(KernelEventFlag* ef, uint64_t bits);
+/// Waits until all (AND) or any (OR) of `pattern` is set; *result gets the pattern at wake-up
+/// (before clearing), then CLEAR_ALL / CLEAR_PAT apply. `timeout_us` (NULL: forever) is in/out
+/// remaining time; expiry returns ETIMEDOUT. EINVAL for pattern 0 or a bad mode, EPERM for a
+/// second waiter on a single-waiter flag, ESRCH.
+PS4_API int32_t sceKernelWaitEventFlag(KernelEventFlag* ef, uint64_t pattern, uint32_t mode, uint64_t* result,
+                                       uint32_t* timeout_us);
+/// Wait without blocking: EBUSY when not satisfied.
+PS4_API int32_t sceKernelPollEventFlag(KernelEventFlag* ef, uint64_t pattern, uint32_t mode, uint64_t* result);
 
 }  // namespace ps4::libkernel
 

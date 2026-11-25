@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 116/427 -->
+<!-- progress: 122/427 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
@@ -189,16 +189,16 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelCancelEventFlag` `PZku4ZrXJqg`
 - [ ] `sceKernelCancelSema` `4DM06U2BNEY`
 - [ ] `sceKernelChmod` `fgIsQ10xYVA`
-- [ ] `sceKernelClearEventFlag` `7uhBFWRAS60`
+- [x] `sceKernelClearEventFlag` `7uhBFWRAS60`
 - [ ] `sceKernelClearGameDirectMemory` `EgJqC+9VmvM`
 - [x] `sceKernelClockGetres` `wRYVA5Zolso`
 - [x] `sceKernelClockGettime` `QBi7HCK03hw`
 - [x] `sceKernelClose` `UK2Tl2DWUns`
 - [x] `sceKernelCreateEqueue` `D0OdFMjp46I`
-- [ ] `sceKernelCreateEventFlag` `BpFoboUJoZU`
+- [x] `sceKernelCreateEventFlag` `BpFoboUJoZU`
 - [ ] `sceKernelCreateSema` `188x57JYp0g`
 - [x] `sceKernelDeleteEqueue` `jpFjmgAC5AE`
-- [ ] `sceKernelDeleteEventFlag` `8mql9OcQnd4`
+- [x] `sceKernelDeleteEventFlag` `8mql9OcQnd4`
 - [ ] `sceKernelDeleteFileEvent` `UmXngHKB6is`
 - [ ] `sceKernelDeleteReadEvent` `JxJ4tfgKlXA`
 - [ ] `sceKernelDeleteSema` `R1Jvn8bSCW8`
@@ -253,7 +253,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelMunmap` `cQke9UuBQOk`
 - [x] `sceKernelNanosleep` `QvsZxomvUHs`
 - [x] `sceKernelOpen` `1G3lF1Gg1k8`
-- [ ] `sceKernelPollEventFlag` `9lvj5DjHZiA`
+- [x] `sceKernelPollEventFlag` `9lvj5DjHZiA`
 - [ ] `sceKernelPollSema` `12wOHk8ywb0`
 - [x] `sceKernelPread` `+r3rMFwItV4`
 - [ ] `sceKernelPreadv` `yTj62I7kw4s`
@@ -271,7 +271,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelRmdir` `naInUjYt3so`
 - [ ] `sceKernelSendNotificationRequest` `zl7hupSO0C0`
 - [ ] `sceKernelSetDirectMemoryType` `OfrPlrwzl4U`
-- [ ] `sceKernelSetEventFlag` `IOnSvHzqu6A`
+- [x] `sceKernelSetEventFlag` `IOnSvHzqu6A`
 - [ ] `sceKernelSetProcessName` `8UVYwy0F2Hk`
 - [ ] `sceKernelSetPrtAperture` `BohYr-F7-is`
 - [ ] `sceKernelSetVirtualRangeName` `DGMG3JshrZU`
@@ -287,7 +287,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelUtimes` `0Cq8ipKr9n0`
 - [ ] `sceKernelVirtualQuery` `rVjRvHJ0X6c`
 - [x] `sceKernelWaitEqueue` `fzyMKs9kim0`
-- [ ] `sceKernelWaitEventFlag` `JTvBflhYazQ`
+- [x] `sceKernelWaitEventFlag` `JTvBflhYazQ`
 - [ ] `sceKernelWaitSema` `Zxa0VhQVTsk`
 - [x] `sceKernelWrite` `4wSze92BhLI`
 - [ ] `sceKernelWritev` `kAt6VDbHmro`
