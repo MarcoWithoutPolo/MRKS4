@@ -187,6 +187,11 @@ void CommandProcessor::driver_command(uint32_t command) {
 
 void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
     if (n < 6) fail("DMA_DATA with " + std::to_string(n) + " body dwords");
+    auto fail = [&](const std::string& what) {
+        std::string dump = what + "; body:";
+        for (uint32_t k = 0; k < n; ++k) dump += " " + hex(body[k]);
+        this->fail(dump);
+    };
     const uint32_t control = body[0], command = body[5];
     const uint32_t src_sel = (control >> 29) & 3u, dst_sel = (control >> 20) & 3u;
     const uint32_t bytes = command & 0x1FFFFFu;
