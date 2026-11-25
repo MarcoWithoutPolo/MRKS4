@@ -8,6 +8,14 @@
 #include "renderer.hpp"
 
 #include <algorithm>
+#include <mutex>
+#include <atomic>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -20,6 +28,8 @@
 #include <tuple>
 
 #include "ps4/gcn_tiling.h"
+#include "gpu.hpp"
+#include "pm4.hpp"
 #include "render_state.hpp"
 #include "vk_device.hpp"
 
@@ -246,8 +256,27 @@ struct Renderer::Impl {
     std::map<std::vector<uint64_t>, VkFramebuffer> framebuffers;  // views + size -> framebuffer
     std::map<uint64_t, Target> depth_targets;
     bool in_draw = false;      // a draw is allocating: the ring must not flush under it
+    std::recursive_mutex lock; // queues on several threads share the renderer
+    bool dirty = false;        // work recorded or submitted since the last finish()
+    // Guest memory imported into Vulkan (VK_EXT_external_memory_host), by start address: whole
+    // host allocations up to 1 GiB, larger ones in 256 MiB windows.
+    struct Import {
+        uint64_t end;
+        VkBuffer buffer;
+        VkDeviceMemory memory;
+    };
+    std::map<uint64_t, Import> imports;
+    std::vector<std::pair<uint64_t, uint64_t>> failed_imports;  // ranges that could not be imported
+    std::vector<std::pair<uint64_t, uint64_t>> allocations;     // host allocations found (VirtualQuery is slow)
+    std::map<std::string, uint64_t> copy_reasons;               // why buffers were copied
+    std::map<const gcn::Translation*, VkPipelineLayout> compute_layouts;
+    std::map<const gcn::Translation*, VkPipeline> compute_pipelines;
+    struct Span {
+        VkBuffer buffer;
+        VkDeviceSize offset;
+    };
     RendererStats stats;
-    std::set<std::string> reasons;
+    std::set<std::string> reasons, dispatch_reasons;  // said once each (64 at most)
     // Textures from guest memory. Linear ones (video frames) are re-read once per submission;
     // tiled ones are untiled once and kept (titles load them and leave them alone).
     struct Texture {
@@ -612,6 +641,7 @@ struct Renderer::Impl {
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vk::check(d.vkBeginCommandBuffer(cmd, &bi), "vkBeginCommandBuffer");
         recording = true;
+        dirty = true;  // until finish()
         if (profiling) {
             d.vkCmdResetQueryPool(cmd, slots[current].queries, 0, kProfiledDraws * 2);
             slots[current].profiled.clear();
@@ -687,6 +717,211 @@ struct Renderer::Impl {
     void finish() {
         flush();
         for (Slot& sl : slots) wait_slot(sl);
+        dirty = false;
+    }
+
+    // The committed host allocation holding `address`, as [begin, end).
+    static bool allocation_of(uint64_t address, uint64_t* begin, uint64_t* end) {
+#if defined(_WIN32)
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), &mbi, sizeof mbi) == 0) return false;
+        const uint64_t base = reinterpret_cast<uintptr_t>(mbi.AllocationBase);
+        if (mbi.State != MEM_COMMIT || base == 0) return false;
+        uint64_t at = base, stop = base;
+        for (;;) {
+            if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(at)), &mbi, sizeof mbi) == 0) break;
+            if (reinterpret_cast<uintptr_t>(mbi.AllocationBase) != base || mbi.State != MEM_COMMIT ||
+                (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0 || (mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)) == 0) {
+                break;
+            }
+            at = stop = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+        }
+        if (address < base || address >= stop) return false;
+        *begin = base;
+        *end = stop;
+        return true;
+#else
+        (void)address;
+        (void)begin;
+        (void)end;
+        return false;
+#endif
+    }
+
+    // [address, address + bytes) as a span of an imported buffer: the GPU then reads and writes
+    // guest memory in place. Whole host allocations are imported. A range running past its
+    // allocation's end (V# sizes are often generous) is cut there: *bytes shrinks. False when
+    // the device cannot import or the memory is not importable (the caller copies instead).
+    bool imported(uint64_t address, uint64_t* bytes, Span* out) {
+        if (d.vkGetMemoryHostPointerPropertiesEXT == nullptr || *bytes == 0) return false;
+        auto it = imports.upper_bound(address);
+        if (it != imports.begin()) {
+            --it;
+            if (address >= it->first && address < it->second.end) {
+                *bytes = std::min(*bytes, it->second.end - address);
+                *out = {it->second.buffer, address - it->first};
+                return true;
+            }
+        }
+        for (const auto& [b, e] : failed_imports) {
+            if (address >= b && address < e) return false;
+        }
+        uint64_t a0 = 0, a1 = 0;
+        for (const auto& [b, e] : allocations) {
+            if (address >= b && address < e) {
+                a0 = b;
+                a1 = e;
+            }
+        }
+        if (a1 == 0) {
+            if (!allocation_of(address, &a0, &a1)) {
+                failed_imports.emplace_back(address & ~0xFFFull, (address & ~0xFFFull) + 0x1000);
+                ++copy_reasons["not in a writable committed allocation"];
+                return false;
+            }
+            allocations.emplace_back(a0, a1);
+        }
+        const uint64_t w0 = a0, w1 = a1;
+        const VkDeviceSize align = std::max<VkDeviceSize>(d.import_alignment, 1);
+        if (w0 % align != 0 || (w1 - w0) % align != 0) {
+            ++copy_reasons["allocation not aligned for import"];
+            return false;
+        }
+        for (const auto& [start, imp] : imports) {
+            if (start < w1 && w0 < imp.end) {
+                ++copy_reasons["window overlaps an import"];
+                return false;
+            }
+        }
+        try {
+            void* ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(w0));
+            VkMemoryHostPointerPropertiesEXT hp{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+            vk::check(d.vkGetMemoryHostPointerPropertiesEXT(d.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, ptr, &hp),
+                      "vkGetMemoryHostPointerPropertiesEXT");
+            VkExternalMemoryBufferCreateInfo ebi{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+            ebi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+            VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            bci.pNext = &ebi;
+            bci.size = w1 - w0;
+            bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            VkBuffer buffer;
+            vk::check(d.vkCreateBuffer(d.device, &bci, nullptr, &buffer), "vkCreateBuffer");
+            VkMemoryRequirements req;
+            d.vkGetBufferMemoryRequirements(d.device, buffer, &req);
+            uint32_t bits = req.memoryTypeBits & hp.memoryTypeBits;
+            if (bits == 0) {
+                d.vkDestroyBuffer(d.device, buffer, nullptr);
+                throw std::runtime_error("no memory type for imported host memory");
+            }
+            uint32_t type = 0;
+            while (((bits >> type) & 1u) == 0) ++type;
+            VkImportMemoryHostPointerInfoEXT imp{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
+            imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+            imp.pHostPointer = ptr;
+            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            mai.pNext = &imp;
+            mai.allocationSize = w1 - w0;
+            mai.memoryTypeIndex = type;
+            VkDeviceMemory memory;
+            if (const VkResult r = d.vkAllocateMemory(d.device, &mai, nullptr, &memory); r != VK_SUCCESS) {
+                d.vkDestroyBuffer(d.device, buffer, nullptr);
+                vk::check(r, "vkAllocateMemory (host import)");
+            }
+            vk::check(d.vkBindBufferMemory(d.device, buffer, memory, 0), "vkBindBufferMemory");
+            imports.emplace(w0, Import{w1, buffer, memory});
+            stats.imported_bytes += w1 - w0;
+            *bytes = std::min(*bytes, w1 - address);
+            *out = {buffer, address - w0};
+            return true;
+        } catch (const std::exception& e) {
+            failed_imports.emplace_back(w0, w1);
+            std::fprintf(stderr, "[ps4] GPU: guest memory 0x%llx-0x%llx not imported (%s): buffers there are copied\n",
+                         static_cast<unsigned long long>(w0), static_cast<unsigned long long>(w1), e.what());
+            return false;
+        }
+    }
+
+    // Guest memory for a binding: in place when imported, else a copy in the upload ring.
+    // Guest memory for a binding: in place when imported, else a copy in the upload ring. A
+    // copy too is cut to the readable memory. *bytes is the length bound.
+    Span guest_span(uint64_t address, uint64_t* bytes) {
+        Span s;
+        if (imported(address, bytes, &s)) return s;
+        while (*bytes > 4096 && !guest_readable(address, *bytes)) *bytes = ((*bytes / 2) + 3) & ~uint64_t{3};
+        if (!guest_readable(address, *bytes)) {
+            // Nothing mapped there: GCN would fault only if the shader really reads it, which
+            // titles avoid (descriptor slots left stale). Bind zeros.
+            if (reasons.size() < 64 && reasons.insert("unmapped buffer").second) {
+                std::fprintf(stderr, "[ps4] GPU: a buffer at unmapped 0x%llx binds zeros (said once)\n",
+                             static_cast<unsigned long long>(address));
+            }
+            *bytes = 16;
+            const VkDeviceSize at = alloc(16);
+            std::memset(ring_ptr + at, 0, 16);
+            return {ring, at};
+        }
+        if (*bytes > kMaxBufferBytes) throw std::runtime_error("buffer larger than 64 MiB (not importable)");
+        ++stats.copied_buffers;
+        return {ring, upload_guest(address, *bytes)};
+    }
+
+    VkPipeline compute_pipeline(const gcn::Translation* t, VkPipelineLayout* layout_out) {
+        auto lit = compute_layouts.find(t);
+        if (lit == compute_layouts.end()) {
+            const VkDescriptorSetLayout set = set_layout(t, 0, VK_SHADER_STAGE_COMPUTE_BIT);
+            VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            ci.setLayoutCount = 1;
+            ci.pSetLayouts = &set;
+            VkPipelineLayout layout;
+            vk::check(d.vkCreatePipelineLayout(d.device, &ci, nullptr, &layout), "vkCreatePipelineLayout");
+            lit = compute_layouts.emplace(t, layout).first;
+        }
+        *layout_out = lit->second;
+        const auto it = compute_pipelines.find(t);
+        if (it != compute_pipelines.end()) return it->second;
+        VkComputePipelineCreateInfo pci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        pci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        pci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        pci.stage.module = module(t);
+        pci.stage.pName = "main";
+        pci.layout = lit->second;
+        VkPipeline pipe;
+        vk::check(d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateComputePipelines");
+        compute_pipelines.emplace(t, pipe);
+        return pipe;
+    }
+
+    void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
+        if (indirect == 0 && (x == 0 || y == 0 || z == 0)) return;
+        if (ring_used > kRingBytes / 2 || sets_used + 1 > kMaxSets) flush();
+        begin();
+        struct Guard {
+            bool& flag;
+            explicit Guard(bool& f) : flag(f) { flag = true; }
+            ~Guard() { flag = false; }
+        } guard(in_draw);
+        const VkDescriptorSet set = stage_set(cs, 0, VK_SHADER_STAGE_COMPUTE_BIT, {});
+        VkPipelineLayout layout;
+        const VkPipeline pipe = compute_pipeline(cs.translation, &layout);
+        Span args{};
+        if (indirect != 0) {
+            uint64_t n = 12;
+            args = guest_span(indirect, &n);
+            if (n < 12) throw std::runtime_error("indirect dispatch arguments past mapped memory");
+        }
+        end_pass();
+        barrier();  // earlier draws' and dispatches' writes are visible
+        d.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+        d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
+        if (indirect != 0) {
+            d.vkCmdDispatchIndirect(cmd, args.buffer, args.offset);
+        } else {
+            d.vkCmdDispatch(cmd, x, y, z);
+        }
+        barrier();  // and its writes to what follows
+        dirty = true;
+        ++stats.dispatched;
     }
 
     // Space in the upload ring; flushes first when the ring is full.
@@ -977,7 +1212,8 @@ struct Renderer::Impl {
             lb.stageFlags = stage;
             switch (b.kind) {
                 case gcn::ShaderBinding::Kind::Constants: lb.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; break;
-                case gcn::ShaderBinding::Kind::Buffer: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
+                case gcn::ShaderBinding::Kind::Buffer:
+                case gcn::ShaderBinding::Kind::Gds: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
                 case gcn::ShaderBinding::Kind::Image: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; break;
                 case gcn::ShaderBinding::Kind::Sampler: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; break;
             }
@@ -1125,6 +1361,7 @@ struct Renderer::Impl {
         std::vector<VkDescriptorBufferInfo> buffers(bindings.size());
         std::vector<VkDescriptorImageInfo> images(bindings.size());
         std::vector<VkWriteDescriptorSet> writes;
+        uint32_t* constant_words = nullptr;  // the buffers' offset words are filled as they bind
         for (std::size_t i = 0; i < bindings.size(); ++i) {
             const auto& b = bindings[i];
             VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -1133,12 +1370,13 @@ struct Renderer::Impl {
             w.descriptorCount = 1;
             switch (b.kind) {
                 case gcn::ShaderBinding::Kind::Constants: {
-                    const VkDeviceSize at = alloc(gcn::kConstantWords * 4);
+                    const VkDeviceSize at = alloc(gcn::kConstantBlockWords * 4);
                     auto* words = reinterpret_cast<uint32_t*>(ring_ptr + at);
-                    std::memset(words, 0, gcn::kConstantWords * 4);
+                    std::memset(words, 0, gcn::kConstantBlockWords * 4);
                     std::memcpy(words, st.draw.user_data, sizeof st.draw.user_data);
                     std::memcpy(words + 16, st.words.data(), std::min<std::size_t>(st.words.size(), gcn::kConstantWords - 16) * 4);
-                    buffers[i] = {ring, at, gcn::kConstantWords * 4};
+                    constant_words = words;
+                    buffers[i] = {ring, at, gcn::kConstantBlockWords * 4};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
                     w.pBufferInfo = &buffers[i];
                     break;
@@ -1150,16 +1388,30 @@ struct Renderer::Impl {
                     const uint32_t stride = (v[1] >> 16) & 0x3FFFu;
                     uint64_t bytes = stride != 0 ? uint64_t{stride} * v[2] : v[2];
                     bytes = (bytes + 3) & ~uint64_t{3};
-                    if (bytes > kMaxBufferBytes) throw std::runtime_error("buffer larger than 64 MiB");
-                    VkDeviceSize at;
                     if (base == 0 || bytes == 0) {  // an unbound buffer reads zeros
-                        at = alloc(16);
+                        const VkDeviceSize at = alloc(16);
                         std::memset(ring_ptr + at, 0, 16);
-                        bytes = 16;
+                        buffers[i] = {ring, at, 16};
                     } else {
-                        at = upload_guest(base, bytes);
+                        // Descriptor offsets are aligned down; the shader adds the rest (its
+                        // offset word in the constants block).
+                        bytes = std::min<uint64_t>(bytes, d.properties.limits.maxStorageBufferRange & ~uint64_t{3});
+                        const Span span = guest_span(base, &bytes);
+                        const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 4);
+                        const VkDeviceSize extra = span.offset % align;
+                        buffers[i] = {span.buffer, span.offset - extra, bytes + extra};
+                        if (constant_words != nullptr && b.offset_slot >= gcn::kConstantWords && b.offset_slot < gcn::kConstantBlockWords) {
+                            constant_words[b.offset_slot] = static_cast<uint32_t>(extra);
+                        }
                     }
-                    buffers[i] = {ring, at, bytes};
+                    w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    w.pBufferInfo = &buffers[i];
+                    break;
+                }
+                case gcn::ShaderBinding::Kind::Gds: {
+                    uint64_t gds_bytes = pm4::kGdsBytes;
+                    const Span span = guest_span(reinterpret_cast<uintptr_t>(gds()), &gds_bytes);
+                    buffers[i] = {span.buffer, span.offset, pm4::kGdsBytes};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                     w.pBufferInfo = &buffers[i];
                     break;
@@ -1275,6 +1527,7 @@ struct Renderer::Impl {
         VkDescriptorSet sets[2] = {stage_set(p.vs, 0, VK_SHADER_STAGE_VERTEX_BIT, drawing_to), VK_NULL_HANDLE};
         if (p.ps.translation != nullptr) sets[1] = stage_set(p.ps, 1, VK_SHADER_STAGE_FRAGMENT_BIT, drawing_to);
         VkDeviceSize index_at = 0;
+        VkBuffer index_buffer = ring;
         uint32_t index_count = call.count;
         bool indexed = call.indexed;
         bool index32 = call.index_type != 0;
@@ -1307,7 +1560,10 @@ struct Renderer::Impl {
             indexed = true;
             index32 = true;
         } else if (call.indexed) {
-            index_at = upload_guest(call.index_address, uint64_t{call.count} * (call.index_type ? 4 : 2));
+            uint64_t index_bytes = uint64_t{call.count} * (call.index_type ? 4 : 2);
+            const Span span = guest_span(call.index_address, &index_bytes);
+            index_buffer = span.buffer;
+            index_at = span.offset;
         }
         const VkPipeline pipe = pipeline(key, at, s, topo);
         // The images, and a framebuffer as large as all of them.
@@ -1377,7 +1633,7 @@ struct Renderer::Impl {
         const bool timed = profiling && sl.profiled.size() < kProfiledDraws;
         if (timed) d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2));
         if (indexed) {
-            d.vkCmdBindIndexBuffer(cmd, ring, index_at, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+            d.vkCmdBindIndexBuffer(cmd, index_buffer, index_at, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
             d.vkCmdDrawIndexed(cmd, index_count, std::max(call.instances, 1u), 0, 0, 0);
         } else {
             d.vkCmdDraw(cmd, call.count, std::max(call.instances, 1u), 0, 0);
@@ -1528,6 +1784,12 @@ struct Renderer::Impl {
 Renderer::Renderer(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Renderer::~Renderer() = default;
 
+namespace {
+std::atomic<Renderer*> g_existing{nullptr};
+}
+
+Renderer* Renderer::existing() { return g_existing.load(std::memory_order_acquire); }
+
 Renderer* Renderer::get() {
     static Renderer* renderer = []() -> Renderer* {
         const char* headless = std::getenv("PS4RL_HEADLESS");
@@ -1538,7 +1800,9 @@ Renderer* Renderer::get() {
         try {
             auto impl = std::make_unique<Impl>(vk::device());
             impl->init();
-            return new Renderer(std::move(impl));  // process-lifetime
+            auto* r = new Renderer(std::move(impl));  // process-lifetime
+            g_existing.store(r, std::memory_order_release);
+            return r;
         } catch (const std::exception& e) {
             std::fprintf(stderr, "[ps4] GPU: rendering is off: %s\n", e.what());
             return nullptr;
@@ -1554,6 +1818,7 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
         uint64_t& sum;
         ~Timer() { sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
     } timer{t0, impl_->stats.record_ns};
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
     try {
         impl_->draw(regs, prepared, call);
     } catch (const std::exception& e) {
@@ -1564,7 +1829,38 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
     }
 }
 
-void Renderer::flush() { impl_->flush(); }
+void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    try {
+        impl_->dispatch(cs, x, y, z, indirect);
+    } catch (const std::exception& e) {
+        ++impl_->stats.skipped;
+        if (impl_->dispatch_reasons.size() < 64 && impl_->dispatch_reasons.insert(e.what()).second) {
+            std::fprintf(stderr, "[ps4] GPU: dispatch not run: %s\n", e.what());
+        }
+    }
+}
+
+void Renderer::flush() {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->flush();
+}
+
+void Renderer::sync(const char* why) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    if (impl_->dirty) {
+        ++impl_->stats.syncs;
+        ++impl_->copy_reasons[std::string("sync at ") + why];
+        impl_->finish();
+    }
+}
+
+std::vector<std::pair<std::string, uint64_t>> Renderer::take_copy_reasons() {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    std::vector<std::pair<std::string, uint64_t>> out(impl_->copy_reasons.begin(), impl_->copy_reasons.end());
+    impl_->copy_reasons.clear();
+    return out;
+}
 
 bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -1573,6 +1869,7 @@ bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bo
         uint64_t& sum;
         ~Timer() { sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
     } timer{t0, impl_->stats.readback_ns};
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
     try {
         return impl_->read_target(address, width, height, bgra, rgba);
     } catch (const std::exception& e) {
@@ -1581,12 +1878,16 @@ bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bo
     }
 }
 
-RendererStats Renderer::stats() const { return impl_->stats; }
+RendererStats Renderer::stats() const {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    return impl_->stats;
+}
 
 }  // namespace ps4::gnm
 
 namespace ps4::gnm {
 std::vector<ProgramTime> Renderer::take_profile(std::size_t count) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
     std::vector<ProgramTime> out;
     for (const auto& [key, t] : impl_->profile) out.push_back(t);
     impl_->profile.clear();

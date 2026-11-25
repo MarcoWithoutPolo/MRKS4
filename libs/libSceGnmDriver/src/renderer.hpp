@@ -36,6 +36,10 @@ struct RendererStats {
     uint64_t images = 0;           // images (memory allocations) held now
     uint64_t evicted_textures = 0; // textures freed to stay within the budget
     uint64_t reloaded_textures = 0; // tiled textures read again because their memory changed
+    uint64_t dispatched = 0;        // compute dispatches recorded
+    uint64_t imported_bytes = 0;    // guest memory the GPU uses in place
+    uint64_t copied_buffers = 0;    // buffers copied because their memory could not be imported
+    uint64_t syncs = 0;             // waits for the GPU at command-processor memory operations
 };
 
 /// PS4RL_GPU_PROFILE=1: GPU time per (vertex, pixel) program pair, named by the programs'
@@ -51,18 +55,29 @@ public:
     /// The process's renderer, or null when rendering is off: PS4RL_HEADLESS or PS4RL_NO_RENDER
     /// set, or no usable Vulkan device (said once on stderr).
     static Renderer* get();
+    /// The renderer if get() already made one (never makes it): for the command processor's
+    /// sync points, which have nothing to wait for otherwise.
+    static Renderer* existing();
 
     /// Records a draw. Never throws: a draw that cannot be rendered yet is skipped, its reason
     /// said once.
     void draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepared, const DrawCall& call);
+    /// Records a compute dispatch of x * y * z groups, or with the group counts at guest address
+    /// `indirect` (when not 0). Never throws, like draw().
+    void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect);
     /// Submits what was recorded and waits for it.
     void flush();
+    /// Waits until every recorded draw and dispatch has run on the GPU (nothing to do when none
+    /// is pending). Guest memory the GPU uses in place is then the CPU's again.
+    void sync(const char* why);
     /// RGBA8 pixels (rows of `width`) of the render target at `address`, after flushing; false
     /// when nothing was drawn there. `bgra`: the buffer's memory order is B G R A.
     bool read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba);
     RendererStats stats() const;
     /// The most expensive program pairs since the last call (empty unless PS4RL_GPU_PROFILE).
     std::vector<ProgramTime> take_profile(std::size_t count);
+    /// Why buffers were copied instead of used in place, since the last call.
+    std::vector<std::pair<std::string, uint64_t>> take_copy_reasons();
 
     struct Impl;
     ~Renderer();

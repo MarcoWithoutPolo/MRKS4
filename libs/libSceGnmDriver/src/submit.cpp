@@ -70,6 +70,13 @@ void report_stats(const gnm::CommandProcessor& cp) {
                      static_cast<unsigned long long>(rs.drawn), static_cast<unsigned long long>(rs.drawn - last_r.drawn),
                      (rs.record_ns - last_r.record_ns) / 1e6, (rs.wait_ns - last_r.wait_ns) / 1e6,
                      (rs.readback_ns - last_r.readback_ns) / 1e6, seconds);
+        std::fprintf(stderr, "[ps4]   renderer: %llu dispatches (+%llu), %.0f MiB of guest memory imported, %llu buffers copied, %llu syncs (+%llu)\n",
+                     static_cast<unsigned long long>(rs.dispatched), static_cast<unsigned long long>(rs.dispatched - last_r.dispatched),
+                     rs.imported_bytes / 1048576.0, static_cast<unsigned long long>(rs.copied_buffers),
+                     static_cast<unsigned long long>(rs.syncs), static_cast<unsigned long long>(rs.syncs - last_r.syncs));
+        for (const auto& [why, n] : r->take_copy_reasons()) {
+            std::fprintf(stderr, "[ps4]   copied %llu buffers: %s\n", static_cast<unsigned long long>(n), why.c_str());
+        }
         std::fprintf(stderr, "[ps4]   renderer memory: %llu images, %.0f MiB; textures evicted %llu, reloaded %llu\n",
                      static_cast<unsigned long long>(rs.images), rs.image_bytes / 1048576.0,
                      static_cast<unsigned long long>(rs.evicted_textures), static_cast<unsigned long long>(rs.reloaded_textures));

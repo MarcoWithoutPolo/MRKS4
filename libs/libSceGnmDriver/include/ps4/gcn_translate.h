@@ -35,7 +35,7 @@
 
 namespace ps4::gcn {
 
-enum class ShaderKind : uint8_t { Vertex, Pixel };
+enum class ShaderKind : uint8_t { Vertex, Pixel, Compute };
 
 /// Where a scalar dword comes from at draw time: a user-data SGPR, or a word of a table load.
 struct DwordSource {
@@ -63,6 +63,10 @@ struct Specialization {
 };
 
 inline constexpr uint32_t kConstantWords = 256;  // user data (16) + table-load slots (240)
+/// After those, one word per buffer binding: the byte offset of the V# base above the bound
+/// descriptor offset (descriptor offsets must be aligned; V# bases need not be).
+inline constexpr uint32_t kBufferOffsetWords = 64;
+inline constexpr uint32_t kConstantBlockWords = kConstantWords + kBufferOffsetWords;
 
 /// A draw's values: its user data and a reader of guest memory (false when the range is not
 /// readable). Table loads read 48-bit addresses: (hi & 0xFFFF) << 32 | lo, plus the offset.
@@ -88,6 +92,10 @@ struct TranslateOptions {
     /// The draw being translated for. Without it, programs that need static descriptor fields
     /// are not translated (and images are taken as 2D with RGBA channels).
     const DrawValues* draw = nullptr;
+    /// Compute shaders: COMPUTE_PGM_RSRC2 (TGID_X/Y/Z_EN [9:7], TG_SIZE_EN [10],
+    /// TIDIG_COMP_CNT [12:11], LDS_SIZE [23:15] in 128-dword units) and COMPUTE_NUM_THREAD_X/Y/Z.
+    uint32_t compute_rsrc2 = 0;
+    uint32_t threads[3] = {64, 1, 1};
 };
 
 /// A binding of a translated shader (in TranslateOptions::descriptor_set).
@@ -99,7 +107,7 @@ enum class ImageView : uint8_t { D1, D2, D3, Cube, D1Array, D2Array, CubeArray }
 enum class ImageComponent : uint8_t { Float, Uint, Sint };
 
 struct ShaderBinding {
-    enum class Kind : uint8_t { Constants, Buffer, Image, Sampler };
+    enum class Kind : uint8_t { Constants, Buffer, Image, Sampler, Gds };  // Gds: the global data share
     Kind kind;
     uint32_t binding;
     uint32_t sgpr;                         // first SGPR of the descriptor where it was used
@@ -107,6 +115,7 @@ struct ShaderBinding {
     ImageView view = ImageView::D2;        // images
     ImageComponent component = ImageComponent::Float;  // images
     bool compare = false;                  // samplers: depth compare (S# DEPTH_COMPARE_FUNC); images: depth
+    uint32_t offset_slot = 0;              // buffers: constant word holding the base's extra offset
 };
 
 struct Translation {
@@ -118,6 +127,7 @@ struct Translation {
     uint32_t param_exports = 0;  // vertex shaders: parameters written (bit n = param n)
     uint32_t inputs_read = 0;    // pixel shaders: attributes read (bit n = attr n)
     uint32_t colour_targets = 0; // pixel shaders: MRTs written (bit n = mrt n)
+    bool writes_memory = false;  // buffer stores or atomics (storage buffers are writable)
 };
 
 /// Translates a decoded program (decode_program). Throws std::runtime_error for what is not

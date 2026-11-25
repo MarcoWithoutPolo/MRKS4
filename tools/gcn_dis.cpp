@@ -68,8 +68,13 @@ int main(int argc, char** argv) {
                     options.kind = ps4::gcn::ShaderKind::Vertex;
                 } else if (base.rfind("ps_", 0) == 0) {
                     options.kind = ps4::gcn::ShaderKind::Pixel;
+                } else if (base.rfind("cs_", 0) == 0) {
+                    // Without the dispatch's registers: group ids x, y, z, thread ids x, y, z
+                    // and 48 KiB of LDS (COMPUTE_PGM_RSRC2), 64 threads.
+                    options.kind = ps4::gcn::ShaderKind::Compute;
+                    options.compute_rsrc2 = (7u << 7) | (2u << 11) | (96u << 15);
                 } else {
-                    ++skipped;  // compute shaders are not translated yet
+                    ++skipped;
                     continue;
                 }
                 try {

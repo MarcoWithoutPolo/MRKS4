@@ -17,6 +17,14 @@
 #include "shaders.hpp"
 #include "ps4/common.hpp"
 
+#include <cstdlib>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace ps4::gnm {
 namespace {
 
@@ -26,7 +34,25 @@ std::map<int, InterruptListener> g_listeners;
 std::map<uint32_t, uint64_t> g_interrupts;
 int g_next_listener = 1;
 std::mutex g_gds_lock;
-uint8_t g_gds[pm4::kGdsBytes];
+// Page-aligned host memory of its own, so the renderer can import it: shaders and the command
+// processor then use the same counters.
+uint8_t* new_gds() {
+#if defined(_WIN32)
+    void* p = VirtualAlloc(nullptr, pm4::kGdsBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void* p = std::aligned_alloc(4096, pm4::kGdsBytes);
+    if (p != nullptr) std::memset(p, 0, pm4::kGdsBytes);
+#endif
+    if (p == nullptr) throw std::runtime_error("cannot allocate the GDS");
+    return static_cast<uint8_t*>(p);
+}
+uint8_t* const g_gds = new_gds();
+
+// Commands that read or write memory on the CPU (labels, DMA, waits) happen after the GPU work
+// recorded before them: zero-copy buffers are shared with the renderer.
+void sync_renderer(const char* why) {
+    if (Renderer* r = Renderer::existing()) r->sync(why);
+}
 
 std::string hex(uint64_t v) {
     char buf[24];
@@ -131,6 +157,7 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
     const uint32_t reference = body[3];
     const uint32_t mask = body[4];
     const auto func = static_cast<pm4::Compare>(control & 7u);
+    sync_renderer("WAIT_REG_MEM");  // the awaited value may come from GPU work recorded before
     const auto* word = gpu_pointer<const volatile uint32_t>(address);
     auto done = [&] {
         const uint32_t v = *word & mask;
@@ -159,7 +186,9 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
 }
 
 void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t address, uint32_t lo, uint32_t hi) {
-    // Earlier work is complete when the packet runs: the command processor is in order.
+    // Earlier work is complete when the packet runs: the command processor is in order, and
+    // the renderer's work recorded before it has finished.
+    sync_renderer("end of pipe");
     switch (data_sel) {
         case pm4::kDataSelNone: break;
         case pm4::kDataSelLow32:
@@ -206,6 +235,7 @@ void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
         (src_sel == pm4::kDmaSrcAddress || src_sel == pm4::kDmaSrcAddressL2)) {
         return;  // prefetch into L2: memory is coherent here, so there is nothing to do
     }
+    sync_renderer("DMA_DATA");  // (after prefetches, which touch no memory)
     if ((command & ((1u << 26) | (1u << 27))) != 0) fail("DMA_DATA to or from registers is not modelled yet");
     if ((command & (1u << 29)) != 0) fail("DMA_DATA without destination increment is not modelled yet");
     if ((command & (1u << 28)) != 0 && src_sel != pm4::kDmaSrcData) {
@@ -259,11 +289,18 @@ void CommandProcessor::count_draw(const DrawCall* call) {
     ++draws_skipped_;
 }
 
-void CommandProcessor::count_dispatch() {
+void CommandProcessor::count_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     try {
         shader_at(ShaderStage::Compute, shader_address(regs_[pm4::kComputePgmLo], regs_[pm4::kComputePgmLo + 1]));
     } catch (const std::runtime_error& e) {
         fail(std::string("dispatch: ") + e.what());
+    }
+    // Translate the compute shader and run it (any queue: they share the renderer).
+    Renderer* renderer = Renderer::get();
+    PreparedStage cs;
+    const bool ok = prepare_dispatch_shader(regs_, renderer != nullptr ? &cs : nullptr);
+    if (ok && renderer != nullptr) {
+        renderer->dispatch(cs, x, y, z, indirect);
     }
     ++dispatches_skipped_;
 }
@@ -307,6 +344,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                 fail("WRITE_DATA destination " + std::to_string(dst) + " is not modelled yet");
             }
             const uint64_t address = (static_cast<uint64_t>(body[2]) << 32) | (body[1] & ~3u);
+            sync_renderer("WRITE_DATA");
             auto* out = gpu_pointer<volatile uint32_t>(address);
             for (uint32_t k = 0; k < values; ++k) out[one_address ? 0 : k] = body[3 + k];
             return;
@@ -329,6 +367,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                 if (type == 21 || type == 57) {
                     if (n < 3) fail("EVENT_WRITE occlusion dump with " + std::to_string(n) + " body dwords");
                     const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~7u);
+                    sync_renderer("occlusion dump");
                     occlusion_count_ += 1u << 16;
                     auto* out = gpu_pointer<volatile uint64_t>(address);
                     for (uint32_t db = 0; db < 8; ++db) out[db * 2] = occlusion_count_ | (1ull << 63);
@@ -352,6 +391,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                 fail("EVENT_WRITE_EOS command " + std::to_string(command) + " (GDS data) is not modelled yet");
             }
             const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~3u);
+            sync_renderer("EVENT_WRITE_EOS");
             *gpu_pointer<volatile uint32_t>(address) = body[3];
             return;
         }
@@ -398,8 +438,10 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             return;
         }
         case pm4::kDispatchIndirect:
-            note_skipped("dispatch", "DISPATCH_INDIRECT at argument offset " + std::to_string(body[0]));
-            count_dispatch();
+            // Group counts x, y, z at the SET_BASE address + offset (written by earlier GPU
+            // work, so read by the GPU).
+            if (Renderer::get() == nullptr) note_skipped("dispatch", "DISPATCH_INDIRECT at argument offset " + std::to_string(body[0]));
+            count_dispatch(0, 0, 0, indirect_args_ + body[0]);
             return;
         case pm4::kSetBase: {
             if (n < 3) fail("SET_BASE with " + std::to_string(n) + " body dwords");
@@ -417,9 +459,11 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
         }
         case pm4::kDispatchDirect: {
             if (n < 4) fail("DISPATCH_DIRECT with " + std::to_string(n) + " body dwords");
-            note_skipped("dispatch", "DISPATCH_DIRECT of " + std::to_string(body[0]) + "x" + std::to_string(body[1]) +
-                                         "x" + std::to_string(body[2]) + " groups");
-            count_dispatch();
+            if (Renderer::get() == nullptr) {
+                note_skipped("dispatch", "DISPATCH_DIRECT of " + std::to_string(body[0]) + "x" + std::to_string(body[1]) + "x" +
+                                             std::to_string(body[2]) + " groups");
+            }
+            count_dispatch(body[0], body[1], body[2], 0);
             return;
         }
         case pm4::kIndexType:

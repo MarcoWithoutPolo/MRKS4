@@ -27,6 +27,10 @@ struct PreparedDraw {
     PreparedStage ps;  // translation null: no pixel shader
 };
 
+/// The dispatch's compute shader (COMPUTE_PGM_*), translated for its user data and thread
+/// counts. False when it cannot be translated (said once per reason).
+bool prepare_dispatch_shader(const std::vector<uint32_t>& regs, PreparedStage* prepared);
+
 struct DrawShaderStats {
     uint64_t draws_ready = 0;       // draws whose shaders all translated
     uint64_t draws_blocked = 0;     // draws with a shader that does not translate (yet)

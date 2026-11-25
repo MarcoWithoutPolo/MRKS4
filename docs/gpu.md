@@ -182,9 +182,22 @@ First version:
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_GPU_PROFILE=1` adds the most expensive (vertex, pixel) program pairs to
   the stats, named by the programs' hashes as in `PS4RL_DUMP_SHADERS`.
-- **Compute** dispatches do not run yet. The test title builds per-tile light lists with
-  them; its lighting pass walks those lists to an 0xFFFF end that is never written, so it
-  stops at the loop cap and the lit surfaces stay dark.
+- **Guest memory in place**: with VK_EXT_external_memory_host the renderer imports each
+  host allocation holding a buffer (VirtualQuery finds it; whole allocations, cached) and binds
+  buffers, index buffers, indirect arguments and the GDS straight from guest memory, so the GPU
+  reads and writes the PS4's unified memory like the real one. Descriptor offsets are aligned
+  down and the shader adds the rest (one constants-block word per buffer). V# sizes running past
+  the allocation are cut there; a buffer with nothing mapped binds zeros. Memory that cannot be
+  imported is copied into the upload ring as before. The command processor's own memory
+  operations (end-of-pipe labels and interrupts, EOS stores, WRITE_DATA, DMA_DATA, WAIT_REG_MEM,
+  occlusion dumps) first wait for the GPU work recorded before them (`Renderer::sync`).
+- **Compute**: dispatches (direct and indirect, every queue) run as Vulkan compute pipelines.
+  The translator maps COMPUTE_PGM_RSRC2's group ids, TG_SIZE and thread ids to WorkgroupId /
+  LocalInvocationId, LDS to Workgroup memory (LDS_SIZE x 128 dwords), S_BARRIER to a workgroup
+  control barrier, buffer stores and atomics to storage-buffer writes (active lanes only), and
+  DS_APPEND / DS_CONSUME on the GDS to one atomic per subgroup. GCN waves are 64 lanes; this
+  GPU's subgroups may be 32, so a wave's lane masks cover half of it (correct for the
+  per-subgroup patterns seen so far). Not yet: IMAGE_STORE (GPU-resident storage images).
 - **Occlusion queries**: EVENT_WRITE ZPASS_DONE / PIXEL_PIPE_STAT_DUMP write 8 depth blocks'
   counts (bit 63 set), each larger than the last: pixels are not counted, so queried objects
   count as visible and are drawn.

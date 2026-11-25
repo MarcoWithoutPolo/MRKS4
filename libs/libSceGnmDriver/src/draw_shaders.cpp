@@ -38,6 +38,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kRsrc2Vs = 0x2C4B, kUserDataVs = 0x2C4C, kRsrc2Ps = 0x2C0B, kUserDataPs = 0x2C0C;
+constexpr uint32_t kRsrc2Cs = 0x2E13, kUserDataCs = 0x2E40, kNumThreadXCs = 0x2E07;  // COMPUTE_*
 constexpr uint32_t kPsInputCntl0 = 0xA191;
 constexpr uint32_t kCbColor0Info = 0xA31C;  // CB_COLORn_INFO, n * 0xF apart
 constexpr std::size_t kMaxFetchDwords = 4096;
@@ -120,14 +121,22 @@ const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_progr
 // Finds or makes the translation of one stage; false (reported once) when it cannot be made.
 bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, const ShaderProgram& program,
                    PreparedStage* out) {
-    const bool vs = kind == gcn::ShaderKind::Vertex;
-    const uint32_t user_sgprs = (regs[vs ? kRsrc2Vs : kRsrc2Ps] >> 1) & 0x1Fu;
-    const gcn::DrawValues draw = draw_values(regs, vs ? kUserDataVs : kUserDataPs);
+    const bool vs = kind == gcn::ShaderKind::Vertex, cs = kind == gcn::ShaderKind::Compute;
+    const uint32_t user_sgprs = (regs[cs ? kRsrc2Cs : vs ? kRsrc2Vs : kRsrc2Ps] >> 1) & 0x1Fu;
+    const gcn::DrawValues draw = draw_values(regs, cs ? kUserDataCs : vs ? kUserDataVs : kUserDataPs);
     Key key{kind, program.address, 0, user_sgprs, {}};
     gcn::TranslateOptions options;
     options.kind = kind;
     options.user_sgprs = std::min<uint32_t>(user_sgprs, 16);
-    options.descriptor_set = vs ? 0 : 1;  // a pipeline gives each stage its own set
+    options.descriptor_set = vs || cs ? 0 : 1;  // a pipeline gives each graphics stage its own set
+    if (cs) {
+        // COMPUTE_PGM_RSRC2 and NUM_THREAD_FULL [15:0] of COMPUTE_NUM_THREAD_X/Y/Z.
+        options.compute_rsrc2 = regs[kRsrc2Cs];
+        for (uint32_t c = 0; c < 3; ++c) options.threads[c] = std::max<uint32_t>(regs[kNumThreadXCs + c] & 0xFFFFu, 1);
+        for (const uint32_t v : {options.compute_rsrc2, options.threads[0], options.threads[1], options.threads[2]}) {
+            for (int b = 0; b < 4; ++b) key.inputs.push_back(static_cast<int8_t>(v >> (8 * b)));
+        }
+    }
     if (!vs) {
         for (uint32_t i = 0; i < 32; ++i) {
             options.ps_input_location[i] = static_cast<int8_t>(regs[kPsInputCntl0 + i] & 0x3Fu);
@@ -178,7 +187,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         const std::string kind_of = reason_kind(reason);
         ++g_blocked_by[kind_of];
         if (g_reasons.size() < 64 && g_reasons.insert(kind_of).second) {
-            std::fprintf(stderr, "[ps4] GPU: %s shader at 0x%llx not translated: %s\n", vs ? "vertex" : "pixel",
+            std::fprintf(stderr, "[ps4] GPU: %s shader at 0x%llx not translated: %s\n", cs ? "compute" : vs ? "vertex" : "pixel",
                          static_cast<unsigned long long>(program.address), reason.c_str());
         }
         return false;
@@ -260,6 +269,16 @@ bool prepare_draw_shaders(const std::vector<uint32_t>& regs, PreparedDraw* prepa
     }
     g_stats.nanoseconds += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
     return ok;
+}
+
+bool prepare_dispatch_shader(const std::vector<uint32_t>& regs, PreparedStage* prepared) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    try {
+        const auto& cs = shader_at(ShaderStage::Compute, shader_address(regs[pm4::kComputePgmLo], regs[pm4::kComputePgmLo + 1]));
+        return prepare_stage(regs, gcn::ShaderKind::Compute, cs, prepared);
+    } catch (const std::exception&) {
+        return false;  // the program itself is not readable: count_dispatch reports that loudly
+    }
 }
 
 DrawShaderStats draw_shader_stats() {

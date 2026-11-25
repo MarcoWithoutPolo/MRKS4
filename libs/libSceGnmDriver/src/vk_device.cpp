@@ -96,7 +96,21 @@ std::unique_ptr<Device> create() {
 
     // Translated shaders use subgroup ballot and shuffle in vertex and fragment shaders.
     VkPhysicalDeviceSubgroupProperties sub{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+    VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    std::vector<const char*> extensions;
+    {
+        uint32_t n = 0;
+        d->vkEnumerateDeviceExtensionProperties(d->gpu, nullptr, &n, nullptr);
+        std::vector<VkExtensionProperties> exts(n);
+        d->vkEnumerateDeviceExtensionProperties(d->gpu, nullptr, &n, exts.data());
+        for (const auto& e : exts) {
+            if (std::strcmp(e.extensionName, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) == 0) {
+                extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+                sub.pNext = &host;
+            }
+        }
+    }
     p2.pNext = &sub;
     d->vkGetPhysicalDeviceProperties2(d->gpu, &p2);
     const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -123,10 +137,16 @@ std::unique_ptr<Device> create() {
     enabled.samplerAnisotropy = supported.samplerAnisotropy;
     d->anisotropy = supported.samplerAnisotropy == VK_TRUE;
     enabled.imageCubeArray = supported.imageCubeArray;
+    // Shaders store to buffers in every stage; out-of-range accesses read 0 or are dropped.
+    enabled.robustBufferAccess = supported.robustBufferAccess;
+    enabled.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
+    enabled.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pEnabledFeatures = &enabled;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
+    dci.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    dci.ppEnabledExtensionNames = extensions.data();
     check(d->vkCreateDevice(d->gpu, &dci, nullptr, &d->device), "vkCreateDevice");
 #define PS4_GNM_VK_LOAD(name)                                                                                     \
     d->name = reinterpret_cast<PFN_##name>(d->vkGetDeviceProcAddr(d->device, #name));                           \
@@ -134,6 +154,11 @@ std::unique_ptr<Device> create() {
     PS4_GNM_VK_DEVICE_FUNCS(PS4_GNM_VK_LOAD)
 #undef PS4_GNM_VK_LOAD
     d->vkGetDeviceQueue(d->device, d->queue_family, 0, &d->queue);
+    if (!extensions.empty()) {
+        d->vkGetMemoryHostPointerPropertiesEXT = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(
+            d->vkGetDeviceProcAddr(d->device, "vkGetMemoryHostPointerPropertiesEXT"));
+        d->import_alignment = host.minImportedHostPointerAlignment;
+    }
     std::fprintf(stderr, "[ps4] GPU: rendering with %s (subgroup size %u)\n", d->name.c_str(), sub.subgroupSize);
     return d;
 }

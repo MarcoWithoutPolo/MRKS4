@@ -197,6 +197,11 @@ private:
     void vector_alu(const Instruction& in, const std::string& name);
     void interp(const Instruction& in);
     void buffer_load(const Instruction& in, const std::string& name);
+    void buffer_store(const Instruction& in, const std::string& name, uint32_t buffer, uint32_t address);
+    void lds(const Instruction& in, const std::string& name);
+    uint32_t lds_pointer(uint32_t byte_address);
+    void if_active(const std::function<void()>& body);
+    uint32_t buffer_pointer(uint32_t buffer, uint32_t byte_offset);
     void image(const Instruction& in, const std::string& name);
     void export_(const Instruction& in);
     bool step(const Instruction& in);  // true at the end of the program
@@ -217,6 +222,11 @@ private:
     std::map<std::vector<uint32_t>, uint32_t> buffers_, images_, samplers_;  // descriptor sources -> variable
     std::map<uint32_t, uint32_t> inputs_, params_, colours_;
     uint32_t position_ = 0, vertex_index_ = 0, frag_depth_ = 0;
+    uint32_t lds_ = 0;  // compute: LDS as a Workgroup array of dwords
+    uint32_t gds_ = 0;  // the global data share, a storage buffer
+    std::map<uint32_t, uint32_t> buffer_slots_;  // buffer variable -> its offset word
+    uint32_t gds_var();
+    void append(const Instruction& in, bool consume);
     uint32_t runtime_array_ = 0;
     uint32_t next_binding_ = 1;
     std::optional<DwordSource> sources_[op::kSgprLast + 1];  // where each SGPR's value comes from
@@ -295,21 +305,48 @@ uint32_t Translator::buffer_var(const Instruction& in, uint32_t sgpr) {
     const uint32_t block = m_.type_struct({runtime_array_});
     m_.decorate(block, spv::DecorationBlock);
     m_.member_decorate(block, 0, spv::DecorationOffset, {0});
-    m_.member_decorate(block, 0, spv::DecorationNonWritable);
+    if (!out_.writes_memory) m_.member_decorate(block, 0, spv::DecorationNonWritable);
     const uint32_t var = m_.variable(m_.type_pointer(spv::StorageClassStorageBuffer, block), spv::StorageClassStorageBuffer);
     const uint32_t binding = next_binding_++;
     m_.decorate(var, spv::DecorationDescriptorSet, {opt_.descriptor_set});
     m_.decorate(var, spv::DecorationBinding, {binding});
     m_.name(var, "buffer_s" + std::to_string(sgpr));
-    out_.bindings.push_back({ShaderBinding::Kind::Buffer, binding, sgpr, words});
+    const uint32_t slot = kConstantWords + static_cast<uint32_t>(buffer_slots_.size());
+    if (slot >= kConstantBlockWords) not_translated(in, "more than " + std::to_string(kBufferOffsetWords) + " buffers");
+    buffer_slots_[var] = slot;
+    out_.bindings.push_back({ShaderBinding::Kind::Buffer, binding, sgpr, words, ImageView::D2, ImageComponent::Float, false, slot});
     buffers_.emplace(key_of(words), var);  // SPIR-V 1.3 entry interfaces list only Input / Output variables
     return var;
 }
 
-uint32_t Translator::load_dword(uint32_t buffer, uint32_t byte_offset) {
+uint32_t Translator::buffer_pointer(uint32_t buffer, uint32_t byte_offset) {
+    // Offsets are from the V# base, which lies the slot's bytes above the bound offset.
+    if (const auto it = buffer_slots_.find(buffer); it != buffer_slots_.end()) {
+        byte_offset = m_.op(spv::OpIAdd, u32_, {byte_offset, constant_word(it->second)});
+    }
     const uint32_t index = m_.op(spv::OpShiftRightLogical, u32_, {byte_offset, u(2)});
     const uint32_t ptr = m_.type_pointer(spv::StorageClassStorageBuffer, u32_);
-    return m_.op(spv::OpLoad, u32_, {m_.op(spv::OpAccessChain, ptr, {buffer, u(0), index})});
+    return m_.op(spv::OpAccessChain, ptr, {buffer, u(0), index});
+}
+
+uint32_t Translator::load_dword(uint32_t buffer, uint32_t byte_offset) {
+    return m_.op(spv::OpLoad, u32_, {buffer_pointer(buffer, byte_offset)});
+}
+
+void Translator::if_active(const std::function<void()>& body) {
+    // Memory writes happen only for lanes on in EXEC (register writes select instead).
+    if (!dynamic_) {
+        body();
+        return;
+    }
+    const uint32_t cond = active();  // before the merge: it must directly precede the branch
+    const uint32_t then = m_.id(), merge = m_.id();
+    m_.op_void(spv::OpSelectionMerge, {merge, spv::SelectionControlMaskNone});
+    m_.op_void(spv::OpBranchConditional, {cond, then, merge});
+    m_.block(then);
+    body();
+    m_.op_void(spv::OpBranch, {merge});
+    m_.block(merge);
 }
 
 uint32_t Translator::image_var(const Instruction& in, uint32_t sgpr, ImageView view, ImageComponent comp, bool depth,
@@ -664,9 +701,25 @@ void Translator::compare(const Instruction& in) {
     const std::size_t a = name.find('_', 2), b = name.rfind('_');
     const std::string kind = name.substr(2, a - 2), cmp = name.substr(a + 1, b - a - 1), type = name.substr(b + 1);
     if (!dynamic_) not_translated(in, "compares need lane masks");
-    if (cmp == "CLASS" || (type != "F32" && type != "I32" && type != "U32")) not_translated(in);
+    if ((cmp == "CLASS" && type != "F32") || (type != "F32" && type != "I32" && type != "U32")) not_translated(in);
     uint32_t cond = 0;
-    if (cmp == "F") {
+    if (cmp == "CLASS") {
+        // Bit n of S1 selects class n of S0: 0 signalling NaN, 1 quiet NaN, 2 -inf, 3 -normal,
+        // 4 -denormal, 5 -0, 6 +0, 7 +denormal, 8 +normal, 9 +inf.
+        const uint32_t bits = to_u(src_f(in, 0)), mask = src_u(in, 1);
+        const uint32_t exp = m_.op(spv::OpBitFieldUExtract, u32_, {bits, u(23), u(8)});
+        const uint32_t mant = m_.op(spv::OpBitwiseAnd, u32_, {bits, u(0x7FFFFFu)});
+        const uint32_t neg = m_.op(spv::OpINotEqual, bool_, {m_.op(spv::OpShiftRightLogical, u32_, {bits, u(31)}), u(0)});
+        const uint32_t max_exp = m_.op(spv::OpIEqual, bool_, {exp, u(255)}), zero_exp = m_.op(spv::OpIEqual, bool_, {exp, u(0)});
+        const uint32_t zero_mant = m_.op(spv::OpIEqual, bool_, {mant, u(0)});
+        const uint32_t quiet = m_.op(spv::OpINotEqual, bool_, {m_.op(spv::OpBitwiseAnd, u32_, {mant, u(1u << 22)}), u(0)});
+        auto by_sign = [&](uint32_t n, uint32_t p) { return select(neg, u(n), u(p), u32_); };
+        const uint32_t nan = select(quiet, u(1), u(0), u32_);
+        const uint32_t special = select(zero_mant, by_sign(2, 9), nan, u32_);
+        const uint32_t small = select(zero_mant, by_sign(5, 6), by_sign(4, 7), u32_);
+        const uint32_t cls = select(max_exp, special, select(zero_exp, small, by_sign(3, 8), u32_), u32_);
+        cond = m_.op(spv::OpINotEqual, bool_, {m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {mask, cls}), u(1)}), u(0)});
+    } else if (cmp == "F") {
         cond = m_.constant_bool(false);
     } else if (cmp == "TRU") {
         cond = m_.constant_bool(true);
@@ -948,6 +1001,17 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         const uint32_t mask = u(0xFFFFFF);
         return dst_u(in, uop(spv::OpIMul, uop(spv::OpBitwiseAnd, U(0), mask), uop(spv::OpBitwiseAnd, U(1), mask)));
     }
+    if (name == "V_MAD_I32_I24") {  // signed 24-bit factors
+        const uint32_t a = m_.op(spv::OpBitFieldSExtract, i32_, {to_i(U(0)), u(0), u(24)});
+        const uint32_t b = m_.op(spv::OpBitFieldSExtract, i32_, {to_i(U(1)), u(0), u(24)});
+        return dst_u(in, m_.op(spv::OpIAdd, u32_, {to_u(m_.op(spv::OpIMul, i32_, {a, b})), U(2)}));
+    }
+    if (name == "V_WRITELANE_B32") {  // VDST in lane S1 = S0 (a scalar)
+        if (!dynamic_) not_translated(in, "lane writes need lane masks");
+        const uint32_t here = m_.op(spv::OpIEqual, bool_, {lane(), m_.op(spv::OpBitwiseAnd, u32_, {U(1), u(63)})});
+        m_.op_void(spv::OpStore, {vgpr_var(in.dst), select(here, U(0), m_.op(spv::OpLoad, u32_, {vgpr_var(in.dst)}), u32_)});
+        return;
+    }
     if (name == "V_MAD_U32_U24") {
         const uint32_t mask = u(0xFFFFFF);
         const uint32_t p = uop(spv::OpIMul, uop(spv::OpBitwiseAnd, U(0), mask), uop(spv::OpBitwiseAnd, U(1), mask));
@@ -1060,6 +1124,10 @@ uint32_t Translator::convert_component(const Instruction& in, uint32_t word, uin
 
 void Translator::buffer_load(const Instruction& in, const std::string& name) {
     if (in.flags & (kFlagAddr64 | kFlagLds | kFlagTfe)) not_translated(in, "ADDR64, LDS or TFE addressing");
+    if (name.find("_STORE_") == std::string::npos && name.find("_ATOMIC_") == std::string::npos &&
+        name.find("_LOAD_") == std::string::npos) {
+        not_translated(in);  // cache controls (BUFFER_WBINVL1...) are handled in step
+    }
     const uint32_t buffer = buffer_var(in, in.srsrc);
     // address = soffset + offset + voffset + stride * index (relative to the bound V# base).
     uint32_t address = m_.op(spv::OpIAdd, u32_, {read(in, in.soffset), u(in.offset)});
@@ -1073,8 +1141,12 @@ void Translator::buffer_load(const Instruction& in, const std::string& name) {
     if (in.flags & kFlagOffen) {
         address = m_.op(spv::OpIAdd, u32_, {address, m_.op(spv::OpLoad, u32_, {vgpr_var(next_vaddr)})});
     }
+    if (name.find("_STORE_") != std::string::npos || name.find("_ATOMIC_") != std::string::npos) {
+        buffer_store(in, name, buffer, address);
+        return;
+    }
     if (in.format == Format::MTBUF) {
-        if (name.rfind("TBUFFER_LOAD_FORMAT_", 0) != 0) not_translated(in, "buffer stores");
+        if (name.rfind("TBUFFER_LOAD_FORMAT_", 0) != 0) not_translated(in);
         const unsigned count = static_cast<unsigned>(name.size() - std::string("TBUFFER_LOAD_FORMAT_").size());
         for (unsigned i = 0; i < count; ++i) {
             write_vgpr(in.vdata + i, typed_component(in, buffer, address, i, in.dfmt, in.nfmt));
@@ -1328,6 +1400,239 @@ void Translator::image(const Instruction& in, const std::string& name) {
     }
 }
 
+void Translator::buffer_store(const Instruction& in, const std::string& name, uint32_t buffer, uint32_t address) {
+    auto vdata = [&](unsigned i) { return m_.op(spv::OpLoad, u32_, {vgpr_var(in.vdata + i)}); };
+    if (name.find("_ATOMIC_") != std::string::npos) {
+        // BUFFER_ATOMIC_<op>: on the dword at the address; GLC returns the value before.
+        const std::string op = name.substr(name.find("_ATOMIC_") + 8);
+        const bool glc = (in.flags & kFlagGlc) != 0;
+        if_active([&] {
+            const uint32_t ptr = buffer_pointer(buffer, address);
+            const uint32_t scope = u(spv::ScopeDevice), sem = u(0);
+            uint32_t old = 0;
+            if (op == "CMPSWAP") {
+                old = m_.op(spv::OpAtomicCompareExchange, u32_, {ptr, scope, sem, sem, vdata(0), vdata(1)});
+            } else {
+                static const std::map<std::string, spv::Op> ops = {
+                    {"ADD", spv::OpAtomicIAdd}, {"SUB", spv::OpAtomicISub}, {"SMIN", spv::OpAtomicSMin},
+                    {"UMIN", spv::OpAtomicUMin}, {"SMAX", spv::OpAtomicSMax}, {"UMAX", spv::OpAtomicUMax},
+                    {"AND", spv::OpAtomicAnd}, {"OR", spv::OpAtomicOr}, {"XOR", spv::OpAtomicXor}, {"SWAP", spv::OpAtomicExchange}};
+                const auto it = ops.find(op);
+                if (it == ops.end()) not_translated(in);
+                old = m_.op(it->second, u32_, {ptr, scope, sem, vdata(0)});
+            }
+            if (glc) m_.op_void(spv::OpStore, {vgpr_var(in.vdata), old});
+        });
+        return;
+    }
+    unsigned count = 0;
+    uint32_t dfmt = 0, nfmt = 0;
+    if (name.rfind("TBUFFER_STORE_FORMAT_", 0) == 0) {
+        count = static_cast<unsigned>(name.size() - std::string("TBUFFER_STORE_FORMAT_").size());
+        dfmt = in.dfmt;
+        nfmt = in.nfmt;
+    } else if (name.rfind("BUFFER_STORE_FORMAT_", 0) == 0) {
+        count = static_cast<unsigned>(name.size() - std::string("BUFFER_STORE_FORMAT_").size());
+        const auto words = descriptor(in, in.srsrc, 4, "buffer descriptor");
+        const uint32_t w3 = specialize(in, words[3], 0x7F000u);  // nfmt [14:12], dfmt [18:15]
+        dfmt = (w3 >> 15) & 0xFu;
+        nfmt = (w3 >> 12) & 7u;
+    } else if (name == "BUFFER_STORE_DWORD") count = 1;
+    else if (name == "BUFFER_STORE_DWORDX2") count = 2;
+    else if (name == "BUFFER_STORE_DWORDX3") count = 3;
+    else if (name == "BUFFER_STORE_DWORDX4") count = 4;
+    else if (name == "BUFFER_STORE_BYTE" || name == "BUFFER_STORE_SHORT") {
+        // A byte or half of a dword, written with two atomics so neighbours stay intact.
+        const uint32_t bits = name == "BUFFER_STORE_BYTE" ? 8 : 16;
+        if_active([&] {
+            const uint32_t shift = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {address, u(3)}), u(3)});
+            const uint32_t mask = m_.op(spv::OpShiftLeftLogical, u32_, {u((1u << bits) - 1), shift});
+            const uint32_t value = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {vdata(0), u((1u << bits) - 1)}), shift});
+            const uint32_t ptr = buffer_pointer(buffer, address);
+            m_.op(spv::OpAtomicAnd, u32_, {ptr, u(spv::ScopeDevice), u(0), m_.op(spv::OpNot, u32_, {mask})});
+            m_.op(spv::OpAtomicOr, u32_, {ptr, u(spv::ScopeDevice), u(0), value});
+        });
+        return;
+    } else {
+        not_translated(in);
+    }
+    if (dfmt != 0) {
+        // Typed stores: 32-bit components (formats 32, 32_32, 32_32_32, 32_32_32_32) as raw
+        // dwords for uint, sint and float.
+        const unsigned comps = dfmt == 4 ? 1 : dfmt == 11 ? 2 : dfmt == 13 ? 3 : dfmt == 14 ? 4 : 0;
+        if (comps == 0 || (nfmt != 4 && nfmt != 5 && nfmt != 7)) {
+            not_translated(in, "typed store of format " + std::to_string(dfmt) + "/" + std::to_string(nfmt));
+        }
+        count = std::min(count, comps);
+    }
+    if_active([&] {
+        for (unsigned i = 0; i < count; ++i) {
+            m_.op_void(spv::OpStore, {buffer_pointer(buffer, m_.op(spv::OpIAdd, u32_, {address, u(4 * i)})), vdata(i)});
+        }
+    });
+}
+
+uint32_t Translator::gds_var() {
+    if (gds_ == 0) {
+        if (runtime_array_ == 0) {
+            runtime_array_ = m_.type_runtime_array(u32_);
+            m_.decorate(runtime_array_, spv::DecorationArrayStride, {4});
+        }
+        const uint32_t block = m_.type_struct({runtime_array_});
+        m_.decorate(block, spv::DecorationBlock);
+        m_.member_decorate(block, 0, spv::DecorationOffset, {0});
+        gds_ = m_.variable(m_.type_pointer(spv::StorageClassStorageBuffer, block), spv::StorageClassStorageBuffer);
+        const uint32_t binding = next_binding_++;
+        m_.decorate(gds_, spv::DecorationDescriptorSet, {opt_.descriptor_set});
+        m_.decorate(gds_, spv::DecorationBinding, {binding});
+        m_.name(gds_, "gds");
+        out_.bindings.push_back({ShaderBinding::Kind::Gds, binding, 0, {}});
+    }
+    return gds_;
+}
+
+void Translator::append(const Instruction& in, bool consume) {
+    // DS_APPEND / DS_CONSUME: the counter at M0.base [15:0] + offset (GDS or LDS) goes up or
+    // down by the number of active lanes, and every lane gets the value before. One lane (the
+    // first active one) updates it; the others read its result. Waves are this GPU's
+    // subgroups, so a GCN wave may count as two.
+    if (!dynamic_) not_translated(in, "append counters need lane masks");
+    const uint32_t lo = load_reg(op::kExecLo, "exec_lo"), hi = load_reg(op::kExecHi, "exec_hi");
+    const uint32_t count = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpBitCount, u32_, {lo}), m_.op(spv::OpBitCount, u32_, {hi})});
+    const uint32_t first = select(m_.op(spv::OpINotEqual, bool_, {lo, u(0)}), ext(GLSLstd450FindILsb, u32_, {lo}),
+                                  m_.op(spv::OpIAdd, u32_, {ext(GLSLstd450FindILsb, u32_, {hi}), u(32)}), u32_);
+    const uint32_t address = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {read(in, op::kM0), u(0xFFFFu)}), u(in.offset)});
+    const uint32_t result = m_.local_variable(m_.type_pointer(spv::StorageClassFunction, u32_));
+    m_.op_void(spv::OpStore, {result, u(0)});
+    const uint32_t elected = m_.op(spv::OpIEqual, bool_, {lane(), first});
+    const uint32_t then = m_.id(), merge = m_.id();
+    m_.op_void(spv::OpSelectionMerge, {merge, spv::SelectionControlMaskNone});
+    m_.op_void(spv::OpBranchConditional, {elected, then, merge});
+    m_.block(then);
+    uint32_t ptr;
+    if (in.flags & kFlagGds) {
+        const uint32_t index = m_.op(spv::OpShiftRightLogical, u32_, {address, u(2)});
+        ptr = m_.op(spv::OpAccessChain, m_.type_pointer(spv::StorageClassStorageBuffer, u32_), {gds_var(), u(0), index});
+    } else {
+        ptr = lds_pointer(address);
+    }
+    const uint32_t scope = u(in.flags & kFlagGds ? spv::ScopeDevice : spv::ScopeWorkgroup);
+    m_.op_void(spv::OpStore, {result, m_.op(consume ? spv::OpAtomicISub : spv::OpAtomicIAdd, u32_, {ptr, scope, u(0), count})});
+    m_.op_void(spv::OpBranch, {merge});
+    m_.block(merge);
+    const uint32_t old = m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), m_.op(spv::OpLoad, u32_, {result}), first});
+    write_vgpr(in.dst, old);
+}
+
+uint32_t Translator::lds_pointer(uint32_t byte_address) {
+    if (lds_ == 0) {
+        // LDS_SIZE [23:15] in 128-dword units.
+        const uint32_t dwords = ((opt_.compute_rsrc2 >> 15) & 0x1FFu) * 128;
+        if (opt_.kind != ShaderKind::Compute || dwords == 0) throw std::runtime_error("GCN translate: LDS access without LDS");
+        const uint32_t array = m_.type_array(u32_, dwords);
+        lds_ = m_.variable(m_.type_pointer(spv::StorageClassWorkgroup, array), spv::StorageClassWorkgroup);
+        m_.name(lds_, "lds");  // (SPIR-V 1.3 interfaces list only Input / Output variables)
+    }
+    const uint32_t index = m_.op(spv::OpShiftRightLogical, u32_, {byte_address, u(2)});
+    return m_.op(spv::OpAccessChain, m_.type_pointer(spv::StorageClassWorkgroup, u32_), {lds_, index});
+}
+
+void Translator::lds(const Instruction& in, const std::string& name) {
+    // DS: LDS at ADDR + offset (bytes). WRITE2 / READ2 take two 8-bit offsets in dwords (ST64:
+    // in 64-dword steps). Writes and atomics happen for active lanes only.
+    if (name == "DS_APPEND" || name == "DS_CONSUME") return append(in, name == "DS_CONSUME");
+    if (in.flags & kFlagGds) not_translated(in, "GDS");
+    const uint32_t addr = m_.op(spv::OpLoad, u32_, {vgpr_var(in.vaddr)});
+    auto at = [&](uint32_t bytes) { return m_.op(spv::OpIAdd, u32_, {addr, u(bytes)}); };
+    auto data = [&](uint32_t reg) { return m_.op(spv::OpLoad, u32_, {vgpr_var(reg)}); };
+    const uint32_t off0 = in.offset & 0xFFu, off1 = (in.offset >> 8) & 0xFFu;
+    if (name == "DS_NOP") return;
+    if (name == "DS_READ_B32") return write_vgpr(in.dst, m_.op(spv::OpLoad, u32_, {lds_pointer(at(in.offset))}));
+    if (name == "DS_READ_B64") {
+        const uint32_t a = m_.op(spv::OpLoad, u32_, {lds_pointer(at(in.offset))});
+        const uint32_t b = m_.op(spv::OpLoad, u32_, {lds_pointer(at(in.offset + 4))});
+        write_vgpr(in.dst, a);
+        write_vgpr(in.dst + 1u, b);
+        return;
+    }
+    if (name == "DS_READ2_B32" || name == "DS_READ2ST64_B32") {
+        const uint32_t unit = name == "DS_READ2_B32" ? 4 : 256;
+        const uint32_t a = m_.op(spv::OpLoad, u32_, {lds_pointer(at(off0 * unit))});
+        const uint32_t b = m_.op(spv::OpLoad, u32_, {lds_pointer(at(off1 * unit))});
+        write_vgpr(in.dst, a);
+        write_vgpr(in.dst + 1u, b);
+        return;
+    }
+    if (name == "DS_READ2_B64" || name == "DS_READ2ST64_B64") {
+        const uint32_t unit = name == "DS_READ2_B64" ? 8 : 512;
+        uint32_t v[4];
+        for (uint32_t k = 0; k < 4; ++k) v[k] = m_.op(spv::OpLoad, u32_, {lds_pointer(at((k < 2 ? off0 : off1) * unit + 4 * (k & 1)))});
+        for (uint32_t k = 0; k < 4; ++k) write_vgpr(in.dst + k, v[k]);
+        return;
+    }
+    if (name == "DS_READ_U8" || name == "DS_READ_I8" || name == "DS_READ_U16" || name == "DS_READ_I16") {
+        const uint32_t bits = name.find("8") != std::string::npos ? 8 : 16;
+        const uint32_t a = at(in.offset);
+        const uint32_t word = m_.op(spv::OpLoad, u32_, {lds_pointer(a)});
+        const uint32_t shift = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {a, u(3)}), u(3)});
+        const bool sign = name[8] == 'I';
+        const uint32_t v = sign ? to_u(m_.op(spv::OpBitFieldSExtract, i32_, {to_i(word), shift, u(bits)}))
+                                : m_.op(spv::OpBitFieldUExtract, u32_, {word, shift, u(bits)});
+        return write_vgpr(in.dst, v);
+    }
+    if (name == "DS_WRITE_B32" || name == "DS_WRITE_B64" || name == "DS_WRITE2_B32" || name == "DS_WRITE2ST64_B32" ||
+        name == "DS_WRITE2_B64" || name == "DS_WRITE2ST64_B64" || name == "DS_WRITE_B8" || name == "DS_WRITE_B16") {
+        if_active([&] {
+            auto store = [&](uint32_t bytes, uint32_t value) { m_.op_void(spv::OpStore, {lds_pointer(at(bytes)), value}); };
+            if (name == "DS_WRITE_B32") {
+                store(in.offset, data(in.vdata));
+            } else if (name == "DS_WRITE_B64") {
+                store(in.offset, data(in.vdata));
+                store(in.offset + 4, data(in.vdata + 1u));
+            } else if (name == "DS_WRITE2_B32" || name == "DS_WRITE2ST64_B32") {
+                const uint32_t unit = name == "DS_WRITE2_B32" ? 4 : 256;
+                store(off0 * unit, data(in.vdata));
+                store(off1 * unit, data(in.data1));
+            } else if (name == "DS_WRITE2_B64" || name == "DS_WRITE2ST64_B64") {
+                const uint32_t unit = name == "DS_WRITE2_B64" ? 8 : 512;
+                store(off0 * unit, data(in.vdata));
+                store(off0 * unit + 4, data(in.vdata + 1u));
+                store(off1 * unit, data(in.data1));
+                store(off1 * unit + 4, data(in.data1 + 1u));
+            } else {  // a byte or half: two atomics keep the rest of the dword
+                const uint32_t bits = name == "DS_WRITE_B8" ? 8 : 16;
+                const uint32_t a = at(in.offset);
+                const uint32_t shift = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {a, u(3)}), u(3)});
+                const uint32_t mask = m_.op(spv::OpShiftLeftLogical, u32_, {u((1u << bits) - 1), shift});
+                const uint32_t value = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {data(in.vdata), u((1u << bits) - 1)}), shift});
+                const uint32_t ptr = lds_pointer(a);
+                m_.op(spv::OpAtomicAnd, u32_, {ptr, u(spv::ScopeWorkgroup), u(0), m_.op(spv::OpNot, u32_, {mask})});
+                m_.op(spv::OpAtomicOr, u32_, {ptr, u(spv::ScopeWorkgroup), u(0), value});
+            }
+        });
+        return;
+    }
+    // Atomics: DS_<op>_U32 and DS_<op>_RTN_U32 (the value before into VDST).
+    std::string op = name.substr(3);
+    const bool rtn = op.find("_RTN_") != std::string::npos;
+    if (rtn) op.erase(op.find("_RTN_"), 4);
+    static const std::map<std::string, spv::Op> ops = {
+        {"ADD_U32", spv::OpAtomicIAdd}, {"SUB_U32", spv::OpAtomicISub}, {"MIN_I32", spv::OpAtomicSMin},
+        {"MAX_I32", spv::OpAtomicSMax}, {"MIN_U32", spv::OpAtomicUMin}, {"MAX_U32", spv::OpAtomicUMax},
+        {"AND_B32", spv::OpAtomicAnd}, {"OR_B32", spv::OpAtomicOr}, {"XOR_B32", spv::OpAtomicXor},
+        {"WRXCHG_B32", spv::OpAtomicExchange}};
+    const auto it = ops.find(op);
+    if (it == ops.end() && op != "CMPST_B32") not_translated(in);
+    if_active([&] {
+        const uint32_t ptr = lds_pointer(at(in.offset));
+        const uint32_t scope = u(spv::ScopeWorkgroup), sem = u(0);
+        // CMPST: MEM = (MEM == DATA0) ? DATA1 : MEM.
+        const uint32_t old = op == "CMPST_B32" ? m_.op(spv::OpAtomicCompareExchange, u32_, {ptr, scope, sem, sem, data(in.data1), data(in.vdata)})
+                                               : m_.op(it->second, u32_, {ptr, scope, sem, data(in.vdata)});
+        if (rtn) m_.op_void(spv::OpStore, {vgpr_var(in.dst), old});
+    });
+}
+
 void Translator::export_(const Instruction& in) {
     const unsigned target = in.exp_target;
     if (dynamic_ && opt_.kind == ShaderKind::Pixel && in.exp_vm && (target <= 7 || target == 9)) kill_inactive();
@@ -1396,6 +1701,14 @@ bool Translator::step(const Instruction& in) {
     switch (in.format) {
         case Format::SOPP:
             if (name == "S_ENDPGM") return true;
+            if (name == "S_BARRIER") {
+                // All waves of the workgroup, with LDS and buffer writes before it visible.
+                if (opt_.kind != ShaderKind::Compute) not_translated(in, "a barrier outside a compute shader");
+                m_.op_void(spv::OpControlBarrier, {u(spv::ScopeWorkgroup), u(spv::ScopeWorkgroup),
+                                                   u(spv::MemorySemanticsAcquireReleaseMask | spv::MemorySemanticsWorkgroupMemoryMask |
+                                                     spv::MemorySemanticsUniformMemoryMask)});
+                return false;
+            }
             if (name.rfind("S_CBRANCH", 0) == 0 || name == "S_BRANCH") not_translated(in, "a branch inside the fetch shader");
             scalar(in);
             return false;
@@ -1432,7 +1745,12 @@ bool Translator::step(const Instruction& in) {
         case Format::VOPC: compare(in); return false;
         case Format::VINTRP: interp(in); return false;
         case Format::MUBUF:
-        case Format::MTBUF: buffer_load(in, name); return false;
+        case Format::MTBUF:
+            // L1 cache invalidations: every access here goes to memory.
+            if (name == "BUFFER_WBINVL1" || name == "BUFFER_WBINVL1_VOL") return false;
+            buffer_load(in, name);
+            return false;
+        case Format::DS: lds(in, name); return false;
         case Format::MIMG: image(in, name); return false;
         case Format::EXP: export_(in); return false;
         default: not_translated(in);
@@ -1566,7 +1884,7 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     v4u_ = m_.type_vector(u32_, 4);
 
     // Constants: binding 0, user data then table-load words, as uvec4s.
-    const uint32_t ud_array = m_.type_array(v4u_, kConstantWords / 4);
+    const uint32_t ud_array = m_.type_array(v4u_, kConstantBlockWords / 4);
     m_.decorate(ud_array, spv::DecorationArrayStride, {16});
     const uint32_t ud_block = m_.type_struct({ud_array});
     m_.decorate(ud_block, spv::DecorationBlock);
@@ -1583,7 +1901,7 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         if (in.format == Format::VOPC || (in.format == Format::VOP3 && in.opcode < 256)) return true;
         if (in.format == Format::SOPP && (n == "S_BRANCH" || n.rfind("S_CBRANCH", 0) == 0)) return true;
         if (n.find("SAVEEXEC") != std::string::npos) return true;
-        static const std::set<std::string> lane_ops = {"V_CNDMASK_B32", "V_ADD_I32", "V_SUB_I32", "V_SUBREV_I32", "V_ADDC_U32",
+        static const std::set<std::string> lane_ops = {"DS_APPEND", "DS_CONSUME", "V_CNDMASK_B32", "V_WRITELANE_B32", "V_READLANE_B32", "V_ADD_I32", "V_SUB_I32", "V_SUBREV_I32", "V_ADDC_U32",
                                                        "V_SUBB_U32", "V_SUBBREV_U32", "V_READFIRSTLANE_B32",
                                                        "V_MBCNT_LO_U32_B32", "V_MBCNT_HI_U32_B32"};
         if (lane_ops.count(n) != 0) return true;
@@ -1605,11 +1923,50 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         interface_.push_back(lane_var_);
     }
 
+    // Programs that store to memory get writable storage buffers.
+    for (const Instruction& in : program) {
+        const std::string n = in.name;
+        if ((in.format == Format::MUBUF || in.format == Format::MTBUF) &&
+            (n.find("_STORE_") != std::string::npos || n.find("_ATOMIC_") != std::string::npos)) {
+            out_.writes_memory = true;
+        }
+    }
     const uint32_t main = m_.begin_function(void_, m_.type_function(void_, {}));
     m_.block();
     for (uint32_t i = 0; i < opt_.user_sgprs; ++i) {
         m_.op_void(spv::OpStore, {sgpr_var(program.front(), i), constant_word(i)});
         sources_[i] = DwordSource{DwordSource::Kind::UserData, i};
+    }
+    if (opt_.kind == ShaderKind::Compute) {
+        // SGPRs after the user data: the workgroup id x, y, z (each when enabled), then
+        // TG_SIZE; VGPRs v0..v2: the thread id in the group (TIDIG_COMP_CNT + 1 of them).
+        const uint32_t v3u = m_.type_vector(u32_, 3);
+        const uint32_t group = m_.variable(m_.type_pointer(spv::StorageClassInput, v3u), spv::StorageClassInput);
+        m_.decorate(group, spv::DecorationBuiltIn, {spv::BuiltInWorkgroupId});
+        interface_.push_back(group);
+        const uint32_t local = m_.variable(m_.type_pointer(spv::StorageClassInput, v3u), spv::StorageClassInput);
+        m_.decorate(local, spv::DecorationBuiltIn, {spv::BuiltInLocalInvocationId});
+        interface_.push_back(local);
+        const uint32_t g = m_.op(spv::OpLoad, v3u, {group}), l = m_.op(spv::OpLoad, v3u, {local});
+        uint32_t next = opt_.user_sgprs;
+        for (uint32_t c = 0; c < 3; ++c) {
+            if (opt_.compute_rsrc2 & (1u << (7 + c))) {
+                m_.op_void(spv::OpStore, {sgpr_var(program.front(), next), m_.op(spv::OpCompositeExtract, u32_, {g, c})});
+                sources_[next++] = std::nullopt;
+            }
+        }
+        if (opt_.compute_rsrc2 & (1u << 10)) {
+            // TG_SIZE: wave id in the group [5:0]... taken as 64-lane waves: the wave holding
+            // this thread and the group's wave count [11:6].
+            const uint32_t flat = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpCompositeExtract, u32_, {l, 0}),
+                                                           m_.op(spv::OpIMul, u32_, {m_.op(spv::OpCompositeExtract, u32_, {l, 1}), u(opt_.threads[0])})});
+            const uint32_t waves = (opt_.threads[0] * opt_.threads[1] * opt_.threads[2] + 63) / 64;
+            const uint32_t value = m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {flat, u(6)}), u(waves << 6)});
+            m_.op_void(spv::OpStore, {sgpr_var(program.front(), next), value});
+            sources_[next++] = std::nullopt;
+        }
+        const uint32_t components = ((opt_.compute_rsrc2 >> 11) & 3u) + 1;
+        for (uint32_t c = 0; c < components && c < 3; ++c) write_vgpr(c, m_.op(spv::OpCompositeExtract, u32_, {l, c}));
     }
     if (dynamic_) {  // EXEC: the invocations running in this subgroup
         const auto all = ballot(m_.constant_bool(true));
@@ -1644,6 +2001,9 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     m_.end_function();
     if (opt_.kind == ShaderKind::Vertex) {
         m_.entry_point(spv::ExecutionModelVertex, main, "main", interface_);
+    } else if (opt_.kind == ShaderKind::Compute) {
+        m_.entry_point(spv::ExecutionModelGLCompute, main, "main", interface_);
+        m_.execution_mode(main, spv::ExecutionModeLocalSize, {opt_.threads[0], opt_.threads[1], opt_.threads[2]});
     } else {
         m_.entry_point(spv::ExecutionModelFragment, main, "main", interface_);
         m_.execution_mode(main, spv::ExecutionModeOriginUpperLeft);

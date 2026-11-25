@@ -135,9 +135,9 @@ TEST_CASE(translation_names_what_it_cannot_do_yet) {
     // A branch out of the program.
     const std::vector<uint32_t> branch = {sopp(2, 7), kEndpgm};
     CHECK_THROWS_WITH(translate_words(branch, gcn::ShaderKind::Vertex), "ends without S_ENDPGM");  // decode_program reads on
-    // A class compare (IEEE class mask): not yet.
-    const std::vector<uint32_t> cmp = {vopc(0x88, 128, 0), kEndpgm};
-    CHECK_THROWS_WITH(translate_words(cmp, gcn::ShaderKind::Vertex), "V_CMP_CLASS_F32");
+    // A 64-bit float compare: not yet.
+    const std::vector<uint32_t> cmp = {vopc(33, 128, 0), kEndpgm};
+    CHECK_THROWS_WITH(translate_words(cmp, gcn::ShaderKind::Vertex), "V_CMP_LT_F64");
     // A descriptor the shader computed itself.
     const std::vector<uint32_t> computed = {sop1(3, 0, 128), smrd(8, 4, 0, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(computed, gcn::ShaderKind::Pixel), "computed by the shader");
@@ -402,3 +402,37 @@ TEST_CASE(translate_discard) {
 }
 
 int main() { return tf::run_all(); }
+
+TEST_CASE(compute_shaders_translate) {
+    // LDS write, barrier, LDS read, a class compare, a buffer store and atomic through the V# in
+    // s[0:3], and a GDS append counter at M0 + 4.
+    std::vector<uint32_t> w = {
+        (0x36u << 26) | (13u << 18), (1u << 8) | 0u,                     // ds_write_b32 v0, v1
+        sopp(10, 0),                                                      // s_barrier
+        (0x36u << 26) | (54u << 18), (2u << 24) | 0u,                    // ds_read_b32 v2, v0
+        vopc(136, 256 + 2, 1),                                            // v_cmp_class_f32 vcc, v2, v1
+        (0x38u << 26) | (28u << 18) | (1u << 12), (128u << 24) | (2u << 8) | 0u,            // buffer_store_dword v2, v0 offen
+        (0x38u << 26) | (50u << 18) | (1u << 14) | (1u << 12), (128u << 24) | (2u << 8) | 0u,  // buffer_atomic_add ... glc
+        sop1(3, 124, 128),                                                // s_mov_b32 m0, 0
+        (0x36u << 26) | (62u << 18) | (1u << 17) | 4u, (3u << 24),       // ds_append v3 offset:4 gds
+        kEndpgm};
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.compute_rsrc2 = (1u << 7) | (1u << 15);  // group id x, 128 dwords of LDS
+    const auto t = gcn::translate(gcn::decode_program(w.data(), w.size()), o);
+    CHECK(t.writes_memory);
+    bool gds = false, buffer = false;
+    for (const auto& b : t.bindings) {
+        gds = gds || b.kind == gcn::ShaderBinding::Kind::Gds;
+        if (b.kind == gcn::ShaderBinding::Kind::Buffer) {
+            buffer = true;
+            CHECK_EQ(b.offset_slot, gcn::kConstantWords);  // the first buffer's offset word
+        }
+    }
+    CHECK(gds);
+    CHECK(buffer);
+    check_valid(t, "cs_lds_store_append");
+    // Without LDS (LDS_SIZE 0) the LDS access is refused.
+    o.compute_rsrc2 = 1u << 7;
+    CHECK_THROWS_WITH(gcn::translate(gcn::decode_program(w.data(), w.size()), o), "LDS access without LDS");
+}
