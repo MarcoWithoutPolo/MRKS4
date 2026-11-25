@@ -68,6 +68,24 @@ TEST_CASE(scePadReadState_idle_pad_is_connected) {
     CHECK_EQ(pad::scePadClose(h), PS4_OK);
 }
 
+TEST_CASE(scePadGetControllerInformation_describes_a_local_dualshock) {
+    CHECK_EQ(pad::scePadInit(), PS4_OK);
+    const int32_t h = pad::scePadOpen(1, pad::kPortTypeStandard, 0, nullptr);
+    pad::ControllerInformation info;
+    std::memset(&info, 0xAB, sizeof info);
+    CHECK_EQ(pad::scePadGetControllerInformation(h, &info), PS4_OK);  // scePadGetControllerInformation
+    CHECK_EQ(int{info.touch_width}, 1920);
+    CHECK_EQ(int{info.touch_height}, 943);
+    CHECK_EQ(int{info.dead_zone_left}, 30);
+    CHECK_EQ(int{info.dead_zone_right}, 33);
+    CHECK_EQ(info.connected, 1);
+    CHECK_EQ(info.device_class, 0);
+    CHECK_EQ(int{info.connection_type}, 0);
+    CHECK_EQ(pad::scePadGetControllerInformation(h + 1, &info), pad::kErrorInvalidHandle);
+    CHECK_THROWS_WITH(pad::scePadGetControllerInformation(h, nullptr), "null info");
+    CHECK_EQ(pad::scePadClose(h), PS4_OK);
+}
+
 TEST_CASE(xinput_maps_onto_the_dualshock_layout) {
     // A + LB + Start + D-pad up, left trigger half way, left stick full right and up.
     const pad::HostPadState s = pad::map_xinput_state(0x1000 | 0x0100 | 0x0010 | 0x0001, 128, 10, 32767, 32767, 0, -32768);

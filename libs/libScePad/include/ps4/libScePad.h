@@ -74,6 +74,23 @@ struct HostPadState {
 PS4_API HostPadState map_xinput_state(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger, int16_t lx,
                                       int16_t ly, int16_t rx, int16_t ry);
 
+/// ScePadControllerInformation (28 bytes).
+struct ControllerInformation {
+    float touch_pixel_density;  // pixels per millimetre
+    uint16_t touch_width, touch_height;
+    uint8_t dead_zone_left, dead_zone_right;  // stick dead zones (0..128 from the centre)
+    uint8_t connection_type;                  // SCE_PAD_CONNECTION_TYPE_*: 0 local, 2 remote
+    uint8_t connected_count;
+    int32_t connected;
+    int32_t device_class;  // SCE_PAD_DEVICE_CLASS_*: 0 standard pad
+    uint8_t reserved[8];
+};
+static_assert(sizeof(ControllerInformation) == 28);
+/// What titles see is a DualShock 4: its touch pad (1920 x 943 at 44.86 px/mm, never
+/// touched), stick dead zones of XInput's recommended size (7849 / 8689 of 32767, scaled
+/// to 0..128), a locally connected standard pad. kErrorInvalidHandle; NULL throws.
+PS4_API int32_t scePadGetControllerInformation(int32_t handle, ControllerInformation* info);
+
 /// The controller state now: the first XInput controller, else the keyboard (while a window
 /// of the process has focus); idle with PS4RL_HEADLESS=1. The pad is always connected (the
 /// keyboard stands in for it); there are no motion sensors (identity orientation, no

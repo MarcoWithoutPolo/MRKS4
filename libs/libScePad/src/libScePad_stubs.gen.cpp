@@ -7,9 +7,6 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_scePadGetControllerInformation() { PS4_UNIMPLEMENTED("libScePad", "scePadGetControllerInformation", "gjP9-KQzoUk"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePadGetControllerInformation() { return ::ps4::guest_call<&impl_scePadGetControllerInformation>("scePadGetControllerInformation"); }
-PS4_REGISTER_STUB("gjP9-KQzoUk", "scePadGetControllerInformation", scePadGetControllerInformation);
 namespace { int64_t impl_scePadRead() { PS4_UNIMPLEMENTED("libScePad", "scePadRead", "q1cHNfGycLI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePadRead() { return ::ps4::guest_call<&impl_scePadRead>("scePadRead"); }
 PS4_REGISTER_STUB("q1cHNfGycLI", "scePadRead", scePadRead);

@@ -66,6 +66,23 @@ PadColor pad_light_bar(int32_t handle) {
     return handle == kMainPadHandle && g_open ? g_light_bar : PadColor{};
 }
 
+int32_t scePadGetControllerInformation(int32_t handle, ControllerInformation* info) {
+    if (info == nullptr) throw std::invalid_argument("scePadGetControllerInformation: null info");
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainPadHandle || !g_open) return kErrorInvalidHandle;
+    *info = ControllerInformation{};
+    info->touch_pixel_density = 44.86f;
+    info->touch_width = 1920;
+    info->touch_height = 943;
+    info->dead_zone_left = static_cast<uint8_t>(7849 * 128 / 32767);
+    info->dead_zone_right = static_cast<uint8_t>(8689 * 128 / 32767);
+    info->connection_type = 0;
+    info->connected_count = 1;
+    info->connected = 1;
+    info->device_class = 0;
+    return PS4_OK;
+}
+
 HostPadState map_xinput_state(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger, int16_t lx, int16_t ly,
                               int16_t rx, int16_t ry) {
     return padinput::from_xinput(buttons, left_trigger, right_trigger, lx, ly, rx, ry);
@@ -124,6 +141,13 @@ PS4_API int32_t PS4_SYSV_ABI scePadSetLightBar(int32_t handle, const ps4::libSce
     return ps4::guest_call<&ps4::libScePad::scePadSetLightBar>("scePadSetLightBar", handle, color);
 }
 PS4_REGISTER_NID("RR4novUEENY", "scePadSetLightBar", scePadSetLightBar);
+
+PS4_API int32_t PS4_SYSV_ABI scePadGetControllerInformation(int32_t handle,
+                                                            ps4::libScePad::ControllerInformation* info) {
+    return ps4::guest_call<&ps4::libScePad::scePadGetControllerInformation>("scePadGetControllerInformation", handle,
+                                                                            info);
+}
+PS4_REGISTER_NID("gjP9-KQzoUk", "scePadGetControllerInformation", scePadGetControllerInformation);
 
 }  // extern "C"
 
