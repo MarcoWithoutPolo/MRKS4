@@ -12,11 +12,16 @@ endfunction()
 ps4rl_add_test(test_elf_parser relinker_core)
 ps4rl_add_test(test_patcher relinker_core)
 ps4rl_add_test(test_pe_emitter relinker_core)
+add_dependencies(test_pe_emitter libSceAppContentUtil)  # DllNidResolver test loads it
+target_compile_definitions(test_pe_emitter PRIVATE
+  PS4RL_TEST_LIB_DIR="$<TARGET_FILE_DIR:libSceAppContentUtil>")
 
 # Native replacement libraries
 ps4rl_add_test(test_libkernel libkernel Threads::Threads)
 ps4rl_add_test(test_libc libc)
 ps4rl_add_test(test_libSceSysmodule libSceSysmodule)
+ps4rl_add_test(test_libSceAppContentUtil libSceAppContentUtil)
+ps4rl_add_test(test_libSceLibcInternal libSceLibcInternal)
 ps4rl_add_test(test_lib_stubs libSceVideoOut libSceGnmDriver libSceAudioOut libScePad)
 
 # Guest boundary death test: the process must abort with the FATAL/UNIMPLEMENTED line.

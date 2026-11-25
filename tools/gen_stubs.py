@@ -24,6 +24,9 @@ For every module that has a directory in libs/ (or all with --create-missing):
   * docs/debt/<module>.md is rewritten, preserving existing [x] / claimed / noop state;
   * the library progress table in README.md (between its marker comments) is refreshed.
 
+docs/nids_extra.csv (module,nid,name), names confirmed with tools/nid.py that the database
+lacks, is always read in addition to --db.
+
 The NID database is only *read*; nothing from reference/ is copied besides NID/name facts.
 
 Examples
@@ -72,6 +75,8 @@ PENDING_UNIMPL_RE = re.compile(
 # PS4 libraries that are exported by a differently named module.
 LIBRARY_TO_MODULE = {
     "libScePosix": "libkernel",
+    "libSceAppContent": "libSceAppContentUtil",
+    "libSceLibcInternalExt": "libSceLibcInternal",
 }
 
 DB_SUFFIXES = (".json", ".xml", ".csv")
@@ -378,7 +383,12 @@ def main(argv: list[str] | None = None) -> int:
         update_readme(root, args.dry_run)
         return 0
 
-    db = load_db(args.db)
+    # Names verified with tools/nid.py that the database lacks are always included.
+    extra = root / "docs" / "nids_extra.csv"
+    db_paths = list(args.db)
+    if extra.is_file() and all(p.resolve() != extra.resolve() for p in db_paths):
+        db_paths.append(extra)
+    db = load_db(db_paths)
     targets = [m for m in db if (m in lib_modules or args.create_missing)]
     if wanted:
         targets = [m for m in targets if m in wanted]
@@ -387,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"skipping {len(skipped)} module(s) without libs/ dir: {', '.join(skipped[:8])}"
               + (" ..." if len(skipped) > 8 else ""))
 
-    db_label = ", ".join(p.name for p in args.db)
+    db_label = ", ".join(p.name for p in db_paths)
     for module in sorted(targets):
         syms = db[module]
         src_dir = libs_dir / module / "src"

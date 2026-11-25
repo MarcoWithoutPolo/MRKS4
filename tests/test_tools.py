@@ -17,6 +17,7 @@ sys.path.insert(0, str(TOOLS))
 
 import check_repo  # noqa: E402
 import gen_stubs  # noqa: E402
+import nid as nid_tool  # noqa: E402
 import self_to_elf  # noqa: E402
 
 HANDWRITTEN = textwrap.dedent(
@@ -332,6 +333,22 @@ class SelfToElfTest(unittest.TestCase):
             self_to_elf.self_to_elf(b"ELF" + bytes(60))
         with self.assertRaises(self_to_elf.SelfError):
             self_to_elf.self_to_elf(data[:0x30])  # truncated
+
+
+
+
+class NidTest(unittest.TestCase):
+    def test_known_nids(self):
+        self.assertEqual(nid_tool.nid("sceKernelUsleep"), "1jfXLRVzisc")
+        self.assertEqual(nid_tool.nid("__tls_get_addr"), "vNe1w4diLCs")
+        self.assertEqual(nid_tool.nid("_sceKernelRtldSetApplicationHeapAPI"), "p5EcQeEeJAE")
+
+    def test_check_mode(self):
+        rc, out = run_quiet(nid_tool.main, ["--check", "959qrazPIrg", "sceKernelGetProc", "sceKernelGetProcParam"])
+        self.assertEqual(rc, 0)
+        self.assertIn("959qrazPIrg = sceKernelGetProcParam", out)
+        rc, _ = run_quiet(nid_tool.main, ["--check", "959qrazPIrg", "nope"])
+        self.assertEqual(rc, 1)
 
 
 if __name__ == "__main__":

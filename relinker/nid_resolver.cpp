@@ -73,8 +73,12 @@ DllNidResolver::DllNidResolver(std::filesystem::path dir) : impl_(std::make_uniq
 DllNidResolver::~DllNidResolver() = default;
 
 std::optional<NidExport> DllNidResolver::resolve(std::string_view module, std::string_view nid) const {
-    if (!native_dll_for_module(module)) return std::nullopt;
-    const auto& table = impl_->table_for(std::string(module));
+    const auto dll = native_dll_for_module(module);
+    if (!dll) return std::nullopt;
+    // Several PS4 module names may share one DLL: load it by its own name ("X.dll" exports
+    // ps4_X_nid_table), not by the module name.
+    const std::string library(dll->substr(0, dll->rfind('.')));
+    const auto& table = impl_->table_for(library);
     const auto it = table.find(std::string(nid));
     if (it == table.end()) return std::nullopt;
     return it->second;

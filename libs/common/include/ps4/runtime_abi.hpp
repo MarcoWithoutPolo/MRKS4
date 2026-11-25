@@ -139,7 +139,7 @@ struct ImportFixup {
 static_assert(sizeof(ImportFixup) == 24);
 
 inline constexpr std::uint32_t kStartInfoMagic = 0x54524C50;  // "PLRT"
-inline constexpr std::uint32_t kStartInfoVersion = 2;
+inline constexpr std::uint32_t kStartInfoVersion = 3;
 
 /// Written into the executable by the relinker; all addresses are absolute (the image is
 /// never relocated, see pe_emitter.hpp).
@@ -153,8 +153,9 @@ struct StartInfo {
     std::uint64_t tls_module_count;
     std::uint64_t module_inits;  ///< ModuleInit[module_init_count], in call order
     std::uint64_t module_init_count;
+    std::uint64_t proc_param;  ///< the executable's PT_SCE_PROCPARAM (absolute), 0 if none
 };
-static_assert(sizeof(StartInfo) == 64);
+static_assert(sizeof(StartInfo) == 72);
 
 // ---------------------------------------------------------------------------
 // Guest process entry (what ps4_start hands to the ELF entry point, `_start`)

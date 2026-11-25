@@ -304,6 +304,15 @@ TEST_CASE(build_links_a_bundled_module_statically) {
     CHECK_EQ(pe.read(init, 8), mbase + synth::kPrxInit);
     CHECK_EQ(pe.cstr(pe.read(init + 8, 8)), std::string("libSceVideoOut"));
     CHECK_EQ(report.module_inits.size(), std::size_t{1});
+    CHECK_EQ(pe.read(si + 64, 8), std::uint64_t{0});  // no PT_SCE_PROCPARAM in this executable
+}
+
+TEST_CASE(start_info_points_at_the_executables_proc_param) {
+    synth::Options opt;
+    opt.with_procparam = true;
+    const LoadedPe pe(PeEmitter().build(ElfImage::from_bytes(synth::build(opt)), test_resolver()));
+    const std::uint64_t si = pe.base + pe.secs[pe.secs.size() - 2].rva;
+    CHECK_EQ(pe.read(si + 64, 8), std::uint64_t{0x404030});  // guest .data + 0x30
 }
 
 TEST_CASE(import_missing_from_a_bundled_module_gets_a_loud_stub_not_a_dll) {
@@ -326,6 +335,26 @@ TEST_CASE(import_missing_from_a_bundled_module_gets_a_loud_stub_not_a_dll) {
     CHECK_EQ(report.static_bindings, std::size_t{0});
 }
 
+TEST_CASE(module_fallback_binds_to_a_bundled_module_exporting_the_nid) {
+    // The executable imports TestNidVout from libSceVideoOut, which is not bundled; a bundled
+    // "libc" exports that NID. With a fallback libSceVideoOut -> libc the import binds to it.
+    const auto exe = ElfImage::from_bytes(synth::build());
+    const auto libc = ElfImage::from_bytes(synth::build_prx(true, "libc"));
+    const ElfImage* images[] = {&exe, &libc};
+    PeEmitOptions opt;
+    opt.module_fallbacks = {{"libSceVideoOut", "libc"}};
+    EmitReport report;
+    const LoadedPe pe(PeEmitter(opt).build(std::span<const ElfImage* const>(images), test_resolver(), &report));
+    CHECK_EQ(pe.read(0x404018, 8), std::uint64_t{0x410000} + synth::kPrxFunc);
+    CHECK_EQ(report.static_bindings, std::size_t{1});
+
+    // Without the fallback the import takes the native path (unresolved with this resolver).
+    EmitReport plain;
+    const LoadedPe pe2(PeEmitter().build(std::span<const ElfImage* const>(images), test_resolver(), &plain));
+    CHECK_EQ(pe2.section_name(pe2.read(0x404018, 8)), std::string(".ps4tr"));
+    CHECK_EQ(plain.static_bindings, std::size_t{0});
+}
+
 TEST_CASE(bundled_modules_must_be_position_independent_and_unique) {
     const auto exe = ElfImage::from_bytes(synth::build());
     synth::Options abs;
@@ -337,6 +366,21 @@ TEST_CASE(bundled_modules_must_be_position_independent_and_unique) {
     const auto prx = ElfImage::from_bytes(synth::build_prx());
     const ElfImage* twice[] = {&exe, &prx, &prx};
     CHECK_THROWS_WITH(PeEmitter().plan(std::span<const ElfImage* const>(twice)), "given twice");
+}
+
+TEST_CASE(dll_resolver_loads_a_shared_dll_by_its_own_name) {
+    // libSceAppContent (a library name some titles use as module name) and
+    // libSceAppContentUtil (the module) share libSceAppContentUtil.dll, built next to us.
+    const DllNidResolver r(std::filesystem::path(PS4RL_TEST_LIB_DIR));  // set by tests/CMakeLists.txt
+    for (const char* module : {"libSceAppContentUtil", "libSceAppContent"}) {
+        const auto e = r.resolve(module, "R9lA82OraNs");
+        CHECK(e.has_value());
+        if (e) {
+            CHECK_EQ(e->export_name, std::string("sceAppContentInitialize"));
+            CHECK(e->implemented);
+        }
+    }
+    CHECK(!r.resolve("libSceNoSuchModule", "R9lA82OraNs").has_value());
 }
 
 TEST_CASE(build_places_absolute_sce_exec_without_bias) {

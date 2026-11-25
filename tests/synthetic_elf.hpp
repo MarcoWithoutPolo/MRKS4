@@ -32,6 +32,7 @@ struct Options {
     bool with_plt = false;           // text+0x20: 16-byte PLT stub; its GOT slot holds stub+6
     bool with_eh_frame = false;      // text+0x60 .eh_frame_hdr, +0x80 .eh_frame (FDE 0..0x1F)
     bool eh_frame_mismatch = false;  // search table disagrees with the FDE's pc_begin
+    bool with_procparam = false;     // PT_SCE_PROCPARAM over .data + 0x30 (0x10 bytes)
 };
 
 constexpr std::uint64_t kTextOffset = 0x1000;
@@ -193,6 +194,9 @@ inline std::vector<std::uint8_t> build(const Options& opt = {}) {
         {e::PT_LOAD, e::PF_R | e::PF_W, 0x2000, data, 0x40, 0x2000, 0x4000},
         {e::PT_SCE_RELRO, e::PF_R, 0x2100, base + 0x8000, 0x20, 0x20, 0x4000},
     };
+    if (opt.with_procparam) {
+        phs.push_back({e::PT_SCE_PROCPARAM, e::PF_R, 0x2030, data + 0x30, 0x10, 0x10, 8});
+    }
     if (opt.with_eh_frame) {
         phs.push_back({e::PT_GNU_EH_FRAME, e::PF_R, kTextOffset + 0x60, base + 0x60, 0x14, 0x14, 4});
     }
@@ -233,8 +237,8 @@ inline std::vector<std::uint8_t> build(const Options& opt = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// A bundled-module (PRX, ET_SCE_DYNAMIC) counterpart, named "libSceVideoOut" so that
-// build()'s TestNidVout import binds to it.
+// A bundled-module (PRX, ET_SCE_DYNAMIC) counterpart, named "libSceVideoOut" by default so
+// that build()'s TestNidVout import binds to it.
 //
 //   0x1000 .text PT_LOAD R-X vaddr 0x0000: DT_INIT at 0x20, exported TestNidVout at 0x10
 //   0x2000 .data PT_LOAD RW- vaddr 0x4000 (filesz 0x40, memsz 0x100)
@@ -247,7 +251,7 @@ inline std::vector<std::uint8_t> build(const Options& opt = {}) {
 constexpr std::uint64_t kPrxInit = 0x20;
 constexpr std::uint64_t kPrxFunc = 0x10;
 
-inline std::vector<std::uint8_t> build_prx(bool export_vout = true) {
+inline std::vector<std::uint8_t> build_prx(bool export_vout = true, const std::string& name = "libSceVideoOut") {
     namespace e = ps4rl::elf;
     Buffer b;
     std::string strtab(1, '\0');
@@ -257,10 +261,10 @@ inline std::vector<std::uint8_t> build_prx(bool export_vout = true) {
         strtab.push_back('\0');
         return static_cast<std::uint64_t>(off);
     };
-    const auto s_self = add_str("libSceVideoOut");
+    const auto s_self = add_str(name);
     const auto s_kernel = add_str("libkernel");
     const auto s_kprx = add_str("libkernel.prx");
-    const auto s_soname = add_str("libSceVideoOut.prx");
+    const auto s_soname = add_str(name + ".prx");
     const auto s_kern = add_str("TestNidKern#B#B");  // import: lib id 1, module id 1
     const auto s_weak = add_str("TestNidWeak#B#B");
     const auto s_vout = add_str(export_vout ? "TestNidVout#A#A" : "OtherNidXyz#A#A");  // export lib 0, module 0

@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 20/414 -->
+<!-- progress: 22/415 -->
 
 - [ ] `__error` `9BcDykPmo1I`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
@@ -13,6 +13,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `__stack_chk_fail` `Ou3iL1abvng`
 - [x] `__stack_chk_guard` `f7uOxY9mM1U`
 - [x] `__tls_get_addr` `vNe1w4diLCs`
+- [x] `_sceKernelRtldSetApplicationHeapAPI` `p5EcQeEeJAE`
 - [ ] `accept` `3e+4Iv7IJ8U`
 - [ ] `bind` `KuOmgKoqCdY`
 - [ ] `chflags` `ixrw0h2tWuI`
@@ -221,7 +222,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelGetModuleInfo` `kUpgrXIrz7Q`
 - [ ] `sceKernelGetModuleList` `IuxnUuXk6Bg`
 - [x] `sceKernelGetProcessTime` `4J2sUJmuHZQ`
-- [ ] `sceKernelGetProcParam` `959qrazPIrg`
+- [x] `sceKernelGetProcParam` `959qrazPIrg`
 - [ ] `sceKernelGetPrtAperture` `L0v2Go5jOuM`
 - [ ] `sceKernelGettimeofday` `ejekcaNQNq0`
 - [x] `sceKernelGetTscFrequency` `1j3S3n-tTW4`

@@ -100,7 +100,8 @@ TEST_CASE(unimplemented_functions_fail_loudly) {
 TEST_CASE(nid_table_lists_implemented_and_stubbed_functions) {
     std::size_t count = 0;
     CHECK(ps4_libkernel_nid_table(&count) != nullptr);
-    CHECK_EQ(count, std::size_t{414});  // libkernel + libScePosix NIDs in dynlib.xml
+    // libkernel + libScePosix NIDs in dynlib.xml (414) + docs/nids_extra.csv (1)
+    CHECK_EQ(count, std::size_t{415});
     const ps4::NidEntry* table = ps4_libkernel_nid_table(nullptr);
     std::set<std::string> nids;
     for (std::size_t i = 0; i < count; ++i) {
@@ -300,6 +301,28 @@ TEST_CASE(runtime_runs_module_inits_in_order_and_fails_loudly) {
     CHECK_EQ(g_init_calls, std::string("ab"));
     const ps4::rt::ModuleInit failing[1] = {{addr(reinterpret_cast<const void*>(&module_init_fails)), addr(name_bad)}};
     CHECK_THROWS_WITH(rtk::run_module_inits(failing, 1), "module dlcldr: initializer failed with 0x80020016");
+}
+
+TEST_CASE(sceKernelGetProcParam_returns_what_ps4_start_recorded) {
+    CHECK(kernel::sceKernelGetProcParam() == nullptr);  // nothing linked in unit tests
+    static std::uint8_t block[0x48] = {0x48};
+    rtk::set_proc_param(block);
+    CHECK(kernel::sceKernelGetProcParam() == block);
+    rtk::set_proc_param(nullptr);
+}
+
+namespace {
+void PS4_SYSV_ABI fake_malloc() {}
+}  // namespace
+
+TEST_CASE(_sceKernelRtldSetApplicationHeapAPI_records_the_table) {
+    static const void* table[12] = {reinterpret_cast<const void*>(&fake_malloc)};
+    CHECK_EQ(kernel::rtld_set_application_heap_api(table), PS4_OK);
+    CHECK(kernel::application_heap_api() == table);
+    CHECK_THROWS_WITH(kernel::rtld_set_application_heap_api(nullptr), "null table");
+    const ps4::NidEntry* e = find_entry("_sceKernelRtldSetApplicationHeapAPI");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("p5EcQeEeJAE"));
 }
 
 TEST_CASE(runtime_start_rejects_foreign_start_info) {

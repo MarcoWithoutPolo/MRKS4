@@ -3,7 +3,10 @@
 
 #include "ps4/libkernel_runtime.h"
 
+#include "ps4/libkernel.h"
+
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -29,6 +32,9 @@ constexpr std::size_t kTcbSize = 0x100;
 
 // FreeBSD system call numbers (public ABI) handled natively.
 constexpr std::uint64_t kSysGetpid = 20;
+
+// The executable's process parameters (PT_SCE_PROCPARAM), set by ps4_start.
+std::atomic<void*> g_proc_param{nullptr};
 
 // Static TLS layout of every linked module (index k-1 = module k), fixed before the first
 // thread pointer is created.
@@ -172,6 +178,8 @@ void handle_fs_load(ps4::rt::GuestFrame& frame, std::uint64_t info) {
     std::memcpy(dest, tp + disp, sizeof *dest);
 }
 
+void set_proc_param(void* address) { g_proc_param.store(address); }
+
 void* tls_get_addr(const ps4::rt::TlsIndex* index) {
     if (index == nullptr) throw std::invalid_argument("__tls_get_addr: null tls_index");
     std::uint64_t offset = 0;
@@ -231,6 +239,7 @@ int run(const ps4::rt::StartInfo* info) {
                  static_cast<std::size_t>(info->fixup_count));
     set_tls_modules(reinterpret_cast<const ps4::rt::TlsModule*>(static_cast<std::uintptr_t>(info->tls_modules)),
                     static_cast<std::size_t>(info->tls_module_count));
+    set_proc_param(reinterpret_cast<void*>(static_cast<std::uintptr_t>(info->proc_param)));
     (void)thread_pointer();
     run_module_inits(reinterpret_cast<const ps4::rt::ModuleInit*>(static_cast<std::uintptr_t>(info->module_inits)),
                      static_cast<std::size_t>(info->module_init_count));
@@ -274,6 +283,12 @@ int call_guest_entry(std::uint64_t entry, std::uint64_t* block) {
 
 }  // namespace ps4::libkernel::rt
 
+namespace ps4::libkernel {
+
+void* sceKernelGetProcParam() { return g_proc_param.load(); }
+
+}  // namespace ps4::libkernel
+
 extern "C" {
 
 PS4_API void ps4_start(const ps4::rt::StartInfo* info) {
@@ -302,6 +317,11 @@ PS4_API void ps4_trap_fs_load(ps4::rt::GuestFrame* frame, std::uint64_t info) {
         ps4::guest_fatal("fs trap", e.what());
     }
 }
+
+PS4_API void* PS4_SYSV_ABI sceKernelGetProcParam(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelGetProcParam>("sceKernelGetProcParam");
+}
+PS4_REGISTER_NID("959qrazPIrg", "sceKernelGetProcParam", sceKernelGetProcParam);
 
 // __tls_get_addr: general-dynamic TLS access from guest code (libkernel export).
 PS4_API void* PS4_SYSV_ABI ps4___tls_get_addr(const ps4::rt::TlsIndex* index) {

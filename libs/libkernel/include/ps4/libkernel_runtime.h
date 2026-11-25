@@ -23,6 +23,9 @@ PS4_API void set_tls_modules(const ps4::rt::TlsModule* modules, std::size_t coun
 PS4_API void set_tls_template(const void* image, std::size_t filesz, std::size_t memsz,
                               std::size_t align);
 
+/// Records the executable's process-parameter block (sceKernelGetProcParam returns it).
+PS4_API void set_proc_param(void* address);
+
 /// __tls_get_addr: address of `index->offset` in TLS module `index->module` for the
 /// calling thread. Throws for an unknown module or an offset outside its block.
 PS4_API void* tls_get_addr(const ps4::rt::TlsIndex* index);

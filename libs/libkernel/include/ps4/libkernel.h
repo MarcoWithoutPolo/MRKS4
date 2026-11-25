@@ -66,6 +66,17 @@ PS4_API int32_t sceKernelAllocateDirectMemory(int64_t search_start, int64_t sear
 PS4_API int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protection,
                                          int32_t flags, int64_t direct_memory_start, size_t alignment);
 
+/// The executable's process-parameter block (its PT_SCE_PROCPARAM segment, as loaded), which
+/// the C library reads its settings from. nullptr if the executable has none.
+PS4_API void* sceKernelGetProcParam();
+
+/// _sceKernelRtldSetApplicationHeapAPI: the C library reports the table of its allocator
+/// functions (malloc, free, ...: guest code, System V) so that system modules can allocate
+/// from the application heap. Our native modules use the host heap, so the table is only
+/// recorded; application_heap_api() returns it. Throws on a null table. Returns PS4_OK.
+PS4_API int32_t rtld_set_application_heap_api(const void* const* api);
+PS4_API const void* const* application_heap_api();
+
 /// Ticks per second of the time-stamp counter the guest reads with `rdtsc`. Guest code runs
 /// natively, so this is the host CPU's TSC rate, calibrated once against the steady clock.
 PS4_API uint64_t sceKernelGetTscFrequency();
@@ -89,6 +100,8 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelMapDirectMemory(void** address, size_t len
                                                       size_t alignment);
 
 PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void);
+PS4_API void* PS4_SYSV_ABI sceKernelGetProcParam(void);
+PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void* const* api);
 
 /// __stack_chk_guard: the canary that -fstack-protector code compares on function exit.
 /// Data export; the guest reads it through its GOT. Set once when libkernel loads.

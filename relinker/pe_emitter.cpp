@@ -84,7 +84,7 @@ std::size_t used_size(const std::vector<std::uint8_t>& data) {
 }  // namespace
 
 std::optional<std::string_view> native_dll_for_module(std::string_view ps4_module) {
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kTable{{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 10> kTable{{
         {"libkernel", "libkernel.dll"},
         {"libSceVideoOut", "libSceVideoOut.dll"},
         {"libSceGnmDriver", "libSceGnmDriver.dll"},
@@ -92,6 +92,9 @@ std::optional<std::string_view> native_dll_for_module(std::string_view ps4_modul
         {"libScePad", "libScePad.dll"},
         {"libc", "libc.dll"},
         {"libSceSysmodule", "libSceSysmodule.dll"},
+        {"libSceAppContentUtil", "libSceAppContentUtil.dll"},
+        {"libSceAppContent", "libSceAppContentUtil.dll"},  // library name used as module name
+        {"libSceLibcInternal", "libSceLibcInternal.dll"},
     }};
     for (const auto& [module, dll] : kTable) {
         if (module == ps4_module) return dll;
@@ -590,6 +593,18 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
                 ++report.static_bindings;
                 continue;
             }
+            if (auto fb = o.module_fallbacks.find(module); fb != o.module_fallbacks.end()) {
+                if (auto pv = provider_of.find(fb->second); pv != provider_of.end()) {
+                    if (const ExportedSymbol* e = exports[pv->second].find(imp.library, imp.nid)) {
+                        b.kind = ImportBinding::Static;
+                        b.provider = pv->second;
+                        b.value = e->value;
+                        b.type = e->type;
+                        ++report.static_bindings;
+                        continue;
+                    }
+                }
+            }
 
             const auto dll = native_dll_for_module(module);
             auto found = dll ? resolver.resolve(module, imp.nid) : std::nullopt;
@@ -892,6 +907,8 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
     w.u64(o_start + 40, tls_modules.size());
     w.u64(o_start + 48, base + rt_rva + o_inits);
     w.u64(o_start + 56, inits.size());
+    const ProgramHeader* proc_param = main_image.find_segment(elf::PT_SCE_PROCPARAM);
+    w.u64(o_start + 64, proc_param != nullptr ? placed[0].bias + proc_param->vaddr : 0);
     for (std::size_t i = 0; i < fixups.size(); ++i) {
         w.u64(o_fixups + 24 * i + 0, fixups[i].target);
         w.u64(o_fixups + 24 * i + 8, fixups[i].slot);

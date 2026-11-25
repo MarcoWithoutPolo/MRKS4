@@ -28,6 +28,7 @@
 // the guest GOT slot before the guest entry point runs.
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -74,6 +75,11 @@ struct PeEmitOptions {
     /// Sites the patcher cannot rewrite safely become `ud2` (crash loudly if reached)
     /// instead of failing the relink.
     bool allow_unpatched = false;
+    /// PS4 system module -> bundled module that also exports its NIDs. An import from such a
+    /// module (when it is not bundled itself) binds to the bundled module's export if there
+    /// is one, else takes the native-DLL path. libSceLibcInternal is the system's copy of
+    /// libc: the title's own libc.prx exports the same NIDs.
+    std::map<std::string, std::string> module_fallbacks = {{"libSceLibcInternal", "libc"}};
 };
 
 struct PeSection {

@@ -4,8 +4,10 @@
 
 #include <x86intrin.h>
 
+#include <atomic>
 #include <chrono>
 #include <random>
+#include <stdexcept>
 #include <thread>
 
 namespace {
@@ -56,6 +58,18 @@ uint64_t sceKernelGetTscFrequency() {
     return hz;
 }
 
+namespace {
+std::atomic<const void* const*> g_app_heap_api{nullptr};
+}  // namespace
+
+int32_t rtld_set_application_heap_api(const void* const* api) {
+    if (api == nullptr) throw std::invalid_argument("_sceKernelRtldSetApplicationHeapAPI: null table");
+    g_app_heap_api.store(api);
+    return PS4_OK;
+}
+
+const void* const* application_heap_api() { return g_app_heap_api.load(); }
+
 uint64_t make_stack_guard() {
     std::random_device rd;
     const uint64_t v = (static_cast<uint64_t>(rd()) << 32) ^ rd();
@@ -98,6 +112,12 @@ PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelGetTscFrequency>("sceKernelGetTscFrequency");
 }
 PS4_REGISTER_NID("1j3S3n-tTW4", "sceKernelGetTscFrequency", sceKernelGetTscFrequency);
+
+PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void* const* api) {
+    return ps4::guest_call<&ps4::libkernel::rtld_set_application_heap_api>("_sceKernelRtldSetApplicationHeapAPI",
+                                                                           api);
+}
+PS4_REGISTER_NID("p5EcQeEeJAE", "_sceKernelRtldSetApplicationHeapAPI", ps4__sceKernelRtldSetApplicationHeapAPI);
 
 // ---- Data exports ----------------------------------------------------------------
 PS4_API uint64_t ps4___stack_chk_guard = ps4::libkernel::make_stack_guard();
