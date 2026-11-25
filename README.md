@@ -94,6 +94,14 @@ python tools/self_to_elf.py <dump>/sce_module/libc.prx libc.elf
 build/bin/ps4-relinker eboot.elf -o build/bin/game.exe --module libc.elf --module libSceFios2.elf
 ```
 
+For the crash-driven loop there is a one-step helper (Windows): it unwraps missing ELFs from
+`games/<Title>/uroot/`, builds, relinks with every bundled module and `--app0`, runs the title
+with a timeout and prints where it stopped:
+
+```powershell
+powershell -File tools/run_title.ps1 -Title games/<Title>
+```
+
 NID stubs and the `docs/debt/` checklists are generated from a NID database:
 
 ```sh

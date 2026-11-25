@@ -1,0 +1,71 @@
+<#
+.SYNOPSIS
+  One crash-loop round: build, relink a dumped title, run it, show where it stopped.
+
+.DESCRIPTION
+  Expects a title folder laid out like games/<Title>/uroot/ (the dump: eboot.bin, sce_module/*.prx,
+  other *.prx). Missing ELFs are unwrapped next to uroot/ with tools/self_to_elf.py
+  (eboot.elf, <module>.elf). Every unwrapped module is linked with --module, /app0 is uroot/.
+  The title runs from build/bin (next to the native DLLs) with a timeout; the tail of its
+  stdout/stderr and the exit code are printed. Exit code of this script: 0 if the title ran
+  and exited 0, 1 on build/relink failure, 2 if the title failed or timed out.
+
+.EXAMPLE
+  powershell -File tools/run_title.ps1 -Title games/ExtractedGame
+  powershell -File tools/run_title.ps1 -Title games/ExtractedGame -NoBuild -TimeoutSeconds 60
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$Title,
+    [switch]$NoBuild,
+    [int]$TimeoutSeconds = 20,
+    [string]$MinGwBin = "C:\msys64\ucrt64\bin"
+)
+$ErrorActionPreference = 'Continue'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+if (Test-Path $MinGwBin) { $env:PATH = "$MinGwBin;" + $env:PATH }  # its libstdc++ must win (AGENTS.md §5)
+
+$titleDir = (Resolve-Path $Title).Path
+$uroot = Join-Path $titleDir "uroot"
+if (-not (Test-Path $uroot)) { "no uroot/ folder in $titleDir"; exit 1 }
+
+# ---- 1. ELFs (unwrap what is missing) ------------------------------------------------------
+$selfs = @(Get-Item (Join-Path $uroot "eboot.bin"))
+$selfs += Get-ChildItem $uroot -Filter *.prx -File
+if (Test-Path (Join-Path $uroot "sce_module")) { $selfs += Get-ChildItem (Join-Path $uroot "sce_module") -Filter *.prx -File }
+$modules = @()
+foreach ($s in $selfs) {
+    $elf = Join-Path $titleDir ([IO.Path]::GetFileNameWithoutExtension($s.Name) + ".elf")
+    if (-not (Test-Path $elf)) {
+        python tools/self_to_elf.py $s.FullName $elf | Out-Null
+        if ($LASTEXITCODE -ne 0) { "cannot unwrap $($s.FullName)"; exit 1 }
+    }
+    if ($s.Name -ne "eboot.bin") { $modules += @("--module", $elf) }
+}
+$eboot = Join-Path $titleDir "eboot.elf"
+
+# ---- 2. Build -------------------------------------------------------------------------------
+if (-not $NoBuild) {
+    $b = cmake --build build 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) { "BUILD FAILED"; $b | Select-String "error" | Select-Object -First 15; exit 1 }
+}
+
+# ---- 3. Relink ------------------------------------------------------------------------------
+$exe = Join-Path $root "build\bin\game.exe"
+$r = & (Join-Path $root "build\bin\ps4-relinker.exe") $eboot -o $exe --app0 $uroot @modules 2>&1 | ForEach-Object { "$_" }
+if ($LASTEXITCODE -ne 0) { "RELINK FAILED"; $r | Select-Object -Last 15; exit 1 }
+$r | Where-Object { $_ -match '^patch sites|^PE:|bound statically|imported function\(s\)|have no native' }
+
+# ---- 4. Run ---------------------------------------------------------------------------------
+$out = Join-Path $env:TEMP "ps4rl_title_out.txt"
+$err = Join-Path $env:TEMP "ps4rl_title_err.txt"
+$p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -NoNewWindow -PassThru `
+    -RedirectStandardOutput $out -RedirectStandardError $err
+$null = $p.Handle  # keep the handle so ExitCode stays readable
+$timedOut = -not $p.WaitForExit($TimeoutSeconds * 1000)
+if ($timedOut) { $p.Kill(); $p.WaitForExit() }
+"--- run: " + $(if ($timedOut) { "TIMEOUT after $TimeoutSeconds s (killed)" } else { "exit 0x{0:X8}" -f $p.ExitCode })
+"--- stdout (tail)"; Get-Content $out -Tail 15
+"--- stderr (tail)"; Get-Content $err -Tail 25
+if ($timedOut -or $p.ExitCode -ne 0) { exit 2 }
+exit 0
