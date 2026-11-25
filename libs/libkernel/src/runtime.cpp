@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <new>
 #include <stdexcept>
@@ -17,6 +18,10 @@
 #include <vector>
 
 #if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
 #  include <process.h>
 #else
 #  include <unistd.h>
@@ -180,6 +185,30 @@ void handle_fs_load(ps4::rt::GuestFrame& frame, std::uint64_t info) {
 
 void set_proc_param(void* address) { g_proc_param.store(address); }
 
+std::filesystem::path host_executable_dir() {
+#if defined(_WIN32)
+    std::wstring buf(32768, L'\0');
+    const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    buf.resize(n);
+    return std::filesystem::path(buf).parent_path();
+#else
+    return std::filesystem::read_symlink("/proc/self/exe").parent_path();
+#endif
+}
+
+void mount_title_filesystem(const char* app0_dir) {
+    if (app0_dir != nullptr && *app0_dir != '\0') {
+        ps4::libkernel::mount("/app0", std::filesystem::path(reinterpret_cast<const char8_t*>(app0_dir)), true);
+    }
+    const auto root = host_executable_dir() / "ps4fs";
+    for (const char* name : {"temp0", "download0", "data"}) {
+        std::error_code ec;
+        std::filesystem::create_directories(root / name, ec);
+        if (ec) throw std::runtime_error("cannot create " + (root / name).string() + ": " + ec.message());
+        ps4::libkernel::mount(std::string("/") + name, root / name, false);
+    }
+}
+
 void* tls_get_addr(const ps4::rt::TlsIndex* index) {
     if (index == nullptr) throw std::invalid_argument("__tls_get_addr: null tls_index");
     std::uint64_t offset = 0;
@@ -240,6 +269,7 @@ int run(const ps4::rt::StartInfo* info) {
     set_tls_modules(reinterpret_cast<const ps4::rt::TlsModule*>(static_cast<std::uintptr_t>(info->tls_modules)),
                     static_cast<std::size_t>(info->tls_module_count));
     set_proc_param(reinterpret_cast<void*>(static_cast<std::uintptr_t>(info->proc_param)));
+    mount_title_filesystem(reinterpret_cast<const char*>(static_cast<std::uintptr_t>(info->app0_dir)));
     (void)thread_pointer();
     run_module_inits(reinterpret_cast<const ps4::rt::ModuleInit*>(static_cast<std::uintptr_t>(info->module_inits)),
                      static_cast<std::size_t>(info->module_init_count));

@@ -307,6 +307,16 @@ TEST_CASE(build_links_a_bundled_module_statically) {
     CHECK_EQ(pe.read(si + 64, 8), std::uint64_t{0});  // no PT_SCE_PROCPARAM in this executable
 }
 
+TEST_CASE(start_info_carries_the_app0_folder) {
+    PeEmitOptions opt;
+    opt.app0_dir = "C:/games/title/uroot";
+    const LoadedPe pe(PeEmitter(opt).build(ElfImage::from_bytes(synth::build()), test_resolver()));
+    const std::uint64_t si = pe.base + pe.secs[pe.secs.size() - 2].rva;
+    CHECK_EQ(pe.cstr(pe.read(si + 72, 8)), std::string("C:/games/title/uroot"));
+    const LoadedPe none(PeEmitter().build(ElfImage::from_bytes(synth::build()), test_resolver()));
+    CHECK_EQ(none.read(none.base + none.secs[none.secs.size() - 2].rva + 72, 8), std::uint64_t{0});
+}
+
 TEST_CASE(start_info_points_at_the_executables_proc_param) {
     synth::Options opt;
     opt.with_procparam = true;

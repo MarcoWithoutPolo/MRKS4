@@ -80,6 +80,9 @@ struct PeEmitOptions {
     /// is one, else takes the native-DLL path. libSceLibcInternal is the system's copy of
     /// libc: the title's own libc.prx exports the same NIDs.
     std::map<std::string, std::string> module_fallbacks = {{"libSceLibcInternal", "libc"}};
+    /// Host folder the title sees as /app0 (its own files, read-only), stored in the output
+    /// as given (callers pass an absolute path). Empty: /app0 is not mounted.
+    std::string app0_dir;
 };
 
 struct PeSection {

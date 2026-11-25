@@ -3,8 +3,8 @@
 //   ps4-relinker <input.elf> --dump-imports
 //   ps4-relinker <input.elf> --dump-segments
 //   ps4-relinker <input.elf> --dump-entry
-//   ps4-relinker <input.elf> -o <output.exe> [--module <prx.elf>]... [--target windows|linux]
-//                [--lib-dir <dir>] [--allow-unpatched]
+//   ps4-relinker <input.elf> -o <output.exe> [--module <prx.elf>]... [--app0 <dir>]
+//                [--target windows|linux] [--lib-dir <dir>] [--allow-unpatched]
 //
 // Exit codes: 0 ok, 1 usage error, 2 invalid input, 3 unimplemented stage reached.
 
@@ -52,7 +52,7 @@ void print_usage(std::FILE* to) {
                  "  ps4-relinker <input.elf> --dump-segments   list program headers\n"
                  "  ps4-relinker <input.elf> --dump-entry      disassemble _start; show which argument\n"
                  "                                            registers / stack slots it reads\n"
-                 "  ps4-relinker <input.elf> -o <output.exe> [--module <prx.elf>]...\n"
+                 "  ps4-relinker <input.elf> -o <output.exe> [--module <prx.elf>]... [--app0 <dir>]\n"
                  "               [--target windows|linux] [--lib-dir <dir>] [--allow-unpatched]\n"
                  "  ps4-relinker --help | --version\n"
                  "\n"
@@ -63,6 +63,10 @@ void print_usage(std::FILE* to) {
                  "                       unwrapped with tools/self_to_elf.py) into the output;\n"
                  "                       imports from it bind to its exports instead of a DLL.\n"
                  "                       Repeatable.\n"
+                 "  --app0 <dir>         the title's own files (the dump's root folder); the output\n"
+                 "                       sees it read-only as /app0. Stored as an absolute path.\n"
+                 "                       Writable mounts (/temp0, /download0, /data) live in\n"
+                 "                       ps4fs/ next to the running .exe.\n"
                  "  --allow-unpatched    turn syscall/fs sites that cannot be rewritten safely into\n"
                  "                       ud2 traps instead of failing\n"
                  "\n"
@@ -77,6 +81,7 @@ struct Options {
     std::string target = "windows";
     std::string lib_dir;
     std::vector<std::string> modules;
+    std::string app0;
     bool allow_unpatched = false;
     bool dump_imports = false;
     bool dump_segments = false;
@@ -184,6 +189,16 @@ int translate(const ps4rl::ElfImage& image, const Options& opt, const std::files
 
     ps4rl::PeEmitOptions options;
     options.allow_unpatched = opt.allow_unpatched;
+    if (!opt.app0.empty()) {
+        std::error_code ec;
+        const auto dir = std::filesystem::absolute(opt.app0, ec);
+        if (ec || !std::filesystem::is_directory(dir, ec)) {
+            std::fprintf(stderr, "error: --app0 %s is not a directory\n", opt.app0.c_str());
+            return kExitUsage;
+        }
+        const auto utf8 = dir.lexically_normal().generic_u8string();  // UTF-8, '/' separators
+        options.app0_dir.assign(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+    }
     const ps4rl::PeEmitter emitter(options);
     const ps4rl::DllNidResolver resolver(lib_dir);
     ps4rl::EmitReport report;
@@ -239,6 +254,7 @@ int translate(const ps4rl::ElfImage& image, const Options& opt, const std::files
         for (const auto& s : report.unresolved) std::printf("  %s\n", s.c_str());
     }
     for (const auto& w : report.warnings) std::fprintf(stderr, "warning: %s\n", w.c_str());
+    if (!emitter.options().app0_dir.empty()) std::printf("/app0 -> %s\n", emitter.options().app0_dir.c_str());
     std::printf("wrote %s\n", opt.output.c_str());
     return kExitOk;
 }
@@ -270,6 +286,12 @@ int main(int argc, char** argv) {
                 return kExitUsage;
             }
             opt.modules.emplace_back(args[++i]);
+        } else if (a == "--app0") {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "error: --app0 needs a value\n");
+                return kExitUsage;
+            }
+            opt.app0 = std::string(args[++i]);
         } else if (a == "-o" || a == "--target" || a == "--lib-dir") {
             if (i + 1 >= args.size()) {
                 std::fprintf(stderr, "error: %s needs a value\n", std::string(a).c_str());

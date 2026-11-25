@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <string>
 
 #include "ps4/common.hpp"
 
@@ -197,6 +199,77 @@ PS4_API int32_t scePthreadRwlockTryrdlock(ScePthreadRwlock* rw);
 PS4_API int32_t scePthreadRwlockWrlock(ScePthreadRwlock* rw);
 PS4_API int32_t scePthreadRwlockTrywrlock(ScePthreadRwlock* rw);
 PS4_API int32_t scePthreadRwlockUnlock(ScePthreadRwlock* rw);
+
+// ---- Files (src/filesystem.cpp) ----
+// Open flags (FreeBSD O_*).
+inline constexpr int32_t kOpenReadOnly = 0x0000;
+inline constexpr int32_t kOpenWriteOnly = 0x0001;
+inline constexpr int32_t kOpenReadWrite = 0x0002;
+inline constexpr int32_t kOpenAccessMode = 0x0003;
+inline constexpr int32_t kOpenAppend = 0x0008;
+inline constexpr int32_t kOpenCreate = 0x0200;
+inline constexpr int32_t kOpenTruncate = 0x0400;
+inline constexpr int32_t kOpenExclusive = 0x0800;
+inline constexpr int32_t kOpenDirectory = 0x20000;
+inline constexpr uint16_t kStatModeDir = 0040000;  // S_IFDIR
+inline constexpr uint16_t kStatModeReg = 0100000;  // S_IFREG
+inline constexpr uint8_t kDirentDir = 4;           // DT_DIR
+inline constexpr uint8_t kDirentReg = 8;           // DT_REG
+
+struct KernelTimespec {
+    int64_t tv_sec;
+    int64_t tv_nsec;
+};
+/// struct stat as the PS4 (FreeBSD 9, amd64) lays it out: 120 bytes.
+struct KernelStat {
+    uint32_t st_dev;
+    uint32_t st_ino;
+    uint16_t st_mode;
+    uint16_t st_nlink;
+    uint32_t st_uid;
+    uint32_t st_gid;
+    uint32_t st_rdev;
+    KernelTimespec st_atim;
+    KernelTimespec st_mtim;
+    KernelTimespec st_ctim;
+    int64_t st_size;
+    int64_t st_blocks;
+    uint32_t st_blksize;
+    uint32_t st_flags;
+    uint32_t st_gen;
+    int32_t st_lspare;
+    KernelTimespec st_birthtim;
+};
+static_assert(sizeof(KernelStat) == 120);
+static_assert(offsetof(KernelStat, st_mode) == 8 && offsetof(KernelStat, st_atim) == 24);
+static_assert(offsetof(KernelStat, st_size) == 72 && offsetof(KernelStat, st_birthtim) == 104);
+
+/// Maps guest paths "/<name>/..." to `host`/... (`guest_root` is "/<name>").
+PS4_API void mount(const std::string& guest_root, const std::filesystem::path& host, bool read_only);
+PS4_API void unmount_all();
+/// Host path for a guest path ("." / ".." resolved inside the mount). Throws for unmounted or
+/// relative paths.
+PS4_API std::filesystem::path translate_path(const char* guest);
+
+/// Returns a descriptor (>= 3) or a negative SCE error. Writes to a read-only mount: EROFS.
+PS4_API int32_t sceKernelOpen(const char* path, int32_t flags, uint16_t mode);
+PS4_API int32_t sceKernelClose(int32_t fd);
+PS4_API int64_t sceKernelRead(int32_t fd, void* buf, uint64_t n);
+PS4_API int64_t sceKernelWrite(int32_t fd, const void* buf, uint64_t n);
+PS4_API int64_t sceKernelPread(int32_t fd, void* buf, uint64_t n, int64_t offset);
+PS4_API int64_t sceKernelPwrite(int32_t fd, const void* buf, uint64_t n, int64_t offset);
+PS4_API int64_t sceKernelLseek(int32_t fd, int64_t offset, int32_t whence);
+PS4_API int32_t sceKernelFsync(int32_t fd);
+PS4_API int32_t sceKernelFtruncate(int32_t fd, int64_t length);
+PS4_API int32_t sceKernelFstat(int32_t fd, KernelStat* st);
+/// FreeBSD dirent records for a directory descriptor; 0 at the end; *basep = position before.
+PS4_API int32_t sceKernelGetdirentries(int32_t fd, char* buf, int32_t nbytes, int64_t* basep);
+PS4_API int32_t sceKernelStat(const char* path, KernelStat* st);
+PS4_API int32_t sceKernelMkdir(const char* path, uint16_t mode);
+PS4_API int32_t sceKernelRmdir(const char* path);
+PS4_API int32_t sceKernelUnlink(const char* path);
+PS4_API int32_t sceKernelRename(const char* from, const char* to);
+PS4_API int32_t sceKernelTruncate(const char* path, int64_t length);
 
 // ---- Memory (src/memory.cpp) ----
 /// Size of the direct-memory pool (SCE_KERNEL_MAIN_DMEM_SIZE).

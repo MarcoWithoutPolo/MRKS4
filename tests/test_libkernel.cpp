@@ -6,12 +6,22 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#  include <process.h>
+#  define getpid _getpid
+#else
+#  include <unistd.h>
+#endif
 
 #include "ps4/libkernel.h"
 #include "ps4/libkernel_runtime.h"
@@ -657,6 +667,158 @@ TEST_CASE(thread_functions_are_registered_as_implemented) {
     CHECK_EQ(kernel::scePthreadMutexattrSetprotocol(&ma, kernel::kPrioNone), PS4_OK);
     CHECK_EQ(kernel::scePthreadMutexattrSetprotocol(&ma, 7), sce_t(kernel::kEINVAL));
     CHECK_EQ(kernel::scePthreadMutexattrDestroy(&ma), PS4_OK);
+}
+
+// ---- files ------------------------------------------------------------------------------
+namespace {
+namespace stdfs = std::filesystem;
+
+struct TempTree {
+    stdfs::path root = stdfs::temp_directory_path() / ("ps4rl_fs_test_" + std::to_string(::getpid()));
+    TempTree() {
+        stdfs::remove_all(root);
+        stdfs::create_directories(root / "app0" / "sub");
+        stdfs::create_directories(root / "temp0");
+        std::FILE* f = std::fopen((root / "app0" / "a.txt").string().c_str(), "wb");
+        std::fputs("hello, ps4", f);
+        std::fclose(f);
+        kernel::unmount_all();
+        kernel::mount("/app0", root / "app0", true);
+        kernel::mount("/temp0", root / "temp0", false);
+    }
+    ~TempTree() {
+        kernel::unmount_all();
+        std::error_code ec;
+        stdfs::remove_all(root, ec);
+    }
+};
+int32_t fs_err(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | static_cast<uint32_t>(err)); }
+}  // namespace
+
+TEST_CASE(sceKernelOpen_read_lseek_pread_on_the_read_only_app0) {
+    TempTree tree;
+    const int32_t fd = kernel::sceKernelOpen("/app0/a.txt", kernel::kOpenReadOnly, 0);
+    CHECK(fd >= 3);
+    char buf[16] = {};
+    CHECK_EQ(kernel::sceKernelRead(fd, buf, 5), int64_t{5});
+    CHECK_EQ(std::string(buf, 5), std::string("hello"));
+    CHECK_EQ(kernel::sceKernelPread(fd, buf, 3, 7), int64_t{3});  // pread does not move the position
+    CHECK_EQ(std::string(buf, 3), std::string("ps4"));
+    CHECK_EQ(kernel::sceKernelLseek(fd, 0, 1), int64_t{5});
+    CHECK_EQ(kernel::sceKernelLseek(fd, -3, 2), int64_t{7});
+    kernel::KernelStat st{};
+    CHECK_EQ(kernel::sceKernelFstat(fd, &st), PS4_OK);
+    CHECK_EQ(st.st_size, int64_t{10});
+    CHECK_EQ(st.st_mode & 0170000, int{kernel::kStatModeReg});
+    CHECK_EQ(st.st_mode & 0777, 0444);  // read-only mount
+    CHECK_EQ(kernel::sceKernelWrite(fd, "x", 1) < 0, true);  // opened read-only
+    CHECK_EQ(kernel::sceKernelClose(fd), PS4_OK);
+    CHECK_EQ(kernel::sceKernelClose(fd), fs_err(9));  // EBADF
+
+    CHECK_EQ(kernel::sceKernelOpen("/app0/a.txt", kernel::kOpenWriteOnly, 0), fs_err(30));  // EROFS
+    CHECK_EQ(kernel::sceKernelOpen("/app0/new", kernel::kOpenCreate | kernel::kOpenReadWrite, 0666), fs_err(30));
+    CHECK_EQ(kernel::sceKernelOpen("/app0/missing", kernel::kOpenReadOnly, 0), fs_err(2));  // ENOENT
+    CHECK_EQ(kernel::sceKernelMkdir("/app0/d", 0777), fs_err(30));
+    CHECK_EQ(kernel::sceKernelUnlink("/app0/a.txt"), fs_err(30));
+
+    // ".." never leaves the mount; unknown or unset mounts fail loudly.
+    CHECK(kernel::translate_path("/app0/sub/../../../a.txt") == tree.root / "app0" / "a.txt");
+    CHECK_THROWS_WITH(kernel::sceKernelOpen("/hostapp/x", 0, 0), "mount /hostapp is not modelled");
+    CHECK_THROWS_WITH(kernel::sceKernelOpen("relative.txt", 0, 0), "relative path");
+    kernel::unmount_all();
+    CHECK_THROWS_WITH(kernel::sceKernelStat("/app0/a.txt", &st), "relink with --app0");
+}
+
+TEST_CASE(sceKernelWrite_and_friends_on_a_writable_mount) {
+    TempTree tree;
+    const int32_t fd = kernel::sceKernelOpen("/temp0/save.bin", kernel::kOpenCreate | kernel::kOpenReadWrite, 0666);
+    CHECK(fd >= 3);
+    CHECK_EQ(kernel::sceKernelWrite(fd, "abcdef", 6), int64_t{6});
+    CHECK_EQ(kernel::sceKernelPwrite(fd, "XY", 2, 1), int64_t{2});
+    CHECK_EQ(kernel::sceKernelLseek(fd, 0, 1), int64_t{6});  // pwrite keeps the position
+    CHECK_EQ(kernel::sceKernelFsync(fd), PS4_OK);
+    CHECK_EQ(kernel::sceKernelFtruncate(fd, 4), PS4_OK);
+    kernel::KernelStat st{};
+    CHECK_EQ(kernel::sceKernelFstat(fd, &st), PS4_OK);
+    CHECK_EQ(st.st_size, int64_t{4});
+    CHECK_EQ(kernel::sceKernelClose(fd), PS4_OK);
+    char buf[8] = {};
+    const int32_t rd = kernel::sceKernelOpen("/temp0/save.bin", kernel::kOpenReadOnly, 0);
+    CHECK_EQ(kernel::sceKernelRead(rd, buf, 8), int64_t{4});
+    CHECK_EQ(std::string(buf, 4), std::string("aXYd"));
+    CHECK_EQ(kernel::sceKernelClose(rd), PS4_OK);
+    CHECK_EQ(kernel::sceKernelOpen("/temp0/save.bin", kernel::kOpenCreate | kernel::kOpenExclusive | kernel::kOpenWriteOnly, 0),
+             fs_err(17));  // EEXIST
+
+    CHECK_EQ(kernel::sceKernelTruncate("/temp0/save.bin", 2), PS4_OK);
+    CHECK_EQ(kernel::sceKernelStat("/temp0/save.bin", &st), PS4_OK);
+    CHECK_EQ(st.st_size, int64_t{2});
+    CHECK_EQ(kernel::sceKernelRename("/temp0/save.bin", "/temp0/renamed.bin"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelStat("/temp0/save.bin", &st), fs_err(2));
+    CHECK_EQ(kernel::sceKernelMkdir("/temp0/dir", 0777), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMkdir("/temp0/dir", 0777), fs_err(17));
+    CHECK_EQ(kernel::sceKernelMkdir("/temp0/no/such", 0777), fs_err(2));
+    CHECK_EQ(kernel::sceKernelRename("/temp0/renamed.bin", "/temp0/dir/f"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelRmdir("/temp0/dir"), fs_err(66));  // ENOTEMPTY (FreeBSD)
+    CHECK_EQ(kernel::sceKernelUnlink("/temp0/dir"), fs_err(1));  // EPERM: unlink of a directory
+    CHECK_EQ(kernel::sceKernelUnlink("/temp0/dir/f"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelRmdir("/temp0/dir"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelStat("/temp0/dir", &st), fs_err(2));
+}
+
+TEST_CASE(sceKernelGetdirentries_returns_freebsd_dirents) {
+    TempTree tree;
+    const int32_t fd = kernel::sceKernelOpen("/app0", kernel::kOpenReadOnly | kernel::kOpenDirectory, 0);
+    CHECK(fd >= 3);
+    CHECK_EQ(kernel::sceKernelRead(fd, nullptr, 0), int64_t{fs_err(21)});  // EISDIR
+    char buf[512];
+    int64_t base = -1;
+    std::map<std::string, int> types;
+    for (;;) {
+        const int32_t n = kernel::sceKernelGetdirentries(fd, buf, 40, &base);  // small buffer: several calls
+        CHECK(n >= 0);
+        if (n <= 0) break;
+        for (int32_t at = 0; at < n;) {
+            std::uint16_t reclen = 0;
+            std::memcpy(&reclen, buf + at + 4, 2);
+            const auto namlen = static_cast<std::uint8_t>(buf[at + 7]);
+            CHECK_EQ(reclen % 4, 0);
+            CHECK_EQ(buf[at + 8 + namlen], '\0');
+            types[std::string(buf + at + 8, namlen)] = static_cast<std::uint8_t>(buf[at + 6]);
+            at += reclen;
+        }
+    }
+    CHECK_EQ(types.size(), std::size_t{4});
+    CHECK_EQ(types["."], int{kernel::kDirentDir});
+    CHECK_EQ(types[".."], int{kernel::kDirentDir});
+    CHECK_EQ(types["sub"], int{kernel::kDirentDir});
+    CHECK_EQ(types["a.txt"], int{kernel::kDirentReg});
+    CHECK_EQ(kernel::sceKernelLseek(fd, 0, 0), int64_t{0});  // rewind
+    CHECK(kernel::sceKernelGetdirentries(fd, buf, sizeof buf, &base) > 0);
+    CHECK_EQ(base, int64_t{0});
+    CHECK_EQ(kernel::sceKernelClose(fd), PS4_OK);
+    kernel::KernelStat st{};
+    CHECK_EQ(kernel::sceKernelStat("/app0/sub", &st), PS4_OK);
+    CHECK_EQ(st.st_mode & 0170000, int{kernel::kStatModeDir});
+    CHECK_EQ(kernel::sceKernelOpen("/app0/a.txt", kernel::kOpenDirectory, 0), fs_err(20));  // ENOTDIR
+
+    for (const char* n : {"sceKernelOpen", "sceKernelClose", "sceKernelRead", "sceKernelWrite", "sceKernelPread",
+                          "sceKernelPwrite", "sceKernelLseek", "sceKernelFsync", "sceKernelFtruncate", "sceKernelFstat",
+                          "sceKernelGetdirentries", "sceKernelStat", "sceKernelMkdir", "sceKernelRmdir",
+                          "sceKernelUnlink", "sceKernelRename", "sceKernelTruncate"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
+TEST_CASE(runtime_mounts_app0_and_writable_folders_next_to_the_exe) {
+    rtk::mount_title_filesystem("C:/some/dump/uroot");
+    CHECK(kernel::translate_path("/app0/eboot.bin") == stdfs::path(u8"C:/some/dump/uroot") / "eboot.bin");
+    const auto temp = kernel::translate_path("/temp0/x");
+    CHECK(temp.parent_path() == rtk::host_executable_dir() / "ps4fs" / "temp0");
+    CHECK(stdfs::is_directory(temp.parent_path()));
+    CHECK(kernel::translate_path("/download0/x").parent_path() == rtk::host_executable_dir() / "ps4fs" / "download0");
+    kernel::unmount_all();
 }
 
 TEST_CASE(runtime_start_rejects_foreign_start_info) {

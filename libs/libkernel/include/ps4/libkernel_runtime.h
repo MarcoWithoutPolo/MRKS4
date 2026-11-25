@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <vector>
 
 #include "ps4/common.hpp"
@@ -22,6 +23,12 @@ PS4_API void set_tls_modules(const ps4::rt::TlsModule* modules, std::size_t coun
 /// Single-module form of set_tls_modules (the executable only, TLS module 1).
 PS4_API void set_tls_template(const void* image, std::size_t filesz, std::size_t memsz,
                               std::size_t align);
+
+/// Folder containing the running executable.
+PS4_API std::filesystem::path host_executable_dir();
+/// Mounts /app0 (read-only, if `app0_dir` is set) and the writable /temp0, /download0, /data
+/// (ps4fs/<name> next to the executable, created if missing).
+PS4_API void mount_title_filesystem(const char* app0_dir);
 
 /// Records the executable's process-parameter block (sceKernelGetProcParam returns it).
 PS4_API void set_proc_param(void* address);

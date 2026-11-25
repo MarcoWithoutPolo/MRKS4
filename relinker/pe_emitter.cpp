@@ -727,6 +727,8 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
         init_name_off.push_back(cur);
         cur += c.name.size() + 1;
     }
+    const std::size_t o_app0 = cur;
+    if (!o.app0_dir.empty()) cur += o.app0_dir.size() + 1;
     const std::size_t rt_size = align_up(std::max<std::size_t>(cur, 1), 16);
     auto slot_abs = [&](const std::string& dll, const std::string& sym) {
         return base + rt_rva + imports.slot_offset.at({dll, sym});
@@ -909,6 +911,12 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
     w.u64(o_start + 56, inits.size());
     const ProgramHeader* proc_param = main_image.find_segment(elf::PT_SCE_PROCPARAM);
     w.u64(o_start + 64, proc_param != nullptr ? placed[0].bias + proc_param->vaddr : 0);
+    if (!o.app0_dir.empty()) {
+        w.u64(o_start + 72, base + rt_rva + o_app0);
+        w.bytes(o_app0, o.app0_dir, o.app0_dir.size());
+    } else {
+        w.u64(o_start + 72, 0);
+    }
     for (std::size_t i = 0; i < fixups.size(); ++i) {
         w.u64(o_fixups + 24 * i + 0, fixups[i].target);
         w.u64(o_fixups + 24 * i + 8, fixups[i].slot);
