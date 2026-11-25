@@ -51,7 +51,7 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `███████░░░░░░░░░░░░░` 36.0% |
 
-Last run (2026-11-25): stops at `libSceVideoOut::sceVideoOutColorSettingsSetGamma_`.
+Last run (2026-11-25): stops at `libSceSystemService::sceSystemServiceGetStatus`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 
@@ -81,9 +81,9 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 3 / 6 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 5 | `████████████████████` 100.0% |
 | libSceVideodec (no library yet) | 0 / 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
+| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 9 / 13 | `██████████████░░░░░░` 69.2% |
 | Bound to bundled modules (dlcldr, libSceFios2, libc) | 148 | relinked |
-| **All imports** | **351 / 590** | `████████████░░░░░░░░` 59.5% |
+| **All imports** | **353 / 590** | `████████████░░░░░░░░` 59.8% |
 <!-- title-progress:end -->
 
 ## Library progress
@@ -114,10 +114,10 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 2 / 13 | `███░░░░░░░░░░░░░░░░░` 15.4% |
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
-| [libSceSystemService](docs/debt/libSceSystemService.md) | 3 / 12 | `█████░░░░░░░░░░░░░░░` 25.0% |
+| [libSceSystemService](docs/debt/libSceSystemService.md) | 4 / 12 | `███████░░░░░░░░░░░░░` 33.3% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 9 / 35 | `█████░░░░░░░░░░░░░░░` 25.7% |
-| **All libraries** | **222 / 2979** | `█░░░░░░░░░░░░░░░░░░░` 7.5% |
+| **All libraries** | **223 / 2979** | `█░░░░░░░░░░░░░░░░░░░` 7.5% |
 <!-- library-progress:end -->
 
 ## Build

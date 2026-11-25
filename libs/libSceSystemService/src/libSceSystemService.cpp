@@ -49,6 +49,17 @@ int32_t sceSystemServiceGetDisplaySafeAreaInfo(DisplaySafeAreaInfo* info) {
     return PS4_OK;
 }
 
+int32_t sceSystemServiceGetStatus(SystemServiceStatus* status) {
+    if (status == nullptr) throw std::invalid_argument("sceSystemServiceGetStatus: null status");
+    status->event_count = 0;
+    status->system_ui_overlaid = 0;
+    status->in_background = 0;
+    status->cpu_mode7_cpu_normal = 0;
+    status->live_streaming_on_air = 0;
+    status->out_of_vr_play_area = 0;
+    return PS4_OK;
+}
+
 }  // namespace ps4::libSceSystemService
 
 // ---- Guest entry points -------------------------------------------------------
@@ -71,6 +82,11 @@ PS4_API int32_t PS4_SYSV_ABI sceSystemServiceGetDisplaySafeAreaInfo(ss::DisplayS
                                                                        info);
 }
 PS4_REGISTER_NID("1n37q1Bvc5Y", "sceSystemServiceGetDisplaySafeAreaInfo", sceSystemServiceGetDisplaySafeAreaInfo);
+
+PS4_API int32_t PS4_SYSV_ABI sceSystemServiceGetStatus(ss::SystemServiceStatus* status) {
+    return ps4::guest_call<&ss::sceSystemServiceGetStatus>("sceSystemServiceGetStatus", status);
+}
+PS4_REGISTER_NID("rPo6tV8D9bM", "sceSystemServiceGetStatus", sceSystemServiceGetStatus);
 
 }  // extern "C"
 

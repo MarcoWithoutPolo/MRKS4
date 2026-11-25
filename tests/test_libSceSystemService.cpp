@@ -55,4 +55,14 @@ TEST_CASE(sceSystemServiceGetDisplaySafeAreaInfo_is_the_whole_window) {
     CHECK_THROWS_WITH(ss::sceSystemServiceGetDisplaySafeAreaInfo(nullptr), "null info");
 }
 
+TEST_CASE(sceSystemServiceGetStatus_reports_no_events) {
+    unsigned char buf[136];
+    std::memset(buf, 0xAB, sizeof buf);
+    auto* st = reinterpret_cast<ss::SystemServiceStatus*>(buf);
+    CHECK_EQ(ss::sceSystemServiceGetStatus(st), PS4_OK);  // sceSystemServiceGetStatus
+    CHECK_EQ(st->event_count, 0);
+    for (int i = 4; i < 9; ++i) CHECK_EQ(int{buf[i]}, 0);  // every flag false
+    CHECK_THROWS_WITH(ss::sceSystemServiceGetStatus(nullptr), "null status");
+}
+
 int main() { return tf::run_all(); }

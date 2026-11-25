@@ -13,9 +13,6 @@ PS4_REGISTER_STUB("x1UB9bwDSOw", "sceSystemServiceDisableMusicPlayer", sceSystem
 namespace { int64_t impl_sceSystemServiceGetGpuLoadEmulationMode() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceGetGpuLoadEmulationMode", "4imyVMxX5-8"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceGetGpuLoadEmulationMode() { return ::ps4::guest_call<&impl_sceSystemServiceGetGpuLoadEmulationMode>("sceSystemServiceGetGpuLoadEmulationMode"); }
 PS4_REGISTER_STUB("4imyVMxX5-8", "sceSystemServiceGetGpuLoadEmulationMode", sceSystemServiceGetGpuLoadEmulationMode);
-namespace { int64_t impl_sceSystemServiceGetStatus() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceGetStatus", "rPo6tV8D9bM"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceGetStatus() { return ::ps4::guest_call<&impl_sceSystemServiceGetStatus>("sceSystemServiceGetStatus"); }
-PS4_REGISTER_STUB("rPo6tV8D9bM", "sceSystemServiceGetStatus", sceSystemServiceGetStatus);
 namespace { int64_t impl_sceSystemServiceHideSplashScreen() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceHideSplashScreen", "Vo5V8KAwCmk"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceHideSplashScreen() { return ::ps4::guest_call<&impl_sceSystemServiceHideSplashScreen>("sceSystemServiceHideSplashScreen"); }
 PS4_REGISTER_STUB("Vo5V8KAwCmk", "sceSystemServiceHideSplashScreen", sceSystemServiceHideSplashScreen);

@@ -48,6 +48,22 @@ struct DisplaySafeAreaInfo {
 };
 PS4_API int32_t sceSystemServiceGetDisplaySafeAreaInfo(DisplaySafeAreaInfo* info);
 
+/// SceSystemServiceStatus: the leading fields titles read: the number of pending system
+/// events, then flag bytes (system UI overlaid, in background, CPU mode, live streaming, out of
+/// VR play area). Titles pass a zeroed buffer (136 bytes in the test title); only these leading
+/// fields are written.
+struct SystemServiceStatus {
+    int32_t event_count;
+    uint8_t system_ui_overlaid;
+    uint8_t in_background;
+    uint8_t cpu_mode7_cpu_normal;
+    uint8_t live_streaming_on_air;
+    uint8_t out_of_vr_play_area;
+};
+/// No system events ever arrive (no system UI, home button or suspend on a PC), so the event
+/// count is 0 and every flag is false. Throws for a NULL output.
+PS4_API int32_t sceSystemServiceGetStatus(SystemServiceStatus* status);
+
 }  // namespace ps4::libSceSystemService
 
 PS4_DECLARE_NID_TABLE(libSceSystemService);
