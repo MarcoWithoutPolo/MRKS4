@@ -2,12 +2,21 @@
 
 #include "ps4/libSceAudioOut.h"
 
+#include <atomic>
+
+namespace {
+std::atomic<bool> g_initialized{false};
+}  // namespace
+
 // ---- Native implementations -------------------------------------------------
 namespace ps4::libSceAudioOut {
 
 int32_t sceAudioOutInit() {
-    PS4_UNIMPLEMENTED("libSceAudioOut", "sceAudioOutInit", "JfEPXVxhFqA");
+    if (g_initialized.exchange(true)) return kErrorAlreadyInit;
+    return PS4_OK;
 }
+
+bool is_initialized() { return g_initialized; }
 
 int32_t sceAudioOutOpen(int32_t, int32_t, int32_t, uint32_t, uint32_t, uint32_t) {
     PS4_UNIMPLEMENTED("libSceAudioOut", "sceAudioOutOpen", "ekNvsT22rsY");
@@ -25,7 +34,7 @@ extern "C" {
 PS4_API int32_t PS4_SYSV_ABI sceAudioOutInit(void) {
     return ps4::guest_call<&ps4::libSceAudioOut::sceAudioOutInit>("sceAudioOutInit");
 }
-PS4_REGISTER_STUB("JfEPXVxhFqA", "sceAudioOutInit", sceAudioOutInit);
+PS4_REGISTER_NID("JfEPXVxhFqA", "sceAudioOutInit", sceAudioOutInit);
 
 PS4_API int32_t PS4_SYSV_ABI sceAudioOutOpen(int32_t user_id, int32_t type, int32_t index,
                                              uint32_t length, uint32_t frequency, uint32_t param) {
