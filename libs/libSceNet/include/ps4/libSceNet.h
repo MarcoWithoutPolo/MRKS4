@@ -22,6 +22,8 @@ PS4_API int32_t sceNetTerm();
 PS4_API int32_t sceNetPoolCreate(const char* name, int32_t size, int32_t flags);
 /// Destroys a pool. Throws for an unknown id.
 PS4_API int32_t sceNetPoolDestroy(int32_t pool);
+/// Whether `pool` is a live pool id (libSceHttp checks the pool it is given).
+PS4_API bool pool_exists(int32_t pool);
 /// Whether sceNetInit ran and sceNetTerm did not follow.
 PS4_API bool is_initialized();
 

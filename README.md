@@ -51,7 +51,7 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `███████░░░░░░░░░░░░░` 36.0% |
 
-Last run (2026-11-25): stops at `libSceSsl::nid_hdpVEUDFW3s`.
+Last run (2026-11-25): stops at `libSceHttp::sceHttpCreateTemplate`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 
@@ -65,7 +65,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libSceDiscMap](docs/debt/libSceDiscMap.md) | 2 / 2 | `████████████████████` 100.0% |
 | libSceErrorDialog (no library yet) | 0 / 4 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 7 / 85 | `██░░░░░░░░░░░░░░░░░░` 8.2% |
-| libSceHttp (no library yet) | 0 / 18 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceHttp](docs/debt/libSceHttp.md) | 2 / 18 | `██░░░░░░░░░░░░░░░░░░` 11.1% |
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 17 | `█░░░░░░░░░░░░░░░░░░░` 5.9% |
 | libSceMsgDialog (no library yet) | 0 / 3 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 4 / 30 | `███░░░░░░░░░░░░░░░░░` 13.3% |
@@ -76,14 +76,14 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 10 | `████████████████████` 100.0% |
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 2 / 8 | `█████░░░░░░░░░░░░░░░` 25.0% |
 | libSceSaveDataDialog (no library yet) | 0 / 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| libSceSsl (no library yet) | 0 / 2 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceSsl](docs/debt/libSceSsl.md) | 2 / 2 | `████████████████████` 100.0% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 2 | `████████████████████` 100.0% |
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 3 / 6 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 5 | `████████████████████` 100.0% |
 | libSceVideodec (no library yet) | 0 / 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
 | Bound to bundled modules (dlcldr, libSceFios2, libc) | 148 | relinked |
-| **All imports** | **336 / 590** | `███████████░░░░░░░░░` 56.9% |
+| **All imports** | **340 / 590** | `████████████░░░░░░░░` 57.6% |
 <!-- title-progress:end -->
 
 ## Library progress
@@ -103,6 +103,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceCommonDialog](docs/debt/libSceCommonDialog.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceDiscMap](docs/debt/libSceDiscMap.md) | 2 / 2 | `████████████████████` 100.0% |
 | [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 7 / 95 | `█░░░░░░░░░░░░░░░░░░░` 7.4% |
+| [libSceHttp](docs/debt/libSceHttp.md) | 2 / 83 | `█░░░░░░░░░░░░░░░░░░░` 2.4% |
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 1 | `████████████████████` 100.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 4 / 63 | `█░░░░░░░░░░░░░░░░░░░` 6.3% |
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 10 | `██████████████░░░░░░` 70.0% |
@@ -111,11 +112,12 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libScePad](docs/debt/libScePad.md) | 3 / 13 | `█████░░░░░░░░░░░░░░░` 23.1% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 2 / 13 | `███░░░░░░░░░░░░░░░░░` 15.4% |
+| [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 3 / 12 | `█████░░░░░░░░░░░░░░░` 25.0% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 7 / 35 | `████░░░░░░░░░░░░░░░░` 20.0% |
-| **All libraries** | **205 / 2879** | `█░░░░░░░░░░░░░░░░░░░` 7.1% |
+| **All libraries** | **209 / 2978** | `█░░░░░░░░░░░░░░░░░░░` 7.0% |
 <!-- library-progress:end -->
 
 ## Build

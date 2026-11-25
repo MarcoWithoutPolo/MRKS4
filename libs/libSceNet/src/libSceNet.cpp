@@ -46,6 +46,11 @@ int32_t sceNetPoolDestroy(int32_t pool) {
     return PS4_OK;
 }
 
+bool pool_exists(int32_t pool) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    return g_pools.count(pool) != 0;
+}
+
 bool is_initialized() { return g_initialized; }
 
 }  // namespace ps4::libSceNet

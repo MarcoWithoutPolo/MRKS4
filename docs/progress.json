@@ -98,7 +98,7 @@
         85
       ],
       "libSceHttp": [
-        0,
+        2,
         18
       ],
       "libSceLibcInternal": [
@@ -142,7 +142,7 @@
         5
       ],
       "libSceSsl": [
-        0,
+        2,
         2
       ],
       "libSceSysmodule": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceSsl::nid_hdpVEUDFW3s"
+    "stopped_at": "libSceHttp::sceHttpCreateTemplate"
   }
 }
