@@ -1057,9 +1057,15 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         }
     }
     if (name == "V_CVT_PKRTZ_F16_F32") {
-        // Packs S0 into the low and S1 into the high half. The rounding of packHalf2x16 is not
-        // specified as toward zero; the difference is one half-float ulp at most.
-        const uint32_t pair = m_.op(spv::OpCompositeConstruct, v2f_, {F(0), F(1)});
+        // Packs S0 into the low and S1 into the high half, rounding toward zero: a finite value
+        // past the half range becomes +-65504, never infinity (packHalf2x16 rounds to nearest,
+        // which overflows to infinity; in range the difference is one half ulp at most).
+        // Infinities and NaN stay what they are.
+        auto rtz = [&](uint32_t x) {
+            const uint32_t special = m_.op(spv::OpLogicalOr, bool_, {m_.op(spv::OpIsNan, bool_, {x}), m_.op(spv::OpIsInf, bool_, {x})});
+            return select(special, x, ext(GLSLstd450NClamp, f32_, {x, f(-65504.0f), f(65504.0f)}), f32_);
+        };
+        const uint32_t pair = m_.op(spv::OpCompositeConstruct, v2f_, {rtz(F(0)), rtz(F(1))});
         return dst_u(in, ext(GLSLstd450PackHalf2x16, u32_, {pair}));
     }
     if (name == "V_CVT_PKNORM_U16_F32" || name == "V_CVT_PKNORM_I16_F32") {  // S0 low, S1 high
