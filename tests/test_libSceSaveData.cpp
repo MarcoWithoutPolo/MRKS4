@@ -1,9 +1,11 @@
 // Tests for libSceSaveData (AGENTS.md §4): native API ps4::libSceSaveData::*.
 
+#include <chrono>
 #include <cstring>
 #include <stdexcept>
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include "ps4/libSceSaveData.h"
 #include "test_framework.hpp"
@@ -70,8 +72,21 @@ TEST_CASE(sceSaveDataDirNameSearch_lists_save_directories) {
     cond.dir_name = &want;
     CHECK_EQ(sd::sceSaveDataDirNameSearch(&cond, &res), PS4_OK);
     CHECK_EQ(res.hit_num, 0u);
-    cond.key = 3;
-    CHECK_THROWS_WITH(sd::sceSaveDataDirNameSearch(&cond, &res), "sort key 3");
+    // Sort by modification time: make SAVE0 the newest.
+    for (const char* dir : {"SAVE1", "OPTIONS", "SAVE0"}) std::ofstream(root / "1" / dir / "data.bin") << dir;
+    fs::last_write_time(root / "1" / "SAVE1" / "data.bin", fs::file_time_type::clock::now() - std::chrono::hours(2));
+    fs::last_write_time(root / "1" / "OPTIONS" / "data.bin", fs::file_time_type::clock::now() - std::chrono::hours(1));
+    fs::last_write_time(root / "1" / "SAVE0" / "data.bin", fs::file_time_type::clock::now());
+    cond.dir_name = nullptr;
+    cond.key = sd::kSortKeyMtime;
+    cond.order = sd::kSortOrderDescent;
+    res.dir_names_num = 4;
+    CHECK_EQ(sd::sceSaveDataDirNameSearch(&cond, &res), PS4_OK);
+    CHECK_EQ(std::string(names[0].data), std::string("SAVE0"));  // newest first
+    CHECK_EQ(std::string(names[2].data), std::string("SAVE1"));
+    cond.key = 2;
+    CHECK_THROWS_WITH(sd::sceSaveDataDirNameSearch(&cond, &res), "sort key 2");
+    cond.dir_name = &want;
     cond.key = 0;
     cond.user_id = 2;
     CHECK_THROWS_WITH(sd::sceSaveDataDirNameSearch(&cond, &res), "not logged in");

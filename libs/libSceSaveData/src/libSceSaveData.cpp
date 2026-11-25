@@ -58,7 +58,7 @@ int32_t sceSaveDataDirNameSearch(const DirNameSearchCond* cond, DirNameSearchRes
         throw std::invalid_argument("sceSaveDataDirNameSearch: user " + std::to_string(cond->user_id) + " is not logged in");
     }
     if (cond->title_id != nullptr) throw std::runtime_error("sceSaveDataDirNameSearch: other titles' saves are not modelled yet");
-    if (cond->key != kSortKeyDirName) {
+    if (cond->key != kSortKeyDirName && cond->key != kSortKeyMtime) {
         throw std::runtime_error("sceSaveDataDirNameSearch: sort key " + std::to_string(cond->key) + " is not modelled yet");
     }
     if (cond->order != kSortOrderAscent && cond->order != kSortOrderDescent) {
@@ -85,7 +85,11 @@ int32_t sceSaveDataDirNameSearch(const DirNameSearchCond* cond, DirNameSearchRes
             prefix = true;
         }
     }
-    std::vector<std::string> names;
+    struct Hit {
+        std::string name;
+        std::filesystem::file_time_type mtime;
+    };
+    std::vector<Hit> hits;
     std::error_code ec;
     const auto dir = save_root() / std::to_string(cond->user_id);
     if (std::filesystem::is_directory(dir, ec)) {
@@ -95,11 +99,27 @@ int32_t sceSaveDataDirNameSearch(const DirNameSearchCond* cond, DirNameSearchRes
             if (name.size() >= sizeof(DirName::data)) continue;  // not a valid save directory name
             const bool match = cond->dir_name == nullptr || (prefix ? name.compare(0, pattern.size(), pattern) == 0
                                                                     : name == pattern);
-            if (match) names.push_back(name);
+            if (!match) continue;
+            // The newest write of any file in the save; the folder's own time when it is empty.
+            std::filesystem::file_time_type newest{};
+            bool any = false;
+            for (const auto& f : std::filesystem::recursive_directory_iterator(e.path(), ec)) {
+                if (!f.is_regular_file()) continue;
+                const auto t = f.last_write_time(ec);
+                if (!ec && (!any || t > newest)) newest = t;
+                any = true;
+            }
+            if (!any) newest = e.last_write_time(ec);
+            hits.push_back({name, newest});
         }
     }
-    std::sort(names.begin(), names.end());
-    if (cond->order == kSortOrderDescent) std::reverse(names.begin(), names.end());
+    std::sort(hits.begin(), hits.end(), [&](const Hit& a, const Hit& b) {
+        if (cond->key == kSortKeyMtime && a.mtime != b.mtime) return a.mtime < b.mtime;
+        return a.name < b.name;
+    });
+    if (cond->order == kSortOrderDescent) std::reverse(hits.begin(), hits.end());
+    std::vector<std::string> names;
+    for (const Hit& h : hits) names.push_back(h.name);
     result->hit_num = static_cast<uint32_t>(names.size());
     result->set_num = static_cast<uint32_t>(std::min<size_t>(names.size(), result->dir_names_num));
     for (uint32_t i = 0; i < result->set_num; ++i) {

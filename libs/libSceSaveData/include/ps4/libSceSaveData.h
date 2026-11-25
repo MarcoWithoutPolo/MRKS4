@@ -36,7 +36,7 @@ struct TitleId {
 };
 
 // SCE_SAVE_DATA_SORT_KEY_* / SORT_ORDER_*.
-inline constexpr uint32_t kSortKeyDirName = 0;
+inline constexpr uint32_t kSortKeyDirName = 0, kSortKeyMtime = 3;
 inline constexpr uint32_t kSortOrderAscent = 0, kSortOrderDescent = 1;
 
 /// SceSaveDataDirNameSearchCond (64 bytes).
@@ -66,7 +66,9 @@ struct DirNameSearchResult {
 static_assert(sizeof(DirNameSearchResult) == 56);
 
 /// Lists this title's save directories of the logged-in user that match the condition, sorted
-/// by name. Other titles' saves, other sort keys, a "%" anywhere but at the end, and requests
+/// by name or by modification time (the newest write of any file in the save, the folder's
+/// own time when it is empty; ties by name).
+/// Other titles' saves, other sort keys, a "%" anywhere but at the end, and requests
 /// for parameters or block information throw (not modelled yet).
 PS4_API int32_t sceSaveDataDirNameSearch(const DirNameSearchCond* cond, DirNameSearchResult* result);
 
