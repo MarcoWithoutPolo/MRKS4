@@ -129,6 +129,16 @@ struct ModuleInit {
 };
 static_assert(sizeof(ModuleInit) == 16);
 
+/// A bundled module linked into the image (every linked module except the executable), in
+/// link order: LinkedModule[i] is linked module i + 1, whose module handle is i + 2 (the same
+/// number as its TLS module id). A title that loads one of its own modules at run time
+/// (sceKernelLoadStartModule) gets this already-linked, already-started copy.
+struct LinkedModule {
+    std::uint64_t name;  ///< C string: module name (module info, else file name without extension)
+    std::uint64_t file;  ///< C string: DT_SONAME file name ("libc.prx"), 0 if the module has none
+};
+static_assert(sizeof(LinkedModule) == 16);
+
 /// *target = *slot + addend, applied by ps4_start before the guest runs. `slot` is an IAT
 /// entry the Windows loader filled with a DLL export address.
 struct ImportFixup {
@@ -139,7 +149,7 @@ struct ImportFixup {
 static_assert(sizeof(ImportFixup) == 24);
 
 inline constexpr std::uint32_t kStartInfoMagic = 0x54524C50;  // "PLRT"
-inline constexpr std::uint32_t kStartInfoVersion = 4;
+inline constexpr std::uint32_t kStartInfoVersion = 5;
 
 /// Written into the executable by the relinker; all addresses are absolute (the image is
 /// never relocated, see pe_emitter.hpp).
@@ -155,8 +165,10 @@ struct StartInfo {
     std::uint64_t module_init_count;
     std::uint64_t proc_param;  ///< the executable's PT_SCE_PROCPARAM (absolute), 0 if none
     std::uint64_t app0_dir;    ///< UTF-8 C string: host folder mounted read-only as /app0, 0 if none
+    std::uint64_t modules;     ///< LinkedModule[module_count]
+    std::uint64_t module_count;
 };
-static_assert(sizeof(StartInfo) == 80);
+static_assert(sizeof(StartInfo) == 96);
 
 // ---------------------------------------------------------------------------
 // Guest process entry (what ps4_start hands to the ELF entry point, `_start`)

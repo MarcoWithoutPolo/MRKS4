@@ -306,6 +306,11 @@ TEST_CASE(build_links_a_bundled_module_statically) {
     CHECK_EQ(pe.cstr(pe.read(init + 8, 8)), std::string("libSceVideoOut"));
     CHECK_EQ(report.module_inits.size(), std::size_t{1});
     CHECK_EQ(pe.read(si + 64, 8), std::uint64_t{0});  // no PT_SCE_PROCPARAM in this executable
+    // StartInfo v5: the bundled modules, for sceKernelLoadStartModule.
+    CHECK_EQ(pe.read(si + 88, 8), std::uint64_t{1});
+    const std::uint64_t mods = pe.read(si + 80, 8);
+    CHECK_EQ(pe.cstr(pe.read(mods, 8)), std::string("libSceVideoOut"));
+    CHECK_EQ(pe.read(mods + 8, 8) == 0 ? std::string() : pe.cstr(pe.read(mods + 8, 8)), prx.soname());
 }
 
 TEST_CASE(start_info_carries_the_app0_folder) {
@@ -314,6 +319,8 @@ TEST_CASE(start_info_carries_the_app0_folder) {
     const LoadedPe pe(PeEmitter(opt).build(ElfImage::from_bytes(synth::build()), test_resolver()));
     const std::uint64_t si = pe.base + pe.secs[pe.secs.size() - 2].rva;
     CHECK_EQ(pe.cstr(pe.read(si + 72, 8)), std::string("C:/games/title/uroot"));
+    CHECK_EQ(pe.read(si + 88, 8), std::uint64_t{0});  // no bundled modules
+    CHECK_EQ(pe.read(si + 80, 8), std::uint64_t{0});
     const LoadedPe none(PeEmitter().build(ElfImage::from_bytes(synth::build()), test_resolver()));
     CHECK_EQ(none.read(none.base + none.secs[none.secs.size() - 2].rva + 72, 8), std::uint64_t{0});
 }

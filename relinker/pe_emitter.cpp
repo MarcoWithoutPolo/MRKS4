@@ -702,6 +702,8 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
     cur += tls_modules.size() * sizeof(rt::TlsModule);
     const std::size_t o_inits = cur;
     cur += inits.size() * sizeof(rt::ModuleInit);
+    const std::size_t o_mods = cur;
+    cur += (placed.size() - 1) * sizeof(rt::LinkedModule);
     cur = align_up(cur, 8);
     const std::size_t o_idir = cur;
     const std::size_t ndll = imports.dlls().size();
@@ -739,6 +741,13 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
     for (const auto& c : inits) {
         init_name_off.push_back(cur);
         cur += c.name.size() + 1;
+    }
+    std::vector<std::size_t> mod_name_off, mod_file_off;
+    for (std::size_t m = 1; m < placed.size(); ++m) {
+        mod_name_off.push_back(cur);
+        cur += placed[m].name.size() + 1;
+        mod_file_off.push_back(cur);
+        cur += placed[m].image->soname().size() + 1;
     }
     const std::size_t o_app0 = cur;
     if (!o.app0_dir.empty()) cur += o.app0_dir.size() + 1;
@@ -929,6 +938,16 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
         w.bytes(o_app0, o.app0_dir, o.app0_dir.size());
     } else {
         w.u64(o_start + 72, 0);
+    }
+    w.u64(o_start + 80, placed.size() > 1 ? base + rt_rva + o_mods : 0);
+    w.u64(o_start + 88, placed.size() - 1);
+    for (std::size_t m = 1; m < placed.size(); ++m) {
+        const std::size_t at = o_mods + sizeof(rt::LinkedModule) * (m - 1);
+        const std::string& file = placed[m].image->soname();
+        w.u64(at + 0, base + rt_rva + mod_name_off[m - 1]);
+        w.bytes(mod_name_off[m - 1], placed[m].name, placed[m].name.size());
+        w.u64(at + 8, file.empty() ? 0 : base + rt_rva + mod_file_off[m - 1]);
+        w.bytes(mod_file_off[m - 1], file, file.size());
     }
     for (std::size_t i = 0; i < fixups.size(); ++i) {
         w.u64(o_fixups + 24 * i + 0, fixups[i].target);

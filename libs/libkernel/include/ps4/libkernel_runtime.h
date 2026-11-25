@@ -40,6 +40,8 @@ PS4_API void* tls_get_addr(const ps4::rt::TlsIndex* index);
 /// Runs bundled modules' initializers in order (see ps4::rt::ModuleInit). Throws if one
 /// returns a negative value.
 PS4_API void run_module_inits(const ps4::rt::ModuleInit* inits, std::size_t count);
+/// Records the bundled modules linked into the image (for sceKernelLoadStartModule).
+PS4_API void set_linked_modules(const ps4::rt::LinkedModule* modules, std::size_t count);
 
 /// The calling thread's guest thread pointer (what guest code sees as fs:[0]).
 /// Created on first use: static TLS block initialised from the template, then the TCB.

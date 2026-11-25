@@ -51,13 +51,13 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `███████░░░░░░░░░░░░░` 36.0% |
 
-Last run (2026-11-25): stops at `libkernel::sceKernelLoadStartModule`.
+Last run (2026-11-25): stops at `libSceVideoOut::sceVideoOutColorSettingsSetGamma_`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 
 | Library | Implemented imports | Progress |
 |---|---:|---|
-| [libkernel](docs/debt/libkernel.md) | 114 / 148 | `███████████████░░░░░` 77.0% |
+| [libkernel](docs/debt/libkernel.md) | 115 / 148 | `████████████████░░░░` 77.7% |
 | [libSceAjm](docs/debt/libSceAjm.md) | 6 / 11 | `███████████░░░░░░░░░` 54.5% |
 | [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 1 / 26 | `█░░░░░░░░░░░░░░░░░░░` 3.8% |
 | [libSceAudioOut](docs/debt/libSceAudioOut.md) | 6 / 6 | `████████████████████` 100.0% |
@@ -83,7 +83,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | libSceVideodec (no library yet) | 0 / 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
 | Bound to bundled modules (dlcldr, libSceFios2, libc) | 148 | relinked |
-| **All imports** | **350 / 590** | `████████████░░░░░░░░` 59.3% |
+| **All imports** | **351 / 590** | `████████████░░░░░░░░` 59.5% |
 <!-- title-progress:end -->
 
 ## Library progress
@@ -96,7 +96,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | Library | Implemented NIDs | Progress |
 |---|---:|---|
 | [libc](docs/debt/libc.md) | 8 / 2092 | `█░░░░░░░░░░░░░░░░░░░` 0.4% |
-| [libkernel](docs/debt/libkernel.md) | 122 / 427 | `██████░░░░░░░░░░░░░░` 28.6% |
+| [libkernel](docs/debt/libkernel.md) | 123 / 427 | `██████░░░░░░░░░░░░░░` 28.8% |
 | [libSceAjm](docs/debt/libSceAjm.md) | 6 / 15 | `████████░░░░░░░░░░░░` 40.0% |
 | [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 1 / 14 | `█░░░░░░░░░░░░░░░░░░░` 7.1% |
 | [libSceAudioOut](docs/debt/libSceAudioOut.md) | 6 / 8 | `███████████████░░░░░` 75.0% |
@@ -117,7 +117,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 3 / 12 | `█████░░░░░░░░░░░░░░░` 25.0% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 7 / 35 | `████░░░░░░░░░░░░░░░░` 20.0% |
-| **All libraries** | **219 / 2979** | `█░░░░░░░░░░░░░░░░░░░` 7.4% |
+| **All libraries** | **220 / 2979** | `█░░░░░░░░░░░░░░░░░░░` 7.4% |
 <!-- library-progress:end -->
 
 ## Build

@@ -271,6 +271,8 @@ int run(const ps4::rt::StartInfo* info) {
     set_proc_param(reinterpret_cast<void*>(static_cast<std::uintptr_t>(info->proc_param)));
     mount_title_filesystem(reinterpret_cast<const char*>(static_cast<std::uintptr_t>(info->app0_dir)));
     (void)thread_pointer();
+    set_linked_modules(reinterpret_cast<const ps4::rt::LinkedModule*>(static_cast<std::uintptr_t>(info->modules)),
+                       static_cast<std::size_t>(info->module_count));
     run_module_inits(reinterpret_cast<const ps4::rt::ModuleInit*>(static_cast<std::uintptr_t>(info->module_inits)),
                      static_cast<std::size_t>(info->module_init_count));
 

@@ -166,11 +166,11 @@
         6
       ],
       "libkernel": [
-        114,
+        115,
         148
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libkernel::sceKernelLoadStartModule"
+    "stopped_at": "libSceVideoOut::sceVideoOutColorSettingsSetGamma_"
   }
 }

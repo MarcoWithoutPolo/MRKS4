@@ -383,6 +383,14 @@ PS4_API int32_t sceKernelIsNeoMode();
 /// natively, so this is the host CPU's TSC rate, calibrated once against the steady clock.
 PS4_API uint64_t sceKernelGetTscFrequency();
 
+/// Loads and starts a module at run time. Relinked titles have their own modules linked in
+/// at relink time (ps4-relinker --module) and started before the entry point, so this finds
+/// the linked module whose file name (or module name) matches the path's last component and
+/// returns its handle (linked module i -> i + 2). A module that was not linked throws with a
+/// hint to relink with --module; start arguments, flags, options and a result pointer throw
+/// (not modelled: the module already started).
+PS4_API int32_t sceKernelLoadStartModule(const char* path, uint64_t argc, const void* argv, uint32_t flags,
+                                         const void* opt, int32_t* result);
 /// A fresh stack-protector canary: 64 random bits with the low byte zeroed, so a string
 /// overflow that reaches the canary cannot copy it out (the NUL ends the string first).
 PS4_API uint64_t make_stack_guard();

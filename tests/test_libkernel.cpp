@@ -1158,4 +1158,23 @@ TEST_CASE(sceKernelCreateEventFlag_wait_set_clear_poll) {
     CHECK_THROWS_WITH(kernel::sceKernelCreateEventFlag(&single, "opt", 0, 0, &t), "not modelled");
 }
 
+TEST_CASE(sceKernelLoadStartModule_returns_the_linked_copy) {
+    const char* libc_name = "libc";
+    const char* libc_file = "libc.prx";
+    const char* dlc_name = "dlcldr";
+    ps4::rt::LinkedModule mods[2] = {
+        {reinterpret_cast<std::uintptr_t>(libc_name), reinterpret_cast<std::uintptr_t>(libc_file)},
+        {reinterpret_cast<std::uintptr_t>(dlc_name), 0},  // no DT_SONAME: matched by module name
+    };
+    rtk::set_linked_modules(mods, 2);
+    CHECK_EQ(kernel::sceKernelLoadStartModule("/app0/sce_module/libc.prx", 0, nullptr, 0, nullptr, nullptr), 2);  // sceKernelLoadStartModule
+    CHECK_EQ(kernel::sceKernelLoadStartModule("/app0/dlcldr.prx", 0, nullptr, 0, nullptr, nullptr), 3);
+    CHECK_THROWS_WITH(kernel::sceKernelLoadStartModule("/app0/other.prx", 0, nullptr, 0, nullptr, nullptr),
+                      "relink with --module");
+    int32_t res = 0;
+    CHECK_THROWS_WITH(kernel::sceKernelLoadStartModule("/app0/dlcldr.prx", 0, nullptr, 0, nullptr, &res),
+                      "not modelled");
+    rtk::set_linked_modules(nullptr, 0);
+}
+
 int main() { return tf::run_all(); }
