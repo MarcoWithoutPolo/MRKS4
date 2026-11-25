@@ -61,9 +61,6 @@ PS4_REGISTER_STUB("6kPnj51T62Y", "sceVideoOutGetResolutionStatus", sceVideoOutGe
 namespace { int64_t impl_sceVideoOutGetVblankStatus() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutGetVblankStatus", "1FZBKy8HeNU"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutGetVblankStatus() { return ::ps4::guest_call<&impl_sceVideoOutGetVblankStatus>("sceVideoOutGetVblankStatus"); }
 PS4_REGISTER_STUB("1FZBKy8HeNU", "sceVideoOutGetVblankStatus", sceVideoOutGetVblankStatus);
-namespace { int64_t impl_sceVideoOutIsFlipPending() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutIsFlipPending", "zgXifHT9ErY"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutIsFlipPending() { return ::ps4::guest_call<&impl_sceVideoOutIsFlipPending>("sceVideoOutIsFlipPending"); }
-PS4_REGISTER_STUB("zgXifHT9ErY", "sceVideoOutIsFlipPending", sceVideoOutIsFlipPending);
 namespace { int64_t impl_sceVideoOutRegisterStereoBuffers() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutRegisterStereoBuffers", "lCTCOogRbk0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutRegisterStereoBuffers() { return ::ps4::guest_call<&impl_sceVideoOutRegisterStereoBuffers>("sceVideoOutRegisterStereoBuffers"); }
 PS4_REGISTER_STUB("lCTCOogRbk0", "sceVideoOutRegisterStereoBuffers", sceVideoOutRegisterStereoBuffers);

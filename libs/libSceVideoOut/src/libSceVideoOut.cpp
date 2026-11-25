@@ -32,6 +32,7 @@ struct Port {
     uint64_t flips = 0;
     int64_t last_flip_arg = 0;
     int32_t on_screen = -1;  // the display buffer shown now
+    int32_t pending = 0;     // flips submitted and not shown yet
 };
 
 using VblankClock = std::chrono::steady_clock;
@@ -186,7 +187,14 @@ int32_t queue_flip(int32_t handle, int32_t slot, uint32_t flip_mode, int64_t /*f
     if (slot < 0 || slot >= kBufferSlots || g_main.slots[static_cast<std::size_t>(slot)].address == nullptr) {
         return kErrorInvalidIndex;
     }
+    ++g_main.pending;
     return PS4_OK;
+}
+
+int32_t sceVideoOutIsFlipPending(int32_t handle) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
+    return g_main.pending;
 }
 
 void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg) {
@@ -200,6 +208,7 @@ void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg) {
         if (handle != kMainHandle || !g_main.open) return;  // closed meanwhile: nothing to show
         presenter = g_main.presenter.get();
         ++g_main.flips;
+        if (g_main.pending > 0) --g_main.pending;
         g_main.last_flip_arg = flip_arg;
         replaced = g_main.on_screen;
         g_main.on_screen = slot;
@@ -356,6 +365,11 @@ PS4_API int32_t PS4_SYSV_ABI sceVideoOutAdjustColor_(int32_t handle, const ps4::
                                                                           settings, size);
 }
 PS4_REGISTER_NID("pv9CI5VC+R0", "sceVideoOutAdjustColor_", sceVideoOutAdjustColor_);
+
+PS4_API int32_t PS4_SYSV_ABI sceVideoOutIsFlipPending(int32_t handle) {
+    return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutIsFlipPending>("sceVideoOutIsFlipPending", handle);
+}
+PS4_REGISTER_NID("zgXifHT9ErY", "sceVideoOutIsFlipPending", sceVideoOutIsFlipPending);
 
 }  // extern "C"
 

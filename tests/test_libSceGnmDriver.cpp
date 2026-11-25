@@ -324,8 +324,10 @@ TEST_CASE(sceGnmSubmitAndFlipCommandBuffers_runs_the_frame_then_flips) {
     uint32_t sizes[1] = {n * 4};
     CHECK_EQ(gd::sceGnmSubmitAndFlipCommandBuffers(1, dcbs, sizes, nullptr, nullptr, static_cast<uint32_t>(h), 1, 1, 42),
              PS4_OK);  // sceGnmSubmitAndFlipCommandBuffers
+    CHECK(vo::sceVideoOutIsFlipPending(h) <= 1);  // 1 until the vertical blank shows it
     gd::wait_gpu_idle();
     CHECK_EQ(out, 1234u);
+    CHECK_EQ(vo::sceVideoOutIsFlipPending(h), 0);  // shown: none pending (sceVideoOutIsFlipPending)
     CHECK_EQ(*vo::flip_pending_label(h, 1), 1u);  // on screen: busy
     CHECK_EQ(vo::flip_count(h), uint64_t{1});
     CHECK_EQ(vo::last_flip_arg(h), int64_t{42});
@@ -351,6 +353,7 @@ TEST_CASE(sceGnmSubmitAndFlipCommandBuffers_runs_the_frame_then_flips) {
     uint32_t odd[1] = {6};
     CHECK_THROWS_WITH(gd::sceGnmSubmitCommandBuffers(1, dcbs, odd, nullptr, nullptr), "invalid");
     CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);
+    CHECK_EQ(vo::sceVideoOutIsFlipPending(h), vo::kErrorInvalidHandle);
 }
 
 TEST_CASE(sceGnmSubmitDone_is_counted) {

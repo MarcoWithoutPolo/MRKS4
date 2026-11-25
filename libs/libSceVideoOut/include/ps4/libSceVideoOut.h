@@ -131,6 +131,9 @@ PS4_API int32_t queue_flip(int32_t handle, int32_t slot, uint32_t flip_mode, int
 /// vertical blank, shows it and releases the buffer it replaced. Until GPU stage G2 renders,
 /// the frame shown is black.
 PS4_API void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg);
+/// Flips submitted on the port and not shown yet (titles poll it to stay a few frames ahead
+/// of the display). kErrorInvalidHandle.
+PS4_API int32_t sceVideoOutIsFlipPending(int32_t handle);
 /// Flips completed on the port and the argument of the last one.
 PS4_API uint64_t flip_count(int32_t handle);
 PS4_API int64_t last_flip_arg(int32_t handle);

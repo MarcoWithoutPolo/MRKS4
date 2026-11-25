@@ -46,6 +46,7 @@ TEST_CASE(video_out_stubs_fail_loudly) {
                                                                      "sceVideoOutSetBufferAttribute",
                                                                      "sceVideoOutRegisterBuffers", "sceVideoOutModeSetAny_",
                                                                      "sceVideoOutColorSettingsSetGamma_", "sceVideoOutAdjustColor_",
+                                                                     "sceVideoOutIsFlipPending",
                                                                      "sceVideoOutConfigureOutputMode_"});
 }
 

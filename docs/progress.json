@@ -158,7 +158,7 @@
         5
       ],
       "libSceVideoOut": [
-        9,
+        10,
         13
       ],
       "libSceVideodec": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceVideoOut::sceVideoOutIsFlipPending"
+    "stopped_at": "libScePad::scePadSetVibration"
   }
 }
