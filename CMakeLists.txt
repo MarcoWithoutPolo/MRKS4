@@ -67,6 +67,18 @@ find_package(Threads REQUIRED)
 # Native replacement libraries (libs/)
 # ---------------------------------------------------------------------------
 include(cmake/Ps4Library.cmake)
+# ---------------------------------------------------------------------------
+# Khronos Vulkan-Headers (Apache-2.0): API headers only. libSceVideoOut loads the Vulkan
+# driver (vulkan-1.dll / libvulkan.so.1) at run time, so no SDK or loader is needed to build.
+# Offline builds: -DFETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS=<path to a Vulkan-Headers checkout>
+# ---------------------------------------------------------------------------
+include(FetchContent)
+FetchContent_Declare(vulkan_headers
+  GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+  GIT_TAG        v1.4.328
+  GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(vulkan_headers)
+
 add_subdirectory(libs)
 
 # ---------------------------------------------------------------------------

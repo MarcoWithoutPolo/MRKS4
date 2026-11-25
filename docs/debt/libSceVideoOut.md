@@ -5,12 +5,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 0/35 -->
+<!-- progress: 3/35 -->
 
 - [ ] `sceVideoOutAddFlipEvent` `HXzjK9yI30k`
 - [ ] `sceVideoOutAddVblankEvent` `Xru92wHJRmg`
 - [ ] `sceVideoOutAdjustColor_` `pv9CI5VC+R0`
-- [ ] `sceVideoOutClose` `uquVH4-Du78`
+- [x] `sceVideoOutClose` `uquVH4-Du78`
 - [ ] `sceVideoOutColorSettingsSetGamma_` `DYhhWbJSeRg`
 - [ ] `sceVideoOutConfigureOutputMode_` `N1bEoJ4SRw4`
 - [ ] `sceVideoOutCursorDisable` `fEPEwROdCwM`
@@ -23,7 +23,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceVideoOutCursorSetPositionStereo` `735GfVO9v2s`
 - [ ] `sceVideoOutDeleteFlipEvent` `-Ozn0F1AFRg`
 - [ ] `sceVideoOutDeleteVblankEvent` `oNOQn3knW6s`
-- [ ] `sceVideoOutGetDeviceCapabilityInfo_` `kGVLc3htQE8`
+- [x] `sceVideoOutGetDeviceCapabilityInfo_` `kGVLc3htQE8`
 - [ ] `sceVideoOutGetEventCount` `Mt4QHHkxkOc`
 - [ ] `sceVideoOutGetEventData` `rWUTcKdkUzQ`
 - [ ] `sceVideoOutGetEventId` `U2JJtSqNKZI`
@@ -32,7 +32,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceVideoOutGetVblankStatus` `1FZBKy8HeNU`
 - [ ] `sceVideoOutIsFlipPending` `zgXifHT9ErY`
 - [ ] `sceVideoOutModeSetAny_` `pjkDsgxli6c`
-- [ ] `sceVideoOutOpen` `Up36PTk687E`
+- [x] `sceVideoOutOpen` `Up36PTk687E`
 - [ ] `sceVideoOutRegisterBuffers` `w3BY+tAEiQY`
 - [ ] `sceVideoOutRegisterStereoBuffers` `lCTCOogRbk0`
 - [ ] `sceVideoOutSetBufferAttribute` `i6-sR91Wt-4`

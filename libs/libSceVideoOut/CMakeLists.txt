@@ -1,1 +1,6 @@
-ps4_add_library(libSceVideoOut)
+ps4_add_library(libSceVideoOut LINK Vulkan::Headers Threads::Threads)
+if(WIN32)
+  target_link_libraries(libSceVideoOut PRIVATE user32)
+else()
+  target_link_libraries(libSceVideoOut PRIVATE ${CMAKE_DL_LIBS})
+endif()

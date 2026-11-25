@@ -30,6 +30,7 @@ ps4rl_add_test(test_libSceCommonDialog libSceCommonDialog)
 ps4rl_add_test(test_libSceNetCtl libSceNetCtl)
 ps4rl_add_test(test_libSceDiscMap libSceDiscMap)
 ps4rl_add_test(test_libSceSaveData libSceSaveData)
+ps4rl_add_test(test_libSceVideoOut libSceVideoOut)
 ps4rl_add_test(test_lib_stubs libSceVideoOut libSceGnmDriver libSceAudioOut libScePad)
 
 # Guest boundary death test: the process must abort with the FATAL/UNIMPLEMENTED line.
@@ -38,7 +39,7 @@ target_link_libraries(test_guest_boundary PRIVATE ps4rl_build_flags libSceVideoO
 add_test(NAME test_guest_boundary
   COMMAND ${CMAKE_COMMAND}
     -DEXE=$<TARGET_FILE:test_guest_boundary>
-    "-DEXPECT=FATAL: sceVideoOutOpen: UNIMPLEMENTED: libSceVideoOut::sceVideoOutOpen \\(Up36PTk687E\\)"
+    "-DEXPECT=FATAL: sceVideoOutSubmitFlip: UNIMPLEMENTED: libSceVideoOut::sceVideoOutSubmitFlip \\(U46NwOiJpys\\)"
     -DFORBID=NOT_ABORTED
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
 set_tests_properties(test_guest_boundary PROPERTIES TIMEOUT 60)

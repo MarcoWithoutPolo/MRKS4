@@ -184,7 +184,9 @@ def check_libs(root: Path, rep: Report) -> None:
         for cpp in sources:
             rel = cpp.relative_to(root).as_posix()
             src = strip_comments(cpp.read_text(encoding="utf-8"))
-            if not any(k in src for k in ("PS4_UNIMPLEMENTED", "PS4_REGISTER_NID", "PS4_REGISTER_DATA")):
+            # Internal helpers (no guest entry points, e.g. a presenter) need no registrations.
+            if "PS4_SYSV_ABI" in src and not any(k in src for k in ("PS4_UNIMPLEMENTED", "PS4_REGISTER_NID",
+                                                                    "PS4_REGISTER_DATA")):
                 rep.error(f"{rel}: neither PS4_UNIMPLEMENTED stubs nor PS4_REGISTER_NID/DATA implementations")
             for m in REGISTER_RE.finditer(src):
                 registered[m["fn"]] = {"kind": m["kind"], "name": m["name"],

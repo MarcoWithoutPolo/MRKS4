@@ -8,8 +8,8 @@
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    std::printf("calling guest entry sceVideoOutOpen...\n");
-    const int rc = ::sceVideoOutOpen(0, 0, 0, nullptr);
+    std::printf("calling guest entry sceVideoOutSubmitFlip...\n");
+    const int rc = ::sceVideoOutSubmitFlip(1, 0, 1, 0);
     std::printf("NOT_ABORTED rc=%d\n", rc);  // reaching here is a failure
     return 0;
 }

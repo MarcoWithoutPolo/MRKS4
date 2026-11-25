@@ -12,16 +12,17 @@
 
 namespace {
 
-// Every NID from the database is registered exactly once, none is implemented yet, and
-// `name` (hand-written) carries its real NID instead of PS4_NID_PENDING.
+// Every NID from the database is registered exactly once, none is implemented except the
+// `implemented` names, and `name` (hand-written) carries its real NID instead of
+// PS4_NID_PENDING.
 void check_all_stubs(const ps4::NidEntry* table, std::size_t count, std::size_t expected,
-                     const char* name, const char* nid) {
+                     const char* name, const char* nid, std::set<std::string> implemented = {}) {
     CHECK(table != nullptr);
     CHECK_EQ(count, expected);
     std::set<std::string> nids;
     bool found = false;
     for (std::size_t i = 0; i < count; ++i) {
-        CHECK(!table[i].implemented);
+        CHECK_EQ(table[i].implemented, implemented.count(table[i].name) != 0);
         CHECK(table[i].address != nullptr);
         CHECK_EQ(std::strlen(table[i].nid), std::size_t{11});
         nids.insert(table[i].nid);
@@ -37,13 +38,11 @@ void check_all_stubs(const ps4::NidEntry* table, std::size_t count, std::size_t 
 }  // namespace
 
 TEST_CASE(video_out_stubs_fail_loudly) {
-    CHECK_THROWS_WITH(ps4::libSceVideoOut::sceVideoOutOpen(0, 0, 0, nullptr),
-                      "UNIMPLEMENTED: libSceVideoOut::sceVideoOutOpen (Up36PTk687E)");
     CHECK_THROWS_WITH(ps4::libSceVideoOut::sceVideoOutSubmitFlip(1, 0, 1, 0),
-                      "libSceVideoOut::sceVideoOutSubmitFlip");
+                      "UNIMPLEMENTED: libSceVideoOut::sceVideoOutSubmitFlip (U46NwOiJpys)");
     std::size_t n = 0;
     const auto* t = ps4_libSceVideoOut_nid_table(&n);
-    check_all_stubs(t, n, 35, "sceVideoOutOpen", "Up36PTk687E");
+    check_all_stubs(t, n, 35, "sceVideoOutSubmitFlip", "U46NwOiJpys", {"sceVideoOutOpen", "sceVideoOutClose", "sceVideoOutGetDeviceCapabilityInfo_"});
 }
 
 TEST_CASE(gnm_driver_stubs_fail_loudly) {

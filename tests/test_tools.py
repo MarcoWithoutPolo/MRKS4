@@ -292,6 +292,18 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("must be defined as a PS4_API object", out)
 
+    def test_internal_helper_sources_need_no_registrations(self):
+        lib = self.root / "libs" / "libScePad" / "src"
+        (lib / "helper.cpp").write_text("// internal helper\nint helper_add(int a, int b) { return a + b; }\n")
+        self.gen_stubs("--normalize")
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        (lib / "entry.cpp").write_text(
+            'extern "C" PS4_API int PS4_SYSV_ABI scePadFoo() { return ps4::guest_call<&x>("f"); }\n')
+        rc, out = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("entry.cpp: neither PS4_UNIMPLEMENTED stubs nor PS4_REGISTER_NID/DATA", out)
+
     def test_debt_format_errors_are_reported(self):
         self.gen_stubs("--db", str(self.db))
         with self.debt.open("a", encoding="utf-8") as fh:
