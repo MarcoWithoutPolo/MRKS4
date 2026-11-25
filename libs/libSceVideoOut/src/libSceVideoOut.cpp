@@ -94,6 +94,42 @@ void sceVideoOutSetBufferAttribute(BufferAttribute* attr, uint32_t pixel_format,
     attr->pitch_in_pixels = pitch_in_pixels;
 }
 
+int32_t sceVideoOutModeSetAny_(void* mode, uint64_t size) {
+    if (mode == nullptr) return kErrorInvalidAddress;
+    if (size != kModeSize) {
+        throw std::runtime_error("sceVideoOutModeSetAny_: mode structure of " + std::to_string(size) +
+                                 " bytes is not modelled yet");
+    }
+    std::memset(mode, kModeAny, kModeSize);
+    return PS4_OK;
+}
+
+int32_t sceVideoOutConfigureOutputMode_(int32_t handle, uint32_t reserved, const void* mode, const void* options,
+                                        uint64_t mode_size, uint64_t options_size) {
+    {
+        const std::lock_guard<std::mutex> guard(g_lock);
+        if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
+    }
+    if (reserved != 0) return kErrorInvalidValue;
+    if (mode == nullptr) return kErrorInvalidAddress;
+    if (mode_size != kModeSize) {
+        throw std::runtime_error("sceVideoOutConfigureOutputMode_: mode structure of " + std::to_string(mode_size) +
+                                 " bytes is not modelled yet");
+    }
+    if (options != nullptr) {
+        throw std::runtime_error("sceVideoOutConfigureOutputMode_: an options structure (" +
+                                 std::to_string(options_size) + " bytes) is not modelled yet");
+    }
+    const auto* bytes = static_cast<const uint8_t*>(mode);
+    for (std::size_t i = 0; i < kModeSize; ++i) {
+        if (bytes[i] != kModeAny) {
+            throw std::runtime_error("sceVideoOutConfigureOutputMode_: a specific mode (byte " + std::to_string(i) +
+                                     " = " + std::to_string(bytes[i]) + ") is not modelled yet");
+        }
+    }
+    return PS4_OK;  // "any" mode: the window keeps its format
+}
+
 int32_t sceVideoOutRegisterBuffers(int32_t handle, int32_t start_index, void* const* addresses,
                                    int32_t buffer_count, const BufferAttribute* attribute) {
     const std::lock_guard<std::mutex> guard(g_lock);
@@ -194,6 +230,19 @@ PS4_API void PS4_SYSV_ABI sceVideoOutSetBufferAttribute(ps4::libSceVideoOut::Buf
         pitch_in_pixels);
 }
 PS4_REGISTER_NID("i6-sR91Wt-4", "sceVideoOutSetBufferAttribute", sceVideoOutSetBufferAttribute);
+
+PS4_API int32_t PS4_SYSV_ABI sceVideoOutModeSetAny_(void* mode, uint64_t size) {
+    return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutModeSetAny_>("sceVideoOutModeSetAny_", mode, size);
+}
+PS4_REGISTER_NID("pjkDsgxli6c", "sceVideoOutModeSetAny_", sceVideoOutModeSetAny_);
+
+PS4_API int32_t PS4_SYSV_ABI sceVideoOutConfigureOutputMode_(int32_t handle, uint32_t reserved, const void* mode,
+                                                             const void* options, uint64_t mode_size,
+                                                             uint64_t options_size) {
+    return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutConfigureOutputMode_>(
+        "sceVideoOutConfigureOutputMode_", handle, reserved, mode, options, mode_size, options_size);
+}
+PS4_REGISTER_NID("N1bEoJ4SRw4", "sceVideoOutConfigureOutputMode_", sceVideoOutConfigureOutputMode_);
 
 }  // extern "C"
 

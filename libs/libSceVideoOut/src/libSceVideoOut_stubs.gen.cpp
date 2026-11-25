@@ -19,9 +19,6 @@ PS4_REGISTER_STUB("pv9CI5VC+R0", "sceVideoOutAdjustColor_", sceVideoOutAdjustCol
 namespace { int64_t impl_sceVideoOutColorSettingsSetGamma_() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutColorSettingsSetGamma_", "DYhhWbJSeRg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutColorSettingsSetGamma_() { return ::ps4::guest_call<&impl_sceVideoOutColorSettingsSetGamma_>("sceVideoOutColorSettingsSetGamma_"); }
 PS4_REGISTER_STUB("DYhhWbJSeRg", "sceVideoOutColorSettingsSetGamma_", sceVideoOutColorSettingsSetGamma_);
-namespace { int64_t impl_sceVideoOutConfigureOutputMode_() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutConfigureOutputMode_", "N1bEoJ4SRw4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutConfigureOutputMode_() { return ::ps4::guest_call<&impl_sceVideoOutConfigureOutputMode_>("sceVideoOutConfigureOutputMode_"); }
-PS4_REGISTER_STUB("N1bEoJ4SRw4", "sceVideoOutConfigureOutputMode_", sceVideoOutConfigureOutputMode_);
 namespace { int64_t impl_sceVideoOutCursorDisable() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutCursorDisable", "fEPEwROdCwM"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutCursorDisable() { return ::ps4::guest_call<&impl_sceVideoOutCursorDisable>("sceVideoOutCursorDisable"); }
 PS4_REGISTER_STUB("fEPEwROdCwM", "sceVideoOutCursorDisable", sceVideoOutCursorDisable);
@@ -73,9 +70,6 @@ PS4_REGISTER_STUB("1FZBKy8HeNU", "sceVideoOutGetVblankStatus", sceVideoOutGetVbl
 namespace { int64_t impl_sceVideoOutIsFlipPending() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutIsFlipPending", "zgXifHT9ErY"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutIsFlipPending() { return ::ps4::guest_call<&impl_sceVideoOutIsFlipPending>("sceVideoOutIsFlipPending"); }
 PS4_REGISTER_STUB("zgXifHT9ErY", "sceVideoOutIsFlipPending", sceVideoOutIsFlipPending);
-namespace { int64_t impl_sceVideoOutModeSetAny_() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutModeSetAny_", "pjkDsgxli6c"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutModeSetAny_() { return ::ps4::guest_call<&impl_sceVideoOutModeSetAny_>("sceVideoOutModeSetAny_"); }
-PS4_REGISTER_STUB("pjkDsgxli6c", "sceVideoOutModeSetAny_", sceVideoOutModeSetAny_);
 namespace { int64_t impl_sceVideoOutRegisterStereoBuffers() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutRegisterStereoBuffers", "lCTCOogRbk0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutRegisterStereoBuffers() { return ::ps4::guest_call<&impl_sceVideoOutRegisterStereoBuffers>("sceVideoOutRegisterStereoBuffers"); }
 PS4_REGISTER_STUB("lCTCOogRbk0", "sceVideoOutRegisterStereoBuffers", sceVideoOutRegisterStereoBuffers);

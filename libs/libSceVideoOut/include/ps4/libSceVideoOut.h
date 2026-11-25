@@ -6,6 +6,7 @@
 // created (tests, machines without a GPU); the API still behaves the same.
 // Constants, structures and error codes are SCE_VIDEO_OUT_* facts.
 
+#include <cstddef>
 #include <cstdint>
 
 #include "ps4/common.hpp"
@@ -81,6 +82,24 @@ PS4_API int32_t sceVideoOutRegisterBuffers(int32_t handle, int32_t start_index, 
 /// The buffer in `slot` and the attribute of its set (for tests and the flip path); false
 /// when the slot is empty or the port is not open.
 PS4_API bool registered_buffer(int32_t handle, int32_t slot, void** address, BufferAttribute* attribute);
+/// Output-mode requests (sceVideoOutModeSetAny_ / sceVideoOutConfigureOutputMode_). Titles
+/// pass a 32-byte mode structure that they first fill with ModeSetAny_ and then change only
+/// byte 6 (the dynamic-range request): 0xFF on SDR displays, 0x0C when the device reports
+/// HDR. The rest of the layout is opaque to titles, so this library defines it: every byte
+/// 0xFF means "any".
+inline constexpr uint64_t kModeSize = 32;
+inline constexpr uint8_t kModeAny = 0xFF;
+inline constexpr std::size_t kModeDynamicRangeOffset = 6;
+
+/// Fills `mode` (`size` bytes, 32) with the "any" request. kErrorInvalidAddress for NULL;
+/// other sizes throw: not modelled.
+PS4_API int32_t sceVideoOutModeSetAny_(void* mode, uint64_t size);
+/// Asks the port's display for `mode`. The window is the display and keeps its format, so a
+/// request for "any" mode succeeds and changes nothing. Any specific request (a byte that
+/// is not 0xFF, such as HDR at byte 6) or option structure throws: not modelled. Errors:
+/// kErrorInvalidHandle, kErrorInvalidAddress (NULL mode), kErrorInvalidValue (reserved != 0).
+PS4_API int32_t sceVideoOutConfigureOutputMode_(int32_t handle, uint32_t reserved, const void* mode,
+                                                const void* options, uint64_t mode_size, uint64_t options_size);
 /// Frames the port's window has shown so far (0 when headless or not open).
 PS4_API uint64_t frames_presented(int32_t handle);
 

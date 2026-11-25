@@ -5,14 +5,14 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 5/35 -->
+<!-- progress: 7/35 -->
 
 - [ ] `sceVideoOutAddFlipEvent` `HXzjK9yI30k`
 - [ ] `sceVideoOutAddVblankEvent` `Xru92wHJRmg`
 - [ ] `sceVideoOutAdjustColor_` `pv9CI5VC+R0`
 - [x] `sceVideoOutClose` `uquVH4-Du78`
 - [ ] `sceVideoOutColorSettingsSetGamma_` `DYhhWbJSeRg`
-- [ ] `sceVideoOutConfigureOutputMode_` `N1bEoJ4SRw4`
+- [x] `sceVideoOutConfigureOutputMode_` `N1bEoJ4SRw4`
 - [ ] `sceVideoOutCursorDisable` `fEPEwROdCwM`
 - [ ] `sceVideoOutCursorEnable` `UPZWCH8qTM4`
 - [ ] `sceVideoOutCursorIsUpdatePending` `HibOtezzT6M`
@@ -31,7 +31,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceVideoOutGetResolutionStatus` `6kPnj51T62Y`
 - [ ] `sceVideoOutGetVblankStatus` `1FZBKy8HeNU`
 - [ ] `sceVideoOutIsFlipPending` `zgXifHT9ErY`
-- [ ] `sceVideoOutModeSetAny_` `pjkDsgxli6c`
+- [x] `sceVideoOutModeSetAny_` `pjkDsgxli6c`
 - [x] `sceVideoOutOpen` `Up36PTk687E`
 - [x] `sceVideoOutRegisterBuffers` `w3BY+tAEiQY`
 - [ ] `sceVideoOutRegisterStereoBuffers` `lCTCOogRbk0`

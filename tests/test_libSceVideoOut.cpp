@@ -126,6 +126,29 @@ TEST_CASE(sceVideoOutRegisterBuffers_fills_slots_and_returns_set_indexes) {
     CHECK_EQ(vo::sceVideoOutClose(h2), PS4_OK);
 }
 
+TEST_CASE(sceVideoOutModeSetAny_and_sceVideoOutConfigureOutputMode_accept_any_mode) {
+    set_headless(true);
+    unsigned char mode[32];
+    std::memset(mode, 0, sizeof mode);
+    CHECK_EQ(vo::sceVideoOutModeSetAny_(mode, sizeof mode), PS4_OK);  // sceVideoOutModeSetAny_
+    for (unsigned char b : mode) CHECK_EQ(int{b}, 0xFF);
+    CHECK_EQ(vo::sceVideoOutModeSetAny_(nullptr, 32), vo::kErrorInvalidAddress);
+    CHECK_THROWS_WITH(vo::sceVideoOutModeSetAny_(mode, 24), "not modelled");
+
+    CHECK_EQ(vo::sceVideoOutConfigureOutputMode_(vo::kMainHandle, 0, mode, nullptr, 32, 16), vo::kErrorInvalidHandle);
+    const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
+    // What the title does on an SDR display: byte 6 stays (is set to) "any".
+    mode[vo::kModeDynamicRangeOffset] = 0xFF;
+    CHECK_EQ(vo::sceVideoOutConfigureOutputMode_(h, 0, mode, nullptr, 32, 16), PS4_OK);  // sceVideoOutConfigureOutputMode_
+    CHECK_EQ(vo::sceVideoOutConfigureOutputMode_(h, 1, mode, nullptr, 32, 16), vo::kErrorInvalidValue);
+    CHECK_EQ(vo::sceVideoOutConfigureOutputMode_(h, 0, nullptr, nullptr, 32, 16), vo::kErrorInvalidAddress);
+    CHECK_THROWS_WITH(vo::sceVideoOutConfigureOutputMode_(h, 0, mode, nullptr, 40, 16), "not modelled");
+    CHECK_THROWS_WITH(vo::sceVideoOutConfigureOutputMode_(h, 0, mode, mode, 32, 16), "options structure");
+    mode[vo::kModeDynamicRangeOffset] = 0x0C;  // the HDR request
+    CHECK_THROWS_WITH(vo::sceVideoOutConfigureOutputMode_(h, 0, mode, nullptr, 32, 16), "byte 6 = 12");
+    CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);
+}
+
 TEST_CASE(presenter_opens_a_vulkan_window_and_shows_frames) {
     set_headless(false);
     const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);

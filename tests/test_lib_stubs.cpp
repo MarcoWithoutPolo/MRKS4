@@ -44,7 +44,8 @@ TEST_CASE(video_out_stubs_fail_loudly) {
     const auto* t = ps4_libSceVideoOut_nid_table(&n);
     check_all_stubs(t, n, 35, "sceVideoOutSubmitFlip", "U46NwOiJpys", {"sceVideoOutOpen", "sceVideoOutClose", "sceVideoOutGetDeviceCapabilityInfo_",
                                                                      "sceVideoOutSetBufferAttribute",
-                                                                     "sceVideoOutRegisterBuffers"});
+                                                                     "sceVideoOutRegisterBuffers", "sceVideoOutModeSetAny_",
+                                                                     "sceVideoOutConfigureOutputMode_"});
 }
 
 TEST_CASE(gnm_driver_stubs_fail_loudly) {
