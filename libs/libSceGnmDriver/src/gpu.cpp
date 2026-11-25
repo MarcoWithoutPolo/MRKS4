@@ -37,6 +37,13 @@ constexpr std::size_t kRegisterCount = 0x10000;
 }  // namespace
 
 void set_errors_fatal(bool fatal) { g_errors_fatal = fatal; }
+
+uint64_t gpu_clock(uint64_t hz) {
+    static const auto epoch = std::chrono::steady_clock::now();
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - epoch).count();
+    const auto n = static_cast<uint64_t>(ns);
+    return n / 1000000000u * hz + n % 1000000000u * hz / 1000000000u;  // no overflow for hz < 9 GHz
+}
 uint8_t* gds() { return g_gds; }
 
 int add_interrupt_listener(InterruptListener listener) {
@@ -157,6 +164,8 @@ void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t
         case pm4::kDataSel64:
             *gpu_pointer<volatile uint64_t>(address) = (static_cast<uint64_t>(hi) << 32) | lo;
             break;
+        case pm4::kDataSelGlobalClock: *gpu_pointer<volatile uint64_t>(address) = gpu_clock(pm4::kGlobalClockHz); break;
+        case pm4::kDataSelCoreClock: *gpu_pointer<volatile uint64_t>(address) = gpu_clock(pm4::kCoreClockHz); break;
         default: fail("end-of-pipe data select " + std::to_string(data_sel) + " is not modelled yet");
     }
     if (int_sel != pm4::kIntSelNone) raise_interrupt(interrupt_source_);  // after the data write

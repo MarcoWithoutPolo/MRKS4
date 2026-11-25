@@ -68,7 +68,10 @@ enum class Compare : uint32_t { Always = 0, Less = 1, LessEqual = 2, Equal = 3, 
 inline constexpr uint32_t kDataSelNone = 0;
 inline constexpr uint32_t kDataSelLow32 = 1;
 inline constexpr uint32_t kDataSel64 = 2;
-inline constexpr uint32_t kDataSelGpuClock = 3;
+inline constexpr uint32_t kDataSelGlobalClock = 3;  // 64-bit global (reference) clock counter
+inline constexpr uint32_t kDataSelCoreClock = 4;    // 64-bit GPU core clock counter
+inline constexpr uint64_t kGlobalClockHz = 100000000;  // GCN reference clock
+inline constexpr uint64_t kCoreClockHz = 800000000;    // PS4 GPU core clock
 inline constexpr uint32_t kIntSelNone = 0;
 
 // Interrupt sources, as Gnm equeue event ids: compute pipe p's RELEASE_MEM raises p, the
