@@ -10,9 +10,6 @@
 namespace { int64_t impl_sceSaveDataDelete() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataDelete", "S1GkePI17zQ"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataDelete() { return ::ps4::guest_call<&impl_sceSaveDataDelete>("sceSaveDataDelete"); }
 PS4_REGISTER_STUB("S1GkePI17zQ", "sceSaveDataDelete", sceSaveDataDelete);
-namespace { int64_t impl_sceSaveDataDirNameSearch() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataDirNameSearch", "dyIhnXq-0SM"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataDirNameSearch() { return ::ps4::guest_call<&impl_sceSaveDataDirNameSearch>("sceSaveDataDirNameSearch"); }
-PS4_REGISTER_STUB("dyIhnXq-0SM", "sceSaveDataDirNameSearch", sceSaveDataDirNameSearch);
 namespace { int64_t impl_sceSaveDataGetMountInfo() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataGetMountInfo", "65VH0Qaaz6s"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataGetMountInfo() { return ::ps4::guest_call<&impl_sceSaveDataGetMountInfo>("sceSaveDataGetMountInfo"); }
 PS4_REGISTER_STUB("65VH0Qaaz6s", "sceSaveDataGetMountInfo", sceSaveDataGetMountInfo);

@@ -5,10 +5,10 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 2/13 -->
+<!-- progress: 3/13 -->
 
 - [ ] `sceSaveDataDelete` `S1GkePI17zQ`
-- [ ] `sceSaveDataDirNameSearch` `dyIhnXq-0SM`
+- [x] `sceSaveDataDirNameSearch` `dyIhnXq-0SM`
 - [ ] `sceSaveDataGetMountInfo` `65VH0Qaaz6s`
 - [ ] `sceSaveDataGetParam` `XgvSuIdnMlw`
 - [ ] `sceSaveDataInitialize` `ZkZhskCPXFw`

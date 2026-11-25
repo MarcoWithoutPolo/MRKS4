@@ -51,7 +51,7 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `████████░░░░░░░░░░░░` 40.0% |
 
-Last run (2026-11-25): stops at `exit 0xC0000409`.
+Last run (2026-11-25): stops at `libSceSaveData::sceSaveDataDirNameSearch`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 
@@ -111,13 +111,13 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 14 | `██████████░░░░░░░░░░` 50.0% |
 | [libScePad](docs/debt/libScePad.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
-| [libSceSaveData](docs/debt/libSceSaveData.md) | 2 / 13 | `███░░░░░░░░░░░░░░░░░` 15.4% |
+| [libSceSaveData](docs/debt/libSceSaveData.md) | 3 / 13 | `█████░░░░░░░░░░░░░░░` 23.1% |
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 4 / 12 | `███████░░░░░░░░░░░░░` 33.3% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 10 / 35 | `██████░░░░░░░░░░░░░░` 28.6% |
-| **All libraries** | **237 / 2979** | `██░░░░░░░░░░░░░░░░░░` 8.0% |
+| **All libraries** | **238 / 2979** | `██░░░░░░░░░░░░░░░░░░` 8.0% |
 <!-- library-progress:end -->
 
 ## Build
