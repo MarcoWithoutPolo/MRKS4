@@ -58,6 +58,9 @@ using NpCallback = void*;
 PS4_API int32_t sceNpRegisterStateCallbackA(NpCallback callback, void* arg);
 PS4_API int32_t sceNpRegisterGamePresenceCallbackA(NpCallback callback, void* arg);
 PS4_API std::size_t registered_callbacks();
+/// Delivers pending callback events (titles poll it every frame). Offline the sign-in state
+/// and game presence never change, so there is never an event to deliver.
+PS4_API int32_t sceNpCheckCallback();
 
 }  // namespace ps4::libSceNpManager
 

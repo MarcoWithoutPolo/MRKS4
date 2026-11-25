@@ -10,9 +10,6 @@
 namespace { int64_t impl_sceNpAbortRequest() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpAbortRequest", "OzKvTvg3ZYU"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpAbortRequest() { return ::ps4::guest_call<&impl_sceNpAbortRequest>("sceNpAbortRequest"); }
 PS4_REGISTER_STUB("OzKvTvg3ZYU", "sceNpAbortRequest", sceNpAbortRequest);
-namespace { int64_t impl_sceNpCheckCallback() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpCheckCallback", "3Zl8BePTh9Y"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpCheckCallback() { return ::ps4::guest_call<&impl_sceNpCheckCallback>("sceNpCheckCallback"); }
-PS4_REGISTER_STUB("3Zl8BePTh9Y", "sceNpCheckCallback", sceNpCheckCallback);
 namespace { int64_t impl_sceNpCheckNpAvailability() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpCheckNpAvailability", "2rsFmlGWleQ"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpCheckNpAvailability() { return ::ps4::guest_call<&impl_sceNpCheckNpAvailability>("sceNpCheckNpAvailability"); }
 PS4_REGISTER_STUB("2rsFmlGWleQ", "sceNpCheckNpAvailability", sceNpCheckNpAvailability);

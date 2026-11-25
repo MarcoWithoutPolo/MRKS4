@@ -100,6 +100,8 @@ int32_t sceNpRegisterGamePresenceCallbackA(NpCallback callback, void* arg) {
     return register_callback("sceNpRegisterGamePresenceCallbackA", callback, arg);
 }
 
+int32_t sceNpCheckCallback() { return PS4_OK; }  // nothing changes offline: no events
+
 std::size_t registered_callbacks() {
     State& s = state();
     const std::lock_guard<std::mutex> guard(s.lock);
@@ -138,6 +140,11 @@ PS4_API int32_t PS4_SYSV_ABI sceNpRegisterGamePresenceCallbackA(np::NpCallback c
                                                                     arg);
 }
 PS4_REGISTER_NID("KswxLxk4c1Y", "sceNpRegisterGamePresenceCallbackA", sceNpRegisterGamePresenceCallbackA);
+
+PS4_API int32_t PS4_SYSV_ABI sceNpCheckCallback(void) {
+    return ps4::guest_call<&np::sceNpCheckCallback>("sceNpCheckCallback");
+}
+PS4_REGISTER_NID("3Zl8BePTh9Y", "sceNpCheckCallback", sceNpCheckCallback);
 
 }  // extern "C"
 

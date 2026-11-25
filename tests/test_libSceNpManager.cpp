@@ -58,6 +58,7 @@ TEST_CASE(sceNpSetContentRestriction_and_sceNpGetState_offline) {
     CHECK(b > a);
     CHECK_EQ(np::registered_callbacks(), std::size_t{2});
     CHECK_THROWS_WITH(np::sceNpRegisterStateCallbackA(nullptr, nullptr), "null callback");
+    CHECK_EQ(np::sceNpCheckCallback(), PS4_OK);  // sceNpCheckCallback: nothing to deliver offline
 }
 
 int main() { return tf::run_all(); }
