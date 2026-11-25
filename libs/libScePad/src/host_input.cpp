@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "dualsense.hpp"
 #include "ps4/libScePad.h"
 
 #if defined(_WIN32)
@@ -152,6 +153,8 @@ void set_host_vibration(uint8_t large, uint8_t small) {
 
 HostPad read_host_pad() {
     if (headless()) return HostPad{};
+    HostPad ds;
+    if (read_dualsense(&ds)) return ds;  // a DualSense first: it has motion and touch
 #if defined(_WIN32)
     if (XInputGetStateFn get = xinput()) {
         XState s{};

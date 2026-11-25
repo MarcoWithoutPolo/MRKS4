@@ -5,18 +5,18 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 7/13 -->
+<!-- progress: 13/13 -->
 
 - [x] `scePadClose` `6ncge5+l5Qs`
 - [x] `scePadGetControllerInformation` `gjP9-KQzoUk`
 - [x] `scePadInit` `hv1luiJrqQM`
 - [x] `scePadOpen` `xk0AcarP3V4`
-- [ ] `scePadRead` `q1cHNfGycLI`
+- [x] `scePadRead` `q1cHNfGycLI`
 - [x] `scePadReadState` `YndgXqQVV7c`
-- [ ] `scePadResetLightBar` `DscD1i9HX1w`
-- [ ] `scePadResetOrientation` `rIZnR6eSpvk`
-- [ ] `scePadSetAngularVelocityDeadbandState` `r44mAxdSG+U`
+- [x] `scePadResetLightBar` `DscD1i9HX1w`
+- [x] `scePadResetOrientation` `rIZnR6eSpvk`
+- [x] `scePadSetAngularVelocityDeadbandState` `r44mAxdSG+U`
 - [x] `scePadSetLightBar` `RR4novUEENY`
-- [ ] `scePadSetMotionSensorState` `clVvL4ZDntw`
-- [ ] `scePadSetTiltCorrectionState` `vDLMoJLde8I`
+- [x] `scePadSetMotionSensorState` `clVvL4ZDntw`
+- [x] `scePadSetTiltCorrectionState` `vDLMoJLde8I`
 - [x] `scePadSetVibration` `yFVnOdGxvZY`

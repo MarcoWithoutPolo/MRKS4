@@ -1,5 +1,6 @@
 #pragma once
-// Host input for the title's controller: an XInput game controller, else the keyboard.
+// Host input for the title's controller: a DualSense (dualsense.hpp), else an XInput game
+// controller, else the keyboard.
 //
 // XInput (xinput1_4.dll, loaded at run time) maps onto the DualShock 4 like this:
 //   A Cross, B Circle, X Square, Y Triangle, LB L1, RB R1, LT L2, RT R2 (analog and a button
@@ -18,7 +19,7 @@ namespace ps4::padinput {
 
 using HostPad = ps4::libScePad::HostPadState;
 
-/// The current state of the first XInput controller, else of the keyboard.
+/// The current state of a DualSense, else the first XInput controller, else the keyboard.
 HostPad read_host_pad();
 
 /// Sets the first XInput controller's rumble: large (low-frequency) and small (high-frequency)

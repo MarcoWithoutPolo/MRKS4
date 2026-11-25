@@ -170,7 +170,9 @@ with a timeout and prints where it stopped:
 powershell -File tools/run_title.ps1 -Title games/<Title>
 ```
 
-Controls: an XInput game controller (Xbox-style) maps onto the DualShock 4 (A Cross, B Circle,
+Controls: a DualSense (PS5 controller, USB; Bluetooth input too) is used first, with its touch
+pad, motion sensors (acceleration, angular velocity, orientation), rumble and light bar
+(`PS4RL_PAD_TRACE=1` prints what the title gets). Else an XInput game controller (Xbox-style) maps onto the DualShock 4 (A Cross, B Circle,
 X Square, Y Triangle, LB/RB L1/R1, triggers L2/R2, Start Options, Back touch-pad click). Without
 one the keyboard is read while the game window has focus: arrows D-pad, W/A/S/D and I/J/K/L the
 sticks, Enter/Space Cross, Escape/Backspace Circle, F Square, R Triangle, Q/E L1/R1, 1/3 L2/R2,

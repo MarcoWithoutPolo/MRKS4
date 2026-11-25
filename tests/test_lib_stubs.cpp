@@ -72,12 +72,13 @@ TEST_CASE(audio_out_stubs_fail_loudly) {
                      "sceAudioOutOutputs", "sceAudioOutClose"});
 }
 
-TEST_CASE(pad_stubs_fail_loudly) {
+TEST_CASE(pad_functions_are_all_implemented) {
     std::size_t n = 0;
     const auto* t = ps4_libScePad_nid_table(&n);
     check_all_stubs(t, n, 13, "scePadReadState", "YndgXqQVV7c",
                     {"scePadInit", "scePadOpen", "scePadClose", "scePadSetLightBar", "scePadReadState", "scePadSetVibration",
-                     "scePadGetControllerInformation"});
+                     "scePadGetControllerInformation", "scePadRead", "scePadResetLightBar", "scePadResetOrientation",
+                     "scePadSetAngularVelocityDeadbandState", "scePadSetMotionSensorState", "scePadSetTiltCorrectionState"});
 }
 
 int main() { return tf::run_all(); }

@@ -64,15 +64,30 @@ struct PadData {
 };
 static_assert(sizeof(PadData) == 120);
 
-/// Buttons, sticks and triggers read from the host (see src/host_input.hpp for the mapping).
+/// Buttons, sticks and triggers read from the host (see src/host_input.hpp for the mapping),
+/// with motion and touches when the controller has them (a DualSense).
 struct HostPadState {
     uint32_t buttons = 0;
     uint8_t lx = 128, ly = 128, rx = 128, ry = 128;
     uint8_t l2 = 0, r2 = 0;
+    bool motion = false;                    // the sensors below are real
+    float acceleration[3] = {0, 0, 0};      // g, along x (right), y (up), z (towards the player)
+    float angular_velocity[3] = {0, 0, 0};  // rad/s about x (pitch), y (yaw), z (roll)
+    uint64_t sensor_time_us = 0;            // the sensors' clock (wraps)
+    uint8_t touch_count = 0;
+    struct {
+        uint16_t x = 0, y = 0;  // 1920 x 943
+        uint8_t id = 0;
+    } touch[2];
 };
 /// The XInput-to-DualShock-4 mapping (for tests): wButtons, triggers, thumbs (y upwards).
 PS4_API HostPadState map_xinput_state(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger, int16_t lx,
                                       int16_t ly, int16_t rx, int16_t ry);
+
+/// A DualSense input report (`report[0]` its ID: 0x01 USB, 0x31 Bluetooth) as a pad state,
+/// with nominal sensor scales (for tests; src/dualsense.hpp has the layout). False for
+/// other reports.
+PS4_API bool map_dualsense_report(const uint8_t* report, uint32_t size, HostPadState* out);
 
 /// ScePadControllerInformation (28 bytes).
 struct ControllerInformation {
@@ -101,11 +116,34 @@ struct VibrationParam {
 PS4_API int32_t scePadSetVibration(int32_t handle, const VibrationParam* param);
 PS4_API VibrationParam pad_vibration(int32_t handle);
 
-/// The controller state now: the first XInput controller, else the keyboard (while a window
-/// of the process has focus); idle with PS4RL_HEADLESS=1. The pad is always connected (the
-/// keyboard stands in for it); there are no motion sensors (identity orientation, no
-/// acceleration) and no touches. kErrorInvalidHandle; NULL throws.
+/// The controller state now: a DualSense (USB or Bluetooth), else the first XInput
+/// controller, else the keyboard (while a window of the process has focus); idle with
+/// PS4RL_HEADLESS=1. The pad is always connected (the keyboard stands in for it). A DualSense
+/// gives touches and, while the motion sensor is on (the default), acceleration, angular
+/// velocity and an orientation integrated from them (identity at the start and after
+/// scePadResetOrientation, level = identity). Others have no motion (identity orientation,
+/// no acceleration) and no touches. kErrorInvalidHandle; NULL throws.
 PS4_API int32_t scePadReadState(int32_t handle, PadData* data);
+/// scePadRead: up to `count` buffered states, newest last. Only the current state is kept, so
+/// it returns 1 (0 for count 0). kErrorInvalidHandle; NULL data with count > 0 throws.
+PS4_API int32_t scePadRead(int32_t handle, PadData* data, int32_t count);
+/// Motion sensor on or off (off: no acceleration, angular velocity or orientation change).
+PS4_API int32_t scePadSetMotionSensorState(int32_t handle, bool enable);
+/// Tilt correction on or off: the orientation is pulled towards the measured gravity (on, the
+/// default) or follows the gyroscope only.
+PS4_API int32_t scePadSetTiltCorrectionState(int32_t handle, bool enable);
+/// Angular velocity dead band on or off: rates under 0.5 degrees a second read as 0.
+PS4_API int32_t scePadSetAngularVelocityDeadbandState(int32_t handle, bool enable);
+/// The current orientation becomes the identity.
+PS4_API int32_t scePadResetOrientation(int32_t handle);
+/// The light bar goes back to its default colour.
+PS4_API int32_t scePadResetLightBar(int32_t handle);
+
+/// One orientation step (exposed for tests): quaternion q (x, y, z, w) turned by the angular
+/// velocity (rad/s, body axes) over dt seconds and, with tilt correction, pulled towards the
+/// measured gravity `accel` (g; level is +y).
+PS4_API void integrate_orientation(float q[4], const float angular_velocity[3], const float accel[3], float dt,
+                                   bool tilt_correction);
 
 }  // namespace ps4::libScePad
 

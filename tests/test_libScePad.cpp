@@ -9,6 +9,18 @@
 
 namespace pad = ps4::libScePad;
 
+namespace {
+void set_headless(bool on) {
+#if defined(_WIN32)
+    _putenv_s("PS4RL_HEADLESS", on ? "1" : "0");
+#else
+    setenv("PS4RL_HEADLESS", on ? "1" : "0", 1);
+#endif
+}
+// Every test runs headless: a real controller on the test machine is neither read nor driven.
+const bool g_headless = (set_headless(true), true);
+}  // namespace
+
 TEST_CASE(scePadInit_scePadOpen_and_scePadClose) {
     CHECK_EQ(pad::scePadOpen(1, pad::kPortTypeStandard, 0, nullptr), pad::kErrorNotInitialized);
     CHECK_EQ(pad::scePadInit(), PS4_OK);  // scePadInit
@@ -37,15 +49,6 @@ TEST_CASE(scePadSetLightBar_is_kept_with_the_port) {
     CHECK_EQ(int{pad::pad_light_bar(h).g}, 0);
 }
 
-namespace {
-void set_headless(bool on) {
-#if defined(_WIN32)
-    _putenv_s("PS4RL_HEADLESS", on ? "1" : "0");
-#else
-    setenv("PS4RL_HEADLESS", on ? "1" : "0", 1);
-#endif
-}
-}  // namespace
 
 TEST_CASE(scePadReadState_idle_pad_is_connected) {
     set_headless(true);
@@ -116,3 +119,101 @@ TEST_CASE(xinput_maps_onto_the_dualshock_layout) {
 }
 
 int main() { return tf::run_all(); }
+
+TEST_CASE(dualsense_reports_map_onto_the_dualshock_layout) {
+    // USB report 0x01: left stick right, Cross + Triangle, D-pad down-left (hat 5), L1 + R3,
+    // touch-pad click, level and still (accelerometer y = 8192 = 1 g), one touch.
+    uint8_t r[64] = {};
+    r[0] = 0x01;
+    uint8_t* s = r + 1;
+    s[0] = 255;
+    s[1] = 128;
+    s[2] = 128;
+    s[3] = 0;
+    s[4] = 10;
+    s[5] = 200;
+    s[7] = 0x05 | 0x20 | 0x80;
+    s[8] = 0x01 | 0x80;
+    s[9] = 0x02;
+    s[23] = 8192 & 0xFF;  // accelerometer y
+    s[24] = 8192 >> 8;
+    s[15] = 0x10;  // gyro pitch: 16 counts, about 1 degree a second
+    s[27] = 30;    // sensor time 30 / 3 = 10 us
+    s[32] = 0x05;  // touch 0 down, id 5, at x 1000, y 540 of 1080
+    s[33] = 1000 & 0xFF;
+    s[34] = static_cast<uint8_t>((1000 >> 8) | ((540 & 0x0F) << 4));
+    s[35] = 540 >> 4;
+    s[36] = 0x80;  // touch 1 up
+    pad::HostPadState p;
+    CHECK(pad::map_dualsense_report(r, sizeof r, &p));
+    CHECK_EQ(int{p.lx}, 255);
+    CHECK_EQ(int{p.ry}, 0);
+    CHECK_EQ(int{p.l2}, 10);
+    CHECK_EQ(int{p.r2}, 200);
+    const uint32_t want = pad::kButtonCross | pad::kButtonTriangle | pad::kButtonDown | pad::kButtonLeft | pad::kButtonL1 |
+                          pad::kButtonR3 | pad::kButtonTouchPad;
+    CHECK_EQ(p.buttons, want);
+    CHECK(p.motion);
+    CHECK(p.acceleration[1] > 0.99f && p.acceleration[1] < 1.01f);
+    CHECK(p.angular_velocity[0] > 0.016f && p.angular_velocity[0] < 0.018f);  // ~1 deg/s in rad/s
+    CHECK_EQ(p.sensor_time_us, uint64_t{10});
+    CHECK_EQ(int{p.touch_count}, 1);
+    CHECK_EQ(int{p.touch[0].x}, 1000);
+    CHECK_EQ(int{p.touch[0].y}, 540 * 943 / 1080);
+    CHECK_EQ(int{p.touch[0].id}, 5);
+    // Bluetooth 0x31 carries the same data one byte later; other reports are not input.
+    uint8_t bt[78] = {0x31, 0x00};
+    std::memcpy(bt + 2, s, 63);
+    pad::HostPadState q;
+    CHECK(pad::map_dualsense_report(bt, sizeof bt, &q));
+    CHECK_EQ(q.buttons, want);
+    uint8_t other[64] = {0x02};
+    CHECK(!pad::map_dualsense_report(other, sizeof other, &q));
+}
+
+TEST_CASE(orientation_follows_the_gyroscope_and_gravity) {
+    // A quarter turn about z (roll) over one second: with no tilt correction the quaternion
+    // is a 90-degree rotation about z.
+    float q[4] = {0, 0, 0, 1};
+    const float w[3] = {0, 0, 3.14159265f / 2}, level[3] = {0, 1, 0};
+    for (int i = 0; i < 1000; ++i) pad::integrate_orientation(q, w, level, 0.001f, false);
+    CHECK(q[2] > 0.70f && q[2] < 0.72f);
+    CHECK(q[3] > 0.70f && q[3] < 0.72f);
+    // With tilt correction and no rotation, gravity along x pulls the orientation towards the
+    // controller lying on its side; level gravity keeps the identity.
+    float r[4] = {0, 0, 0, 1};
+    const float still[3] = {0, 0, 0}, side[3] = {1, 0, 0};
+    for (int i = 0; i < 5000; ++i) pad::integrate_orientation(r, still, side, 0.002f, true);
+    CHECK(r[2] < -0.6f || r[2] > 0.6f);  // turned about z, about 90 degrees
+    float id[4] = {0, 0, 0, 1};
+    for (int i = 0; i < 100; ++i) pad::integrate_orientation(id, still, level, 0.002f, true);
+    CHECK(id[3] > 0.999f);
+}
+
+TEST_CASE(scePadRead_and_the_motion_switches) {
+    set_headless(true);
+    CHECK_EQ(pad::scePadInit(), PS4_OK);
+    const int32_t h = pad::scePadOpen(1, pad::kPortTypeStandard, 0, nullptr);
+    pad::PadData d[2];
+    CHECK_EQ(pad::scePadRead(h, d, 2), 1);  // scePadRead: the current state only
+    CHECK_EQ(int{d[0].connected}, 1);
+    CHECK_EQ(pad::scePadRead(h, d, 0), 0);
+    CHECK_EQ(pad::scePadRead(h + 1, d, 1), pad::kErrorInvalidHandle);
+    CHECK_THROWS_WITH(pad::scePadRead(h, nullptr, 1), "null data");
+    CHECK_EQ(pad::scePadSetMotionSensorState(h, false), PS4_OK);           // scePadSetMotionSensorState
+    CHECK_EQ(pad::scePadSetTiltCorrectionState(h, false), PS4_OK);         // scePadSetTiltCorrectionState
+    CHECK_EQ(pad::scePadSetAngularVelocityDeadbandState(h, true), PS4_OK); // scePadSetAngularVelocityDeadbandState
+    CHECK_EQ(pad::scePadResetOrientation(h), PS4_OK);                      // scePadResetOrientation
+    CHECK_EQ(pad::scePadReadState(h, &d[0]), PS4_OK);
+    CHECK(d[0].orientation[3] == 1.0f);
+    const pad::PadColor red{255, 0, 0, 0};
+    CHECK_EQ(pad::scePadSetLightBar(h, &red), PS4_OK);
+    CHECK_EQ(pad::scePadResetLightBar(h), PS4_OK);  // scePadResetLightBar
+    CHECK_EQ(int{pad::pad_light_bar(h).r}, 0);
+    CHECK_EQ(int{pad::pad_light_bar(h).b}, 64);
+    CHECK_EQ(pad::scePadSetMotionSensorState(h + 1, true), pad::kErrorInvalidHandle);
+    CHECK_EQ(pad::scePadSetMotionSensorState(h, true), PS4_OK);
+    CHECK_EQ(pad::scePadSetTiltCorrectionState(h, true), PS4_OK);
+    CHECK_EQ(pad::scePadSetAngularVelocityDeadbandState(h, false), PS4_OK);
+    CHECK_EQ(pad::scePadClose(h), PS4_OK);
+}
