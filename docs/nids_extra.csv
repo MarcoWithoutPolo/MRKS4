@@ -14,3 +14,8 @@ libkernel,aPcyptbOiZs,sigprocmask
 libkernel,f7KBOafysXo,sceKernelGetModuleInfoFromAddr
 libkernel,hHlZQUnlxSM,getrusage
 libkernel,mo0bFmWppIw,sigreturn
+libSceNpManager,8Z2Jc5GvGDI,sceNpCheckNpAvailabilityA
+libSceNpManager,JT+t00a3TxA,sceNpGetAccountCountryA
+libSceNpManager,oPO9U42YpgI,sceNpGetGamePresenceStatusA
+libSceNpManager,qQJfO8HAiaY,sceNpRegisterStateCallbackA
+libSceNpManager,rbknaUjpqWo,sceNpGetAccountIdA

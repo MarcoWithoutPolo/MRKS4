@@ -84,7 +84,7 @@ std::size_t used_size(const std::vector<std::uint8_t>& data) {
 }  // namespace
 
 std::optional<std::string_view> native_dll_for_module(std::string_view ps4_module) {
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 12> kTable{{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 13> kTable{{
         {"libkernel", "libkernel.dll"},
         {"libSceVideoOut", "libSceVideoOut.dll"},
         {"libSceGnmDriver", "libSceGnmDriver.dll"},
@@ -97,6 +97,7 @@ std::optional<std::string_view> native_dll_for_module(std::string_view ps4_modul
         {"libSceLibcInternal", "libSceLibcInternal.dll"},
         {"libScePlayGo", "libScePlayGo.dll"},
         {"libSceSystemService", "libSceSystemService.dll"},
+        {"libSceNpManager", "libSceNpManager.dll"},
     }};
     for (const auto& [module, dll] : kTable) {
         if (module == ps4_module) return dll;

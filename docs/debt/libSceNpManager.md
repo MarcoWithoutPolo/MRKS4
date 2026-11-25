@@ -1,0 +1,48 @@
+# libSceNpManager — NID debt tracker
+
+Maintained by `tools/gen_stubs.py`; format and workflow: [README.md](README.md).
+Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemented and tested.
+
+## Functions
+
+<!-- progress: 1/39 -->
+
+- [ ] `sceNpAbortRequest` `OzKvTvg3ZYU`
+- [ ] `sceNpCheckCallback` `3Zl8BePTh9Y`
+- [ ] `sceNpCheckNpAvailability` `2rsFmlGWleQ`
+- [ ] `sceNpCheckNpAvailabilityA` `8Z2Jc5GvGDI`
+- [ ] `sceNpCheckPlus` `r6MyYJkryz8`
+- [ ] `sceNpCreateAsyncRequest` `eiqMCt9UshI`
+- [ ] `sceNpCreateRequest` `GpLQDNKICac`
+- [ ] `sceNpDeleteRequest` `S7QTn72PrDw`
+- [ ] `sceNpGetAccountCountry` `Ghz9iWDUtC4`
+- [ ] `sceNpGetAccountCountryA` `JT+t00a3TxA`
+- [ ] `sceNpGetAccountDateOfBirth` `8VBTeRf1ZwI`
+- [ ] `sceNpGetAccountId` `a8R9-75u4iM`
+- [ ] `sceNpGetAccountIdA` `rbknaUjpqWo`
+- [ ] `sceNpGetAccountLanguage` `KZ1Mj9yEGYc`
+- [ ] `sceNpGetGamePresenceStatus` `IPb1hd1wAGc`
+- [ ] `sceNpGetGamePresenceStatusA` `oPO9U42YpgI`
+- [ ] `sceNpGetNpId` `p-o74CnoNzY`
+- [ ] `sceNpGetOnlineId` `XDncXQIJUSk`
+- [ ] `sceNpGetParentalControlInfo` `ilwLM4zOmu4`
+- [ ] `sceNpGetState` `eQH7nWPcAgc`
+- [ ] `sceNpInGameMessageAbortHandle` `BdykpTwq2bs`
+- [ ] `sceNpInGameMessageCreateHandle` `s4UEa5iBJdc`
+- [ ] `sceNpInGameMessageDeleteHandle` `+anuSx2avHQ`
+- [ ] `sceNpInGameMessageInitialize` `GFhVUpRmbHE`
+- [ ] `sceNpInGameMessagePrepare` `Vh1bhUG6mSs`
+- [ ] `sceNpInGameMessageSendData` `ON7Sf5XEMmI`
+- [ ] `sceNpInGameMessageTerminate` `bMG3cVmUmuk`
+- [ ] `sceNpNotifyPlusFeature` `Gaxrp3EWY-M`
+- [ ] `sceNpPollAsync` `uqcPJLWL08M`
+- [ ] `sceNpRegisterGamePresenceCallback` `uFJpaKNBAj4`
+- [ ] `sceNpRegisterPlusEventCallback` `GImICnh+boA`
+- [ ] `sceNpRegisterStateCallback` `VfRSmPmj8Q8`
+- [ ] `sceNpRegisterStateCallbackA` `qQJfO8HAiaY`
+- [ ] `sceNpSetContentRestriction` `A2CQ3kgSopQ`
+- [x] `sceNpSetNpTitleId` `Ec63y59l9tw`
+- [ ] `sceNpSetTimeout` `-QglDeRr8D8`
+- [ ] `sceNpUnregisterPlusEventCallback` `xViqJdDgKl0`
+- [ ] `sceNpUnregisterStateCallback` `mjjTXh+NHWY`
+- [ ] `sceNpWaitAsync` `jyi5p9XWUSs`
