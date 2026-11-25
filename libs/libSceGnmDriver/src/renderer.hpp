@@ -78,6 +78,9 @@ public:
     std::vector<ProgramTime> take_profile(std::size_t count);
     /// Why buffers were copied instead of used in place, since the last call.
     std::vector<std::pair<std::string, uint64_t>> take_copy_reasons();
+    /// The most frequent reasons (with the image address) a stand-in image was bound, since
+    /// the last call.
+    std::vector<std::pair<std::string, uint64_t>> take_standin_reasons(std::size_t count);
 
     struct Impl;
     ~Renderer();

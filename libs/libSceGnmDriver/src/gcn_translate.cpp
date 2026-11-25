@@ -1684,6 +1684,25 @@ void Translator::lds(const Instruction& in, const std::string& name) {
     // DS: LDS at ADDR + offset (bytes). WRITE2 / READ2 take two 8-bit offsets in dwords (ST64:
     // in 64-dword steps). Writes and atomics happen for active lanes only.
     if (name == "DS_APPEND" || name == "DS_CONSUME") return append(in, name == "DS_CONSUME");
+    if (name == "DS_SWIZZLE_B32") {
+        // ADDR's value from another lane, no LDS access. OFFSET[15] set: quad permute, lane
+        // (l & ~3) | OFFSET[2(l & 3)+1 : 2(l & 3)]; clear: within 32 lanes, source
+        // ((l & AND) | OR) ^ XOR with AND [4:0], OR [9:5], XOR [14:10].
+        if (!dynamic_) not_translated(in, "lane swizzles need lane masks");
+        const uint32_t l = lane();
+        uint32_t src;
+        if (in.offset & 0x8000u) {
+            const uint32_t pos = m_.op(spv::OpBitwiseAnd, u32_, {l, u(3)});
+            const uint32_t sel = m_.op(spv::OpBitFieldUExtract, u32_, {u(in.offset & 0xFFu), m_.op(spv::OpShiftLeftLogical, u32_, {pos, u(1)}), u(2)});
+            src = m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {l, u(~3u)}), sel});
+        } else {
+            const uint32_t and_mask = in.offset & 0x1Fu, or_mask = (in.offset >> 5) & 0x1Fu, xor_mask = (in.offset >> 10) & 0x1Fu;
+            const uint32_t low = m_.op(spv::OpBitwiseXor, u32_, {m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {l, u(and_mask)}), u(or_mask)}), u(xor_mask)});
+            src = m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {l, u(~31u)}), m_.op(spv::OpBitwiseAnd, u32_, {low, u(31)})});
+        }
+        const uint32_t v = m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), m_.op(spv::OpLoad, u32_, {vgpr_var(in.vaddr)}), src});
+        return write_vgpr(in.dst, v);  // (the value comes in the ADDR field)
+    }
     if (in.flags & kFlagGds) not_translated(in, "GDS");
     const uint32_t addr = m_.op(spv::OpLoad, u32_, {vgpr_var(in.vaddr)});
     auto at = [&](uint32_t bytes) { return m_.op(spv::OpIAdd, u32_, {addr, u(bytes)}); };
@@ -2044,7 +2063,7 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         if (in.format == Format::VOPC || (in.format == Format::VOP3 && in.opcode < 256)) return true;
         if (in.format == Format::SOPP && (n == "S_BRANCH" || n.rfind("S_CBRANCH", 0) == 0)) return true;
         if (n.find("SAVEEXEC") != std::string::npos) return true;
-        static const std::set<std::string> lane_ops = {"DS_APPEND", "DS_CONSUME", "V_CNDMASK_B32", "V_WRITELANE_B32", "V_READLANE_B32", "V_ADD_I32", "V_SUB_I32", "V_SUBREV_I32", "V_ADDC_U32",
+        static const std::set<std::string> lane_ops = {"DS_APPEND", "DS_CONSUME", "DS_SWIZZLE_B32", "V_CNDMASK_B32", "V_WRITELANE_B32", "V_READLANE_B32", "V_ADD_I32", "V_SUB_I32", "V_SUBREV_I32", "V_ADDC_U32",
                                                        "V_SUBB_U32", "V_SUBBREV_U32", "V_READFIRSTLANE_B32",
                                                        "V_MBCNT_LO_U32_B32", "V_MBCNT_HI_U32_B32"};
         if (lane_ops.count(n) != 0) return true;

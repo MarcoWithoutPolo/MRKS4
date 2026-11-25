@@ -83,6 +83,7 @@ namespace ps4::gnm::vk {
     X(vkCmdClearAttachments)          \
     X(vkCmdCopyImageToBuffer)         \
     X(vkCmdCopyBufferToImage)         \
+    X(vkCmdCopyImage)                 \
     X(vkCreateQueryPool)              \
     X(vkCmdResetQueryPool)            \
     X(vkCmdWriteTimestamp)            \

@@ -52,6 +52,12 @@ struct Target {
     uint32_t width = 0, height = 0;
     bool depth = false;
     bool storage = false;  // made for IMAGE_STORE (usable as a storage image)
+    // A copy for draws that sample the target while writing it, taken when the target changed.
+    VkImage snap = VK_NULL_HANDLE;
+    VkImageView snap_view = VK_NULL_HANDLE;
+    VkDeviceMemory snap_memory = VK_NULL_HANDLE;
+    VkDeviceSize snap_bytes = 0;
+    uint64_t version = 0, snap_version = ~0ull;  // draws written / when the copy was taken
 };
 
 // Attachments of a draw: up to 8 colour targets (VK_FORMAT_UNDEFINED where unused) and a depth
@@ -270,6 +276,7 @@ struct Renderer::Impl {
     std::vector<std::pair<uint64_t, uint64_t>> failed_imports;  // ranges that could not be imported
     std::vector<std::pair<uint64_t, uint64_t>> allocations;     // host allocations found (VirtualQuery is slow)
     std::map<std::string, uint64_t> copy_reasons;               // why buffers were copied
+    std::map<std::string, uint64_t> standin_reasons;            // why images bound a stand-in
     std::map<const gcn::Translation*, VkPipelineLayout> compute_layouts;
     std::map<const gcn::Translation*, VkPipeline> compute_pipelines;
     struct Span {
@@ -317,9 +324,11 @@ struct Renderer::Impl {
 
     // T# data format [57:52] and number format [61:58] (ISA table 8.13) as a Vulkan format.
     TexFormat texture_format(uint32_t dfmt, uint32_t nfmt) const {
-        const bool srgb = nfmt == 9, snorm = nfmt == 1, flt = nfmt == 7, uint_ = nfmt == 4, sint = nfmt == 5;
+        // Number formats 10 / 11 (UBNORM, UBNORM_NZ) read as unorm, 12 (UBINT) as uint.
+        const bool srgb = nfmt == 9, snorm = nfmt == 1, flt = nfmt == 7, uint_ = nfmt == 4 || nfmt == 12, sint = nfmt == 5;
+        const bool unorm = nfmt == 0 || nfmt == 10 || nfmt == 11;
         auto pick = [&](VkFormat un, VkFormat sn, VkFormat fl, VkFormat ui, VkFormat si, VkFormat sr) {
-            const VkFormat f = srgb ? sr : snorm ? sn : flt ? fl : uint_ ? ui : sint ? si : nfmt == 0 ? un : VK_FORMAT_UNDEFINED;
+            const VkFormat f = srgb ? sr : snorm ? sn : flt ? fl : uint_ ? ui : sint ? si : unorm ? un : VK_FORMAT_UNDEFINED;
             if (f == VK_FORMAT_UNDEFINED) {
                 throw std::runtime_error("texture format " + std::to_string(dfmt) + "/" + std::to_string(nfmt) + " is not rendered yet");
             }
@@ -473,7 +482,7 @@ struct Renderer::Impl {
                 return it->second.view;
             }
             if (it != targets.end()) {
-                retire(it->second.image, it->second.view, it->second.memory, it->second.bytes, it->second.array_view);
+                retire_target(it->second);
                 targets.erase(it);
             }
             Target t;
@@ -546,6 +555,34 @@ struct Renderer::Impl {
             vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &t.array_view), "vkCreateImageView");
         }
         return t.array_view;
+    }
+
+    // The target as it was before this draw, for a draw that samples what it writes (the GPU
+    // reads memory; Vulkan forbids the feedback): copied when the target changed since.
+    VkImageView snapshot(Target& t, gcn::ImageView vt, gcn::ImageComponent comp, bool compare) {
+        if (compare || t.depth || vt != gcn::ImageView::D2 || component_of(t.format) != comp) return VK_NULL_HANDLE;
+        if (t.snap == VK_NULL_HANDLE) {
+            t.snap = make_image(t.format, t.width, t.height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &t.snap_view,
+                                &t.snap_memory, &t.snap_bytes);
+            end_pass();
+            to_general(t.snap, nullptr);
+        }
+        if (t.snap_version != t.version) {
+            end_pass();
+            barrier();
+            VkImageCopy region{};
+            region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.extent = {t.width, t.height, 1};
+            d.vkCmdCopyImage(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, t.snap, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+            barrier();
+            t.snap_version = t.version;
+        }
+        return t.snap_view;
+    }
+
+    void retire_target(Target& t) {
+        retire(t.image, t.view, t.memory, t.bytes, t.array_view);
+        if (t.snap != VK_NULL_HANDLE) retire(t.snap, t.snap_view, t.snap_memory, t.snap_bytes);
     }
 
     // A 1x1 stand-in for images not rendered yet: magenta (float), a depth of 1 (compare), or
@@ -1188,7 +1225,7 @@ struct Renderer::Impl {
         }
         // A target changing shape at the same address replaces the old image.
         if (it != targets.end()) {
-            retire(it->second.image, it->second.view, it->second.memory, it->second.bytes, it->second.array_view);
+            retire_target(it->second);
             targets.erase(it);
         }
         Target t;
@@ -1219,7 +1256,7 @@ struct Renderer::Impl {
             return it->second;
         }
         if (it != depth_targets.end()) {
-            retire(it->second.image, it->second.view, it->second.memory, it->second.bytes, it->second.array_view);
+            retire_target(it->second);
             depth_targets.erase(it);
         }
         Target t;
@@ -1507,10 +1544,18 @@ struct Renderer::Impl {
                     const uint32_t tile = (w3 >> 20) & 0x1Fu;
                     const bool written = std::find(drawing_to.begin(), drawing_to.end(), base) != drawing_to.end();
                     const auto dt = depth_targets.find(base);
+                    std::string why;  // when a stand-in is bound
                     if (rt != targets.end() && !written) {
                         view = target_view(rt->second, b.view, b.component, b.compare);
+                        if (view == VK_NULL_HANDLE) why = "render target seen as another view or component type";
                     } else if (dt != depth_targets.end() && !written) {
                         view = target_view(dt->second, b.view, b.component, b.compare);  // shadow maps
+                        if (view == VK_NULL_HANDLE) why = "depth target seen as another view";
+                    } else if (written && rt != targets.end()) {
+                        view = snapshot(rt->second, b.view, b.component, b.compare);
+                        if (view == VK_NULL_HANDLE) why = "sampled by a draw that writes it (no copy of this kind)";
+                    } else if (written) {
+                        why = "sampled by a draw that writes it";
                     } else if ((tile == 8 || tile == 13) && b.descriptor.size() >= 8 && !b.compare) {
                         uint32_t tw[8];
                         for (int k = 0; k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
@@ -1520,9 +1565,16 @@ struct Renderer::Impl {
                             if (reasons.size() < 64 && reasons.insert(e.what()).second) {
                                 std::fprintf(stderr, "[ps4] GPU: texture not rendered: %s\n", e.what());
                             }
+                            why = e.what();
                         }
+                    } else {
+                        why = b.compare ? "depth compare on memory that is no depth target"
+                                        : "tiling index " + std::to_string(tile) + " (not a target drawn here)";
                     }
                     if (view == VK_NULL_HANDLE) {
+                        char at[24];
+                        std::snprintf(at, sizeof at, " at 0x%llx", static_cast<unsigned long long>(base));
+                        ++standin_reasons[why + at];
                         ++stats.placeholder_textures;
                         dump_texture(base, w1, w2, w3, b.descriptor.size() >= 8 ? source_value(st, b.descriptor[4]) : 0);
                         view = placeholder_for(b.view, b.component, b.compare);
@@ -1564,6 +1616,9 @@ struct Renderer::Impl {
         if (p.ps.translation != nullptr) {
             for (uint32_t i = 0; i < 8; ++i) {
                 if (((s.target_mask >> (4 * i)) & 0xFu) == 0 || s.targets[i].format == 0 || s.targets[i].address == 0) continue;
+                // A target the pixel shader does not export to is not written (its colour
+                // format is ZERO on the GPU; in Vulkan it would get undefined values).
+                if ((p.ps.translation->colour_targets & (1u << i)) == 0) continue;
                 at.colour[i] = target_format(s.targets[i]);
                 at.count = i + 1;
                 drawing_to.push_back(s.targets[i].address);
@@ -1574,7 +1629,8 @@ struct Renderer::Impl {
         const bool depth_used = s.z_format != 0 && ((s.depth_control & 6u) != 0 || depth_clear);
         if (depth_used) {
             at.depth = depth_format(s.z_format);
-            drawing_to.push_back(s.z_write);
+            // Tested but not written, depth may be sampled in the same draw (read only).
+            if ((s.depth_control & 6u) == 6u || depth_clear) drawing_to.push_back(s.z_write);
         }
         if ((s.depth_control & 1u) != 0 || (s.render_control & 2u) != 0) {
             static bool said = false;  // stencil is ignored for now: say so once
@@ -1650,7 +1706,8 @@ struct Renderer::Impl {
         uint32_t w = UINT32_MAX, h = UINT32_MAX;
         for (uint32_t i = 0; i < at.count; ++i) {
             if (at.colour[i] == VK_FORMAT_UNDEFINED) continue;
-            const Target& t = target(s.targets[i]);
+            Target& t = target(s.targets[i]);
+            ++t.version;  // written by this draw
             images.push_back(&t);
             w = std::min(w, t.width);
             h = std::min(h, t.height);
@@ -1933,6 +1990,15 @@ void Renderer::sync(const char* why) {
         ++impl_->copy_reasons[std::string("sync at ") + why];
         impl_->finish();
     }
+}
+
+std::vector<std::pair<std::string, uint64_t>> Renderer::take_standin_reasons(std::size_t count) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    std::vector<std::pair<std::string, uint64_t>> out(impl_->standin_reasons.begin(), impl_->standin_reasons.end());
+    impl_->standin_reasons.clear();
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    if (out.size() > count) out.resize(count);
+    return out;
 }
 
 std::vector<std::pair<std::string, uint64_t>> Renderer::take_copy_reasons() {

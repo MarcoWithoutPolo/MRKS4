@@ -179,6 +179,10 @@ First version:
   type, depth compare for IMAGE_*_C); render and depth targets are sampled through 2D or
   one-slice 2D-array views; anything else binds a 1x1 placeholder of the right view kind and
   component type (magenta; depth 1.0 for compares). Image loads out of range read 0.
+- **Feedback**: a colour target the pixel shader does not export to is left out of the draw
+  (the GPU does not write it). A draw sampling a target it writes reads a copy taken before
+  it (when the target changed since); depth that is tested but not written is sampled in place.
+  Stand-in bindings are counted by reason and address in the stats (`stand-in image`).
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_GPU_PROFILE=1` adds the most expensive (vertex, pixel) program pairs to
   the stats, named by the programs' hashes as in `PS4RL_DUMP_SHADERS`.

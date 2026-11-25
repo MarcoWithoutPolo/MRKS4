@@ -448,6 +448,11 @@ TEST_CASE(compute_shaders_translate) {
     ints.push_back((256u + 0) | ((256u + 1) << 9) | ((256u + 2) << 18));
     ints.push_back(kEndpgm);
     check_valid(gcn::translate(gcn::decode_program(ints.data(), ints.size()), o), "cs_integer_ops");
+    // DS_SWIZZLE_B32 v5, v0: quad permute (offset 0x80E4: identity order) and a bit-mask swap
+    // of neighbours (XOR 1): lane exchanges without LDS, in a pixel shader too.
+    std::vector<uint32_t> swz = {(0x36u << 26) | (53u << 18) | 0x80E4u, (5u << 24) | 0u,
+                                 (0x36u << 26) | (53u << 18) | (1u << 10), (6u << 24) | 0u, kEndpgm};
+    check_valid(gcn::translate(gcn::decode_program(swz.data(), swz.size()), o), "cs_ds_swizzle");
     o.compute_rsrc2 = (1u << 7) | (1u << 15);
     // Without LDS (LDS_SIZE 0) the LDS access is refused.
     o.compute_rsrc2 = 1u << 7;
