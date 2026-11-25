@@ -30,4 +30,34 @@ TEST_CASE(sceNpSetNpTitleId_records_the_title_identity) {
     CHECK(found);
 }
 
+TEST_CASE(sceNpSetContentRestriction_and_sceNpGetState_offline) {
+    const unsigned char countries[49 * 8] = {};
+    np::ContentRestriction r{};
+    r.size = sizeof r;
+    r.default_age = 18;
+    r.country_count = 49;  // the test title's call
+    r.countries = countries;
+    CHECK_EQ(np::sceNpSetContentRestriction(&r), PS4_OK);  // sceNpSetContentRestriction
+    CHECK_EQ(np::content_default_age(), 18);
+    np::ContentRestriction bad = r;
+    bad.size = 16;
+    CHECK_THROWS_WITH(np::sceNpSetContentRestriction(&bad), "structure size 16");
+    bad = r;
+    bad.countries = nullptr;
+    CHECK_THROWS_WITH(np::sceNpSetContentRestriction(&bad), "without a list");
+
+    int32_t st = -1;
+    CHECK_EQ(np::sceNpGetState(1, &st), PS4_OK);  // sceNpGetState
+    CHECK_EQ(st, np::kStateSignedOut);
+    CHECK_THROWS_WITH(np::sceNpGetState(5, &st), "not logged in");
+
+    int dummy = 0;
+    const int32_t a = np::sceNpRegisterStateCallbackA(&dummy, nullptr);  // sceNpRegisterStateCallbackA
+    const int32_t b = np::sceNpRegisterGamePresenceCallbackA(&dummy, &dummy);  // sceNpRegisterGamePresenceCallbackA
+    CHECK(a > 0);
+    CHECK(b > a);
+    CHECK_EQ(np::registered_callbacks(), std::size_t{2});
+    CHECK_THROWS_WITH(np::sceNpRegisterStateCallbackA(nullptr, nullptr), "null callback");
+}
+
 int main() { return tf::run_all(); }

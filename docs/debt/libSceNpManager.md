@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 1/39 -->
+<!-- progress: 5/40 -->
 
 - [ ] `sceNpAbortRequest` `OzKvTvg3ZYU`
 - [ ] `sceNpCheckCallback` `3Zl8BePTh9Y`
@@ -26,7 +26,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpGetNpId` `p-o74CnoNzY`
 - [ ] `sceNpGetOnlineId` `XDncXQIJUSk`
 - [ ] `sceNpGetParentalControlInfo` `ilwLM4zOmu4`
-- [ ] `sceNpGetState` `eQH7nWPcAgc`
+- [x] `sceNpGetState` `eQH7nWPcAgc`
 - [ ] `sceNpInGameMessageAbortHandle` `BdykpTwq2bs`
 - [ ] `sceNpInGameMessageCreateHandle` `s4UEa5iBJdc`
 - [ ] `sceNpInGameMessageDeleteHandle` `+anuSx2avHQ`
@@ -37,10 +37,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpNotifyPlusFeature` `Gaxrp3EWY-M`
 - [ ] `sceNpPollAsync` `uqcPJLWL08M`
 - [ ] `sceNpRegisterGamePresenceCallback` `uFJpaKNBAj4`
+- [x] `sceNpRegisterGamePresenceCallbackA` `KswxLxk4c1Y`
 - [ ] `sceNpRegisterPlusEventCallback` `GImICnh+boA`
 - [ ] `sceNpRegisterStateCallback` `VfRSmPmj8Q8`
-- [ ] `sceNpRegisterStateCallbackA` `qQJfO8HAiaY`
-- [ ] `sceNpSetContentRestriction` `A2CQ3kgSopQ`
+- [x] `sceNpRegisterStateCallbackA` `qQJfO8HAiaY`
+- [x] `sceNpSetContentRestriction` `A2CQ3kgSopQ`
 - [x] `sceNpSetNpTitleId` `Ec63y59l9tw`
 - [ ] `sceNpSetTimeout` `-QglDeRr8D8`
 - [ ] `sceNpUnregisterPlusEventCallback` `xViqJdDgKl0`

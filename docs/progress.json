@@ -118,7 +118,7 @@
         6
       ],
       "libSceNpManager": [
-        1,
+        5,
         14
       ],
       "libSceNpTrophy": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceNpManager::sceNpSetContentRestriction"
+    "stopped_at": "libkernel::sceKernelLoadStartModule"
   }
 }

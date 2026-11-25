@@ -51,7 +51,7 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `███████░░░░░░░░░░░░░` 36.0% |
 
-Last run (2026-11-25): stops at `libSceNpManager::sceNpSetContentRestriction`.
+Last run (2026-11-25): stops at `libkernel::sceKernelLoadStartModule`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 
@@ -70,7 +70,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | libSceMsgDialog (no library yet) | 0 / 3 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 4 / 30 | `███░░░░░░░░░░░░░░░░░` 13.3% |
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 6 / 6 | `████████████████████` 100.0% |
-| [libSceNpManager](docs/debt/libSceNpManager.md) | 1 / 14 | `█░░░░░░░░░░░░░░░░░░░` 7.1% |
+| [libSceNpManager](docs/debt/libSceNpManager.md) | 5 / 14 | `███████░░░░░░░░░░░░░` 35.7% |
 | [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 7 | `████████████████████` 100.0% |
 | [libScePad](docs/debt/libScePad.md) | 3 / 7 | `█████████░░░░░░░░░░░` 42.9% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 10 | `████████████████████` 100.0% |
@@ -83,7 +83,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | libSceVideodec (no library yet) | 0 / 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
 | Bound to bundled modules (dlcldr, libSceFios2, libc) | 148 | relinked |
-| **All imports** | **346 / 590** | `████████████░░░░░░░░` 58.6% |
+| **All imports** | **350 / 590** | `████████████░░░░░░░░` 59.3% |
 <!-- title-progress:end -->
 
 ## Library progress
@@ -107,7 +107,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 1 | `████████████████████` 100.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 4 / 63 | `█░░░░░░░░░░░░░░░░░░░` 6.3% |
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 10 | `██████████████░░░░░░` 70.0% |
-| [libSceNpManager](docs/debt/libSceNpManager.md) | 1 / 39 | `█░░░░░░░░░░░░░░░░░░░` 2.6% |
+| [libSceNpManager](docs/debt/libSceNpManager.md) | 5 / 40 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
 | [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 14 | `██████████░░░░░░░░░░` 50.0% |
 | [libScePad](docs/debt/libScePad.md) | 3 / 13 | `█████░░░░░░░░░░░░░░░` 23.1% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
@@ -117,7 +117,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 3 / 12 | `█████░░░░░░░░░░░░░░░` 25.0% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 7 / 35 | `████░░░░░░░░░░░░░░░░` 20.0% |
-| **All libraries** | **215 / 2978** | `█░░░░░░░░░░░░░░░░░░░` 7.2% |
+| **All libraries** | **219 / 2979** | `█░░░░░░░░░░░░░░░░░░░` 7.4% |
 <!-- library-progress:end -->
 
 ## Build
