@@ -32,17 +32,54 @@ struct PadColor {
 PS4_API int32_t scePadSetLightBar(int32_t handle, const PadColor* color);
 /// The port's light bar colour (all zero before it is set or for a closed port).
 PS4_API PadColor pad_light_bar(int32_t handle);
-PS4_API int32_t scePadReadState(int32_t handle, void* data);
+
+// SCE_PAD_BUTTON_* bits.
+inline constexpr uint32_t kButtonL3 = 0x0002, kButtonR3 = 0x0004, kButtonOptions = 0x0008, kButtonUp = 0x0010,
+                          kButtonRight = 0x0020, kButtonDown = 0x0040, kButtonLeft = 0x0080, kButtonL2 = 0x0100,
+                          kButtonR2 = 0x0200, kButtonL1 = 0x0400, kButtonR1 = 0x0800, kButtonTriangle = 0x1000,
+                          kButtonCircle = 0x2000, kButtonCross = 0x4000, kButtonSquare = 0x8000,
+                          kButtonTouchPad = 0x100000;
+
+/// ScePadData (120 bytes).
+struct PadData {
+    uint32_t buttons;
+    uint8_t left_x, left_y, right_x, right_y;  // 0..255, 128 centred, y grows downwards
+    uint8_t l2, r2;
+    uint16_t padding;
+    float orientation[4];  // quaternion x, y, z, w
+    float acceleration[3];
+    float angular_velocity[3];
+    uint8_t touch_count;
+    uint8_t touch_padding[7];
+    struct {
+        uint16_t x, y;
+        uint8_t id;
+        uint8_t padding[3];
+    } touch[2];
+    uint8_t connected;
+    uint64_t timestamp_us;
+    uint8_t extension[16];
+    uint8_t connected_count;
+    uint8_t reserved[15];
+};
+static_assert(sizeof(PadData) == 120);
+
+/// Buttons, sticks and triggers read from the host (see src/host_input.hpp for the mapping).
+struct HostPadState {
+    uint32_t buttons = 0;
+    uint8_t lx = 128, ly = 128, rx = 128, ry = 128;
+    uint8_t l2 = 0, r2 = 0;
+};
+/// The XInput-to-DualShock-4 mapping (for tests): wButtons, triggers, thumbs (y upwards).
+PS4_API HostPadState map_xinput_state(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger, int16_t lx,
+                                      int16_t ly, int16_t rx, int16_t ry);
+
+/// The controller state now: the first XInput controller, else the keyboard (while a window
+/// of the process has focus); idle with PS4RL_HEADLESS=1. The pad is always connected (the
+/// keyboard stands in for it); there are no motion sensors (identity orientation, no
+/// acceleration) and no touches. kErrorInvalidHandle; NULL throws.
+PS4_API int32_t scePadReadState(int32_t handle, PadData* data);
 
 }  // namespace ps4::libScePad
-
-// ---- Guest entry points (System V ABI). Never throw: failures abort via guest_call. ----
-extern "C" {
-
-PS4_API int32_t PS4_SYSV_ABI scePadInit(void);
-PS4_API int32_t PS4_SYSV_ABI scePadOpen(int32_t user_id, int32_t type, int32_t index, const void* param);
-PS4_API int32_t PS4_SYSV_ABI scePadReadState(int32_t handle, void* data);
-
-}  // extern "C"
 
 PS4_DECLARE_NID_TABLE(libScePad);

@@ -51,7 +51,7 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `███████░░░░░░░░░░░░░` 36.0% |
 
-Last run (2026-11-25): stops at `libScePad::scePadSetLightBar`.
+Last run (2026-11-25): stops at `libScePad::scePadGetControllerInformation`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 
@@ -72,7 +72,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceNpManager](docs/debt/libSceNpManager.md) | 6 / 14 | `█████████░░░░░░░░░░░` 42.9% |
 | [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 7 | `████████████████████` 100.0% |
-| [libScePad](docs/debt/libScePad.md) | 3 / 7 | `█████████░░░░░░░░░░░` 42.9% |
+| [libScePad](docs/debt/libScePad.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 10 | `████████████████████` 100.0% |
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 2 / 8 | `█████░░░░░░░░░░░░░░░` 25.0% |
 | libSceSaveDataDialog (no library yet) | 0 / 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
@@ -83,7 +83,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | libSceVideodec (no library yet) | 0 / 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 9 / 13 | `██████████████░░░░░░` 69.2% |
 | Bound to bundled modules (dlcldr, libSceFios2, libc) | 148 | relinked |
-| **All imports** | **355 / 590** | `████████████░░░░░░░░` 60.2% |
+| **All imports** | **357 / 590** | `████████████░░░░░░░░` 60.5% |
 <!-- title-progress:end -->
 
 ## Library progress
@@ -109,7 +109,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 10 | `██████████████░░░░░░` 70.0% |
 | [libSceNpManager](docs/debt/libSceNpManager.md) | 6 / 40 | `███░░░░░░░░░░░░░░░░░` 15.0% |
 | [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 14 | `██████████░░░░░░░░░░` 50.0% |
-| [libScePad](docs/debt/libScePad.md) | 4 / 13 | `██████░░░░░░░░░░░░░░` 30.8% |
+| [libScePad](docs/debt/libScePad.md) | 5 / 13 | `████████░░░░░░░░░░░░` 38.5% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 2 / 13 | `███░░░░░░░░░░░░░░░░░` 15.4% |
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
@@ -117,7 +117,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 4 / 12 | `███████░░░░░░░░░░░░░` 33.3% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 9 / 35 | `█████░░░░░░░░░░░░░░░` 25.7% |
-| **All libraries** | **225 / 2979** | `██░░░░░░░░░░░░░░░░░░` 7.6% |
+| **All libraries** | **226 / 2979** | `██░░░░░░░░░░░░░░░░░░` 7.6% |
 <!-- library-progress:end -->
 
 ## Build
@@ -168,6 +168,13 @@ with a timeout and prints where it stopped:
 ```powershell
 powershell -File tools/run_title.ps1 -Title games/<Title>
 ```
+
+Controls: an XInput game controller (Xbox-style) maps onto the DualShock 4 (A Cross, B Circle,
+X Square, Y Triangle, LB/RB L1/R1, triggers L2/R2, Start Options, Back touch-pad click). Without
+one the keyboard is read while the game window has focus: arrows D-pad, W/A/S/D and I/J/K/L the
+sticks, Enter/Space Cross, Escape/Backspace Circle, F Square, R Triangle, Q/E L1/R1, 1/3 L2/R2,
+Z/C L3/R3, Tab Options, T touch pad. Audio plays on the default output device; relinked titles
+are offline (no PSN, no HTTP).
 
 NID stubs and the `docs/debt/` checklists are generated from a NID database:
 

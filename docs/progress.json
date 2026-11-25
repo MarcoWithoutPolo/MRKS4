@@ -118,7 +118,7 @@
         6
       ],
       "libSceNpManager": [
-        5,
+        6,
         14
       ],
       "libSceNpTrophy": [
@@ -126,7 +126,7 @@
         7
       ],
       "libScePad": [
-        3,
+        5,
         7
       ],
       "libScePlayGo": [
@@ -150,7 +150,7 @@
         2
       ],
       "libSceSystemService": [
-        3,
+        4,
         6
       ],
       "libSceUserService": [
@@ -158,7 +158,7 @@
         5
       ],
       "libSceVideoOut": [
-        7,
+        9,
         13
       ],
       "libSceVideodec": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceVideoOut::sceVideoOutColorSettingsSetGamma_"
+    "stopped_at": "libScePad::scePadGetControllerInformation"
   }
 }

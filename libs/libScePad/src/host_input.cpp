@@ -1,0 +1,141 @@
+// Host input (see host_input.hpp).
+
+#include "host_input.hpp"
+
+#include <cstdlib>
+#include <cstring>
+
+#include "ps4/libScePad.h"
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
+namespace ps4::padinput {
+namespace pad = ps4::libScePad;
+
+namespace {
+
+bool headless() {
+    const char* v = std::getenv("PS4RL_HEADLESS");
+    return v != nullptr && *v != '\0' && std::strcmp(v, "0") != 0;
+}
+
+// XInput wButtons bits (Windows SDK XINPUT_GAMEPAD_* values).
+constexpr uint16_t kXDpadUp = 0x0001, kXDpadDown = 0x0002, kXDpadLeft = 0x0004, kXDpadRight = 0x0008;
+constexpr uint16_t kXStart = 0x0010, kXBack = 0x0020, kXLeftThumb = 0x0040, kXRightThumb = 0x0080;
+constexpr uint16_t kXLeftShoulder = 0x0100, kXRightShoulder = 0x0200;
+constexpr uint16_t kXA = 0x1000, kXB = 0x2000, kXX = 0x4000, kXY = 0x8000;
+constexpr uint8_t kTriggerButton = 32;  // 1/8 of the travel
+
+uint8_t axis(int16_t v, bool invert) {
+    int u = (static_cast<int>(v) + 32768) >> 8;  // 0..255
+    return static_cast<uint8_t>(invert ? 255 - u : u);
+}
+
+#if defined(_WIN32)
+struct XState {
+    DWORD packet;
+    WORD buttons;
+    BYTE left_trigger, right_trigger;
+    SHORT lx, ly, rx, ry;
+};
+using XInputGetStateFn = DWORD(WINAPI*)(DWORD, XState*);
+
+XInputGetStateFn xinput() {
+    static XInputGetStateFn fn = [] {
+        for (const wchar_t* dll : {L"xinput1_4.dll", L"xinput9_1_0.dll"}) {
+            if (HMODULE m = LoadLibraryW(dll)) {
+                return reinterpret_cast<XInputGetStateFn>(reinterpret_cast<void*>(GetProcAddress(m, "XInputGetState")));
+            }
+        }
+        return static_cast<XInputGetStateFn>(nullptr);
+    }();
+    return fn;
+}
+
+bool our_window_has_focus() {
+    HWND w = GetForegroundWindow();
+    if (w == nullptr) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+bool down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+HostPad from_keyboard() {
+    HostPad p;
+    if (!our_window_has_focus()) return p;
+    struct Key {
+        int vk;
+        uint32_t button;
+    };
+    static const Key keys[] = {
+        {VK_UP, pad::kButtonUp},          {VK_DOWN, pad::kButtonDown},       {VK_LEFT, pad::kButtonLeft},
+        {VK_RIGHT, pad::kButtonRight},    {VK_RETURN, pad::kButtonCross},    {VK_SPACE, pad::kButtonCross},
+        {VK_ESCAPE, pad::kButtonCircle},  {VK_BACK, pad::kButtonCircle},     {'F', pad::kButtonSquare},
+        {'R', pad::kButtonTriangle},      {'Q', pad::kButtonL1},             {'E', pad::kButtonR1},
+        {'1', pad::kButtonL2},            {'3', pad::kButtonR2},             {'Z', pad::kButtonL3},
+        {'C', pad::kButtonR3},            {VK_TAB, pad::kButtonOptions},     {'T', pad::kButtonTouchPad},
+    };
+    for (const Key& k : keys) {
+        if (down(k.vk)) p.buttons |= k.button;
+    }
+    if ((p.buttons & pad::kButtonL2) != 0) p.l2 = 255;
+    if ((p.buttons & pad::kButtonR2) != 0) p.r2 = 255;
+    auto stick = [](int neg, int pos) { return static_cast<uint8_t>(down(neg) ? 0 : down(pos) ? 255 : 128); };
+    p.lx = stick('A', 'D');
+    p.ly = stick('W', 'S');
+    p.rx = stick('J', 'L');
+    p.ry = stick('I', 'K');
+    return p;
+}
+#endif
+
+}  // namespace
+
+HostPad from_xinput(uint16_t b, uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry) {
+    HostPad p;
+    struct Map {
+        uint16_t x;
+        uint32_t button;
+    };
+    static const Map map[] = {
+        {kXA, pad::kButtonCross},         {kXB, pad::kButtonCircle},      {kXX, pad::kButtonSquare},
+        {kXY, pad::kButtonTriangle},      {kXLeftShoulder, pad::kButtonL1}, {kXRightShoulder, pad::kButtonR1},
+        {kXLeftThumb, pad::kButtonL3},    {kXRightThumb, pad::kButtonR3}, {kXStart, pad::kButtonOptions},
+        {kXBack, pad::kButtonTouchPad},   {kXDpadUp, pad::kButtonUp},     {kXDpadDown, pad::kButtonDown},
+        {kXDpadLeft, pad::kButtonLeft},   {kXDpadRight, pad::kButtonRight},
+    };
+    for (const Map& m : map) {
+        if ((b & m.x) != 0) p.buttons |= m.button;
+    }
+    p.l2 = lt;
+    p.r2 = rt;
+    if (lt >= kTriggerButton) p.buttons |= pad::kButtonL2;
+    if (rt >= kTriggerButton) p.buttons |= pad::kButtonR2;
+    p.lx = axis(lx, false);
+    p.ly = axis(ly, true);
+    p.rx = axis(rx, false);
+    p.ry = axis(ry, true);
+    return p;
+}
+
+HostPad read_host_pad() {
+    if (headless()) return HostPad{};
+#if defined(_WIN32)
+    if (XInputGetStateFn get = xinput()) {
+        XState s{};
+        if (get(0, &s) == 0) {  // ERROR_SUCCESS: a controller is connected
+            return from_xinput(s.buttons, s.left_trigger, s.right_trigger, s.lx, s.ly, s.rx, s.ry);
+        }
+    }
+    return from_keyboard();
+#else
+    return HostPad{};
+#endif
+}
+
+}  // namespace ps4::padinput

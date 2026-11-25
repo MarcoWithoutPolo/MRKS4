@@ -2,10 +2,12 @@
 
 #include "ps4/libScePad.h"
 
+#include <chrono>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 
+#include "host_input.hpp"
 #include "ps4/libSceUserService.h"
 
 namespace {
@@ -64,8 +66,33 @@ PadColor pad_light_bar(int32_t handle) {
     return handle == kMainPadHandle && g_open ? g_light_bar : PadColor{};
 }
 
-int32_t scePadReadState(int32_t, void*) {
-    PS4_UNIMPLEMENTED("libScePad", "scePadReadState", "YndgXqQVV7c");
+HostPadState map_xinput_state(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger, int16_t lx, int16_t ly,
+                              int16_t rx, int16_t ry) {
+    return padinput::from_xinput(buttons, left_trigger, right_trigger, lx, ly, rx, ry);
+}
+
+int32_t scePadReadState(int32_t handle, PadData* data) {
+    if (data == nullptr) throw std::invalid_argument("scePadReadState: null data");
+    {
+        const std::lock_guard<std::mutex> guard(g_lock);
+        if (handle != kMainPadHandle || !g_open) return kErrorInvalidHandle;
+    }
+    const HostPadState s = padinput::read_host_pad();
+    *data = PadData{};
+    data->buttons = s.buttons;
+    data->left_x = s.lx;
+    data->left_y = s.ly;
+    data->right_x = s.rx;
+    data->right_y = s.ry;
+    data->l2 = s.l2;
+    data->r2 = s.r2;
+    data->orientation[3] = 1.0f;  // identity: no motion sensors
+    data->connected = 1;
+    data->timestamp_us = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    data->connected_count = 1;
+    return PS4_OK;
 }
 
 }  // namespace ps4::libScePad
@@ -88,10 +115,10 @@ PS4_API int32_t PS4_SYSV_ABI scePadClose(int32_t handle) {
 }
 PS4_REGISTER_NID("6ncge5+l5Qs", "scePadClose", scePadClose);
 
-PS4_API int32_t PS4_SYSV_ABI scePadReadState(int32_t handle, void* data) {
+PS4_API int32_t PS4_SYSV_ABI scePadReadState(int32_t handle, ps4::libScePad::PadData* data) {
     return ps4::guest_call<&ps4::libScePad::scePadReadState>("scePadReadState", handle, data);
 }
-PS4_REGISTER_STUB("YndgXqQVV7c", "scePadReadState", scePadReadState);
+PS4_REGISTER_NID("YndgXqQVV7c", "scePadReadState", scePadReadState);
 
 PS4_API int32_t PS4_SYSV_ABI scePadSetLightBar(int32_t handle, const ps4::libScePad::PadColor* color) {
     return ps4::guest_call<&ps4::libScePad::scePadSetLightBar>("scePadSetLightBar", handle, color);
