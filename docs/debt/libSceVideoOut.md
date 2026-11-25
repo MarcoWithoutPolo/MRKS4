@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 3/35 -->
+<!-- progress: 4/35 -->
 
 - [ ] `sceVideoOutAddFlipEvent` `HXzjK9yI30k`
 - [ ] `sceVideoOutAddVblankEvent` `Xru92wHJRmg`
@@ -35,7 +35,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceVideoOutOpen` `Up36PTk687E`
 - [ ] `sceVideoOutRegisterBuffers` `w3BY+tAEiQY`
 - [ ] `sceVideoOutRegisterStereoBuffers` `lCTCOogRbk0`
-- [ ] `sceVideoOutSetBufferAttribute` `i6-sR91Wt-4`
+- [x] `sceVideoOutSetBufferAttribute` `i6-sR91Wt-4`
 - [ ] `sceVideoOutSetFlipRate` `CBiu4mCE1DA`
 - [ ] `sceVideoOutSetWindowModeMargins` `MTxxrOCeSig`
 - [ ] `sceVideoOutSubmitFlip` `U46NwOiJpys`

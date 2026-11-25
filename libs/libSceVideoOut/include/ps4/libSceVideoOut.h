@@ -32,6 +32,33 @@ PS4_API int32_t sceVideoOutClose(int32_t handle);
 /// Device capability flags (`size` bytes, at least 8; titles pass 8). The window is a plain
 /// SDR display without the HDR / stereo-3D style features these flags announce: all zero.
 PS4_API int32_t sceVideoOutGetDeviceCapabilityInfo_(int32_t handle, void* info, uint64_t size);
+// SCE_VIDEO_OUT_PIXEL_FORMAT_* / TILING_MODE_* / ASPECT_RATIO_* values.
+inline constexpr uint32_t kPixelFormatA8R8G8B8Srgb = 0x80000000u;
+inline constexpr uint32_t kPixelFormatA8B8G8R8Srgb = 0x80002200u;
+inline constexpr uint32_t kPixelFormatA2R10G10B10Bt2020Pq = 0x88740000u;
+inline constexpr uint32_t kTilingModeTile = 0, kTilingModeLinear = 1;
+inline constexpr uint32_t kAspectRatio16x9 = 0;
+
+/// SceVideoOutBufferAttribute (40 bytes). `option` is filled in by titles after
+/// sceVideoOutSetBufferAttribute (seen at the call sites).
+struct BufferAttribute {
+    uint32_t pixel_format;
+    uint32_t tiling_mode;
+    uint32_t aspect_ratio;
+    uint32_t width;
+    uint32_t height;
+    uint32_t pitch_in_pixels;
+    uint32_t option;
+    uint32_t reserved0;
+    uint64_t reserved1;
+};
+static_assert(sizeof(BufferAttribute) == 40);
+
+/// Fills `attr` from the arguments and zeroes `option` and the reserved fields. It only
+/// builds the structure: the values are checked when the buffers are registered.
+PS4_API void sceVideoOutSetBufferAttribute(BufferAttribute* attr, uint32_t pixel_format, uint32_t tiling_mode,
+                                           uint32_t aspect_ratio, uint32_t width, uint32_t height,
+                                           uint32_t pitch_in_pixels);
 /// Frames the port's window has shown so far (0 when headless or not open).
 PS4_API uint64_t frames_presented(int32_t handle);
 

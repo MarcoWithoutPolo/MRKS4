@@ -79,9 +79,6 @@ PS4_REGISTER_STUB("pjkDsgxli6c", "sceVideoOutModeSetAny_", sceVideoOutModeSetAny
 namespace { int64_t impl_sceVideoOutRegisterStereoBuffers() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutRegisterStereoBuffers", "lCTCOogRbk0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutRegisterStereoBuffers() { return ::ps4::guest_call<&impl_sceVideoOutRegisterStereoBuffers>("sceVideoOutRegisterStereoBuffers"); }
 PS4_REGISTER_STUB("lCTCOogRbk0", "sceVideoOutRegisterStereoBuffers", sceVideoOutRegisterStereoBuffers);
-namespace { int64_t impl_sceVideoOutSetBufferAttribute() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutSetBufferAttribute", "i6-sR91Wt-4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutSetBufferAttribute() { return ::ps4::guest_call<&impl_sceVideoOutSetBufferAttribute>("sceVideoOutSetBufferAttribute"); }
-PS4_REGISTER_STUB("i6-sR91Wt-4", "sceVideoOutSetBufferAttribute", sceVideoOutSetBufferAttribute);
 namespace { int64_t impl_sceVideoOutSetFlipRate() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutSetFlipRate", "CBiu4mCE1DA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutSetFlipRate() { return ::ps4::guest_call<&impl_sceVideoOutSetFlipRate>("sceVideoOutSetFlipRate"); }
 PS4_REGISTER_STUB("CBiu4mCE1DA", "sceVideoOutSetFlipRate", sceVideoOutSetFlipRate);

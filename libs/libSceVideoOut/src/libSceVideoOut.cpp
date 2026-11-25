@@ -72,6 +72,19 @@ uint64_t frames_presented(int32_t handle) {
     return g_main.presenter->wait_idle();
 }
 
+void sceVideoOutSetBufferAttribute(BufferAttribute* attr, uint32_t pixel_format, uint32_t tiling_mode,
+                                   uint32_t aspect_ratio, uint32_t width, uint32_t height, uint32_t pitch_in_pixels) {
+    // The real function returns nothing, so a NULL structure has no error code to report.
+    if (attr == nullptr) throw std::invalid_argument("sceVideoOutSetBufferAttribute: null attribute");
+    *attr = BufferAttribute{};
+    attr->pixel_format = pixel_format;
+    attr->tiling_mode = tiling_mode;
+    attr->aspect_ratio = aspect_ratio;
+    attr->width = width;
+    attr->height = height;
+    attr->pitch_in_pixels = pitch_in_pixels;
+}
+
 int32_t sceVideoOutRegisterBuffers(int32_t, int32_t, void* const*, int32_t, const void*) {
     PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutRegisterBuffers", "w3BY+tAEiQY");
 }
@@ -121,6 +134,16 @@ PS4_API int32_t PS4_SYSV_ABI sceVideoOutGetDeviceCapabilityInfo_(int32_t handle,
         "sceVideoOutGetDeviceCapabilityInfo_", handle, info, size);
 }
 PS4_REGISTER_NID("kGVLc3htQE8", "sceVideoOutGetDeviceCapabilityInfo_", sceVideoOutGetDeviceCapabilityInfo_);
+
+PS4_API void PS4_SYSV_ABI sceVideoOutSetBufferAttribute(ps4::libSceVideoOut::BufferAttribute* attr,
+                                                        uint32_t pixel_format, uint32_t tiling_mode,
+                                                        uint32_t aspect_ratio, uint32_t width, uint32_t height,
+                                                        uint32_t pitch_in_pixels) {
+    ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutSetBufferAttribute>(
+        "sceVideoOutSetBufferAttribute", attr, pixel_format, tiling_mode, aspect_ratio, width, height,
+        pitch_in_pixels);
+}
+PS4_REGISTER_NID("i6-sR91Wt-4", "sceVideoOutSetBufferAttribute", sceVideoOutSetBufferAttribute);
 
 }  // extern "C"
 

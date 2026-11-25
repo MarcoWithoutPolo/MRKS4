@@ -57,6 +57,23 @@ TEST_CASE(sceVideoOutOpen_and_sceVideoOutClose_headless) {
     CHECK(vo::sceVideoOutGetDeviceCapabilityInfo_(h, caps, 8) == vo::kErrorInvalidHandle);  // closed
 }
 
+TEST_CASE(sceVideoOutSetBufferAttribute_fills_the_structure) {
+    vo::BufferAttribute attr;
+    std::memset(&attr, 0xAB, sizeof attr);
+    vo::sceVideoOutSetBufferAttribute(&attr, vo::kPixelFormatA8R8G8B8Srgb, vo::kTilingModeTile,
+                                      vo::kAspectRatio16x9, 1920, 1080, 1920);
+    CHECK_EQ(attr.pixel_format, 0x80000000u);
+    CHECK_EQ(attr.tiling_mode, 0u);
+    CHECK_EQ(attr.aspect_ratio, 0u);
+    CHECK_EQ(attr.width, 1920u);
+    CHECK_EQ(attr.height, 1080u);
+    CHECK_EQ(attr.pitch_in_pixels, 1920u);
+    CHECK_EQ(attr.option, 0u);  // titles set the option themselves afterwards
+    CHECK_EQ(attr.reserved0, 0u);
+    CHECK_EQ(attr.reserved1, uint64_t{0});
+    CHECK_THROWS_WITH(vo::sceVideoOutSetBufferAttribute(nullptr, 0, 0, 0, 1, 1, 1), "null attribute");
+}
+
 TEST_CASE(presenter_opens_a_vulkan_window_and_shows_frames) {
     set_headless(false);
     const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
