@@ -1,0 +1,23 @@
+# libScePlayGo — NID debt tracker
+
+Maintained by `tools/gen_stubs.py`; format and workflow: [README.md](README.md).
+Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemented and tested.
+
+## Functions
+
+<!-- progress: 10/14 -->
+
+- [x] `scePlayGoClose` `Uco1I0dlDi8`
+- [x] `scePlayGoGetEta` `v6EZ-YWRdMs`
+- [ ] `scePlayGoGetInstallSpeed` `rvBSfTimejE`
+- [ ] `scePlayGoGetLanguageMask` `3OMbYZBaa50`
+- [x] `scePlayGoGetLocus` `uWIYLFkkwqk`
+- [x] `scePlayGoGetProgress` `-RJWNMK3fC8`
+- [x] `scePlayGoGetToDoList` `Nn7zKwnA5q0`
+- [x] `scePlayGoInitialize` `ts6GlZOKRrE`
+- [x] `scePlayGoOpen` `M1Gma1ocrGE`
+- [ ] `scePlayGoPrefetch` `-Q1-u1a7p0g`
+- [ ] `scePlayGoSetInstallSpeed` `4AAcTU9R3XM`
+- [x] `scePlayGoSetLanguageMask` `LosLlHOpNqQ`
+- [x] `scePlayGoSetToDoList` `gUPGiOQ1tmQ`
+- [x] `scePlayGoTerminate` `MPe0EeBGM-E`

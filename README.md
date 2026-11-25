@@ -46,9 +46,10 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 0 / 41 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 1 | `████████████████████` 100.0% |
 | [libScePad](docs/debt/libScePad.md) | 0 / 13 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 0 / 35 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **All libraries** | **107 / 2622** | `█░░░░░░░░░░░░░░░░░░░` 4.1% |
+| **All libraries** | **117 / 2636** | `█░░░░░░░░░░░░░░░░░░░` 4.4% |
 <!-- library-progress:end -->
 
 ## Build

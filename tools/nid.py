@@ -8,6 +8,7 @@ written as 11 characters of 6 bits each (big-endian, the last character holds th
 
     python tools/nid.py sceKernelUsleep                 -> 1jfXLRVzisc
     python tools/nid.py --check p5EcQeEeJAE name1 name2 -> which candidate matches
+    python tools/nid.py --check=-RJWNMK3fC8 name1 ...   (NIDs starting with '-' need '=')
 
 Verified names that the NID database lacks go into docs/nids_extra.csv (module,nid,name),
 which tools/gen_stubs.py reads alongside the database.

@@ -1,3 +1,4 @@
 module,nid,name
 libkernel,p5EcQeEeJAE,_sceKernelRtldSetApplicationHeapAPI
 libSceLibcInternal,NWtTN10cJzE,sceLibcHeapGetTraceInfo
+libScePlayGo,-RJWNMK3fC8,scePlayGoGetProgress
