@@ -1,0 +1,246 @@
+// GPU back end: PM4 command processor and queue threads (see gpu.hpp).
+
+#include "gpu.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+#include <utility>
+
+#include "pm4.hpp"
+#include "ps4/common.hpp"
+
+namespace ps4::gnm {
+namespace {
+
+std::atomic<bool> g_errors_fatal{true};
+
+std::string hex(uint64_t v) {
+    char buf[24];
+    std::snprintf(buf, sizeof buf, "0x%llx", static_cast<unsigned long long>(v));
+    return buf;
+}
+
+constexpr int kMaxIndirectDepth = 8;
+constexpr std::size_t kRegisterCount = 0x10000;
+
+}  // namespace
+
+void set_errors_fatal(bool fatal) { g_errors_fatal = fatal; }
+bool errors_fatal() { return g_errors_fatal; }
+
+// ---- CommandProcessor --------------------------------------------------------
+
+CommandProcessor::CommandProcessor(std::string name, const std::atomic<bool>* stop)
+    : name_(std::move(name)), stop_(stop), regs_(kRegisterCount, 0) {}
+
+void CommandProcessor::fail(const std::string& what) const {
+    throw std::runtime_error("GPU " + name_ + ": " + what + " (PM4 opcode " + hex(current_op_) + ")");
+}
+
+void CommandProcessor::execute(const uint32_t* dwords, std::size_t count) { execute_at_depth(dwords, count, 0); }
+
+void CommandProcessor::execute_at_depth(const uint32_t* dwords, std::size_t count, int depth) {
+    std::size_t i = 0;
+    while (i < count) {
+        const uint32_t header = dwords[i];
+        switch (pm4::type(header)) {
+            case 2:  // filler
+                ++i;
+                continue;
+            case 3: break;
+            default:
+                current_op_ = 0;
+                fail("type-" + std::to_string(pm4::type(header)) + " packet " + hex(header) + " at dword " +
+                     std::to_string(i) + " is not modelled");
+        }
+        const uint32_t n = pm4::body_dwords(header);
+        if (i + 1 + n > count) {
+            current_op_ = pm4::opcode(header);
+            fail("packet at dword " + std::to_string(i) + " runs past the end of its buffer (" + std::to_string(n) +
+                 " body dwords, " + std::to_string(count - i - 1) + " left)");
+        }
+        current_op_ = pm4::opcode(header);
+        packet(current_op_, dwords + i + 1, n, depth);
+        i += 1 + n;
+    }
+}
+
+void CommandProcessor::set_regs(uint32_t base, const uint32_t* body, uint32_t n, const char* what) {
+    if (n < 2) fail(std::string(what) + " without a value");
+    const uint32_t first = base + (body[0] & 0xFFFFu);
+    if (first + (n - 1) > regs_.size()) fail(std::string(what) + " past the register file");
+    std::memcpy(&regs_[first], body + 1, (n - 1) * sizeof(uint32_t));
+}
+
+void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
+    if (n < 6) fail("WAIT_REG_MEM with " + std::to_string(n) + " body dwords");
+    const uint32_t control = body[0];
+    if ((control & 0x10u) == 0) fail("WAIT_REG_MEM on a register is not modelled yet");
+    const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~3u);
+    const uint32_t reference = body[3];
+    const uint32_t mask = body[4];
+    const auto func = static_cast<pm4::Compare>(control & 7u);
+    const auto* word = gpu_pointer<const volatile uint32_t>(address);
+    auto done = [&] {
+        const uint32_t v = *word & mask;
+        switch (func) {
+            case pm4::Compare::Always: return true;
+            case pm4::Compare::Less: return v < reference;
+            case pm4::Compare::LessEqual: return v <= reference;
+            case pm4::Compare::Equal: return v == reference;
+            case pm4::Compare::NotEqual: return v != reference;
+            case pm4::Compare::GreaterEqual: return v >= reference;
+            case pm4::Compare::Greater: return v > reference;
+        }
+        fail("WAIT_REG_MEM compare function 7 is reserved");
+    };
+    const auto start = std::chrono::steady_clock::now();
+    bool warned = false;
+    while (!done()) {
+        if (stop_ != nullptr && *stop_) fail("queue stopped during WAIT_REG_MEM on " + hex(address));
+        if (!warned && std::chrono::steady_clock::now() - start > std::chrono::seconds(5)) {
+            std::fprintf(stderr, "[ps4] GPU %s: still waiting on %s (reference %s, mask %s) after 5 s\n",
+                         name_.c_str(), hex(address).c_str(), hex(reference).c_str(), hex(mask).c_str());
+            warned = true;
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+}
+
+void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t address, uint32_t lo, uint32_t hi) {
+    // Earlier work is complete when the packet runs: the command processor is in order.
+    switch (data_sel) {
+        case pm4::kDataSelNone: break;
+        case pm4::kDataSelLow32:
+            *gpu_pointer<volatile uint32_t>(address) = lo;
+            break;
+        case pm4::kDataSel64:
+            *gpu_pointer<volatile uint64_t>(address) = (static_cast<uint64_t>(hi) << 32) | lo;
+            break;
+        default: fail("end-of-pipe data select " + std::to_string(data_sel) + " is not modelled yet");
+    }
+    if (int_sel != pm4::kIntSelNone) fail("end-of-pipe interrupts (graphics events) are not modelled yet");
+}
+
+void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int depth) {
+    switch (op) {
+        case pm4::kNop: return;  // also carries driver markers; nothing to do
+        case pm4::kIndirectBuffer: {
+            if (n < 3) fail("INDIRECT_BUFFER with " + std::to_string(n) + " body dwords");
+            if (depth >= kMaxIndirectDepth) fail("indirect buffers nested deeper than " + std::to_string(kMaxIndirectDepth));
+            const uint64_t address = (static_cast<uint64_t>(body[1] & 0xFFFFu) << 32) | (body[0] & ~3u);
+            const uint32_t size = body[2] & 0xFFFFFu;
+            execute_at_depth(gpu_pointer<const uint32_t>(address), size, depth + 1);
+            current_op_ = op;
+            return;
+        }
+        case pm4::kWriteData: {
+            if (n < 4) fail("WRITE_DATA with " + std::to_string(n) + " body dwords");
+            const uint32_t dst = (body[0] >> 8) & 0xFu;
+            const bool one_address = (body[0] & (1u << 16)) != 0;
+            const uint32_t values = n - 3;
+            if (dst == pm4::kWriteDstRegister) {
+                const uint32_t reg = body[1] & 0xFFFFu;
+                if (reg + (one_address ? 1 : values) > regs_.size()) fail("WRITE_DATA past the register file");
+                for (uint32_t k = 0; k < values; ++k) regs_[reg + (one_address ? 0 : k)] = body[3 + k];
+                return;
+            }
+            if (dst != pm4::kWriteDstMemorySync && dst != pm4::kWriteDstTcL2 && dst != pm4::kWriteDstMemoryAsync) {
+                fail("WRITE_DATA destination " + std::to_string(dst) + " is not modelled yet");
+            }
+            const uint64_t address = (static_cast<uint64_t>(body[2]) << 32) | (body[1] & ~3u);
+            auto* out = gpu_pointer<volatile uint32_t>(address);
+            for (uint32_t k = 0; k < values; ++k) out[one_address ? 0 : k] = body[3 + k];
+            return;
+        }
+        case pm4::kWaitRegMem: wait_reg_mem(body, n); return;
+        case pm4::kEventWrite: {
+            const uint32_t index = (body[0] >> 8) & 0xFu;
+            // Index 0 (other), 4 (partial flushes) and 7 (cache flushes) only order or flush
+            // work; this processor runs in order on coherent memory, so they have no effect.
+            if (index == 0 || index == 4 || index == 7) return;
+            fail("EVENT_WRITE with event index " + std::to_string(index) + " (event type " +
+                 std::to_string(body[0] & 0x3Fu) + ") is not modelled yet");
+        }
+        case pm4::kEventWriteEop: {
+            if (n < 5) fail("EVENT_WRITE_EOP with " + std::to_string(n) + " body dwords");
+            const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~3u);
+            end_of_pipe((body[2] >> 29) & 7u, (body[2] >> 24) & 3u, address, body[3], body[4]);
+            return;
+        }
+        case pm4::kReleaseMem: {
+            if (n < 6) fail("RELEASE_MEM with " + std::to_string(n) + " body dwords");
+            const uint64_t address = (static_cast<uint64_t>(body[3]) << 32) | (body[2] & ~3u);
+            end_of_pipe((body[1] >> 29) & 7u, (body[1] >> 24) & 7u, address, body[4], body[5]);
+            return;
+        }
+        case pm4::kAcquireMem: return;  // cache invalidation: memory is coherent here
+        case pm4::kSetConfigReg: set_regs(pm4::kConfigRegBase, body, n, "SET_CONFIG_REG"); return;
+        case pm4::kSetContextReg: set_regs(pm4::kContextRegBase, body, n, "SET_CONTEXT_REG"); return;
+        case pm4::kSetShReg: set_regs(pm4::kShRegBase, body, n, "SET_SH_REG"); return;
+        case pm4::kSetUconfigReg: set_regs(pm4::kUconfigRegBase, body, n, "SET_UCONFIG_REG"); return;
+        default: fail("packet is not modelled yet");
+    }
+}
+
+// ---- GpuQueue ----------------------------------------------------------------
+
+GpuQueue::GpuQueue(std::string name) : name_(std::move(name)), cp_(name_, &stop_), thread_([this] { run(); }) {}
+
+GpuQueue::~GpuQueue() {
+    {
+        const std::lock_guard<std::mutex> guard(lock_);
+        stop_ = true;
+    }
+    changed_.notify_all();
+    thread_.join();
+}
+
+void GpuQueue::submit(Job job) {
+    {
+        const std::lock_guard<std::mutex> guard(lock_);
+        jobs_.push_back(std::move(job));
+    }
+    changed_.notify_all();
+}
+
+void GpuQueue::wait_idle() {
+    std::unique_lock<std::mutex> guard(lock_);
+    changed_.wait(guard, [&] { return (jobs_.empty() && !busy_) || error_ != nullptr; });
+    if (error_ != nullptr) {
+        auto e = error_;
+        error_ = nullptr;
+        jobs_.clear();
+        std::rethrow_exception(e);
+    }
+}
+
+void GpuQueue::run() {
+    for (;;) {
+        Job job;
+        {
+            std::unique_lock<std::mutex> guard(lock_);
+            changed_.wait(guard, [&] { return stop_ || (!jobs_.empty() && error_ == nullptr); });
+            if (stop_) return;
+            job = std::move(jobs_.front());
+            jobs_.pop_front();
+            busy_ = true;
+        }
+        try {
+            job(cp_);
+        } catch (const std::exception& e) {
+            if (errors_fatal()) ps4::guest_fatal(("GPU queue " + name_).c_str(), e.what());
+            const std::lock_guard<std::mutex> guard(lock_);
+            error_ = std::current_exception();
+        }
+        {
+            const std::lock_guard<std::mutex> guard(lock_);
+            busy_ = false;
+        }
+        changed_.notify_all();
+    }
+}
+
+}  // namespace ps4::gnm

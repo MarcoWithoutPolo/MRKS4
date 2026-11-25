@@ -28,9 +28,6 @@ PS4_REGISTER_STUB("PVT+fuoS9gU", "sceGnmDeleteEqEvent", sceGnmDeleteEqEvent);
 namespace { int64_t impl_sceGnmDestroyWorkloadStream() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmDestroyWorkloadStream", "UtObDRQiGbs"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmDestroyWorkloadStream() { return ::ps4::guest_call<&impl_sceGnmDestroyWorkloadStream>("sceGnmDestroyWorkloadStream"); }
 PS4_REGISTER_STUB("UtObDRQiGbs", "sceGnmDestroyWorkloadStream", sceGnmDestroyWorkloadStream);
-namespace { int64_t impl_sceGnmDingDong() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmDingDong", "bX5IbRvECXk"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmDingDong() { return ::ps4::guest_call<&impl_sceGnmDingDong>("sceGnmDingDong"); }
-PS4_REGISTER_STUB("bX5IbRvECXk", "sceGnmDingDong", sceGnmDingDong);
 namespace { int64_t impl_sceGnmDingDongForWorkload() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmDingDongForWorkload", "byXlqupd8cE"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmDingDongForWorkload() { return ::ps4::guest_call<&impl_sceGnmDingDongForWorkload>("sceGnmDingDongForWorkload"); }
 PS4_REGISTER_STUB("byXlqupd8cE", "sceGnmDingDongForWorkload", sceGnmDingDongForWorkload);
@@ -172,9 +169,6 @@ PS4_REGISTER_STUB("26PM5Mzl8zc", "sceGnmLogicalCuIndexToPhysicalCuIndex", sceGnm
 namespace { int64_t impl_sceGnmLogicalCuMaskToPhysicalCuMask() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmLogicalCuMaskToPhysicalCuMask", "RU74kek-N0c"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmLogicalCuMaskToPhysicalCuMask() { return ::ps4::guest_call<&impl_sceGnmLogicalCuMaskToPhysicalCuMask>("sceGnmLogicalCuMaskToPhysicalCuMask"); }
 PS4_REGISTER_STUB("RU74kek-N0c", "sceGnmLogicalCuMaskToPhysicalCuMask", sceGnmLogicalCuMaskToPhysicalCuMask);
-namespace { int64_t impl_sceGnmMapComputeQueue() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmMapComputeQueue", "29oKvKXzEZo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmMapComputeQueue() { return ::ps4::guest_call<&impl_sceGnmMapComputeQueue>("sceGnmMapComputeQueue"); }
-PS4_REGISTER_STUB("29oKvKXzEZo", "sceGnmMapComputeQueue", sceGnmMapComputeQueue);
 namespace { int64_t impl_sceGnmMapComputeQueueWithPriority() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmMapComputeQueueWithPriority", "A+uGq+3KFtQ"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmMapComputeQueueWithPriority() { return ::ps4::guest_call<&impl_sceGnmMapComputeQueueWithPriority>("sceGnmMapComputeQueueWithPriority"); }
 PS4_REGISTER_STUB("A+uGq+3KFtQ", "sceGnmMapComputeQueueWithPriority", sceGnmMapComputeQueueWithPriority);
@@ -250,9 +244,6 @@ PS4_REGISTER_STUB("Ga6r7H6Y0RI", "sceGnmSubmitAndFlipCommandBuffersForWorkload",
 namespace { int64_t impl_sceGnmSubmitCommandBuffersForWorkload() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSubmitCommandBuffersForWorkload", "jRcI8VcgTz4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmSubmitCommandBuffersForWorkload() { return ::ps4::guest_call<&impl_sceGnmSubmitCommandBuffersForWorkload>("sceGnmSubmitCommandBuffersForWorkload"); }
 PS4_REGISTER_STUB("jRcI8VcgTz4", "sceGnmSubmitCommandBuffersForWorkload", sceGnmSubmitCommandBuffersForWorkload);
-namespace { int64_t impl_sceGnmUnmapComputeQueue() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmUnmapComputeQueue", "ArSg-TGinhk"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmUnmapComputeQueue() { return ::ps4::guest_call<&impl_sceGnmUnmapComputeQueue>("sceGnmUnmapComputeQueue"); }
-PS4_REGISTER_STUB("ArSg-TGinhk", "sceGnmUnmapComputeQueue", sceGnmUnmapComputeQueue);
 namespace { int64_t impl_sceGnmUpdateGsShader() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmUpdateGsShader", "nLM2i2+65hA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmUpdateGsShader() { return ::ps4::guest_call<&impl_sceGnmUpdateGsShader>("sceGnmUpdateGsShader"); }
 PS4_REGISTER_STUB("nLM2i2+65hA", "sceGnmUpdateGsShader", sceGnmUpdateGsShader);

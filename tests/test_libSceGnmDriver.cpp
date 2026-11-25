@@ -1,0 +1,118 @@
+// Tests for libSceGnmDriver (AGENTS.md §4): native API ps4::libSceGnmDriver::*.
+//
+// Command streams are built here from the PM4 packet format (AMD GCN documentation) and run
+// through a mapped compute queue; GPU errors are made non-fatal so the tests can see them.
+
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+#include "ps4/libSceGnmDriver.h"
+#include "test_framework.hpp"
+
+namespace gd = ps4::libSceGnmDriver;
+
+namespace {
+
+uint32_t type3(uint32_t op, uint32_t body) { return (3u << 30) | ((body - 1) << 16) | (op << 8); }
+uint32_t lo(const void* p) { return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p)); }
+uint32_t hi(const void* p) { return static_cast<uint32_t>(reinterpret_cast<uint64_t>(p) >> 32); }
+
+constexpr uint32_t kNop = 0x10, kWriteData = 0x37, kWaitRegMem = 0x3C, kIndirectBuffer = 0x3F,
+                   kReleaseMem = 0x49, kSetShReg = 0x76;
+
+// A 256-byte aligned ring the GPU reads and the word it reports its read offset in.
+struct Ring {
+    alignas(256) uint32_t dw[256] = {};
+    alignas(4) volatile uint32_t read_ptr = 0xFFFF;
+    uint32_t wp = 0;
+    void put(std::initializer_list<uint32_t> v) {
+        for (uint32_t x : v) dw[wp++ % 256] = x;
+    }
+};
+
+}  // namespace
+
+TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
+    gd::set_gpu_errors_fatal(false);
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(0, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));  // sceGnmMapComputeQueue
+    CHECK(q > 0);
+    CHECK_EQ(ring.read_ptr, 0u);
+    CHECK_THROWS_WITH(gd::sceGnmMapComputeQueue(0, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr)),
+                      "already mapped");
+
+    // WRITE_DATA to memory, a NOP, and an indirect buffer that writes a 64-bit RELEASE_MEM value.
+    static uint32_t out[4] = {};
+    static uint64_t label = 0;
+    static uint32_t ib[16];
+    uint32_t n = 0;
+    ib[n++] = type3(kReleaseMem, 6);
+    ib[n++] = 0;                    // event control
+    ib[n++] = 2u << 29;             // DATA_SEL: 64-bit data, no interrupt
+    ib[n++] = lo(&label);
+    ib[n++] = hi(&label);
+    ib[n++] = 0x89ABCDEFu;
+    ib[n++] = 0x01234567u;
+    ring.put({type3(kWriteData, 5), 5u << 8, lo(out), hi(out), 11, 22});
+    ring.put({type3(kNop, 2), 0xDEAD, 0xBEEF});
+    ring.put({type3(kIndirectBuffer, 3), lo(ib), hi(ib) & 0xFFFF, n});
+    ring.put({type3(kSetShReg, 3), 0x10, 7, 8});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);  // sceGnmDingDong
+    gd::wait_gpu_idle();
+    CHECK_EQ(out[0], 11u);
+    CHECK_EQ(out[1], 22u);
+    CHECK_EQ(label, uint64_t{0x0123456789ABCDEFull});
+    CHECK_EQ(ring.read_ptr, ring.wp);
+
+    // WAIT_REG_MEM blocks the queue until the CPU writes the awaited value.
+    static volatile uint32_t flag = 0;
+    ring.put({type3(kWaitRegMem, 6), 0x10u | 3u /* memory, equal */, lo(const_cast<uint32_t*>(&flag)),
+              hi(const_cast<uint32_t*>(&flag)), 5, 0xFFFFFFFFu, 10});
+    ring.put({type3(kWriteData, 4), 5u << 8, lo(out + 2), hi(out + 2), 33});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(out[2], 0u);  // still waiting: the write after the wait has not happened
+    flag = 5;
+    gd::wait_gpu_idle();
+    CHECK_EQ(out[2], 33u);
+
+    // Packets the driver does not model yet fail loudly instead of being skipped.
+    ring.put({type3(0x2D, 2), 3, 2});  // DRAW_INDEX_AUTO
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "opcode 0x2d");
+    ring.put({type3(kWriteData, 4), 3u << 8, 0, 0, 1});  // WRITE_DATA to GDS
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "destination 3");
+
+    CHECK_THROWS_WITH(gd::sceGnmDingDong(static_cast<uint32_t>(q), 256), "outside the ring");
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);  // sceGnmUnmapComputeQueue
+    CHECK_THROWS_WITH(gd::sceGnmDingDong(static_cast<uint32_t>(q), 0), "not mapped");
+    CHECK_THROWS_WITH(gd::sceGnmMapComputeQueue(7, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr)),
+                      "out of range");
+    CHECK_THROWS_WITH(gd::sceGnmMapComputeQueue(0, 1, ring.dw, 100, const_cast<uint32_t*>(&ring.read_ptr)),
+                      "power of two");
+    CHECK_THROWS_WITH(gd::sceGnmMapComputeQueue(0, 1, ring.dw + 1, 64, const_cast<uint32_t*>(&ring.read_ptr)),
+                      "aligned");
+}
+
+TEST_CASE(compute_ring_wraps_around) {
+    gd::set_gpu_errors_fatal(false);
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(1, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    static uint32_t out = 0;
+    for (int i = 0; i < 250; ++i) ring.dw[i] = 0x80000000u;  // type-2 fillers
+    ring.wp = 250;  // a packet that starts near the end of the ring and continues at its start
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), 250);
+    ring.put({type3(kWriteData, 4), 5u << 8, lo(&out), hi(&out), 99});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp % 256);
+    gd::wait_gpu_idle();
+    CHECK_EQ(out, 99u);
+    CHECK_EQ(ring.read_ptr, ring.wp % 256);
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
+int main() { return tf::run_all(); }

@@ -19,6 +19,27 @@ PS4_API int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb_gpu_
                                                   int64_t flip_arg);
 PS4_API int32_t sceGnmSubmitDone();
 
+// ---- Asynchronous compute queues (src/compute_queue.cpp) ----
+inline constexpr uint32_t kComputePipes = 7;   // compute pipes a title may map
+inline constexpr uint32_t kQueuesPerPipe = 8;
+
+/// Maps a compute ring: `ring_size_dw` (a power of two, >= 64) dwords at `ring_base` (256-byte
+/// aligned) and a word the GPU writes its read offset (dwords) to. Returns the queue id (1, 2,
+/// ...). Bad arguments and a pipe/queue pair mapped twice throw (error codes not referenced).
+PS4_API int32_t sceGnmMapComputeQueue(uint32_t pipe_id, uint32_t queue_id, void* ring_base, uint32_t ring_size_dw,
+                                      void* read_ptr);
+/// The ring holds packets up to `next_offset_dw`: the queue's thread runs them (wrapping at the
+/// ring end), then writes `next_offset_dw` to the read pointer.
+PS4_API void sceGnmDingDong(uint32_t queue_id, uint32_t next_offset_dw);
+/// Waits for the queue's work, then unmaps it.
+PS4_API int32_t sceGnmUnmapComputeQueue(uint32_t queue_id);
+
+/// Waits until every GPU queue is idle; rethrows a GPU failure when errors are not fatal.
+PS4_API void wait_gpu_idle();
+/// GPU failures abort the process by default (like guest failures); tests turn that off to
+/// see them from wait_gpu_idle().
+PS4_API void set_gpu_errors_fatal(bool fatal);
+
 }  // namespace ps4::libSceGnmDriver
 
 // ---- Guest entry points (System V ABI). Never throw: failures abort via guest_call. ----

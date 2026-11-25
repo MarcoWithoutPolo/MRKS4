@@ -1,0 +1,93 @@
+#pragma once
+// The GPU back end of libSceGnmDriver: reads PM4 command streams the title builds and carries
+// out their effects. Stage G1 (docs/gpu.md): memory writes, waits and register state are
+// modelled; draws and dispatches are counted but not rendered yet.
+//
+// GPU addresses are guest virtual addresses: the PS4 CPU and GPU share one address space, and
+// relinked titles keep their guest addresses, so a GPU address is directly a host pointer.
+
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <exception>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace ps4::gnm {
+
+/// Executes PM4 packets. Unknown or unsupported packets throw std::runtime_error naming the
+/// opcode and where it was found.
+class CommandProcessor {
+public:
+    /// `stop` (may be null) aborts a WAIT_REG_MEM that is still waiting when it turns true.
+    CommandProcessor(std::string name, const std::atomic<bool>* stop);
+
+    void execute(const uint32_t* dwords, std::size_t count);
+
+    /// Register file value (dword register index, e.g. 0xA000 + n for context registers).
+    uint32_t reg(uint32_t index) const { return regs_.at(index); }
+    uint64_t draws_skipped() const { return draws_skipped_; }
+    uint64_t dispatches_skipped() const { return dispatches_skipped_; }
+
+private:
+    void execute_at_depth(const uint32_t* dwords, std::size_t count, int depth);
+    void packet(uint32_t op, const uint32_t* body, uint32_t n, int depth);
+    void set_regs(uint32_t base, const uint32_t* body, uint32_t n, const char* what);
+    void wait_reg_mem(const uint32_t* body, uint32_t n);
+    void end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t address, uint32_t lo, uint32_t hi);
+    [[noreturn]] void fail(const std::string& what) const;
+
+    std::string name_;
+    const std::atomic<bool>* stop_;
+    std::vector<uint32_t> regs_;
+    uint64_t draws_skipped_ = 0;
+    uint64_t dispatches_skipped_ = 0;
+    uint32_t current_op_ = 0;
+};
+
+/// One hardware queue: jobs run in submission order on the queue's own thread, the way a GPU
+/// ring is consumed asynchronously from the CPU that fills it.
+class GpuQueue {
+public:
+    using Job = std::function<void(CommandProcessor&)>;
+
+    explicit GpuQueue(std::string name);
+    ~GpuQueue();
+    GpuQueue(const GpuQueue&) = delete;
+    GpuQueue& operator=(const GpuQueue&) = delete;
+
+    void submit(Job job);
+    /// Blocks until every submitted job ran. Rethrows the first job failure when GPU errors
+    /// are not fatal (tests); with fatal errors (the default) a failure already aborted.
+    void wait_idle();
+
+private:
+    void run();
+
+    std::string name_;
+    std::atomic<bool> stop_{false};
+    CommandProcessor cp_;
+    std::mutex lock_;
+    std::condition_variable changed_;
+    std::deque<Job> jobs_;
+    bool busy_ = false;
+    std::exception_ptr error_;
+    std::thread thread_;
+};
+
+/// Whether a GPU job failure aborts the process (default) like a guest-side failure, or is
+/// kept for wait_idle() to rethrow (unit tests).
+void set_errors_fatal(bool fatal);
+bool errors_fatal();
+
+template <typename T>
+T* gpu_pointer(uint64_t address) {
+    return reinterpret_cast<T*>(static_cast<uintptr_t>(address));
+}
+
+}  // namespace ps4::gnm

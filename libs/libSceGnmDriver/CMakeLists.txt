@@ -1,1 +1,1 @@
-ps4_add_library(libSceGnmDriver)
+ps4_add_library(libSceGnmDriver LINK Threads::Threads)

@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 0/95 -->
+<!-- progress: 3/95 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -14,7 +14,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmDebugHardwareStatus` `qpGITzPE+Zc`
 - [ ] `sceGnmDeleteEqEvent` `PVT+fuoS9gU`
 - [ ] `sceGnmDestroyWorkloadStream` `UtObDRQiGbs`
-- [ ] `sceGnmDingDong` `bX5IbRvECXk`
+- [x] `sceGnmDingDong` `bX5IbRvECXk`
 - [ ] `sceGnmDingDongForWorkload` `byXlqupd8cE`
 - [ ] `sceGnmDisableMipStatsReport` `HHo1BAljZO8`
 - [ ] `sceGnmDispatchDirect` `0BzLGljcwBo`
@@ -62,7 +62,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmIsUserPaEnabled` `jg33rEKLfVs`
 - [ ] `sceGnmLogicalCuIndexToPhysicalCuIndex` `26PM5Mzl8zc`
 - [ ] `sceGnmLogicalCuMaskToPhysicalCuMask` `RU74kek-N0c`
-- [ ] `sceGnmMapComputeQueue` `29oKvKXzEZo`
+- [x] `sceGnmMapComputeQueue` `29oKvKXzEZo`
 - [ ] `sceGnmMapComputeQueueWithPriority` `A+uGq+3KFtQ`
 - [ ] `sceGnmRegisterGnmLiveCallbackConfig` `t7-VbMosbR4`
 - [ ] `sceGnmRequestFlipAndSubmitDone` `gObODli-OH8`
@@ -91,7 +91,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmSubmitCommandBuffers` `zwY0YV91TTI`
 - [ ] `sceGnmSubmitCommandBuffersForWorkload` `jRcI8VcgTz4`
 - [ ] `sceGnmSubmitDone` `yvZ73uQUqrk`
-- [ ] `sceGnmUnmapComputeQueue` `ArSg-TGinhk`
+- [x] `sceGnmUnmapComputeQueue` `ArSg-TGinhk`
 - [ ] `sceGnmUpdateGsShader` `nLM2i2+65hA`
 - [ ] `sceGnmUpdateHsShader` `GNlx+y7xPdE`
 - [ ] `sceGnmUpdatePsShader350` `mLVL7N7BVBg`
