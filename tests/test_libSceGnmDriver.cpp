@@ -503,11 +503,15 @@ TEST_CASE(draws_and_dispatches_find_their_shader_programs) {
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     gd::wait_gpu_idle();
     CHECK(gd::shaders_seen() >= 2);  // shaders_seen: the program as vertex and as compute shader
+    // The draw's vertex shader (v_mov_b32 v0, 0) translates: draws_with_shaders_ready.
+    CHECK(gd::draws_with_shaders_ready() >= 1);
+    const uint64_t blocked = gd::draws_with_shaders_blocked();  // draws_with_shaders_blocked
     const uint64_t seen = gd::shaders_seen();
     ring.put({type3(0x2D, 2), 3, 2});  // the same programs again: nothing new
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     gd::wait_gpu_idle();
     CHECK_EQ(gd::shaders_seen(), seen);
+    CHECK_EQ(gd::draws_with_shaders_blocked(), blocked);
     // A stage bound to an unaligned or missing program fails loudly.
     ring.put({type3(kSetShReg, 3), 0x48, 0, 0});
     ring.put({type3(0x2D, 2), 3, 2});

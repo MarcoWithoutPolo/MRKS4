@@ -46,12 +46,12 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Audio, input and network setup | 5 | in progress: audio plays, ATRAC9 decoder built (AJM batches not reached), network set up offline | `███████████████░░░░░` 75.0% |
 | GPU command processing (stage G1) | 10 | done: the title runs its main loop at 60 flips/s (~2000 draws, ~38 dispatches per frame, counted not rendered) | `████████████████████` 100.0% |
 | First frame on screen (stage G2) | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| Start menu rendered (stage G3: shaders, draws, textures) | 25 | in progress: shaders decode and translate to valid SPIR-V (34 of 275); next: descriptor tables, fetch shaders, control flow | `██░░░░░░░░░░░░░░░░░░` 12.0% |
+| Start menu rendered (stage G3: shaders, draws, textures) | 25 | in progress: shaders translate at draw time for 75.7% of draws (descriptor tables, fetch shaders); next: control flow, then pipelines and drawing | `████░░░░░░░░░░░░░░░░` 20.0% |
 | In-game | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Overall** | **100** | | `█████████░░░░░░░░░░░` 47.0% |
+| **Overall** | **100** | | `██████████░░░░░░░░░░` 49.0% |
 
-Last run (2026-11-25): stops at `timeout after 40 s`.
+Last run (2026-11-25): stops at `main loop at 40-60 flips/s; shaders translate for 75.7% of draws, nothing rendered yet (stage G3)`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 

@@ -45,8 +45,8 @@
     {
       "name": "Start menu rendered (stage G3: shaders, draws, textures)",
       "weight": 25,
-      "percent": 12,
-      "status": "in progress: shaders decode and translate to valid SPIR-V (34 of 275); next: descriptor tables, fetch shaders, control flow"
+      "percent": 20,
+      "status": "in progress: shaders translate at draw time for 75.7% of draws (descriptor tables, fetch shaders); next: control flow, then pipelines and drawing"
     },
     {
       "name": "In-game",
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "timeout after 40 s"
+    "stopped_at": "main loop at 40-60 flips/s; shaders translate for 75.7% of draws, nothing rendered yet (stage G3)"
   }
 }

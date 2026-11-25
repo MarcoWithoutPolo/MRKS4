@@ -29,6 +29,9 @@ PS4_API int32_t sceGnmSubmitDone();
 PS4_API uint64_t submit_done_calls();
 /// Distinct shader programs the GPU has seen bound to draws and dispatches.
 PS4_API uint64_t shaders_seen();
+/// Draws whose vertex and pixel shaders translated to SPIR-V, and draws blocked by one that did not.
+PS4_API uint64_t draws_with_shaders_ready();
+PS4_API uint64_t draws_with_shaders_blocked();
 
 // ---- Command builders (src/command_builder.cpp): write packets, return dwords written ----
 /// Resets the compute (dispatch) register state. Writes a 3-dword driver packet; throws for a

@@ -1,0 +1,231 @@
+// Draw-time shader translation (see draw_shaders.hpp).
+//
+// Registers (GFX7, Linux amdgpu gfx_7_2_d.h / gfx_7_2_sh_mask.h): SPI_SHADER_PGM_RSRC2_VS 0x2C4B
+// and _PS 0x2C0B (USER_SGPR in bits [5:1]); SPI_SHADER_USER_DATA_VS_0 0x2C4C and _PS_0 0x2C0C
+// (16 each); SPI_PS_INPUT_CNTL_0..31 0xA191.. (OFFSET [5:0], FLAT_SHADE bit 10).
+
+#include "draw_shaders.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+
+#if defined(_WIN32)
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#endif
+
+#include "pm4.hpp"
+#include "ps4/gcn.h"
+#include "ps4/gcn_translate.h"
+#include "shaders.hpp"
+
+namespace ps4::gnm {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr uint32_t kRsrc2Vs = 0x2C4B, kUserDataVs = 0x2C4C, kRsrc2Ps = 0x2C0B, kUserDataPs = 0x2C0C;
+constexpr uint32_t kPsInputCntl0 = 0xA191;
+constexpr std::size_t kMaxFetchDwords = 4096;
+
+struct Key {
+    gcn::ShaderKind kind;
+    uint64_t program;
+    uint64_t fetch;
+    uint32_t user_sgprs;
+    std::vector<int8_t> inputs;  // pixel shaders: SPI_PS_INPUT_CNTL offsets
+    bool operator<(const Key& o) const {
+        return std::tie(kind, program, fetch, user_sgprs, inputs) < std::tie(o.kind, o.program, o.fetch, o.user_sgprs, o.inputs);
+    }
+};
+
+std::mutex g_lock;  // guards everything below; guest_readable's cache has its own lock
+// Process-lifetime caches (never destroyed, like the GPU queues).
+auto& g_decoded = *new std::map<uint64_t, std::vector<gcn::Instruction>>();  // program hash -> decoded
+auto& g_fetch = *new std::map<uint64_t, std::vector<gcn::Instruction>>();    // fetch address -> decoded
+auto& g_vs_calls = *new std::map<uint64_t, int>();                           // VS hash -> S_SWAPPC_B64 index or -1
+auto& g_translations = *new std::map<Key, std::vector<std::unique_ptr<gcn::Translation>>>();
+auto& g_failed = *new std::map<Key, std::string>();
+auto& g_reasons = *new std::set<std::string>();
+auto& g_blocked_by = *new std::map<std::string, uint64_t>();  // reason kind -> draws blocked
+
+std::string reason_kind(const std::string& reason) { return reason.substr(0, reason.find(" (")); }
+DrawShaderStats g_stats;
+
+gcn::DrawValues draw_values(const std::vector<uint32_t>& regs, uint32_t user_data_base) {
+    gcn::DrawValues v;
+    for (uint32_t i = 0; i < 16; ++i) v.user_data[i] = regs[user_data_base + i];
+    v.read_memory = [](uint64_t address, uint32_t count, uint32_t* out) {
+        if (!guest_readable(address, uint64_t{count} * 4)) return false;
+        std::memcpy(out, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), std::size_t{count} * 4);
+        return true;
+    };
+    return v;
+}
+
+const std::vector<gcn::Instruction>& decoded(const ShaderProgram& p) {
+    auto it = g_decoded.find(p.hash);
+    if (it == g_decoded.end()) {
+        it = g_decoded.emplace(p.hash, gcn::decode_program(p.code.data(), p.code.size())).first;
+    }
+    return it->second;
+}
+
+// The fetch program a vertex shader calls: S_SWAPPC_B64 with the address in user data.
+const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_program, const std::vector<gcn::Instruction>& vs,
+                                                   const gcn::DrawValues& draw, uint32_t user_sgprs, uint64_t* address) {
+    *address = 0;
+    auto call = g_vs_calls.find(vs_program.hash);
+    if (call == g_vs_calls.end()) {
+        int index = -1;
+        for (std::size_t i = 0; i < vs.size() && index < 0; ++i) {
+            if (std::strcmp(vs[i].name, "S_SWAPPC_B64") == 0) index = static_cast<int>(i);
+        }
+        call = g_vs_calls.emplace(vs_program.hash, index).first;
+    }
+    if (call->second < 0) return nullptr;
+    const uint32_t src = vs[static_cast<std::size_t>(call->second)].src[0];
+    if (src + 1 >= user_sgprs) throw std::runtime_error("fetch shader address is not user data");
+    *address = (static_cast<uint64_t>(draw.user_data[src + 1] & 0xFFFFu) << 32) | draw.user_data[src];
+    auto it = g_fetch.find(*address);
+    if (it != g_fetch.end()) return &it->second;
+    std::vector<gcn::Instruction> program;
+    const auto* words = reinterpret_cast<const uint32_t*>(static_cast<uintptr_t>(*address));
+    std::size_t pos = 0;
+    while (true) {
+        if (pos + 3 > kMaxFetchDwords || !guest_readable(*address + pos * 4, 12)) {
+            throw std::runtime_error("fetch shader is not readable or has no S_SETPC_B64");
+        }
+        program.push_back(gcn::decode(words + pos, kMaxFetchDwords - pos, 0));
+        pos += program.back().size;
+        if (std::strcmp(program.back().name, "S_SETPC_B64") == 0) break;
+    }
+    return &g_fetch.emplace(*address, std::move(program)).first->second;
+}
+
+// Finds or makes the translation of one stage; false (reported once) when it cannot be made.
+bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, const ShaderProgram& program) {
+    const bool vs = kind == gcn::ShaderKind::Vertex;
+    const uint32_t user_sgprs = (regs[vs ? kRsrc2Vs : kRsrc2Ps] >> 1) & 0x1Fu;
+    const gcn::DrawValues draw = draw_values(regs, vs ? kUserDataVs : kUserDataPs);
+    Key key{kind, program.address, 0, user_sgprs, {}};
+    gcn::TranslateOptions options;
+    options.kind = kind;
+    options.user_sgprs = std::min<uint32_t>(user_sgprs, 16);
+    if (!vs) {
+        for (uint32_t i = 0; i < 32; ++i) {
+            options.ps_input_location[i] = static_cast<int8_t>(regs[kPsInputCntl0 + i] & 0x3Fu);
+            key.inputs.push_back(options.ps_input_location[i]);
+        }
+    }
+    try {
+        const auto& prog = decoded(program);
+        if (vs) options.fetch_program = fetch_program(program, prog, draw, user_sgprs, &key.fetch);
+        if (const auto failed = g_failed.find(key); failed != g_failed.end()) {
+            ++g_blocked_by[reason_kind(failed->second)];
+            return false;
+        }
+        auto& entries = g_translations[key];
+        std::vector<uint32_t> words;
+        for (const auto& t : entries) {
+            if (gcn::evaluate_loads(*t, draw, words, nullptr) && gcn::matches(*t, draw, words)) return true;
+        }
+        options.draw = &draw;
+        entries.push_back(std::make_unique<gcn::Translation>(gcn::translate(prog, options)));
+        ++g_stats.translations;
+        return true;
+    } catch (const std::exception& e) {
+        const std::string reason = e.what();
+        if (g_failed.emplace(key, reason).second) ++g_stats.failures;
+        // Log each kind of failure once (the part before any detail in parentheses).
+        const std::string kind_of = reason_kind(reason);
+        ++g_blocked_by[kind_of];
+        if (g_reasons.size() < 64 && g_reasons.insert(kind_of).second) {
+            std::fprintf(stderr, "[ps4] GPU: %s shader at 0x%llx not translated: %s\n", vs ? "vertex" : "pixel",
+                         static_cast<unsigned long long>(program.address), reason.c_str());
+        }
+        return false;
+    }
+}
+
+// Readable regions found by VirtualQuery, re-checked after a second: VirtualQuery is slow in a
+// relinked title's address space (tens of milliseconds a call), and tables are read every draw.
+struct Region {
+    uint64_t begin, end;
+    Clock::time_point checked;
+};
+std::mutex g_region_lock;
+auto& g_regions = *new std::vector<Region>();
+constexpr auto kRegionTtl = std::chrono::seconds(1);
+constexpr std::size_t kMaxRegions = 256;
+
+}  // namespace
+
+bool guest_readable(uint64_t address, uint64_t bytes) {
+    if (address == 0 || bytes == 0 || address + bytes < address) return false;
+    const uint64_t end = address + bytes;
+    const auto now = Clock::now();
+    {
+        const std::lock_guard<std::mutex> guard(g_region_lock);
+        for (const Region& r : g_regions) {
+            if (r.begin <= address && end <= r.end && now - r.checked < kRegionTtl) return true;
+        }
+    }
+#if defined(_WIN32)
+    uint64_t at = address, first = 0, last = 0;
+    while (at < end) {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(at)), &mbi, sizeof mbi) == 0) return false;
+        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) return false;
+        if (first == 0) first = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+        at = last = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    }
+    const std::lock_guard<std::mutex> guard(g_region_lock);
+    const auto stale = std::remove_if(g_regions.begin(), g_regions.end(),
+                                      [&](const Region& r) { return now - r.checked >= kRegionTtl; });
+    g_regions.erase(stale, g_regions.end());
+    if (g_regions.size() >= kMaxRegions) g_regions.erase(g_regions.begin());
+    g_regions.push_back({first, last, now});
+    return true;
+#else
+    // Other hosts: no check yet. Table pointers come from the title's own GPU state.
+    return true;
+#endif
+}
+
+bool prepare_draw_shaders(const std::vector<uint32_t>& regs) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const auto start = Clock::now();
+    bool ok = true;
+    try {
+        const auto& vs = shader_at(ShaderStage::Vertex, shader_address(regs[pm4::kSpiShaderPgmLoVs], regs[pm4::kSpiShaderPgmLoVs + 1]));
+        ok = prepare_stage(regs, gcn::ShaderKind::Vertex, vs);
+        const uint64_t ps_address = shader_address(regs[pm4::kSpiShaderPgmLoPs], regs[pm4::kSpiShaderPgmLoPs + 1]);
+        if (ps_address != 0) ok = prepare_stage(regs, gcn::ShaderKind::Pixel, shader_at(ShaderStage::Pixel, ps_address)) && ok;
+    } catch (const std::exception&) {
+        ok = false;  // the program itself is not readable: count_draw reports that loudly
+    }
+    ++(ok ? g_stats.draws_ready : g_stats.draws_blocked);
+    g_stats.nanoseconds += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
+    return ok;
+}
+
+DrawShaderStats draw_shader_stats() {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    DrawShaderStats s = g_stats;
+    s.top_blockers.assign(g_blocked_by.begin(), g_blocked_by.end());
+    std::sort(s.top_blockers.begin(), s.top_blockers.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    if (s.top_blockers.size() > 5) s.top_blockers.resize(5);
+    return s;
+}
+
+}  // namespace ps4::gnm

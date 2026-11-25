@@ -70,32 +70,51 @@ treat them as ordinary instructions.
 
 - **Lanes and registers.** One GCN lane is one invocation; every scalar and vector register the
   program uses is a Private `uint` variable (values are bit patterns; float instructions bitcast).
-- **User data.** The 16 user-data SGPRs (SPI_SHADER_USER_DATA_*) are a uniform block at set 0,
-  binding 0, copied into s0–s15 on entry.
-- **Resources.** Each V# / T# / S# the program uses becomes a binding of set 0 (storage buffer,
-  sampled image, sampler), recorded with the SGPR it came from; the draw binds what the
-  descriptor names. Buffer addresses are computed in the shader relative to the bound V# base,
-  with the stride read from the descriptor (V#: base [47:0], stride [61:48]; address = base +
-  soffset + offset + voffset + stride × index, ISA §8.1).
+- **Constants.** A uniform block at set 0, binding 0 holds the 16 user-data SGPRs
+  (SPI_SHADER_USER_DATA_*, copied into s0–s15 on entry) followed by the words of every table
+  load.
+- **Descriptor tables.** Each scalar register's draw-time source is tracked: user data, or a word
+  of an `S_LOAD_DWORD*` through a pointer whose own source is known (tables of pointers work).
+  Such loads become recipes (`Translation::loads`) that the draw evaluates from guest memory
+  (`evaluate_loads`) and passes in the constants block. Registers the shader computes have no
+  source; a descriptor or pointer built from them throws.
+- **Resources.** Each V# / T# / S# becomes a binding of set 0 (storage buffer, sampled image,
+  sampler) described by the sources of its words; the draw binds what the descriptor names.
+  Buffer addresses are computed in the shader relative to the bound V# base, with the stride read
+  from the descriptor (V#: base [47:0], stride [61:48]; address = base + soffset + offset +
+  voffset + stride × index, ISA §8.1).
+- **Specializations.** Static descriptor fields the shader's code depends on are read at
+  translation time and recorded: V# word 3 of format loads (dst_sel [11:0], nfmt [14:12], dfmt
+  [18:15]) and T# word 3 (dst_sel, type [31:28]; only 2D = 9 so far). A cached translation is
+  reused for a draw only when they still hold (`matches`).
+- **Fetch shaders.** PS4 vertex shaders begin with `S_SWAPPC_B64 s[0:1], s[0:1]`, calling a fetch
+  program (address in user data) that loads the vertex attributes and returns with
+  `S_SETPC_B64`. The draw decodes it and the translator inlines it; the cache key holds both.
 - **Inputs / outputs.** Vertex shaders: v0 = vertex index, `exp pos0` = Position, `exp paramN` =
-  location N. Pixel shaders: V_INTERP of attribute N reads location N (remapped through
-  SPI_PS_INPUT_CNTL_N), `exp mrtN` = colour location N; compressed exports are unpacked halves.
+  location N. Pixel shaders: V_INTERP of attribute N reads the location SPI_PS_INPUT_CNTL_N's
+  OFFSET [5:0] names, `exp mrtN` = colour location N; compressed exports are unpacked halves.
 - **EXEC.** Only "every lane" is modelled: EXEC may be copied, saved and restored (also through
   SGPR pairs) and put in whole-quad mode; anything that could clear lanes throws.
+- **Vertex formats.** Typed loads convert 8/16/32-bit components and the packed 2_10_10_10.
+  NFMT 6 ("snorm_ogl") is OpenGL's legacy signed-normalized mapping (2c + 1) / (2^b − 1); the
+  test title stores 16-bit positions that way. 2_10_10_10 is taken as X [9:0], Y [19:10],
+  Z [29:20], W [31:30] (AMD names list components from the most significant bit); 10_10_10_2 is
+  not translated until a title shows its order.
 
 Everything else throws `... is not translated yet`, so a draw that needs it is skipped loudly.
-`ps4rl_gcn_dis --translate --spv <dir>` translates dumped programs and reports why the rest do
-not; every translated program passes `spirv-val`. Test title, 275 vertex and pixel programs:
-34 translate. The remaining blockers, in order of how many programs they stop:
 
-1. Descriptors read from tables in memory (`S_LOAD_DWORDX4/X8` through a pointer in user data):
-   136 programs. Plan: the draw resolves each table load from guest memory and passes the
-   resolved words to the shader.
-2. Fetch shaders: vertex shaders begin with `S_SWAPPC_B64 s[0:1], s[0:1]`, calling a fetch
-   subroutine (address in user data) that loads the vertex attributes and returns with
-   S_SETPC_B64: 70 programs. Plan: inline the fetch program at translation; the cache key is
-   the pair of programs.
-3. Vector compares and branches (per-lane masks, control flow): about 25 programs.
+**At draw time** (`src/draw_shaders.cpp`) every draw's vertex shader (with its fetch shader) and
+pixel shader are translated or found in the cache, from the draw's registers (USER_SGPR count in
+SPI_SHADER_PGM_RSRC2 [5:1], user data, SPI_PS_INPUT_CNTL) and guest memory. Guest reads are
+guarded with VirtualQuery, whose answers are cached for a second because the call takes tens of
+milliseconds in a relinked title's address space. With `PS4RL_STATS=1` the stats line reports the
+share of draws whose shaders are ready, the cost per draw, and the reasons blocking most draws.
+
+Test title, main loop (about 10,000 draws a frame): shaders ready for 75.7 % of draws, about 8 µs
+of preparation per draw (debug build). What blocks the rest, by draws blocked: vector compares
+and branches (V_CMP_*: per-lane masks and control flow), then 1D images (IMAGE_SAMPLE on T# type
+8). Offline, `ps4rl_gcn_dis --translate --spv <dir>` translates dumped programs that need no
+draw-time values; every translated program passes `spirv-val`.
 
 ## Stages
 
@@ -104,4 +123,4 @@ not; every translated program passes `spirv-val`. Test title, 275 vertex and pix
 | G0 | Name every GNM import of the test title (`docs/nids_extra.csv`) | done |
 | G1 | Driver without drawing: queues, submissions, sync packets (memory writes, waits, end-of-pipe events), flips of black frames; draws/dispatches counted, not rendered | done: the test title's main loop runs at 60 flips/s (`PS4RL_STATS=1` prints the rates) |
 | G2 | First pixels: detile and present flipped buffers (applying the port gamma the title set with sceVideoOutAdjustColor_); clears and DMA packets | |
-| G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | in progress: decoder and translator (34 of 275 programs, all valid SPIR-V); next: descriptor tables, fetch shaders, control flow |
+| G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | in progress: draw-time translation with descriptor tables and fetch shaders, shaders ready for 75.7 % of the test title's draws; next: control flow, then pipelines and drawing |

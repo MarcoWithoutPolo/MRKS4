@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "pm4.hpp"
+#include "draw_shaders.hpp"
 #include "shaders.hpp"
 #include "ps4/common.hpp"
 
@@ -246,6 +247,7 @@ void CommandProcessor::count_draw() {
     } catch (const std::runtime_error& e) {
         fail(std::string("draw: ") + e.what());
     }
+    prepare_draw_shaders(regs_);  // translate (stage G3); not drawn yet
     ++draws_skipped_;
 }
 

@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "draw_shaders.hpp"
 #include "gpu.hpp"
 #include "pm4.hpp"
 #include "ps4/libSceGnmDriver.h"
@@ -49,10 +50,20 @@ void report_stats(const gnm::CommandProcessor& cp) {
     const auto now = clock::now();
     const double seconds = std::chrono::duration<double>(now - last).count();
     if (seconds < 5.0) return;
-    std::fprintf(stderr, "[ps4] stats: %.1f flips/s, %llu draws (+%llu), %llu dispatches on the graphics queue\n",
+    const gnm::DrawShaderStats sh = gnm::draw_shader_stats();
+    const uint64_t prepared = sh.draws_ready + sh.draws_blocked;
+    std::fprintf(stderr,
+                 "[ps4] stats: %.1f flips/s, %llu draws (+%llu), %llu dispatches on the graphics queue; shaders ready "
+                 "for %.1f%% of draws (%llu translations, %llu programs not translated, %.1f us/draw)\n",
                  static_cast<double>(flips) / seconds, static_cast<unsigned long long>(cp.draws_skipped()),
                  static_cast<unsigned long long>(cp.draws_skipped() - last_draws),
-                 static_cast<unsigned long long>(cp.dispatches_skipped()));
+                 static_cast<unsigned long long>(cp.dispatches_skipped()),
+                 prepared == 0 ? 0.0 : 100.0 * static_cast<double>(sh.draws_ready) / static_cast<double>(prepared),
+                 static_cast<unsigned long long>(sh.translations), static_cast<unsigned long long>(sh.failures),
+                 prepared == 0 ? 0.0 : static_cast<double>(sh.nanoseconds) / 1000.0 / static_cast<double>(prepared));
+    for (const auto& [reason, draws] : sh.top_blockers) {
+        std::fprintf(stderr, "[ps4]   blocks %llu draws: %s\n", static_cast<unsigned long long>(draws), reason.c_str());
+    }
     std::fflush(stderr);
     last = now;
     flips = 0;

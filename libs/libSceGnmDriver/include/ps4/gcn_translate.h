@@ -2,11 +2,19 @@
 // GCN -> SPIR-V shader translation (stage G3, docs/gpu.md "Shader translation").
 //
 // Model: one GCN lane is one SPIR-V invocation. Every scalar and vector register the program
-// touches is a Private 32-bit variable; the 16 user-data SGPRs (SPI_SHADER_USER_DATA_*) arrive
-// in a uniform block at binding 0 and are copied into s0..s15 on entry. Resource descriptors
-// the program uses (V# buffers, T# images, S# samplers) become further bindings of set 0; the
-// draw binds the memory or image each descriptor names. Address arithmetic stays in the
-// shader, reading stride and offsets from the descriptor words at run time.
+// touches is a Private 32-bit variable. A uniform block at binding 0 ("constants") holds the 16
+// user-data SGPRs (SPI_SHADER_USER_DATA_*), copied into s0..s15 on entry, followed by the
+// words of every table load (S_LOAD_DWORD* through a pointer that is itself user data or
+// loaded): the draw evaluates those loads from guest memory (Translation::loads) and fills the
+// block. Resource descriptors (V#, T#, S#) become further bindings of set 0, each described by
+// where its words come from; the draw binds what the descriptor names. Address arithmetic
+// stays in the shader, reading stride and offsets from the descriptor words at run time.
+//
+// A vertex shader that calls a fetch shader (S_SWAPPC_B64 at its start) has the fetch program
+// inlined: the draw supplies it. Static descriptor fields the translation needs (formats,
+// swizzles, image types) are read at translation time from the draw's values (DrawValues) and
+// recorded as specializations: a cached translation is valid for a draw whose values match
+// (matches()). evaluate_loads() reads a translation's tables for each draw.
 //
 // What is translated so far: straight-line programs (no branches; EXEC only copied, saved and
 // restored), the scalar and vector ALU instructions listed in docs/gpu.md, constant-buffer
@@ -16,6 +24,7 @@
 // loudly rather than drawn wrong.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -26,6 +35,40 @@ namespace ps4::gcn {
 
 enum class ShaderKind : uint8_t { Vertex, Pixel };
 
+/// Where a scalar dword comes from at draw time: a user-data SGPR, or a word of a table load.
+struct DwordSource {
+    enum class Kind : uint8_t { UserData, Loaded };
+    Kind kind;
+    uint32_t index;  // user-data SGPR, or slot in the table-load words
+    bool operator==(const DwordSource& o) const { return kind == o.kind && index == o.index; }
+};
+
+/// S_LOAD_DWORD* of `count` dwords at (address_hi:address_lo) + byte_offset; its words are
+/// slots first_slot .. first_slot + count - 1. Loads are listed in program order, so a pointer
+/// loaded by an earlier load is resolved first.
+struct TableLoad {
+    DwordSource address_lo, address_hi;
+    uint32_t byte_offset;
+    uint32_t count;
+    uint32_t first_slot;
+};
+
+/// The translation assumed (value(source) & mask) == value.
+struct Specialization {
+    DwordSource source;
+    uint32_t mask;
+    uint32_t value;
+};
+
+inline constexpr uint32_t kConstantWords = 256;  // user data (16) + table-load slots (240)
+
+/// A draw's values: its user data and a reader of guest memory (false when the range is not
+/// readable). Table loads read 48-bit addresses: (hi & 0xFFFF) << 32 | lo, plus the offset.
+struct DrawValues {
+    uint32_t user_data[16] = {};
+    std::function<bool(uint64_t address, uint32_t count, uint32_t* out)> read_memory;
+};
+
 struct TranslateOptions {
     ShaderKind kind = ShaderKind::Vertex;
     uint32_t user_sgprs = 16;  // SGPRs filled from user data (SPI_SHADER_PGM_RSRC2 USER_SGPR)
@@ -33,19 +76,29 @@ struct TranslateOptions {
     /// -1 keeps the attribute's own number.
     int8_t ps_input_location[32] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
                                     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    /// Vertex shaders: the fetch program the shader calls (decoded up to its S_SETPC_B64), or
+    /// null when there is none.
+    const std::vector<Instruction>* fetch_program = nullptr;
+    /// The draw being translated for. Without it, programs that need static descriptor fields
+    /// are not translated (and images are taken as 2D with RGBA channels).
+    const DrawValues* draw = nullptr;
 };
 
 /// A descriptor-set-0 binding of a translated shader.
 struct ShaderBinding {
-    enum class Kind : uint8_t { UserData, Buffer, Image, Sampler };
+    enum class Kind : uint8_t { Constants, Buffer, Image, Sampler };
     Kind kind;
     uint32_t binding;
-    uint32_t sgpr;  // first user-data SGPR of the descriptor (UserData: 0)
+    uint32_t sgpr;                         // first SGPR of the descriptor where it was used
+    std::vector<DwordSource> descriptor;   // its words (4 for V# and S#, 8 for T#)
 };
 
 struct Translation {
     std::vector<uint32_t> spirv;
-    std::vector<ShaderBinding> bindings;  // binding 0 is always the user-data block
+    std::vector<ShaderBinding> bindings;  // binding 0 is always the constants block
+    std::vector<TableLoad> loads;          // evaluated in order by the draw
+    uint32_t loaded_words = 0;             // table-load slots used
+    std::vector<Specialization> specializations;
     uint32_t param_exports = 0;  // vertex shaders: parameters written (bit n = param n)
     uint32_t inputs_read = 0;    // pixel shaders: attributes read (bit n = attr n)
     uint32_t colour_targets = 0; // pixel shaders: MRTs written (bit n = mrt n)
@@ -54,5 +107,12 @@ struct Translation {
 /// Translates a decoded program (decode_program). Throws std::runtime_error for what is not
 /// translated yet, naming the instruction.
 PS4_API Translation translate(const std::vector<Instruction>& program, const TranslateOptions& options);
+
+/// Reads the table loads of a translation for a draw: words[i] is slot i. Returns false, with
+/// the reason in *error, when a table is not readable.
+PS4_API bool evaluate_loads(const Translation& t, const DrawValues& draw, std::vector<uint32_t>& words,
+                            std::string* error);
+/// Whether a translation's specializations hold for a draw (`words` from evaluate_loads).
+PS4_API bool matches(const Translation& t, const DrawValues& draw, const std::vector<uint32_t>& words);
 
 }  // namespace ps4::gcn

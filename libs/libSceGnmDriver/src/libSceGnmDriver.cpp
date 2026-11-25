@@ -4,6 +4,7 @@
 
 #include <atomic>
 
+#include "draw_shaders.hpp"
 #include "shaders.hpp"
 
 // ---- Native implementations -------------------------------------------------
@@ -23,6 +24,8 @@ int32_t sceGnmSubmitDone() {
 uint64_t submit_done_calls() { return g_submit_done_calls.load(std::memory_order_relaxed); }
 
 uint64_t shaders_seen() { return ps4::gnm::shaders_seen(); }
+uint64_t draws_with_shaders_ready() { return ps4::gnm::draw_shader_stats().draws_ready; }
+uint64_t draws_with_shaders_blocked() { return ps4::gnm::draw_shader_stats().draws_blocked; }
 
 }  // namespace ps4::libSceGnmDriver
 

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -73,8 +74,8 @@ TEST_CASE(translate_vertex_shader_fetching_and_exporting) {
     w.push_back(kEndpgm);
     const auto t = translate_words(w, gcn::ShaderKind::Vertex);  // translate
     CHECK_EQ(t.param_exports, 1u);
-    CHECK_EQ(t.bindings.size(), 2u);  // user data + the vertex buffer
-    CHECK(t.bindings[0].kind == gcn::ShaderBinding::Kind::UserData);
+    CHECK_EQ(t.bindings.size(), 2u);  // constants + the vertex buffer
+    CHECK(t.bindings[0].kind == gcn::ShaderBinding::Kind::Constants);
     CHECK(t.bindings[1].kind == gcn::ShaderBinding::Kind::Buffer);
     CHECK_EQ(t.bindings[1].sgpr, 0u);
     check_valid(t, "vs_fetch");
@@ -137,9 +138,126 @@ TEST_CASE(translation_names_what_it_cannot_do_yet) {
     // EXEC narrowed to an unknown mask.
     const std::vector<uint32_t> exec = {sop1(4, 126, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(exec, gcn::ShaderKind::Pixel), "may clear lanes");
-    // A descriptor read through a pointer.
-    const std::vector<uint32_t> load = {smrd(2, 4, 0, 0), kEndpgm};
-    CHECK_THROWS_WITH(translate_words(load, gcn::ShaderKind::Pixel), "through pointers");
+    // A table load through a pointer the shader computed.
+    const std::vector<uint32_t> load = {sop1(3, 0, 128), smrd(2, 4, 0, 0), kEndpgm};
+    CHECK_THROWS_WITH(translate_words(load, gcn::ShaderKind::Pixel), "pointer in s0 was computed by the shader");
+    // A vertex shader calling a fetch shader nobody supplied.
+    const std::vector<uint32_t> call = {sop1(33, 0, 0), kEndpgm};
+    CHECK_THROWS_WITH(translate_words(call, gcn::ShaderKind::Vertex), "fetch shader not supplied");
+}
+
+TEST_CASE(translate_descriptors_loaded_from_tables) {
+    // s[0:1] points to a table of pointers; its first entry points to a resource table holding
+    // a T# (8 dwords at +16 bytes) and an S# (4 dwords at +48 bytes).
+    std::vector<uint32_t> w = {
+        smrd(1, 2, 0, 0),    // s_load_dwordx2 s[2:3], s[0:1], 0x0        (pointer from a table)
+        smrd(3, 4, 1, 4),    // s_load_dwordx8 s[4:11], s[2:3], 0x4       (T#)
+        smrd(2, 12, 1, 12),  // s_load_dwordx4 s[12:15], s[2:3], 0xc      (S#)
+        sopp(12, 0x7F),
+        vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 1, 0, 0), vintrp(0, 3, 0, 0, 1), vintrp(1, 3, 1, 0, 1),
+        (0x3Cu << 26) | (32u << 18) | (0xFu << 8), (3u << 21) | (1u << 16) | (0u << 8) | 2u,  // image_sample s[4:11], s[12:15]
+        sopp(12, 0x0F70),
+        vop2(47, 0, 256 + 0, 1), vop2(47, 1, 256 + 2, 3)};
+    append(w, exp(0, 0xF, true, true, {0, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    CHECK_EQ(t.loads.size(), 3u);
+    CHECK(t.loads[0].address_lo.kind == gcn::DwordSource::Kind::UserData);
+    CHECK_EQ(t.loads[0].address_lo.index, 0u);
+    CHECK(t.loads[1].address_lo.kind == gcn::DwordSource::Kind::Loaded);  // pointer from the first load
+    CHECK_EQ(t.loads[1].address_lo.index, 0u);
+    CHECK_EQ(t.loads[1].byte_offset, 16u);
+    CHECK_EQ(t.loads[2].first_slot, 10u);
+    CHECK_EQ(t.loaded_words, 14u);
+    CHECK_EQ(t.bindings.size(), 3u);
+    CHECK_EQ(t.bindings[1].descriptor.size(), 8u);
+    CHECK_EQ(t.bindings[1].descriptor[0].index, 2u);  // T# word 0 = slot 2
+    CHECK_EQ(t.bindings[2].descriptor[3].index, 13u);
+    check_valid(t, "ps_tables");
+}
+
+TEST_CASE(translate_vertex_shader_with_fetch_shader) {
+    // Fetch shader: V# from a table at s[2:3], one XYZW attribute, return.
+    std::vector<uint32_t> fetch = {smrd(2, 8, 1, 0), (0x38u << 26) | (3u << 18) | (1u << 13),
+                                   (128u << 24) | (2u << 16) | (4u << 8) | 0u,  // buffer_load_format_xyzw v[4:7], v0, s[8:11], 0 idxen
+                                   sopp(12, 0x0F70), sop1(32, 0, 0)};            // s_setpc_b64 s[0:1]
+    std::vector<uint32_t> vs = {sop1(3, 107, 255), 0x8, sop1(33, 0, 0)};        // s_swappc_b64 s[0:1], s[0:1]
+    append(vs, exp(12, 0xF, false, true, {4, 5, 6, 7}));
+    vs.push_back(kEndpgm);
+    // decode_program needs S_ENDPGM; a fetch program ends with S_SETPC_B64, so decode one by one.
+    std::vector<gcn::Instruction> fetch_program;
+    for (std::size_t pos = 0; pos < fetch.size();) {
+        fetch_program.push_back(gcn::decode(fetch.data(), fetch.size(), pos));
+        pos += fetch_program.back().size;
+    }
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Vertex;
+    o.fetch_program = &fetch_program;
+    const auto program = gcn::decode_program(vs.data(), vs.size());
+    CHECK_THROWS_WITH(gcn::translate(program, o), "needs draw-time descriptor values");
+    // The draw: s[2:3] points at the V# (word 3: dst_sel x y z w, nfmt float, dfmt 32_32_32_32).
+    const uint32_t word3 = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (14u << 15);
+    static const uint32_t vsharp[4] = {0x1000, 16u << 16, 3, word3};
+    gcn::DrawValues draw;
+    draw.user_data[2] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(vsharp));
+    draw.user_data[3] = static_cast<uint32_t>(reinterpret_cast<uint64_t>(vsharp) >> 32);
+    draw.read_memory = [](uint64_t address, uint32_t count, uint32_t* out) {
+        std::memcpy(out, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), count * 4);  // evaluate_loads
+        return true;
+    };
+    o.draw = &draw;
+    const auto t = gcn::translate(program, o);
+    std::vector<uint32_t> words;
+    CHECK(gcn::evaluate_loads(t, draw, words, nullptr));
+    CHECK_EQ(words[3], word3);
+    CHECK(gcn::matches(t, draw, words));  // matches
+    words[3] ^= 1u << 15;  // another vertex format: the translation does not fit
+    CHECK(!gcn::matches(t, draw, words));
+    gcn::DrawValues broken = draw;
+    broken.user_data[2] = broken.user_data[3] = 0;
+    std::string error;
+    CHECK(!gcn::evaluate_loads(t, broken, words, &error));
+    CHECK(error.find("not readable") != std::string::npos);
+    CHECK_EQ(t.loads.size(), 1u);
+    CHECK(t.loads[0].address_lo.kind == gcn::DwordSource::Kind::UserData);
+    CHECK_EQ(t.loads[0].address_lo.index, 2u);
+    CHECK_EQ(t.specializations.size(), 1u);
+    CHECK_EQ(t.specializations[0].value, word3);
+    CHECK_EQ(t.bindings[1].descriptor[0].index, 0u);  // the V# is slot 0..3
+    check_valid(t, "vs_fetch_shader");
+    // Other vertex formats: 16_16_16_16 snorm_ogl positions and 2_10_10_10 snorm normals.
+    for (const uint32_t format : {(6u << 12) | (12u << 15), (1u << 12) | (9u << 15)}) {
+        const uint32_t w3 = 4u | (5u << 3) | (6u << 6) | (1u << 9) | format;  // channels R G B, 1
+        const uint32_t other[4] = {0x1000, 8u << 16, 3, w3};
+        gcn::DrawValues d = draw;
+        d.user_data[2] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(other));
+        d.user_data[3] = static_cast<uint32_t>(reinterpret_cast<uint64_t>(other) >> 32);
+        o.draw = &d;
+        const auto packed = gcn::translate(program, o);
+        CHECK_EQ(packed.specializations[0].value, w3);
+        check_valid(packed, format == ((6u << 12) | (12u << 15)) ? "vs_snorm_ogl" : "vs_2_10_10_10");
+    }
+}
+
+TEST_CASE(image_descriptors_are_specialized) {
+    std::vector<uint32_t> w = {
+        vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 1, 0, 0), vintrp(0, 3, 0, 0, 1), vintrp(1, 3, 1, 0, 1),
+        (0x3Cu << 26) | (32u << 18) | (0xFu << 8), (2u << 21) | (0u << 16) | (0u << 8) | 2u,
+        vop2(47, 0, 256 + 0, 1), vop2(47, 1, 256 + 2, 3)};
+    append(w, exp(0, 0xF, true, true, {0, 1}));
+    w.push_back(kEndpgm);
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Pixel;
+    gcn::DrawValues draw;  // the T# in s[0:7]: word 3 = 2D, channels B G R A
+    draw.user_data[3] = (9u << 28) | 6u | (5u << 3) | (4u << 6) | (7u << 9);
+    o.draw = &draw;
+    const auto t = gcn::translate(program, o);
+    CHECK_EQ(t.specializations.size(), 1u);
+    CHECK_EQ(t.specializations[0].mask, 0xF0000FFFu);
+    check_valid(t, "ps_swizzle");
+    draw.user_data[3] = 10u << 28;  // 3D
+    CHECK_THROWS_WITH(gcn::translate(program, o), "image type 10");
 }
 
 int main() { return tf::run_all(); }
