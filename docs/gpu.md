@@ -176,7 +176,11 @@ First version:
   layered textures upload every slice or face (level 0). Cube sampling takes the (s, t, face)
   that V_CUBESC / V_CUBETC / V_CUBEID produce (s and t in [1, 2]) back to a direction.
   Samplers are made from the S# (address modes, filters, anisotropy, LOD range and bias, border
-  type, depth compare for IMAGE_*_C); render and depth targets are sampled through 2D or
+  type). Depth compares (IMAGE_*_C) run in the shader: the red channel of the 2 x 2 footprint
+  is gathered, compared by the S#'s DEPTH_COMPARE_FUNC and blended bilinearly (one texel for
+  point filtering), since titles compare float colour targets, which Vulkan's Dref sampling
+  cannot. Render targets are mutable-format, so a shader may read their bits as another
+  component type (float as uint and back); render and depth targets are sampled through 2D or
   one-slice 2D-array views; anything else binds a 1x1 placeholder of the right view kind and
   component type (magenta; depth 1.0 for compares). Image loads out of range read 0.
 - **Feedback**: a colour target the pixel shader does not export to is left out of the draw

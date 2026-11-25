@@ -276,7 +276,8 @@ std::vector<uint32_t> vop3(uint32_t op, uint32_t vdst, uint32_t s0, uint32_t s1,
     return {(0x34u << 26) | (op << 17) | vdst, s0 | (s1 << 9) | (s2 << 18)};
 }
 // A pixel shader: v2, v3 = attribute 0 x, y; `body`; then v8..v11 exported to MRT 0.
-gcn::Translation image_shader(const std::vector<uint32_t>& body, uint32_t word1, uint32_t word3, const char* tag) {
+gcn::Translation image_shader(const std::vector<uint32_t>& body, uint32_t word1, uint32_t word3, const char* tag,
+                              uint32_t sampler0 = 0, uint32_t sampler2 = 0) {
     std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 1, 0, 0), vintrp(0, 3, 0, 0, 1), vintrp(1, 3, 1, 0, 1)};
     append(w, body);
     append(w, exp(0, 0xF, false, true, {8, 9, 10, 11}));
@@ -287,6 +288,8 @@ gcn::Translation image_shader(const std::vector<uint32_t>& body, uint32_t word1,
     gcn::DrawValues draw;
     draw.user_data[1] = word1;
     draw.user_data[3] = word3;
+    draw.user_data[8] = sampler0;  // the S# in s[8:11]
+    draw.user_data[10] = sampler2;
     o.draw = &draw;
     auto t = gcn::translate(program, o);
     check_valid(t, tag);
@@ -313,12 +316,18 @@ TEST_CASE(images_of_every_kind_translate) {
     const auto c = image_shader(cube, 0, (11u << 28) | kRgba, "ps_cube");
     CHECK(find_binding(c, gcn::ShaderBinding::Kind::Image)->view == gcn::ImageView::Cube);
 
-    // Shadow maps: IMAGE_SAMPLE_C_LZ (compare value v2, coordinates v3, v4) on a 2D T#: a
-    // comparing sampler and a depth image.
-    const auto shadow = image_shader(mimg(47, 1, 8, 2), 0, (9u << 28) | kRgba, "ps_sample_c_lz");
-    CHECK(find_binding(shadow, gcn::ShaderBinding::Kind::Sampler)->compare);
-    CHECK(find_binding(shadow, gcn::ShaderBinding::Kind::Image)->compare);
-    CHECK(has_opcode(shadow.spirv, 90));  // OpImageSampleDrefExplicitLod
+    // Shadow maps: IMAGE_SAMPLE_C_LZ (compare value v2, coordinates v3, v4) on a 2D T#, with an
+    // S# comparing less-or-equal, bilinear: the red channel of the footprint is gathered and
+    // compared in the shader (Vulkan compares depth formats only), so the sampler and image are
+    // plain ones. The S# fields are specialized.
+    const auto shadow = image_shader(mimg(47, 1, 8, 2), 0, (9u << 28) | kRgba, "ps_sample_c_lz", 3u << 12, 1u << 20);
+    CHECK(!find_binding(shadow, gcn::ShaderBinding::Kind::Sampler)->compare);
+    CHECK(!find_binding(shadow, gcn::ShaderBinding::Kind::Image)->compare);
+    CHECK(has_opcode(shadow.spirv, 96));   // OpImageGather
+    CHECK(!has_opcode(shadow.spirv, 90));  // no OpImageSampleDrefExplicitLod
+    // Point filtering compares one texel.
+    const auto point = image_shader(mimg(47, 1, 8, 2), 0, (9u << 28) | kRgba, "ps_sample_c_lz_point", 6u << 12, 0);
+    CHECK(!has_opcode(point.spirv, 96));
 
     // IMAGE_LOAD_MIP of a uint texture (T# number format 4, word 1 [29:26]): a texel fetch.
     const auto load = image_shader(mimg(1, 0xF, 8, 2), 4u << 26, (9u << 28) | kRgba, "ps_load_mip");

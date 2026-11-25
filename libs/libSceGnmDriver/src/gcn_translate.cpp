@@ -1350,7 +1350,10 @@ void Translator::image(const Instruction& in, const std::string& name) {
         return;
     }
     uint32_t image_type = 0;
-    const uint32_t var = image_var(in, in.srsrc, view, comp, compare, &image_type);
+    // Depth compares (_C) are done here, not by Vulkan's Dref sampling: the GPU compares the red
+    // channel of any format (titles compare float colour targets too), Vulkan only depth
+    // formats. The image is then a plain sampled image.
+    const uint32_t var = image_var(in, in.srsrc, view, comp, false, &image_type);
     const uint32_t image_value = m_.op(spv::OpLoad, image_type, {var});
     unsigned a = in.vaddr;
     auto next_u = [&] { return m_.op(spv::OpLoad, u32_, {vgpr_var(a++)}); };
@@ -1418,6 +1421,24 @@ void Translator::image(const Instruction& in, const std::string& name) {
         }
         std::vector<uint32_t> c;
         for (unsigned i = 0; i < id.coords; ++i) c.push_back(next_f());
+        // The compare: S# DEPTH_COMPARE_FUNC [14:12] (never, less, equal, less-equal, greater,
+        // not-equal, greater-equal, always: reference OP texel) and XY_MAG_FILTER [21:20] bit 0
+        // (bilinear: the four texels' results are blended, as the GPU's PCF).
+        uint32_t cmp_func = 3;
+        bool cmp_linear = true;
+        if (compare && opt_.draw != nullptr) {
+            const auto sw = descriptor(in, in.ssamp, 4, "sampler descriptor");
+            cmp_func = (specialize(in, sw[0], 0x7000u) >> 12) & 7u;
+            cmp_linear = ((specialize(in, sw[2], 0x300000u) >> 20) & 1u) != 0;
+        }
+        auto passes = [&](uint32_t texel) {
+            static const spv::Op ops[8] = {spv::OpNop, spv::OpFOrdLessThan, spv::OpFOrdEqual, spv::OpFOrdLessThanEqual,
+                                           spv::OpFOrdGreaterThan, spv::OpFUnordNotEqual, spv::OpFOrdGreaterThanEqual, spv::OpNop};
+            if (cmp_func == 0) return f(0.0f);
+            if (cmp_func == 7) return f(1.0f);
+            return select(m_.op(ops[cmp_func], bool_, {dref, texel}), f(1.0f), f(0.0f), f32_);
+        };
+        const std::vector<uint32_t> face_st = c;  // before a cube's (s, t, face) becomes a direction
         const uint32_t lod_value = lod ? next_f() : 0;
         if (clamp) next_f();  // the LOD clamp is not applied (levels beyond 0 are not uploaded yet)
         if (offset) {
@@ -1458,7 +1479,7 @@ void Translator::image(const Instruction& in, const std::string& name) {
             if (view == ImageView::CubeArray) c.push_back(layer);
         }
         const uint32_t coord = vec(f32_, c);
-        const uint32_t smp = m_.op(spv::OpLoad, m_.type_sampler(), {sampler_var(in, in.ssamp, compare)});
+        const uint32_t smp = m_.op(spv::OpLoad, m_.type_sampler(), {sampler_var(in, in.ssamp, false)});
         const uint32_t combined = m_.op(spv::OpSampledImage, m_.type_sampled_image(image_type), {image_value, smp});
         const bool pixel = opt_.kind == ShaderKind::Pixel;
         if (base == "IMAGE_GATHER4") {
@@ -1470,7 +1491,10 @@ void Translator::image(const Instruction& in, const std::string& name) {
             const uint32_t sel = (dst_sel >> (3 * ch)) & 7u;
             uint32_t texels;
             if (compare) {
-                texels = m_.op(spv::OpImageDrefGather, v4f_, {combined, coord, dref});
+                const uint32_t red = m_.op(spv::OpImageGather, v4f_, {combined, coord, u(0)});
+                uint32_t r[4];
+                for (unsigned k = 0; k < 4; ++k) r[k] = passes(m_.op(spv::OpCompositeExtract, f32_, {red, k}));
+                texels = m_.op(spv::OpCompositeConstruct, v4f_, {r[0], r[1], r[2], r[3]});
             } else if (sel >= 4) {
                 texels = m_.op(spv::OpImageGather, v4f_, {combined, coord, u(sel - 4)});
             } else {
@@ -1495,9 +1519,35 @@ void Translator::image(const Instruction& in, const std::string& name) {
             if (bias) operands = {spv::ImageOperandsBiasMask, bias_value};
         }
         if (compare) {
-            std::vector<uint32_t> args{combined, coord, dref};
-            args.insert(args.end(), operands.begin(), operands.end());
-            const uint32_t r = to_u(m_.op(explicit_lod ? spv::OpImageSampleDrefExplicitLod : spv::OpImageSampleDrefImplicitLod, f32_, args));
+            uint32_t result;
+            if (cmp_linear && id.dim != spv::Dim1D && id.dim != spv::Dim3D) {  // (gathers are 2D and cube only)
+                // Gather the red channel of the 2 x 2 footprint ((0,1) (1,1) (1,0) (0,0)),
+                // compare each and weight by the position inside it (level 0).
+                m_.capability(spv::CapabilityImageQuery);
+                const uint32_t red = m_.op(spv::OpImageGather, v4f_, {combined, coord, u(0)});
+                uint32_t pass[4];
+                for (unsigned k = 0; k < 4; ++k) pass[k] = passes(m_.op(spv::OpCompositeExtract, f32_, {red, k}));
+                const unsigned dims = (id.dim == spv::DimCube ? 2u : id.spatial) + id.arrayed;
+                const uint32_t size = m_.op(spv::OpImageQuerySizeLod, m_.type_vector(i32_, dims), {image_value, m_.constant_i32(0)});
+                uint32_t frac[2];
+                for (unsigned k = 0; k < 2; ++k) {
+                    const uint32_t extent = m_.op(spv::OpConvertSToF, f32_, {m_.op(spv::OpCompositeExtract, i32_, {size, k})});
+                    // A cube face's s and t run over [1, 2].
+                    const uint32_t unit = id.dim == spv::DimCube ? fop(spv::OpFSub, face_st[k], f(1.0f)) : c[k];
+                    frac[k] = ext(GLSLstd450Fract, f32_, {fop(spv::OpFSub, fop(spv::OpFMul, unit, extent), f(0.5f))});
+                }
+                const uint32_t fx = frac[0], fy = frac[1];
+                const uint32_t gx = fop(spv::OpFSub, f(1.0f), fx), gy = fop(spv::OpFSub, f(1.0f), fy);
+                result = fop(spv::OpFAdd, fop(spv::OpFAdd, fop(spv::OpFMul, pass[3], fop(spv::OpFMul, gx, gy)),
+                                                           fop(spv::OpFMul, pass[2], fop(spv::OpFMul, fx, gy))),
+                             fop(spv::OpFAdd, fop(spv::OpFMul, pass[0], fop(spv::OpFMul, gx, fy)), fop(spv::OpFMul, pass[1], fop(spv::OpFMul, fx, fy))));
+            } else {
+                std::vector<uint32_t> args{combined, coord};
+                args.insert(args.end(), operands.begin(), operands.end());
+                const uint32_t texel = m_.op(explicit_lod ? spv::OpImageSampleExplicitLod : spv::OpImageSampleImplicitLod, v4f_, args);
+                result = passes(m_.op(spv::OpCompositeExtract, f32_, {texel, 0}));
+            }
+            const uint32_t r = to_u(result);
             raw[0] = raw[1] = raw[2] = raw[3] = r;
             dst_sel = 04 | (04 << 3) | (04 << 6) | (04 << 9);
         } else {

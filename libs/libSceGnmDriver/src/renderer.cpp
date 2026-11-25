@@ -58,7 +58,47 @@ struct Target {
     VkDeviceMemory snap_memory = VK_NULL_HANDLE;
     VkDeviceSize snap_bytes = 0;
     uint64_t version = 0, snap_version = ~0ull;  // draws written / when the copy was taken
+    std::map<VkFormat, VkImageView> alias_views;  // the same bits read as another component type
 };
+
+// The format of the same texel size and channels read as `comp` (float covers unorm, snorm and
+// float data), or VK_FORMAT_UNDEFINED. Render targets are mutable-format, so a shader may read
+// a target's bits as integers or the reverse, as on the GPU.
+VkFormat alias_format(VkFormat f, gcn::ImageComponent comp) {
+    struct Family {
+        VkFormat fl, ui, si;
+    };
+    static const Family families[] = {
+        {VK_FORMAT_R8_UNORM, VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT},
+        {VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT},
+        {VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT},
+        {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT},
+        {VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT},
+        {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2B10G10R10_UINT_PACK32, VK_FORMAT_UNDEFINED},
+        {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT},
+        {VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT},
+        {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT},
+        {VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_SINT},
+    };
+    static const VkFormat floatish[][3] = {
+        {VK_FORMAT_R8_SNORM, VK_FORMAT_R8_SRGB, VK_FORMAT_R8_UNORM},
+        {VK_FORMAT_R16_UNORM, VK_FORMAT_R16_SNORM, VK_FORMAT_R16_SFLOAT},
+        {VK_FORMAT_R8G8_SNORM, VK_FORMAT_R8G8_SRGB, VK_FORMAT_R8G8_UNORM},
+        {VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16G16_SFLOAT},
+        {VK_FORMAT_R8G8B8A8_SNORM, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM},
+        {VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16B16A16_SFLOAT},
+    };
+    VkFormat key = f;
+    for (const auto& row : floatish) {  // other float-like members map to their family's float
+        if (f == row[0] || f == row[1]) key = row[2];
+    }
+    for (const Family& fam : families) {
+        if (key == fam.fl || key == fam.ui || key == fam.si) {
+            return comp == gcn::ImageComponent::Uint ? fam.ui : comp == gcn::ImageComponent::Sint ? fam.si : (key == f ? fam.fl : f);
+        }
+    }
+    return VK_FORMAT_UNDEFINED;
+}
 
 // Attachments of a draw: up to 8 colour targets (VK_FORMAT_UNDEFINED where unused) and a depth
 // target. Render passes, framebuffers and pipelines are keyed by these.
@@ -543,7 +583,24 @@ struct Renderer::Impl {
     // A render or depth target seen through a shader's view, or null when it cannot be (another
     // view kind or component type, or a depth compare on a colour target).
     VkImageView target_view(Target& t, gcn::ImageView vt, gcn::ImageComponent comp, bool compare) {
-        if ((compare && !t.depth) || component_of(t.format) != comp) return VK_NULL_HANDLE;
+        if (compare && !t.depth) return VK_NULL_HANDLE;
+        if (component_of(t.format) != comp) {
+            // Another component type: a view of the same bits (2D only).
+            if (t.depth || vt != gcn::ImageView::D2) return VK_NULL_HANDLE;
+            const VkFormat alias = alias_format(t.format, comp);
+            if (alias == VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;
+            auto it = t.alias_views.find(alias);
+            if (it != t.alias_views.end()) return it->second;
+            VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = t.image;
+            vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vci.format = alias;
+            vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            VkImageView view;
+            vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &view), "vkCreateImageView");
+            t.alias_views.emplace(alias, view);
+            return view;
+        }
         if (vt == gcn::ImageView::D2) return t.view;
         if (vt != gcn::ImageView::D2Array) return VK_NULL_HANDLE;
         if (t.array_view == VK_NULL_HANDLE) {
@@ -581,6 +638,7 @@ struct Renderer::Impl {
     }
 
     void retire_target(Target& t) {
+        for (const auto& [format, view] : t.alias_views) retired.push_back({epoch, VK_NULL_HANDLE, view, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE});
         retire(t.image, t.view, t.memory, t.bytes, t.array_view);
         if (t.snap != VK_NULL_HANDLE) retire(t.snap, t.snap_view, t.snap_memory, t.snap_bytes);
     }
@@ -1081,6 +1139,8 @@ struct Renderer::Impl {
         const bool cube = vt == gcn::ImageView::Cube || vt == gcn::ImageView::CubeArray;
         VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ici.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+        // Render targets may be read with another component type (alias_format).
+        if (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ici.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         ici.imageType = one_d ? VK_IMAGE_TYPE_1D : vt == gcn::ImageView::D3 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
         ici.format = format;
         ici.extent = {w, h, depth};
@@ -1547,7 +1607,11 @@ struct Renderer::Impl {
                     std::string why;  // when a stand-in is bound
                     if (rt != targets.end() && !written) {
                         view = target_view(rt->second, b.view, b.component, b.compare);
-                        if (view == VK_NULL_HANDLE) why = "render target seen as another view or component type";
+                        if (view == VK_NULL_HANDLE) {
+                            why = "render target (format " + std::to_string(rt->second.format) + ") seen as view " +
+                                  std::to_string(static_cast<int>(b.view)) + ", component " + std::to_string(static_cast<int>(b.component)) +
+                                  (b.compare ? ", compare" : "");
+                        }
                     } else if (dt != depth_targets.end() && !written) {
                         view = target_view(dt->second, b.view, b.component, b.compare);  // shadow maps
                         if (view == VK_NULL_HANDLE) why = "depth target seen as another view";
