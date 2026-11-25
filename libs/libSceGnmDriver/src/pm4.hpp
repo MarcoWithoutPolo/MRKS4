@@ -22,6 +22,7 @@ inline constexpr uint32_t kType2Filler = 0x80000000u;
 // IT opcodes (type-3 packets).
 inline constexpr uint32_t kNop = 0x10;
 inline constexpr uint32_t kDispatchDirect = 0x15;  // body: groups x, y, z, initiator (bit 0: compute shader enable)
+inline constexpr uint32_t kDrawIndirect = 0x24;  // body: data offset, base-vertex reg, start-instance reg, initiator
 inline constexpr uint32_t kIndexType = 0x2A;  // body: 0 = 16-bit, 1 = 32-bit indices
 inline constexpr uint32_t kDrawIndexAuto = 0x2D;
 inline constexpr uint32_t kIndirectBufferConst = 0x33;

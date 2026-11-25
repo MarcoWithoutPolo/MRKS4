@@ -134,6 +134,23 @@ int32_t sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32_t num_dwords, const 
     return PS4_OK;
 }
 
+int32_t sceGnmDrawIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset, uint32_t shader_stage,
+                           uint8_t vertex_offset_sgpr, uint8_t instance_offset_sgpr, uint32_t flags) {
+    namespace pm4 = gnm::pm4;
+    if ((flags & ~kDrawFlagPredicate) != 0) {
+        throw std::runtime_error("sceGnmDrawIndirect: draw flags " + std::to_string(flags) + " are not modelled yet");
+    }
+    if (shader_stage > 0xFF) throw std::invalid_argument("sceGnmDrawIndirect: shader stage " + std::to_string(shader_stage));
+    PacketWriter w("sceGnmDrawIndirect", cmd, num_dwords);
+    // The register fields carry (stage << 8 | user SGPR); only this driver's processor reads them.
+    w.packet(pm4::kDrawIndirect,
+             {data_offset, (shader_stage << 8) | vertex_offset_sgpr, (shader_stage << 8) | instance_offset_sgpr,
+              pm4::kDrawInitiatorAutoIndex},
+             (flags & kDrawFlagPredicate) != 0);
+    w.finish();
+    return PS4_OK;
+}
+
 int32_t sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dwords, uint32_t groups_x, uint32_t groups_y,
                              uint32_t groups_z, uint32_t flags) {
     namespace pm4 = gnm::pm4;
@@ -262,5 +279,13 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dw
                                                       groups_z, flags);
 }
 PS4_REGISTER_NID("0BzLGljcwBo", "sceGnmDispatchDirect", sceGnmDispatchDirect);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset,
+                                                uint32_t shader_stage, uint8_t vertex_offset_sgpr,
+                                                uint8_t instance_offset_sgpr, uint32_t flags) {
+    return ps4::guest_call<&gd::sceGnmDrawIndirect>("sceGnmDrawIndirect", cmd, num_dwords, data_offset, shader_stage,
+                                                    vertex_offset_sgpr, instance_offset_sgpr, flags);
+}
+PS4_REGISTER_NID("4v+otIIdjqg", "sceGnmDrawIndirect", sceGnmDrawIndirect);
 
 }  // extern "C"

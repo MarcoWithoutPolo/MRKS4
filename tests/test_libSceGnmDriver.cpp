@@ -414,6 +414,25 @@ TEST_CASE(sceGnmDispatchDirect_writes_a_dispatch_the_queue_counts) {
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
+TEST_CASE(sceGnmDrawIndirect_writes_an_indirect_draw) {
+    gd::set_gpu_errors_fatal(false);
+    uint32_t cmd[9];
+    CHECK_EQ(gd::sceGnmDrawIndirect(cmd, 9, 0x40, 2, 12, 13, 0), PS4_OK);  // sceGnmDrawIndirect
+    CHECK_EQ(cmd[0], type3(0x24, 4));
+    CHECK_EQ(cmd[1], 0x40u);
+    CHECK_EQ(cmd[2], (2u << 8) | 12u);
+    CHECK_EQ(cmd[3], (2u << 8) | 13u);
+    CHECK_EQ(cmd[5], type3(kNop, 3));
+    CHECK_THROWS_WITH(gd::sceGnmDrawIndirect(cmd, 9, 0, 2, 0, 0, 1u << 29), "draw flags");
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(6, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : cmd) ring.put({d});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone

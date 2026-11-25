@@ -60,7 +60,8 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
                      "sceGnmDrawInitToDefaultContextState400", "sceGnmSetVsShader", "sceGnmSetPsShader350",
                      "sceGnmDrawIndexAuto", "sceGnmInsertWaitFlipDone",
                      "sceGnmUpdateVsShader", "sceGnmUpdatePsShader350",
-                     "sceGnmSetCsShaderWithModifier", "sceGnmDispatchDirect"});
+                     "sceGnmSetCsShaderWithModifier", "sceGnmDispatchDirect",
+                     "sceGnmDrawIndirect"});
 }
 
 TEST_CASE(audio_out_stubs_fail_loudly) {

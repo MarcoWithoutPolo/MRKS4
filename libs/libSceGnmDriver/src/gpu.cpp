@@ -240,8 +240,9 @@ void CommandProcessor::note_skipped(const char* kind, const std::string& first) 
     // Stage G1 (docs/gpu.md): draws and dispatches are not rendered yet. Said once per
     // queue and kind, so a run's log shows the GPU work that is being dropped.
     if ((std::string(kind) == "draw" ? draws_skipped_ : dispatches_skipped_) == 0) {
-        std::fprintf(stderr, "[ps4] GPU %s: %ss are not rendered yet (stage G1); first: %s\n", name_.c_str(), kind,
-                     first.c_str());
+        const bool draw = std::string(kind) == "draw";
+        std::fprintf(stderr, "[ps4] GPU %s: %s are not rendered yet (stage G1); first: %s\n", name_.c_str(),
+                     draw ? "draws" : "dispatches", first.c_str());
     }
 }
 
@@ -311,6 +312,12 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             return;
         }
         case pm4::kDmaData: dma_data(body, n); return;
+        case pm4::kDrawIndirect: {
+            if (n < 4) fail("DRAW_INDIRECT with " + std::to_string(n) + " body dwords");
+            note_skipped("draw", "DRAW_INDIRECT at argument offset " + std::to_string(body[0]));
+            ++draws_skipped_;
+            return;
+        }
         case pm4::kDispatchDirect: {
             if (n < 4) fail("DISPATCH_DIRECT with " + std::to_string(n) + " body dwords");
             note_skipped("dispatch", "DISPATCH_DIRECT of " + std::to_string(body[0]) + "x" + std::to_string(body[1]) +
