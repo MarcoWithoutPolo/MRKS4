@@ -43,6 +43,12 @@ int32_t sceSystemServiceParamGetString(int32_t param_id, char* buf, size_t size)
     return PS4_OK;
 }
 
+int32_t sceSystemServiceGetDisplaySafeAreaInfo(DisplaySafeAreaInfo* info) {
+    if (info == nullptr) throw std::invalid_argument("sceSystemServiceGetDisplaySafeAreaInfo: null info");
+    info->ratio = kSafeAreaRatio;
+    return PS4_OK;
+}
+
 }  // namespace ps4::libSceSystemService
 
 // ---- Guest entry points -------------------------------------------------------
@@ -59,6 +65,12 @@ PS4_API int32_t PS4_SYSV_ABI sceSystemServiceParamGetString(int32_t param_id, ch
     return ps4::guest_call<&ss::sceSystemServiceParamGetString>("sceSystemServiceParamGetString", param_id, buf, size);
 }
 PS4_REGISTER_NID("SsC-m-S9JTA", "sceSystemServiceParamGetString", sceSystemServiceParamGetString);
+
+PS4_API int32_t PS4_SYSV_ABI sceSystemServiceGetDisplaySafeAreaInfo(ss::DisplaySafeAreaInfo* info) {
+    return ps4::guest_call<&ss::sceSystemServiceGetDisplaySafeAreaInfo>("sceSystemServiceGetDisplaySafeAreaInfo",
+                                                                       info);
+}
+PS4_REGISTER_NID("1n37q1Bvc5Y", "sceSystemServiceGetDisplaySafeAreaInfo", sceSystemServiceGetDisplaySafeAreaInfo);
 
 }  // extern "C"
 

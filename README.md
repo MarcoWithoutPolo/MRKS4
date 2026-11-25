@@ -53,10 +53,10 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 2 / 13 | `███░░░░░░░░░░░░░░░░░` 15.4% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
-| [libSceSystemService](docs/debt/libSceSystemService.md) | 2 / 12 | `███░░░░░░░░░░░░░░░░░` 16.7% |
+| [libSceSystemService](docs/debt/libSceSystemService.md) | 3 / 12 | `█████░░░░░░░░░░░░░░░` 25.0% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 3 / 35 | `██░░░░░░░░░░░░░░░░░░` 8.6% |
-| **All libraries** | **149 / 2733** | `█░░░░░░░░░░░░░░░░░░░` 5.5% |
+| **All libraries** | **150 / 2733** | `█░░░░░░░░░░░░░░░░░░░` 5.5% |
 <!-- library-progress:end -->
 
 ## Build

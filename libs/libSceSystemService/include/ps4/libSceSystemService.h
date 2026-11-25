@@ -39,6 +39,15 @@ PS4_API int32_t sceSystemServiceParamGetInt(int32_t param_id, int32_t* value);
 /// too small for the name and its NUL fails loudly too.
 PS4_API int32_t sceSystemServiceParamGetString(int32_t param_id, char* buf, size_t size);
 
+/// The display's safe area: the share of the picture guaranteed visible on a TV with overscan.
+/// A relinked title shows in a PC window with no overscan, so the ratio is 1.0. Only the
+/// leading float of the structure is written (the rest of its layout is not documented).
+inline constexpr float kSafeAreaRatio = 1.0f;
+struct DisplaySafeAreaInfo {
+    float ratio;
+};
+PS4_API int32_t sceSystemServiceGetDisplaySafeAreaInfo(DisplaySafeAreaInfo* info);
+
 }  // namespace ps4::libSceSystemService
 
 PS4_DECLARE_NID_TABLE(libSceSystemService);

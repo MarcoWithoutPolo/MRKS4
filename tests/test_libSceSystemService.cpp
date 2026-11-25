@@ -46,4 +46,13 @@ TEST_CASE(sceSystemServiceParamGetString_returns_the_system_name) {
     CHECK_EQ(implemented, 2);
 }
 
+TEST_CASE(sceSystemServiceGetDisplaySafeAreaInfo_is_the_whole_window) {
+    float buf[4] = {0.5f, 7.0f, 7.0f, 7.0f};
+    auto* info = reinterpret_cast<ss::DisplaySafeAreaInfo*>(buf);
+    CHECK_EQ(ss::sceSystemServiceGetDisplaySafeAreaInfo(info), PS4_OK);
+    CHECK(buf[0] == 1.0f);   // no overscan in a PC window
+    CHECK(buf[1] == 7.0f);   // nothing past the documented-by-use float is touched
+    CHECK_THROWS_WITH(ss::sceSystemServiceGetDisplaySafeAreaInfo(nullptr), "null info");
+}
+
 int main() { return tf::run_all(); }
