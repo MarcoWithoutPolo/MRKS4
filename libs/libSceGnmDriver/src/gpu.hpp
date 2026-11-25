@@ -39,6 +39,7 @@ private:
     void packet(uint32_t op, const uint32_t* body, uint32_t n, int depth);
     void set_regs(uint32_t base, const uint32_t* body, uint32_t n, const char* what);
     void wait_reg_mem(const uint32_t* body, uint32_t n);
+    void driver_command(uint32_t command);
     void end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t address, uint32_t lo, uint32_t hi);
     [[noreturn]] void fail(const std::string& what) const;
 

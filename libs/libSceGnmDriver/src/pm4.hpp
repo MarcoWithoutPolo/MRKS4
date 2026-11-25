@@ -57,4 +57,21 @@ inline constexpr uint32_t kDataSel64 = 2;
 inline constexpr uint32_t kDataSelGpuClock = 3;
 inline constexpr uint32_t kIntSelNone = 0;
 
+// ---- Driver-private packets ----------------------------------------------------
+// Commands that only this driver's command processor executes, written by sceGnm* functions
+// into title command buffers: a NOP whose body is [kDriverTag, command]. Real hardware would
+// skip them as NOPs; their meaning is our own definition.
+inline constexpr uint32_t kDriverTag = 0x6C723470u;  // "p4rl"
+inline constexpr uint32_t kDriverPacketDwords = 3;    // header + tag + command
+enum class DriverCommand : uint32_t {
+    ResetComputeState = 1,   // compute (SH) registers to their defaults
+    ResetGraphicsState = 2,  // graphics SH + context registers to their defaults
+    ResetContextState = 3,   // context registers to their defaults
+};
+
+// Register ranges the driver commands reset (dword register indexes, inclusive begin, exclusive end).
+inline constexpr uint32_t kComputeShRegBegin = 0x2E00, kComputeShRegEnd = 0x2E80;
+inline constexpr uint32_t kGraphicsShRegBegin = 0x2C00, kGraphicsShRegEnd = 0x2E00;
+inline constexpr uint32_t kContextRegBegin = 0xA000, kContextRegEnd = 0xA400;
+
 }  // namespace ps4::gnm::pm4

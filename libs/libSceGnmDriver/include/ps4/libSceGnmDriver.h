@@ -19,6 +19,15 @@ PS4_API int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb_gpu_
                                                   int64_t flip_arg);
 PS4_API int32_t sceGnmSubmitDone();
 
+// ---- Command builders (src/command_builder.cpp): write packets, return dwords written ----
+/// Resets the compute (dispatch) register state. Writes a 3-dword driver packet; throws for a
+/// NULL buffer or less than 3 dwords of space.
+PS4_API uint32_t sceGnmDispatchInitDefaultHardwareState(uint32_t* cmd, uint32_t num_dwords);
+/// Resets the graphics register state (shader + context registers). As above.
+PS4_API uint32_t sceGnmDrawInitDefaultHardwareState350(uint32_t* cmd, uint32_t num_dwords);
+/// Resets the context registers. As above.
+PS4_API uint32_t sceGnmDrawInitToDefaultContextState400(uint32_t* cmd, uint32_t num_dwords);
+
 // ---- Asynchronous compute queues (src/compute_queue.cpp) ----
 inline constexpr uint32_t kComputePipes = 7;   // compute pipes a title may map
 inline constexpr uint32_t kQueuesPerPipe = 8;

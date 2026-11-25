@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 3/95 -->
+<!-- progress: 6/95 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -20,7 +20,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmDispatchDirect` `0BzLGljcwBo`
 - [ ] `sceGnmDispatchIndirect` `Z43vKp5k7r0`
 - [ ] `sceGnmDispatchIndirectOnMec` `wED4ZXCFJT0`
-- [ ] `sceGnmDispatchInitDefaultHardwareState` `nF6bFRUBRAU`
+- [x] `sceGnmDispatchInitDefaultHardwareState` `nF6bFRUBRAU`
 - [ ] `sceGnmDrawIndex` `HlTPoZ-oY7Y`
 - [ ] `sceGnmDrawIndexAuto` `GGsn7jMTxw4`
 - [ ] `sceGnmDrawIndexIndirect` `ED9-Fjr8Ta4`
@@ -32,8 +32,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmDrawIndirectCountMulti` `cUCo8OvArrw`
 - [ ] `sceGnmDrawIndirectMulti` `f5QQLp9rzGk`
 - [ ] `sceGnmDrawInitDefaultHardwareState` `Idffwf3yh8s`
-- [ ] `sceGnmDrawInitDefaultHardwareState350` `yb2cRhagD1I`
-- [ ] `sceGnmDrawInitToDefaultContextState400` `im2ZuItabu4`
+- [x] `sceGnmDrawInitDefaultHardwareState350` `yb2cRhagD1I`
+- [x] `sceGnmDrawInitToDefaultContextState400` `im2ZuItabu4`
 - [ ] `sceGnmDrawOpaqueAuto` `stDSYW2SBVM`
 - [ ] `sceGnmDriverCaptureInProgress` `TLV4mswiZ4A`
 - [ ] `sceGnmDriverTraceInProgress` `R6z1xM3pW-w`

@@ -55,7 +55,9 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
     const auto* t = ps4_libSceGnmDriver_nid_table(&n);
     // 41 NIDs from the reference database plus 54 named in docs/nids_extra.csv (confirmed with tools/nid.py).
     check_all_stubs(t, n, 95, "sceGnmSubmitDone", "yvZ73uQUqrk",
-                    {"sceGnmMapComputeQueue", "sceGnmDingDong", "sceGnmUnmapComputeQueue"});
+                    {"sceGnmMapComputeQueue", "sceGnmDingDong", "sceGnmUnmapComputeQueue",
+                     "sceGnmDispatchInitDefaultHardwareState", "sceGnmDrawInitDefaultHardwareState350",
+                     "sceGnmDrawInitToDefaultContextState400"});
 }
 
 TEST_CASE(audio_out_stubs_fail_loudly) {

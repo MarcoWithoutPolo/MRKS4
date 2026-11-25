@@ -115,4 +115,29 @@ TEST_CASE(compute_ring_wraps_around) {
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
+TEST_CASE(init_default_state_builders_write_packets_the_queue_runs) {
+    gd::set_gpu_errors_fatal(false);
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(2, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    uint32_t cmd[256];
+    uint32_t n = 0;
+    n += gd::sceGnmDispatchInitDefaultHardwareState(cmd + n, 256 - n);  // sceGnmDispatchInitDefaultHardwareState
+    CHECK_EQ(n, 3u);
+    CHECK_EQ(cmd[0], type3(kNop, 2));  // a NOP: hardware would skip it, our processor acts on it
+    n += gd::sceGnmDrawInitDefaultHardwareState350(cmd + n, 256 - n);  // sceGnmDrawInitDefaultHardwareState350
+    n += gd::sceGnmDrawInitToDefaultContextState400(cmd + n, 256 - n);  // sceGnmDrawInitToDefaultContextState400
+    CHECK_EQ(n, 9u);
+    for (uint32_t i = 0; i < n; ++i) ring.put({cmd[i]});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+
+    CHECK_THROWS_WITH(gd::sceGnmDispatchInitDefaultHardwareState(cmd, 2), "3 needed");
+    CHECK_THROWS_WITH(gd::sceGnmDrawInitDefaultHardwareState350(nullptr, 256), "null command buffer");
+    ring.put({type3(kNop, 2), 0x6C723470u, 99});  // unknown driver command
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "unknown driver command 99");
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
 int main() { return tf::run_all(); }

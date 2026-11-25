@@ -2,6 +2,7 @@
 
 #include "gpu.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -124,9 +125,25 @@ void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t
     if (int_sel != pm4::kIntSelNone) fail("end-of-pipe interrupts (graphics events) are not modelled yet");
 }
 
+void CommandProcessor::driver_command(uint32_t command) {
+    // Register defaults are zero until the rendering stage gives registers meaning (docs/gpu.md).
+    auto clear = [&](uint32_t begin, uint32_t end) { std::fill(regs_.begin() + begin, regs_.begin() + end, 0u); };
+    switch (static_cast<pm4::DriverCommand>(command)) {
+        case pm4::DriverCommand::ResetComputeState: clear(pm4::kComputeShRegBegin, pm4::kComputeShRegEnd); return;
+        case pm4::DriverCommand::ResetGraphicsState:
+            clear(pm4::kGraphicsShRegBegin, pm4::kGraphicsShRegEnd);
+            clear(pm4::kContextRegBegin, pm4::kContextRegEnd);
+            return;
+        case pm4::DriverCommand::ResetContextState: clear(pm4::kContextRegBegin, pm4::kContextRegEnd); return;
+    }
+    fail("unknown driver command " + std::to_string(command));
+}
+
 void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int depth) {
     switch (op) {
-        case pm4::kNop: return;  // also carries driver markers; nothing to do
+        case pm4::kNop:
+            if (n >= 2 && body[0] == pm4::kDriverTag) driver_command(body[1]);
+            return;  // other NOPs (title markers, padding) have no effect
         case pm4::kIndirectBuffer: {
             if (n < 3) fail("INDIRECT_BUFFER with " + std::to_string(n) + " body dwords");
             if (depth >= kMaxIndirectDepth) fail("indirect buffers nested deeper than " + std::to_string(kMaxIndirectDepth));
