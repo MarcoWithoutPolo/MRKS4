@@ -98,7 +98,7 @@ void remove_interrupt_listener(int id);
 void raise_interrupt(uint32_t source);
 uint64_t interrupts_raised(uint32_t source);
 
-/// A GPU clock counter running at `hz` since the first use (host monotonic clock).
+/// A GPU clock counter running at `hz` since the host clock's epoch (boot).
 uint64_t gpu_clock(uint64_t hz);
 
 /// The GPU's global data share (shared by every queue; see pm4::kGdsBytes). Tests read it.

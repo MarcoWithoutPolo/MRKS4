@@ -39,8 +39,9 @@ constexpr std::size_t kRegisterCount = 0x10000;
 void set_errors_fatal(bool fatal) { g_errors_fatal = fatal; }
 
 uint64_t gpu_clock(uint64_t hz) {
-    static const auto epoch = std::chrono::steady_clock::now();
-    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - epoch).count();
+    // Counted from the host clock's epoch (boot), as GPU counters count from power-on.
+    const auto ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const auto n = static_cast<uint64_t>(ns);
     return n / 1000000000u * hz + n % 1000000000u * hz / 1000000000u;  // no overflow for hz < 9 GHz
 }
