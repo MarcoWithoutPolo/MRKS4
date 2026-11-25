@@ -27,7 +27,9 @@ struct ComputeQueue {
 };
 
 std::mutex g_lock;
-std::map<uint32_t, std::shared_ptr<ComputeQueue>> g_queues;
+// Never destroyed: at process exit Windows ends the queue threads before static destructors
+// run, and joining them then would hang. The process exit reclaims everything.
+std::map<uint32_t, std::shared_ptr<ComputeQueue>>& g_queues = *new std::map<uint32_t, std::shared_ptr<ComputeQueue>>;
 uint32_t g_next_id = 1;
 
 std::shared_ptr<ComputeQueue> find(const char* fn, uint32_t id) {
@@ -119,6 +121,7 @@ void wait_gpu_idle() {
         for (const auto& [id, q] : g_queues) queues.push_back(q);
     }
     for (const auto& q : queues) q->worker->wait_idle();
+    wait_graphics_idle();
 }
 
 void set_gpu_errors_fatal(bool fatal) { gnm::set_errors_fatal(fatal); }

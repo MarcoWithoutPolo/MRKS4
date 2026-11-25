@@ -9,9 +9,15 @@
 // ---- Native C++ API (host ABI). Unimplemented functions throw UNIMPLEMENTED. ----
 namespace ps4::libSceGnmDriver {
 
+/// Queues `count` draw command buffers (with optional constant buffers run before each) on the
+/// graphics queue and returns 0; they run in order on its thread. Missing buffers or byte
+/// sizes that are not whole dwords throw.
 PS4_API int32_t sceGnmSubmitCommandBuffers(uint32_t count, void* dcb_gpu_addrs[],
                                            uint32_t* dcb_sizes_in_bytes, void* ccb_gpu_addrs[],
                                            uint32_t* ccb_sizes_in_bytes);
+/// As above, then flips display buffer `display_buffer_index` of the VideoOut port once the
+/// buffers ran: the flip is queued now (libSceVideoOut::queue_flip, whose error is returned)
+/// and completed by the graphics queue at the next vertical blank.
 PS4_API int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb_gpu_addrs[],
                                                   uint32_t* dcb_sizes_in_bytes, void* ccb_gpu_addrs[],
                                                   uint32_t* ccb_sizes_in_bytes, uint32_t video_out_handle,
@@ -94,6 +100,8 @@ PS4_API void sceGnmDingDong(uint32_t queue_id, uint32_t next_offset_dw);
 /// Waits for the queue's work, then unmaps it.
 PS4_API int32_t sceGnmUnmapComputeQueue(uint32_t queue_id);
 
+/// Waits until the graphics queue is idle (part of wait_gpu_idle).
+PS4_API void wait_graphics_idle();
 /// Waits until every GPU queue is idle; rethrows a GPU failure when errors are not fatal.
 PS4_API void wait_gpu_idle();
 /// GPU failures abort the process by default (like guest failures); tests turn that off to
@@ -107,14 +115,6 @@ PS4_API uint64_t gpu_interrupts(uint32_t source);
 // ---- Guest entry points (System V ABI). Never throw: failures abort via guest_call. ----
 extern "C" {
 
-PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitCommandBuffers(uint32_t count, void* dcb_gpu_addrs[],
-                                                        uint32_t* dcb_sizes_in_bytes,
-                                                        void* ccb_gpu_addrs[],
-                                                        uint32_t* ccb_sizes_in_bytes);
-PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitAndFlipCommandBuffers(
-    uint32_t count, void* dcb_gpu_addrs[], uint32_t* dcb_sizes_in_bytes, void* ccb_gpu_addrs[],
-    uint32_t* ccb_sizes_in_bytes, uint32_t video_out_handle, uint32_t display_buffer_index,
-    uint32_t flip_mode, int64_t flip_arg);
 PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitDone(void);
 
 }  // extern "C"

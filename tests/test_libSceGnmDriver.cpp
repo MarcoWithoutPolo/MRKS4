@@ -288,6 +288,65 @@ TEST_CASE(update_shader_functions_write_the_same_registers_as_set) {
     for (int i = 0; i < 40; ++i) CHECK_EQ(update[i], set[i]);
 }
 
+TEST_CASE(sceGnmSubmitAndFlipCommandBuffers_runs_the_frame_then_flips) {
+    gd::set_gpu_errors_fatal(false);
+#if defined(_WIN32)
+    _putenv_s("PS4RL_HEADLESS", "1");
+#else
+    setenv("PS4RL_HEADLESS", "1", 1);
+#endif
+    namespace vo = ps4::libSceVideoOut;
+    const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
+    alignas(256) static unsigned char display[2][64];
+    void* const buffers[2] = {display[0], display[1]};
+    vo::BufferAttribute attr{};
+    vo::sceVideoOutSetBufferAttribute(&attr, vo::kPixelFormatA8R8G8B8Srgb, vo::kTilingModeTile, vo::kAspectRatio16x9, 1920,
+                                      1080, 1920);
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 0, buffers, 2, &attr), 0);
+
+    // A frame: wait until buffer 1 is free, write a value, draw.
+    static uint32_t out = 0;
+    static uint32_t dcb[64];
+    uint32_t n = 0;
+    CHECK_EQ(gd::sceGnmInsertWaitFlipDone(dcb + n, 7, h, 1), PS4_OK);
+    n += 7;
+    const uint32_t write[] = {type3(kWriteData, 4), 5u << 8, lo(&out), hi(&out), 1234};
+    for (uint32_t d : write) dcb[n++] = d;
+    CHECK_EQ(gd::sceGnmDrawIndexAuto(dcb + n, 7, 3, 0), PS4_OK);
+    n += 7;
+    void* dcbs[1] = {dcb};
+    uint32_t sizes[1] = {n * 4};
+    CHECK_EQ(gd::sceGnmSubmitAndFlipCommandBuffers(1, dcbs, sizes, nullptr, nullptr, static_cast<uint32_t>(h), 1, 1, 42),
+             PS4_OK);  // sceGnmSubmitAndFlipCommandBuffers
+    gd::wait_gpu_idle();
+    CHECK_EQ(out, 1234u);
+    CHECK_EQ(*vo::flip_pending_label(h, 1), 1u);  // on screen: busy
+    CHECK_EQ(vo::flip_count(h), uint64_t{1});
+    CHECK_EQ(vo::last_flip_arg(h), int64_t{42});
+    // The next frame renders into buffer 0 and flips it: buffer 1 is replaced, so free again.
+    static uint32_t dcb0[16];
+    CHECK_EQ(gd::sceGnmInsertWaitFlipDone(dcb0, 7, h, 0), PS4_OK);
+    void* dcbs0[1] = {dcb0};
+    uint32_t sizes0[1] = {7 * 4};
+    CHECK_EQ(gd::sceGnmSubmitAndFlipCommandBuffers(1, dcbs0, sizes0, nullptr, nullptr, static_cast<uint32_t>(h), 0, 1, 43),
+             PS4_OK);
+    gd::wait_gpu_idle();
+    CHECK_EQ(*vo::flip_pending_label(h, 0), 1u);
+    CHECK_EQ(*vo::flip_pending_label(h, 1), 0u);
+    CHECK_EQ(vo::flip_count(h), uint64_t{2});
+
+    // Plain submission, and the errors.
+    CHECK_EQ(gd::sceGnmSubmitCommandBuffers(1, dcbs, sizes, nullptr, nullptr), PS4_OK);  // sceGnmSubmitCommandBuffers
+    gd::wait_gpu_idle();
+    CHECK_EQ(gd::sceGnmSubmitAndFlipCommandBuffers(1, dcbs, sizes, nullptr, nullptr, static_cast<uint32_t>(h), 5, 1, 0),
+             vo::kErrorInvalidIndex);  // nothing registered in slot 5
+    CHECK_THROWS_WITH(gd::sceGnmSubmitAndFlipCommandBuffers(1, dcbs, sizes, nullptr, nullptr, static_cast<uint32_t>(h), 1, 2, 0),
+                      "flip mode 2");
+    uint32_t odd[1] = {6};
+    CHECK_THROWS_WITH(gd::sceGnmSubmitCommandBuffers(1, dcbs, odd, nullptr, nullptr), "invalid");
+    CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone

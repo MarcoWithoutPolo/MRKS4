@@ -94,7 +94,7 @@
         4
       ],
       "libSceGnmDriver": [
-        11,
+        15,
         85
       ],
       "libSceHttp": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceGnmDriver::sceGnmUpdateVsShader"
+    "stopped_at": "libSceVideoOut::sceVideoOutIsFlipPending"
   }
 }

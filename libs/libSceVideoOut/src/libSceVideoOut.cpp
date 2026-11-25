@@ -4,6 +4,8 @@
 
 #include <cstdlib>
 #include <array>
+#include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -27,7 +29,20 @@ struct Port {
     std::array<Slot, ps4::libSceVideoOut::kBufferSlots> slots{};
     std::vector<ps4::libSceVideoOut::BufferAttribute> sets;  // indexed by buffer set
     float gamma = 1.0f;
+    uint64_t flips = 0;
+    int64_t last_flip_arg = 0;
+    int32_t on_screen = -1;  // the display buffer shown now
 };
+
+using VblankClock = std::chrono::steady_clock;
+const VblankClock::time_point g_vblank_epoch = VblankClock::now();
+
+/// Sleeps until the next vertical blank of a 60 Hz display.
+void wait_for_vblank() {
+    const auto period = std::chrono::nanoseconds(1000000000 / ps4::libSceVideoOut::kRefreshRate);
+    const auto since = VblankClock::now() - g_vblank_epoch;
+    std::this_thread::sleep_until(g_vblank_epoch + (since / period + 1) * period);
+}
 
 // Flip-pending labels live outside Port so their addresses stay fixed for GPU waits.
 volatile uint32_t g_flip_pending[ps4::libSceVideoOut::kBufferSlots] = {};
@@ -66,6 +81,7 @@ int32_t sceVideoOutClose(int32_t handle) {
     if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
     g_main.presenter.reset();  // closes the window
     g_main = Port{};
+    for (auto& label : g_flip_pending) label = 0;
     return PS4_OK;
 }
 
@@ -159,6 +175,47 @@ int32_t sceVideoOutAdjustColor_(int32_t handle, const ColorSettings* settings, u
     if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
     g_main.gamma = settings->gamma[0];
     return PS4_OK;
+}
+
+int32_t queue_flip(int32_t handle, int32_t slot, uint32_t flip_mode, int64_t /*flip_arg*/) {
+    if (flip_mode != kFlipModeVsync) {
+        throw std::runtime_error("flip mode " + std::to_string(flip_mode) + " is not modelled yet");
+    }
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
+    if (slot < 0 || slot >= kBufferSlots || g_main.slots[static_cast<std::size_t>(slot)].address == nullptr) {
+        return kErrorInvalidIndex;
+    }
+    return PS4_OK;
+}
+
+void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg) {
+    if (slot < 0 || slot >= kBufferSlots) return;
+    g_flip_pending[slot] = 1;  // about to be on screen
+    wait_for_vblank();
+    videoout::Presenter* presenter = nullptr;
+    int32_t replaced = -1;
+    {
+        const std::lock_guard<std::mutex> guard(g_lock);
+        if (handle != kMainHandle || !g_main.open) return;  // closed meanwhile: nothing to show
+        presenter = g_main.presenter.get();
+        ++g_main.flips;
+        g_main.last_flip_arg = flip_arg;
+        replaced = g_main.on_screen;
+        g_main.on_screen = slot;
+    }
+    if (presenter != nullptr) presenter->present(nullptr, 0, 0, 0);  // black until stage G2 renders
+    if (replaced >= 0 && replaced != slot) g_flip_pending[replaced] = 0;  // no longer shown: free
+}
+
+uint64_t flip_count(int32_t handle) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    return handle == kMainHandle && g_main.open ? g_main.flips : 0;
+}
+
+int64_t last_flip_arg(int32_t handle) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    return handle == kMainHandle && g_main.open ? g_main.last_flip_arg : 0;
 }
 
 volatile uint32_t* flip_pending_label(int32_t handle, int32_t slot) {

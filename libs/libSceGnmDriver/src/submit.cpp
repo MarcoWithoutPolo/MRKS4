@@ -1,0 +1,117 @@
+// libSceGnmDriver: the graphics ring (sceGnmSubmitCommandBuffers / SubmitAndFlipCommandBuffers).
+//
+// Each submission's command buffers run in order on the graphics queue thread: a constant
+// buffer (if any) first, then the draw buffer. A flip is queued at submit time (the display
+// buffer's flip becomes pending) and completed by the queue once the commands ran.
+
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "gpu.hpp"
+#include "pm4.hpp"
+#include "ps4/libSceGnmDriver.h"
+#include "ps4/libSceVideoOut.h"
+
+namespace gnm = ps4::gnm;
+
+namespace {
+
+struct Buffer {
+    const uint32_t* dwords;
+    uint32_t count;
+};
+
+gnm::GpuQueue& graphics_queue() {
+    // Never destroyed: at process exit Windows ends its thread before static destructors run,
+    // and joining it then would hang. The process exit reclaims it.
+    static gnm::GpuQueue* queue = new gnm::GpuQueue("graphics", gnm::pm4::kInterruptGfxEop);
+    return *queue;
+}
+
+/// Validates and collects the submission's buffers (byte sizes must be whole dwords).
+std::vector<std::pair<Buffer, Buffer>> collect(const char* fn, uint32_t count, void* const* dcb, const uint32_t* dcb_sizes,
+                                               void* const* ccb, const uint32_t* ccb_sizes) {
+    if (count == 0 || dcb == nullptr || dcb_sizes == nullptr) {
+        throw std::invalid_argument(std::string(fn) + ": no draw command buffers");
+    }
+    std::vector<std::pair<Buffer, Buffer>> out;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (dcb[i] == nullptr || dcb_sizes[i] % 4 != 0) {
+            throw std::invalid_argument(std::string(fn) + ": draw command buffer " + std::to_string(i) + " is invalid");
+        }
+        Buffer d{static_cast<const uint32_t*>(dcb[i]), dcb_sizes[i] / 4};
+        Buffer c{nullptr, 0};
+        if (ccb != nullptr && ccb_sizes != nullptr && ccb[i] != nullptr && ccb_sizes[i] != 0) {
+            if (ccb_sizes[i] % 4 != 0) {
+                throw std::invalid_argument(std::string(fn) + ": constant command buffer " + std::to_string(i) +
+                                            " is not whole dwords");
+            }
+            c = Buffer{static_cast<const uint32_t*>(ccb[i]), ccb_sizes[i] / 4};
+        }
+        out.emplace_back(d, c);
+    }
+    return out;
+}
+
+void run(gnm::CommandProcessor& cp, const std::vector<std::pair<Buffer, Buffer>>& buffers) {
+    for (const auto& [d, c] : buffers) {
+        if (c.dwords != nullptr) cp.execute(c.dwords, c.count);
+        cp.execute(d.dwords, d.count);
+    }
+}
+
+}  // namespace
+
+namespace ps4::libSceGnmDriver {
+
+int32_t sceGnmSubmitCommandBuffers(uint32_t count, void* dcb[], uint32_t* dcb_sizes, void* ccb[], uint32_t* ccb_sizes) {
+    auto buffers = collect("sceGnmSubmitCommandBuffers", count, dcb, dcb_sizes, ccb, ccb_sizes);
+    graphics_queue().submit([buffers = std::move(buffers)](gnm::CommandProcessor& cp) { run(cp, buffers); });
+    return PS4_OK;
+}
+
+int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t* dcb_sizes, void* ccb[],
+                                          uint32_t* ccb_sizes, uint32_t video_out_handle, uint32_t display_buffer_index,
+                                          uint32_t flip_mode, int64_t flip_arg) {
+    auto buffers = collect("sceGnmSubmitAndFlipCommandBuffers", count, dcb, dcb_sizes, ccb, ccb_sizes);
+    const auto handle = static_cast<int32_t>(video_out_handle);
+    const auto slot = static_cast<int32_t>(display_buffer_index);
+    const int32_t queued = libSceVideoOut::queue_flip(handle, slot, flip_mode, flip_arg);
+    if (queued != PS4_OK) return queued;
+    graphics_queue().submit([buffers = std::move(buffers), handle, slot, flip_arg](gnm::CommandProcessor& cp) {
+        run(cp, buffers);
+        libSceVideoOut::complete_flip(handle, slot, flip_arg);
+    });
+    return PS4_OK;
+}
+
+void wait_graphics_idle() { graphics_queue().wait_idle(); }
+
+}  // namespace ps4::libSceGnmDriver
+
+// ---- Guest entry points -------------------------------------------------------
+namespace gd = ps4::libSceGnmDriver;
+
+extern "C" {
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitCommandBuffers(uint32_t count, void* dcb[], uint32_t* dcb_sizes, void* ccb[],
+                                                        uint32_t* ccb_sizes) {
+    return ps4::guest_call<&gd::sceGnmSubmitCommandBuffers>("sceGnmSubmitCommandBuffers", count, dcb, dcb_sizes, ccb,
+                                                            ccb_sizes);
+}
+PS4_REGISTER_NID("zwY0YV91TTI", "sceGnmSubmitCommandBuffers", sceGnmSubmitCommandBuffers);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t* dcb_sizes,
+                                                               void* ccb[], uint32_t* ccb_sizes,
+                                                               uint32_t video_out_handle, uint32_t display_buffer_index,
+                                                               uint32_t flip_mode, int64_t flip_arg) {
+    return ps4::guest_call<&gd::sceGnmSubmitAndFlipCommandBuffers>("sceGnmSubmitAndFlipCommandBuffers", count, dcb,
+                                                                   dcb_sizes, ccb, ccb_sizes, video_out_handle,
+                                                                   display_buffer_index, flip_mode, flip_arg);
+}
+PS4_REGISTER_NID("xbxNatawohc", "sceGnmSubmitAndFlipCommandBuffers", sceGnmSubmitAndFlipCommandBuffers);
+
+}  // extern "C"

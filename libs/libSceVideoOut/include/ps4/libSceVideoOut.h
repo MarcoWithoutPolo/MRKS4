@@ -113,10 +113,27 @@ PS4_API int32_t sceVideoOutColorSettingsSetGamma_(ColorSettings* settings, float
 /// Applies colour settings to the port: the gamma is kept with the port and applied to frames
 /// once they are presented (GPU stage G2, docs/gpu.md). kErrorInvalidHandle; NULL / size throw.
 PS4_API int32_t sceVideoOutAdjustColor_(int32_t handle, const ColorSettings* settings, uint64_t size);
-/// The flip-pending label of display buffer `slot`: a word in memory the GPU can wait on.
-/// It is 1 while a flip to that buffer is queued and not yet on screen, and 0 otherwise (the
-/// display engine clears it, as on the console). NULL for a closed port or a bad slot.
+/// The busy label of display buffer `slot`: a word in memory the GPU can wait on. It is 1
+/// from the moment the GPU reaches a flip to that buffer while the buffer is (about to be)
+/// on screen, and turns 0 when a later flip of another buffer replaces it (the display
+/// engine clears it, as on the console). NULL for a closed port or a bad slot.
 PS4_API volatile uint32_t* flip_pending_label(int32_t handle, int32_t slot);
+/// SCE_VIDEO_OUT_FLIP_MODE_VSYNC: flip at the next vertical blank.
+inline constexpr uint32_t kFlipModeVsync = 1;
+/// Vertical blanks per second of the window (the PS4's 60 Hz output).
+inline constexpr uint32_t kRefreshRate = 60;
+
+/// The GPU side of a flip (libSceGnmDriver's SubmitAndFlip). queue_flip runs when the title
+/// submits and checks the request: kErrorInvalidHandle; a slot without a registered buffer
+/// returns kErrorInvalidIndex; flip modes other than VSYNC throw (not modelled).
+PS4_API int32_t queue_flip(int32_t handle, int32_t slot, uint32_t flip_mode, int64_t flip_arg);
+/// Runs once the GPU finished the frame's commands: marks the buffer busy, waits for the next
+/// vertical blank, shows it and releases the buffer it replaced. Until GPU stage G2 renders,
+/// the frame shown is black.
+PS4_API void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg);
+/// Flips completed on the port and the argument of the last one.
+PS4_API uint64_t flip_count(int32_t handle);
+PS4_API int64_t last_flip_arg(int32_t handle);
 /// The port's current gamma (1.0 until adjusted).
 PS4_API float port_gamma(int32_t handle);
 /// Frames the port's window has shown so far (0 when headless or not open).

@@ -50,13 +50,11 @@ TEST_CASE(video_out_stubs_fail_loudly) {
 }
 
 TEST_CASE(gnm_driver_stubs_fail_loudly) {
-    CHECK_THROWS_WITH(ps4::libSceGnmDriver::sceGnmSubmitCommandBuffers(0, nullptr, nullptr, nullptr, nullptr),
-                      "UNIMPLEMENTED: libSceGnmDriver::sceGnmSubmitCommandBuffers");
     std::size_t n = 0;
     const auto* t = ps4_libSceGnmDriver_nid_table(&n);
     // 41 NIDs from the reference database plus 54 named in docs/nids_extra.csv (confirmed with tools/nid.py).
     check_all_stubs(t, n, 95, "sceGnmSubmitCommandBuffers", "zwY0YV91TTI",
-                    {"sceGnmSubmitDone", "sceGnmMapComputeQueue", "sceGnmDingDong", "sceGnmUnmapComputeQueue",
+                    {"sceGnmSubmitDone", "sceGnmSubmitCommandBuffers", "sceGnmSubmitAndFlipCommandBuffers", "sceGnmMapComputeQueue", "sceGnmDingDong", "sceGnmUnmapComputeQueue",
                      "sceGnmDispatchInitDefaultHardwareState", "sceGnmDrawInitDefaultHardwareState350",
                      "sceGnmDrawInitToDefaultContextState400", "sceGnmSetVsShader", "sceGnmSetPsShader350",
                      "sceGnmDrawIndexAuto", "sceGnmInsertWaitFlipDone",
