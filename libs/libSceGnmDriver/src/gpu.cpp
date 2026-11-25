@@ -317,6 +317,24 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             // Index 0 (other), 4 (partial flushes) and 7 (cache flushes) only order or flush
             // work; this processor runs in order on coherent memory, so they have no effect.
             if (index == 0 || index == 4 || index == 7) return;
+            const uint32_t type = body[0] & 0x3Fu;
+            if (index == 1) {
+                // Occlusion counters (VGT_EVENT_TYPE): PIXEL_PIPE_STAT_CONTROL (56) and _RESET
+                // (58) configure them; ZPASS_DONE (21) and PIXEL_PIPE_STAT_DUMP (57) write each
+                // depth block's 64-bit count, bit 63 marking it written, at 16-byte steps from
+                // the address (8 depth blocks: Gnm's OcclusionQueryResults holds 8 begin/end
+                // pairs). Pixels are not counted here, so every dump reports a count larger
+                // than the last one: queries see their objects as visible and draw them.
+                if (type == 56 || type == 58) return;
+                if (type == 21 || type == 57) {
+                    if (n < 3) fail("EVENT_WRITE occlusion dump with " + std::to_string(n) + " body dwords");
+                    const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~7u);
+                    occlusion_count_ += 1u << 16;
+                    auto* out = gpu_pointer<volatile uint64_t>(address);
+                    for (uint32_t db = 0; db < 8; ++db) out[db * 2] = occlusion_count_ | (1ull << 63);
+                    return;
+                }
+            }
             fail("EVENT_WRITE with event index " + std::to_string(index) + " (event type " +
                  std::to_string(body[0] & 0x3Fu) + ") is not modelled yet");
         }

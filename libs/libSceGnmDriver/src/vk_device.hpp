@@ -40,6 +40,10 @@ namespace ps4::gnm::vk {
     X(vkWaitForFences)                \
     X(vkResetFences)                  \
     X(vkCreateImage)                  \
+    X(vkDestroyImage)                 \
+    X(vkDestroyImageView)             \
+    X(vkDestroyFramebuffer)           \
+    X(vkFreeMemory)                   \
     X(vkGetImageMemoryRequirements)   \
     X(vkBindImageMemory)              \
     X(vkCreateImageView)              \
@@ -93,6 +97,7 @@ struct Device {
     VkPhysicalDeviceMemoryProperties memory{};
     std::string name;
     bool bc_textures = false;  // textureCompressionBC enabled
+    bool independent_blend = false;  // independentBlend enabled
 
     /// A memory type index with `flags` among `bits`; throws when none fits.
     uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags flags) const;

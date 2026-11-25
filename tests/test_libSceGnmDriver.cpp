@@ -98,6 +98,12 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     static uint64_t stamps[2] = {};
     ring.put({type3(0x47, 5), 0, lo(&stamps[0]), (3u << 29) | (hi(&stamps[0]) & 0xFFFF), 0, 0});
     ring.put({type3(0x47, 5), 0, lo(&stamps[1]), (4u << 29) | (hi(&stamps[1]) & 0xFFFF), 0, 0});
+    // Occlusion queries (EVENT_WRITE index 1): PIXEL_PIPE_STAT_CONTROL (56) is accepted, and
+    // two ZPASS_DONE dumps (21) write 8 marked counts each, the end larger than the begin.
+    static uint64_t zpass[16] = {};
+    ring.put({type3(0x46, 3), (1u << 8) | 56, 0, 0});
+    ring.put({type3(0x46, 3), (1u << 8) | 21, lo(&zpass[0]), hi(&zpass[0]) & 0xFFFF});
+    ring.put({type3(0x46, 3), (1u << 8) | 57, lo(&zpass[1]), hi(&zpass[1]) & 0xFFFF});
     const uint64_t interrupts_before = gd::gpu_interrupts(0);
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);  // sceGnmDingDong
     gd::wait_gpu_idle();
@@ -107,6 +113,11 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     CHECK_EQ(out[3], 77u);
     CHECK(stamps[1] > 0);  // both counters run
     CHECK_EQ(eos, 1u);
+    for (int db = 0; db < 8; ++db) {
+        CHECK((zpass[db * 2] >> 63) == 1);
+        CHECK((zpass[db * 2 + 1] >> 63) == 1);
+        CHECK((zpass[db * 2 + 1] & ~(1ull << 63)) > (zpass[db * 2] & ~(1ull << 63)));
+    }
     CHECK(stamps[0] > 0);
     CHECK_EQ(gd::gpu_interrupts(0), interrupts_before + 1);
     CHECK_EQ(ring.read_ptr, ring.wp);

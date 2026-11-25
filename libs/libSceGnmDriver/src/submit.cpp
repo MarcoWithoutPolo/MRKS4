@@ -70,6 +70,9 @@ void report_stats(const gnm::CommandProcessor& cp) {
                      static_cast<unsigned long long>(rs.drawn), static_cast<unsigned long long>(rs.drawn - last_r.drawn),
                      (rs.record_ns - last_r.record_ns) / 1e6, (rs.wait_ns - last_r.wait_ns) / 1e6,
                      (rs.readback_ns - last_r.readback_ns) / 1e6, seconds);
+        std::fprintf(stderr, "[ps4]   renderer memory: %llu images, %.0f MiB; textures evicted %llu, reloaded %llu\n",
+                     static_cast<unsigned long long>(rs.images), rs.image_bytes / 1048576.0,
+                     static_cast<unsigned long long>(rs.evicted_textures), static_cast<unsigned long long>(rs.reloaded_textures));
         last_r = rs;
     }
     for (const auto& [reason, draws] : sh.top_blockers) {

@@ -57,6 +57,7 @@ private:
     const std::atomic<bool>* stop_;
     uint32_t interrupt_source_;
     std::vector<uint32_t> regs_;
+    uint64_t occlusion_count_ = 0;  // last occlusion dump's count (EVENT_WRITE ZPASS_DONE)
     uint64_t draws_skipped_ = 0;
     uint32_t index_type_ = 0;
     uint64_t indirect_args_ = 0;

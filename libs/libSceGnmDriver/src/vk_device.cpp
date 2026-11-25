@@ -116,6 +116,9 @@ std::unique_ptr<Device> create() {
     d->vkGetPhysicalDeviceFeatures(d->gpu, &supported);
     enabled.textureCompressionBC = supported.textureCompressionBC;
     d->bc_textures = supported.textureCompressionBC == VK_TRUE;
+    // Each render target has its own CB_BLENDn_CONTROL.
+    enabled.independentBlend = supported.independentBlend;
+    d->independent_blend = supported.independentBlend == VK_TRUE;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pEnabledFeatures = &enabled;
     dci.queueCreateInfoCount = 1;

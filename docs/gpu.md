@@ -157,7 +157,12 @@ First version:
   drawn here samples that image (render to texture); a linear T# (tiling index 8, e.g. video
   frames our decoder writes) is uploaded row by row by its pitch, once per submission; a 1D-thin
   T# (tiling index 13) is untiled on the CPU with `include/ps4/gcn_tiling.h` (written from
-  docs/gpu/tiling.md only) and kept. Formats: 8, 16, 8_8, 32, 16_16, 8_8_8_8, 32_32,
+  docs/gpu/tiling.md only) and kept; a sample of 64 words of its memory, checked once per
+  submission, re-reads it when the title streams another texture into the same memory.
+  Textures may hold 40% of the largest device-local heap (`PS4RL_TEXTURE_BUDGET_MB` overrides)
+  and images 3/4 of the driver's allocation limit; past either, the least recently bound
+  textures are freed (after the submissions that used them finish). A render or depth target
+  that changes shape at the same address replaces its image. Formats: 8, 16, 8_8, 32, 16_16, 8_8_8_8, 32_32,
   16_16_16_16, 32_32_32_32 and BC1-BC7 (data formats 35-41; ISA table 8.13 lists 35-39), with the number
   formats that exist for them. Other images bind a magenta placeholder.
 - **PS4 tile indices.** Index 8 is linear aligned and 13 is 1D thin with the thin micro tile
@@ -167,6 +172,9 @@ First version:
   when read linearly. 2D indices (10, 14) need the PS4's pipe and bank configuration, still
   open (spec 15.9). `PS4RL_DUMP_TEXTURES=<dir>` writes the raw memory of placeholder textures
   for such studies.
+- **Occlusion queries**: EVENT_WRITE ZPASS_DONE / PIXEL_PIPE_STAT_DUMP write 8 depth blocks'
+  counts (bit 63 set), each larger than the last: pixels are not counted, so queried objects
+  count as visible and are drawn.
 - **Presenting**: a flip reads back the render target at the display buffer's address and hands
   the RGBA pixels to the VideoOut presenter (black when nothing was drawn there).
   `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 as PNG.

@@ -34,6 +34,8 @@ constexpr uint32_t kMaxSets = 16384;
 struct Target {
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceSize bytes = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0;
     bool depth = false;
@@ -201,6 +203,7 @@ struct Renderer::Impl {
         uint8_t* ring_ptr = nullptr;
         VkDescriptorPool descriptors = VK_NULL_HANDLE;
         bool pending = false;
+        uint64_t epoch = 0;  // the submission it carries
     };
     Slot slots[kSlots];
     uint32_t current = 0;
@@ -243,8 +246,26 @@ struct Renderer::Impl {
     struct Texture {
         VkImage image = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
-        uint64_t epoch = ~0ull;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize bytes = 0;
+        uint64_t epoch = ~0ull;    // submission it was last read from guest memory in
+        uint64_t used = 0;         // submission it was last bound in
+        uint64_t fingerprint = 0;  // of its guest memory when read (tiled textures)
+        uint64_t source_bytes = 0;
     };
+    // Objects the GPU may still use: destroyed once the submission they were last recorded in
+    // has finished (submissions finish in order).
+    struct Retired {
+        uint64_t epoch;
+        VkImage image;
+        VkImageView view;
+        VkDeviceMemory memory;
+        VkFramebuffer framebuffer;
+    };
+    std::vector<Retired> retired;
+    uint64_t finished = 0;          // submissions below this one have finished
+    VkDeviceSize texture_budget = 0;  // device memory textures may hold
+    uint32_t allocation_budget = 0;   // memory allocations images may hold
     std::map<std::tuple<uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, Texture> textures;  // base, w, h, format, pitch, tile
     uint64_t epoch = 0;  // submissions flushed
 
@@ -304,13 +325,26 @@ struct Renderer::Impl {
         const TexFormat tf = texture_format(dfmt, nfmt);
         if (pitch < width) throw std::runtime_error("texture pitch below its width");
         auto& t = textures[{base, width, height, static_cast<uint32_t>(tf.format), pitch, tile}];
+        t.used = epoch;  // (before evicting: the new entry stays)
         if (t.image == VK_NULL_HANDLE) {
-            t.image = make_image(tf.format, width, height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &t.view);
+            evict_textures();
+            t.image = make_image(tf.format, width, height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &t.view,
+                                 &t.memory, &t.bytes);
             end_pass();
-            to_general(t.image, VkClearColorValue{{0, 0, 0, 0}});
+            to_general(t.image, nullptr);  // the upload below fills it (compressed images cannot be cleared)
         }
         const bool linear = tile == 8;
-        if (t.epoch == epoch || (!linear && t.epoch != ~0ull)) return t.view;
+        if (t.epoch == epoch) return t.view;
+        if (!linear && t.epoch != ~0ull) {
+            // Tiled textures are kept, but a title may stream another texture of the same
+            // shape into the same memory: a sample of the memory, checked once per
+            // submission, tells (writes that miss every sampled byte are not seen).
+            if (fingerprint(base, t.source_bytes) == t.fingerprint) {
+                t.epoch = epoch;
+                return t.view;
+            }
+            ++stats.reloaded_textures;
+        }
         // Elements: texels, or 4x4 blocks.
         const uint32_t ew = (width + tf.block - 1) / tf.block, eh = (height + tf.block - 1) / tf.block;
         const uint32_t ep = (pitch + tf.block - 1) / tf.block;
@@ -328,6 +362,8 @@ struct Renderer::Impl {
             p.height = (eh + 7) & ~7u;
             const uint64_t bytes = gcn::tiling::surface_bytes(p);
             if (!guest_readable(base, bytes)) throw std::runtime_error("texture memory is not readable");
+            t.source_bytes = bytes;
+            t.fingerprint = fingerprint(base, bytes);
             std::vector<uint8_t> rows;
             gcn::tiling::detile(p, reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base)), bytes, ew, eh, rows);
             at = alloc(rows.size());
@@ -344,6 +380,73 @@ struct Renderer::Impl {
         d.vkCmdCopyBufferToImage(cmd, ring, t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
         t.epoch = epoch;
         return t.view;
+    }
+
+    // FNV-1a over 64 words spread evenly across [base, base + bytes) (readable memory).
+    static uint64_t fingerprint(uint64_t base, uint64_t bytes) {
+        uint64_t h = 1469598103934665603ull;
+        const uint64_t words = bytes / 8;
+        if (words == 0) return h;
+        const auto* p = reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(base));
+        for (uint64_t k = 0; k < 64; ++k) {
+            uint64_t v;
+            std::memcpy(&v, p + (words - 1) * k / 63, 8);
+            h = (h ^ v) * 1099511628211ull;
+        }
+        return h;
+    }
+
+    // Frees the least recently bound textures while textures hold more than the budget (or
+    // images more allocations than the driver allows), keeping those of this submission.
+    void evict_textures() {
+        VkDeviceSize held = 0;
+        for (const auto& [key, t] : textures) held += t.bytes;
+        if (held < texture_budget && stats.images < allocation_budget) return;
+        std::vector<std::pair<uint64_t, decltype(textures)::iterator>> order;
+        for (auto it = textures.begin(); it != textures.end(); ++it) {
+            if (it->second.used != epoch) order.emplace_back(it->second.used, it);
+        }
+        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        // Free down to three quarters, so eviction does not run for every new texture.
+        for (const auto& [used, it] : order) {
+            if (held <= texture_budget / 4 * 3 && stats.images < allocation_budget / 4 * 3) break;
+            held -= it->second.bytes;
+            retire(it->second.image, it->second.view, it->second.memory, it->second.bytes);
+            textures.erase(it);
+            ++stats.evicted_textures;
+        }
+    }
+
+    // Destroys an image once the GPU is done with it, with the framebuffers that use its view.
+    void retire(VkImage image, VkImageView view, VkDeviceMemory memory, VkDeviceSize bytes) {
+        retired.push_back({epoch, image, view, memory, VK_NULL_HANDLE});
+        for (auto it = framebuffers.begin(); it != framebuffers.end();) {
+            if (std::find(it->first.begin() + 2, it->first.end(), reinterpret_cast<uint64_t>(view)) != it->first.end()) {
+                if (open_fb == it->second) end_pass();
+                retired.push_back({epoch, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, it->second});
+                it = framebuffers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        stats.image_bytes -= bytes;
+        --stats.images;
+    }
+
+    // Destroys what submissions before `finished` were the last to use.
+    void destroy_retired() {
+        auto keep = retired.begin();
+        for (auto& r : retired) {
+            if (r.epoch >= finished) {
+                *keep++ = r;
+                continue;
+            }
+            if (r.framebuffer != VK_NULL_HANDLE) d.vkDestroyFramebuffer(d.device, r.framebuffer, nullptr);
+            if (r.view != VK_NULL_HANDLE) d.vkDestroyImageView(d.device, r.view, nullptr);
+            if (r.image != VK_NULL_HANDLE) d.vkDestroyImage(d.device, r.image, nullptr);
+            if (r.memory != VK_NULL_HANDLE) d.vkFreeMemory(d.device, r.memory, nullptr);
+        }
+        retired.erase(keep, retired.end());
     }
 
     explicit Impl(vk::Device& device) : d(device) {}
@@ -372,6 +475,7 @@ struct Renderer::Impl {
         si.pCommandBuffers = &cmd;
         vk::check(d.vkQueueSubmit(d.queue, 1, &si, fence), "vkQueueSubmit");
         slots[current].pending = true;
+        slots[current].epoch = epoch;
         use_slot((current + 1) % kSlots);
         recording = false;
         ring_used = 0;
@@ -387,6 +491,8 @@ struct Renderer::Impl {
         stats.wait_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         vk::check(d.vkResetFences(d.device, 1, &sl.fence), "vkResetFences");
         sl.pending = false;
+        finished = std::max(finished, sl.epoch + 1);
+        destroy_retired();
     }
 
     // Makes slot `i` current, once its previous submission finished.
@@ -450,7 +556,8 @@ struct Renderer::Impl {
         if (mapped != nullptr) vk::check(d.vkMapMemory(d.device, mem, 0, size, 0, mapped), "vkMapMemory");
     }
 
-    VkImage make_image(VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags usage, VkImageView* view) {
+    VkImage make_image(VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags usage, VkImageView* view,
+                       VkDeviceMemory* memory_out = nullptr, VkDeviceSize* bytes_out = nullptr) {
         VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ici.imageType = VK_IMAGE_TYPE_2D;
         ici.format = format;
@@ -469,8 +576,15 @@ struct Renderer::Impl {
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = d.memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         VkDeviceMemory mem;
-        vk::check(d.vkAllocateMemory(d.device, &mai, nullptr, &mem), "vkAllocateMemory");
+        if (const VkResult r = d.vkAllocateMemory(d.device, &mai, nullptr, &mem); r != VK_SUCCESS) {
+            d.vkDestroyImage(d.device, image, nullptr);
+            vk::check(r, "vkAllocateMemory");
+        }
         vk::check(d.vkBindImageMemory(d.device, image, mem, 0), "vkBindImageMemory");
+        stats.image_bytes += req.size;
+        ++stats.images;
+        if (memory_out != nullptr) *memory_out = mem;
+        if (bytes_out != nullptr) *bytes_out = req.size;
         VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vci.image = image;
         vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -489,7 +603,10 @@ struct Renderer::Impl {
                                nullptr, 0, nullptr);
     }
 
-    void to_general(VkImage image, const VkClearColorValue& clear) {
+    void to_general(VkImage image, const VkClearColorValue& clear) { to_general(image, &clear); }
+
+    // Moves a new colour image to GENERAL layout and clears it, unless `clear` is null.
+    void to_general(VkImage image, const VkClearColorValue* clear) {
         VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         ib.srcAccessMask = 0;
         ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -500,8 +617,9 @@ struct Renderer::Impl {
         ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
                                nullptr, 1, &ib);
+        if (clear == nullptr) return;
         const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        d.vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
+        d.vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, clear, 1, &range);
     }
 
     VkRenderPass pass(const Attachments& at) {
@@ -580,14 +698,19 @@ struct Renderer::Impl {
         if (it != targets.end() && it->second.format == format && it->second.width == c.pitch && it->second.height == c.height) {
             return it->second;
         }
-        Target t;  // (a target changing shape at the same address leaks the old image: rare)
+        // A target changing shape at the same address replaces the old image.
+        if (it != targets.end()) {
+            retire(it->second.image, it->second.view, it->second.memory, it->second.bytes);
+            targets.erase(it);
+        }
+        Target t;
         t.format = format;
         t.width = c.pitch;
         t.height = c.height;
         t.image = make_image(format, t.width, t.height,
                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                             &t.view);
+                             &t.view, &t.memory, &t.bytes);
         end_pass();
         to_general(t.image, VkClearColorValue{{0, 0, 0, 0}});
         if (trace_textures()) {
@@ -602,6 +725,10 @@ struct Renderer::Impl {
         auto it = depth_targets.find(address);
         if (it != depth_targets.end() && it->second.format == format && it->second.width == w && it->second.height == h) {
             return it->second;
+        }
+        if (it != depth_targets.end()) {
+            retire(it->second.image, it->second.view, it->second.memory, it->second.bytes);
+            depth_targets.erase(it);
         }
         Target t;
         t.format = format;
@@ -623,9 +750,14 @@ struct Renderer::Impl {
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = d.memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        VkDeviceMemory mem;
-        vk::check(d.vkAllocateMemory(d.device, &mai, nullptr, &mem), "vkAllocateMemory");
-        vk::check(d.vkBindImageMemory(d.device, t.image, mem, 0), "vkBindImageMemory");
+        if (const VkResult r = d.vkAllocateMemory(d.device, &mai, nullptr, &t.memory); r != VK_SUCCESS) {
+            d.vkDestroyImage(d.device, t.image, nullptr);
+            vk::check(r, "vkAllocateMemory");
+        }
+        vk::check(d.vkBindImageMemory(d.device, t.image, t.memory, 0), "vkBindImageMemory");
+        t.bytes = req.size;
+        stats.image_bytes += req.size;
+        ++stats.images;
         VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vci.image = t.image;
         vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -746,6 +878,13 @@ struct Renderer::Impl {
                 att.srcAlphaBlendFactor = separate ? blend_factor((blend >> 16) & 0x1Fu) : att.srcColorBlendFactor;
                 att.alphaBlendOp = separate ? blend_op((blend >> 21) & 7u) : att.colorBlendOp;
                 att.dstAlphaBlendFactor = separate ? blend_factor((blend >> 24) & 0x1Fu) : att.dstColorBlendFactor;
+            }
+        }
+        if (!d.independent_blend) {
+            for (uint32_t i = 1; i < at.count; ++i) {
+                if (std::memcmp(&blends[i], &blends[0], sizeof blends[0]) != 0) {
+                    throw std::runtime_error("the GPU has no independent blending (targets blend differently)");
+                }
             }
         }
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -1121,6 +1260,15 @@ struct Renderer::Impl {
     }
 
     void init() {
+        // Textures may hold 40% of the largest device-local heap (render targets and the
+        // driver need the rest), and images 3/4 of the driver's allocation limit.
+        VkDeviceSize heap = 0;
+        for (uint32_t i = 0; i < d.memory.memoryHeapCount; ++i) {
+            if (d.memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) heap = std::max(heap, d.memory.memoryHeaps[i].size);
+        }
+        texture_budget = std::max<VkDeviceSize>(heap / 5 * 2, 256ull << 20);
+        allocation_budget = std::max<uint32_t>(d.properties.limits.maxMemoryAllocationCount / 4 * 3, 64);
+        if (const char* v = std::getenv("PS4RL_TEXTURE_BUDGET_MB")) texture_budget = std::strtoull(v, nullptr, 10) << 20;
         VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         pci.queueFamilyIndex = d.queue_family;

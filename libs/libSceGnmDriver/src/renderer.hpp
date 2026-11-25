@@ -32,6 +32,10 @@ struct RendererStats {
     uint64_t record_ns = 0;    // time recording draws (CPU)
     uint64_t wait_ns = 0;      // time waiting for submitted work (GPU)
     uint64_t readback_ns = 0;  // time reading the displayed target back
+    uint64_t image_bytes = 0;      // GPU memory held by images now
+    uint64_t images = 0;           // images (memory allocations) held now
+    uint64_t evicted_textures = 0; // textures freed to stay within the budget
+    uint64_t reloaded_textures = 0; // tiled textures read again because their memory changed
 };
 
 class Renderer {
