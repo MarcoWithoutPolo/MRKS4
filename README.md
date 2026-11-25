@@ -7,10 +7,7 @@ its PS4-specific pieces are rewritten.
 Pipeline:
 
 1. **Parse** the PS4 ELF (`PT_LOAD`, `PT_DYNAMIC`, `PT_SCE_DYNLIBDATA`, `PT_SCE_RELRO`,
-   `PT_TLS`), its NID import table and all dynamic relocations — *working*. A SELF
-   container with unencrypted segments (the `eboot.bin` of your own console dump) is
-   unwrapped to its ELF automatically; encrypted or compressed segments are refused, since
-   nothing here decrypts.
+   `PT_TLS`), its NID import table and all dynamic relocations — *working*.
 2. **Patch** raw `syscall` (`0F 05`) and every instruction with an `fs:` memory operand
    (`fs:[0]`, `fs:[disp32]`, `fs:[base + index*scale + disp]`, loads, stores and
    read-modify-write): a [Zydis](https://github.com/zyantific/zydis) linear sweep finds them
@@ -54,7 +51,6 @@ The first configure downloads Zydis v4.1.1 with `FetchContent`; for offline buil
 build/bin/ps4-relinker eboot.elf --dump-imports
 build/bin/ps4-relinker eboot.elf --dump-segments
 build/bin/ps4-relinker eboot.elf --dump-entry      # which registers/stack slots _start reads
-build/bin/ps4-relinker eboot.bin --dump-self       # entries of a SELF container
 build/bin/ps4-relinker eboot.elf -o build/bin/game.exe   # keep it next to the DLLs
 ```
 

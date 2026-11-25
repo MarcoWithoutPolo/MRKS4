@@ -181,8 +181,7 @@ struct Relocation {
 
 class ElfImage {
 public:
-    /// Parses an in-memory ELF. A SELF with plain (unencrypted) segments is unwrapped first
-    /// (self_file.hpp). Throws ElfError on malformed or unsupported input.
+    /// Parses an in-memory ELF. Throws ElfError on malformed or unsupported input.
     static ElfImage from_bytes(std::vector<std::uint8_t> bytes);
     /// Reads and parses a file. Throws ElfError (also for I/O errors).
     static ElfImage from_file(const std::filesystem::path& path);
@@ -195,10 +194,6 @@ public:
     const std::vector<ImportedSymbol>& imports() const { return imports_; }
     const std::vector<Relocation>& relocations() const { return relocations_; }
     const std::vector<std::uint8_t>& bytes() const { return bytes_; }
-    /// True when the input was a SELF container that was unwrapped to this ELF.
-    bool from_self() const { return from_self_; }
-    /// Segments the SELF did not carry (zero-filled, not needed to run).
-    const std::vector<std::string>& self_warnings() const { return self_warnings_; }
 
     /// True for SCE e_type values (ET_SCE_*).
     bool is_ps4_executable() const;
@@ -222,8 +217,6 @@ private:
     std::vector<LibraryInfo> libraries_;
     std::vector<ImportedSymbol> imports_;
     std::vector<Relocation> relocations_;
-    bool from_self_ = false;
-    std::vector<std::string> self_warnings_;
 };
 
 /// Decodes the SCE base64 numbers used in "<nid>#<lib>#<mod>" symbol names.

@@ -12,7 +12,6 @@ endfunction()
 ps4rl_add_test(test_elf_parser relinker_core)
 ps4rl_add_test(test_patcher relinker_core)
 ps4rl_add_test(test_pe_emitter relinker_core)
-ps4rl_add_test(test_self_file relinker_core)
 
 # Native replacement libraries
 ps4rl_add_test(test_libkernel libkernel Threads::Threads)
@@ -53,13 +52,8 @@ if(WIN32)
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=stub -DEXPECT_EXIT=nonzero
       "-DEXPECT=FATAL: sceKernelAllocateDirectMemory: UNIMPLEMENTED: libkernel::sceKernelAllocateDirectMemory \\(rTXw65xmLIA\\)"
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
-  # Same guest delivered as a SELF container (as in a console dump's eboot.bin).
-  add_test(NAME e2e_self_input
-    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=self -DEXPECT_EXIT=42
-      "-DEXPECT_RELINK=is a SELF container"
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
   set_tests_properties(e2e_run_translated_guest e2e_unresolved_import_aborts
-    e2e_stubbed_import_aborts e2e_self_input PROPERTIES TIMEOUT 60)
+    e2e_stubbed_import_aborts PROPERTIES TIMEOUT 60)
 endif()
 
 # Python tooling + repository guard

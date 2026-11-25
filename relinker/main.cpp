@@ -3,8 +3,6 @@
 //   ps4-relinker <input.elf> --dump-imports
 //   ps4-relinker <input.elf> --dump-segments
 //   ps4-relinker <input.elf> --dump-entry
-//   ps4-relinker <eboot.bin> --dump-self
-// A SELF input with plain segments (decrypted console dump) is unwrapped automatically.
 //   ps4-relinker <input.elf> -o <output.exe> [--target windows|linux] [--lib-dir <dir>]
 //                [--allow-unpatched]
 //
@@ -13,7 +11,6 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <map>
 #include <set>
@@ -25,7 +22,6 @@
 #include "nid_resolver.hpp"
 #include "patcher.hpp"
 #include "pe_emitter.hpp"
-#include "self_file.hpp"
 #include "unimplemented.hpp"
 
 #if defined(_WIN32)
@@ -55,7 +51,6 @@ void print_usage(std::FILE* to) {
                  "  ps4-relinker <input.elf> --dump-segments   list program headers\n"
                  "  ps4-relinker <input.elf> --dump-entry      disassemble _start; show which argument\n"
                  "                                            registers / stack slots it reads\n"
-                 "  ps4-relinker <eboot.bin> --dump-self      list the SELF container's entries\n"
                  "  ps4-relinker <input.elf> -o <output.exe> [--target windows|linux]\n"
                  "               [--lib-dir <dir>] [--allow-unpatched]\n"
                  "  ps4-relinker --help | --version\n"
@@ -66,8 +61,7 @@ void print_usage(std::FILE* to) {
                  "  --allow-unpatched    turn syscall/fs sites that cannot be rewritten safely into\n"
                  "                       ud2 traps instead of failing\n"
                  "\n"
-                 "The input is a decrypted PS4 executable: a plain ELF, or the SELF (eboot.bin)\n"
-                 "from your own console dump with unencrypted segments. PKGs are not accepted.\n"
+                 "The input must be a decrypted PS4 ELF (eboot.elf), not a SELF/PKG.\n"
                  "Copy the native DLLs next to the output .exe to run it.\n",
                  PS4RL_VERSION);
 }
@@ -81,7 +75,6 @@ struct Options {
     bool dump_imports = false;
     bool dump_segments = false;
     bool dump_entry = false;
-    bool dump_self = false;
 };
 
 void dump_segments(const ps4rl::ElfImage& image) {
@@ -135,31 +128,6 @@ void dump_imports(const ps4rl::ElfImage& image) {
         unique += nids.size();
     }
     std::printf("\n%zu unique NIDs, %zu import relocations\n", unique, image.imports().size());
-}
-
-void dump_self(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw ps4rl::ElfError("cannot open input file: " + path);
-    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (!ps4rl::is_self(bytes)) {
-        std::printf("%s is not a SELF container (plain ELF or other file)\n", path.c_str());
-        return;
-    }
-    const auto info = ps4rl::parse_self(bytes);
-    std::printf("SELF with %zu entries, embedded ELF header at 0x%llx\n", info.entries.size(),
-                static_cast<unsigned long long>(info.elf_offset));
-    std::printf("  %-3s %-18s %-12s %-12s %-12s %s\n", "#", "props", "offset", "filesz", "memsz", "contents");
-    for (std::size_t i = 0; i < info.entries.size(); ++i) {
-        const auto& e = info.entries[i];
-        std::string what = e.has_segment_data() ? "program header " + std::to_string(e.segment_index())
-                                                : std::string("metadata");
-        if (e.encrypted()) what += ", ENCRYPTED";
-        if (e.compressed()) what += ", COMPRESSED";
-        std::printf("  %-3zu 0x%016llx 0x%-10llx 0x%-10llx 0x%-10llx %s\n", i,
-                    static_cast<unsigned long long>(e.props), static_cast<unsigned long long>(e.offset),
-                    static_cast<unsigned long long>(e.filesz), static_cast<unsigned long long>(e.memsz),
-                    what.c_str());
-    }
 }
 
 void dump_entry(const ps4rl::ElfImage& image) {
@@ -253,8 +221,6 @@ int main(int argc, char** argv) {
             opt.dump_segments = true;
         } else if (a == "--dump-entry") {
             opt.dump_entry = true;
-        } else if (a == "--dump-self") {
-            opt.dump_self = true;
         } else if (a == "--allow-unpatched") {
             opt.allow_unpatched = true;
         } else if (a == "-o" || a == "--target" || a == "--lib-dir") {
@@ -276,24 +242,13 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (opt.input.empty() || (!opt.dump_imports && !opt.dump_segments && !opt.dump_entry && !opt.dump_self &&
-                               opt.output.empty())) {
+    if (opt.input.empty() || (!opt.dump_imports && !opt.dump_segments && !opt.dump_entry && opt.output.empty())) {
         print_usage(stderr);
         return kExitUsage;
     }
 
     try {
-        if (opt.dump_self) {
-            dump_self(opt.input);  // works on any SELF, including ones we cannot unwrap
-            if (!opt.dump_imports && !opt.dump_segments && !opt.dump_entry && opt.output.empty()) {
-                return kExitOk;
-            }
-        }
         const auto image = ps4rl::ElfImage::from_file(opt.input);
-        if (image.from_self()) {
-            std::printf("note: %s is a SELF container; using the ELF unwrapped from it\n", opt.input.c_str());
-            for (const auto& w : image.self_warnings()) std::fprintf(stderr, "warning: %s\n", w.c_str());
-        }
         if (!image.is_ps4_executable()) {
             std::fprintf(stderr, "warning: e_type is not an SCE type; is this really a PS4 ELF?\n");
         }

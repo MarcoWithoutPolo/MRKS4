@@ -30,9 +30,6 @@ endif()
 if(NOT out MATCHES "1 syscall \\+ 1 fs-load \\+ 3 fs-access rewritten, 0 unpatchable")
   message(FATAL_ERROR "unexpected patch summary")
 endif()
-if(DEFINED EXPECT_RELINK AND NOT out MATCHES "${EXPECT_RELINK}")
-  message(FATAL_ERROR "relinker output does not match: ${EXPECT_RELINK}")
-endif()
 
 execute_process(COMMAND "${exe}" WORKING_DIRECTORY "${OUT_DIR}"
   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)

@@ -1,7 +1,5 @@
 #include "elf_parser.hpp"
 
-#include "self_file.hpp"
-
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -19,6 +17,7 @@ static_assert(std::endian::native == std::endian::little,
               "ps4-relinker currently assumes a little-endian host");
 
 constexpr std::uint8_t kElfMagic[4] = {0x7F, 'E', 'L', 'F'};
+constexpr std::uint8_t kSelfMagic[4] = {0x4F, 0x15, 0x3D, 0x1D};
 constexpr std::uint8_t ELFCLASS64 = 2;
 constexpr std::uint8_t ELFDATA2LSB = 1;
 
@@ -97,15 +96,7 @@ std::optional<std::uint64_t> decode_sce_base64(std::string_view text) {
 
 ElfImage ElfImage::from_bytes(std::vector<std::uint8_t> bytes) {
     ElfImage image;
-    if (is_self(bytes)) {
-        // Fake-signed SELF from a console dump: unwrap to the plain ELF it carries.
-        SelfInfo info;
-        image.bytes_ = unwrap_self(bytes, &info);
-        image.from_self_ = true;
-        image.self_warnings_ = std::move(info.warnings);
-    } else {
-        image.bytes_ = std::move(bytes);
-    }
+    image.bytes_ = std::move(bytes);
     image.parse();
     return image;
 }
@@ -140,6 +131,11 @@ std::span<const std::uint8_t> ElfImage::segment_data(const ProgramHeader& ph) co
 
 void ElfImage::parse() {
     const Reader r(bytes_);
+    if (bytes_.size() >= 4 && std::memcmp(bytes_.data(), kSelfMagic, 4) == 0) {
+        throw ElfError(
+            "input is a signed/encrypted SELF container (magic 4F 15 3D 1D); "
+            "ps4-relinker only accepts a decrypted ELF (eboot.elf)");
+    }
     r.require(0, elf::EHDR_SIZE, "ELF header");
     if (std::memcmp(bytes_.data(), kElfMagic, 4) != 0) throw ElfError("not an ELF file (bad magic)");
     if (bytes_[4] != ELFCLASS64) throw ElfError("not a 64-bit ELF (EI_CLASS != ELFCLASS64)");
