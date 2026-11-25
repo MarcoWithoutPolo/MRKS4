@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from debt_format import NID_PENDING, parse_debt  # noqa: E402
+from debt_format import NID_PENDING, parse_debt, readme_with_progress  # noqa: E402
 
 FORBIDDEN_EXT = {
     ".exe", ".dll", ".so", ".dylib", ".obj", ".o", ".pdb", ".pkg", ".self", ".bin", ".elf",
@@ -48,7 +48,7 @@ FUNC_DEF_RE = re.compile(
 NOT_FUNCTIONS = {"if", "for", "while", "switch", "catch", "return", "sizeof", "decltype", "namespace"}
 GUEST_CALL_RE = re.compile(r"guest_call\s*<\s*&\s*(?P<impl>[\w:]+)\s*>")
 REGISTER_RE = re.compile(
-    r'PS4_REGISTER_(?P<kind>NID|STUB)\(\s*(?:PS4_NID_PENDING|"(?P<nid>[^"]*)")\s*,\s*"(?P<name>[^"]+)"'
+    r'PS4_REGISTER_(?P<kind>NID|STUB|DATA)\(\s*(?:PS4_NID_PENDING|"(?P<nid>[^"]*)")\s*,\s*"(?P<name>[^"]+)"'
     r"\s*,\s*(?P<fn>\w+)\s*\)"
 )
 TRIVIAL_BODY_RE = re.compile(r"^\s*return\s+(?:0|PS4_OK|SCE_OK|ORBIS_OK)\s*;\s*$")
@@ -184,8 +184,8 @@ def check_libs(root: Path, rep: Report) -> None:
         for cpp in sources:
             rel = cpp.relative_to(root).as_posix()
             src = strip_comments(cpp.read_text(encoding="utf-8"))
-            if "PS4_UNIMPLEMENTED" not in src and "PS4_REGISTER_NID" not in src:
-                rep.error(f"{rel}: neither PS4_UNIMPLEMENTED stubs nor PS4_REGISTER_NID implementations")
+            if not any(k in src for k in ("PS4_UNIMPLEMENTED", "PS4_REGISTER_NID", "PS4_REGISTER_DATA")):
+                rep.error(f"{rel}: neither PS4_UNIMPLEMENTED stubs nor PS4_REGISTER_NID/DATA implementations")
             for m in REGISTER_RE.finditer(src):
                 registered[m["fn"]] = {"kind": m["kind"], "name": m["name"],
                                        "nid": m["nid"] or NID_PENDING, "file": rel}
@@ -211,6 +211,13 @@ def check_libs(root: Path, rep: Report) -> None:
         # Each registration: its native implementation obeys the loud-failure rule.
         for fn, reg in registered.items():
             rel = reg["file"]
+            if reg["kind"] == "DATA":
+                src = strip_comments((root / rel).read_text(encoding="utf-8"))
+                if not re.search(rf"\bPS4_API\b[^;{{}}()]*\b{re.escape(fn)}\b", src):
+                    rep.error(f"{rel}: data export {fn} must be defined as a PS4_API object")
+                if not re.search(rf"\b{re.escape(reg['name'])}\b", tests_text):
+                    rep.error(f"{rel}: data export {reg['name']} has no unit test in tests/")
+                continue
             if fn not in guest_defs:
                 rep.error(f"{rel}: registered {fn} has no PS4_SYSV_ABI guest entry definition")
                 continue
@@ -263,6 +270,10 @@ def check_debt(root: Path, rep: Report) -> None:
         for item in items:
             if item.tag == "noop" and not item.done:
                 rep.error(f"{rel}: {item.name} is a noop but not marked [x]")
+    texts = readme_with_progress(root)
+    if texts is not None and texts[0] != texts[1]:
+        rep.error("README.md: library progress table is stale "
+                  "(run `python tools/gen_stubs.py --normalize`)")
 
 
 def main(argv: list[str] | None = None) -> int:

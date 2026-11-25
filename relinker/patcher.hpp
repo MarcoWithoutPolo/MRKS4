@@ -13,11 +13,12 @@
 //        prefix as [scratch + base + index*scale + disp].
 //
 // Pipeline:
-//   1. scan_image()          raw byte scan -> candidates (may be false positives: the byte
-//                            pattern can sit inside another instruction's immediate).
-//   2. CodeMap::build()      Zydis linear sweep of every executable segment: instruction
-//                            boundaries, direct branch targets, every syscall and every
-//                            instruction carrying an fs segment prefix.
+//   1. scan_image()          raw byte scan of the code part -> candidates (may be false
+//                            positives: the pattern can sit inside another instruction).
+//   2. CodeMap::build()      Zydis linear sweep of the code part of every executable
+//                            segment (code_extent.hpp: .rodata/.eh_frame are skipped):
+//                            instruction boundaries, direct branch targets, every syscall
+//                            and every instruction carrying an fs segment prefix.
 //   3. find_patch_sites()    all syscall / fs-memory instructions found by the sweep;
 //      verify_patch_sites()  confirms byte-scan candidates against the sweep (diagnostics).
 //   4. rewrite_patch_sites() replaces each site (plus neighbouring instructions when the

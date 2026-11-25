@@ -72,6 +72,8 @@ struct DynamicInfo {
     std::vector<std::uint64_t> needed;          // DT_NEEDED name offsets
     std::vector<std::uint64_t> needed_modules;  // DT_SCE_NEEDED_MODULE values
     std::vector<std::uint64_t> import_libs;     // DT_SCE_IMPORT_LIB values
+    std::vector<std::uint64_t> export_libs;     // DT_SCE_EXPORT_LIB values
+    std::optional<std::uint64_t> module_info, soname;
     std::optional<std::uint64_t> strtab, strsz, symtab, symtabsz, syment;
     std::optional<std::uint64_t> jmprel, pltrelsz, rela, relasz, relaent;
 };
@@ -197,6 +199,15 @@ void ElfImage::parse_dynamic() {
             case elf::DT_NEEDED: info.needed.push_back(val); break;
             case elf::DT_SCE_NEEDED_MODULE: info.needed_modules.push_back(val); break;
             case elf::DT_SCE_IMPORT_LIB: info.import_libs.push_back(val); break;
+            case elf::DT_SCE_EXPORT_LIB: info.export_libs.push_back(val); break;
+            case elf::DT_SCE_MODULE_INFO: info.module_info = val; break;
+            case elf::DT_SONAME: info.soname = val; break;
+            case elf::DT_INIT: init_.init = val; break;
+            case elf::DT_FINI: init_.fini = val; break;
+            case elf::DT_PREINIT_ARRAY: init_.preinit_array = val; break;
+            case elf::DT_PREINIT_ARRAYSZ: init_.preinit_array_size = val; break;
+            case elf::DT_INIT_ARRAY: init_.init_array = val; break;
+            case elf::DT_INIT_ARRAYSZ: init_.init_array_size = val; break;
             case elf::DT_SCE_STRTAB: info.strtab = val; break;
             case elf::DT_SCE_STRSZ: info.strsz = val; break;
             case elf::DT_SCE_SYMTAB: info.symtab = val; break;
@@ -236,13 +247,24 @@ void ElfImage::parse_dynamic() {
         m.id = static_cast<std::uint16_t>(v >> 48);
         modules_.push_back(std::move(m));
     }
-    for (std::uint64_t v : info.import_libs) {
+    auto library_info = [&](std::uint64_t v, const char* what) {
         LibraryInfo l;
-        l.name = str_at(v & 0xFFFFFFFFu, "DT_SCE_IMPORT_LIB");
+        l.name = str_at(v & 0xFFFFFFFFu, what);
         l.version = static_cast<std::uint16_t>((v >> 32) & 0xFFFF);
         l.id = static_cast<std::uint16_t>(v >> 48);
-        libraries_.push_back(std::move(l));
+        return l;
+    };
+    for (std::uint64_t v : info.import_libs) libraries_.push_back(library_info(v, "DT_SCE_IMPORT_LIB"));
+    for (std::uint64_t v : info.export_libs) export_libraries_.push_back(library_info(v, "DT_SCE_EXPORT_LIB"));
+    if (info.module_info) {
+        ModuleInfo m;
+        m.name = str_at(*info.module_info & 0xFFFFFFFFu, "DT_SCE_MODULE_INFO");
+        m.version_minor = static_cast<std::uint8_t>((*info.module_info >> 32) & 0xFF);
+        m.version_major = static_cast<std::uint8_t>((*info.module_info >> 40) & 0xFF);
+        m.id = static_cast<std::uint16_t>(*info.module_info >> 48);
+        module_info_ = std::move(m);
     }
+    if (info.soname) soname_ = str_at(*info.soname, "DT_SONAME");
 
     if (!info.symtab || !info.symtabsz) return;  // nothing imported
     if (info.syment && *info.syment != elf::SYM_SIZE) {
@@ -262,6 +284,44 @@ void ElfImage::parse_dynamic() {
         for (const auto& m : modules_) if (m.id == id) return m.name;
         return {};
     };
+
+    // "<11-char NID>#<library id>#<module id>"
+    struct NidName {
+        std::string nid;
+        std::uint16_t lib = 0, mod = 0;
+    };
+    auto split_nid_name = [&](const std::string& name) -> std::optional<NidName> {
+        const auto h1 = name.find('#');
+        const auto h2 = h1 == std::string::npos ? h1 : name.find('#', h1 + 1);
+        if (h1 == std::string::npos || h2 == std::string::npos) return std::nullopt;
+        const auto lib_id = decode_sce_base64(std::string_view(name).substr(h1 + 1, h2 - h1 - 1));
+        const auto mod_id = decode_sce_base64(std::string_view(name).substr(h2 + 1));
+        if (!lib_id || !mod_id || *lib_id > 0xFFFF || *mod_id > 0xFFFF) return std::nullopt;
+        return NidName{name.substr(0, h1), static_cast<std::uint16_t>(*lib_id),
+                       static_cast<std::uint16_t>(*mod_id)};
+    };
+
+    // Exports: defined global/weak symbols with NID names.
+    for (std::uint64_t i = 1; i < sym_count; ++i) {
+        const std::uint64_t sym = sym_begin + i * elf::SYM_SIZE;
+        const auto st_info = r.read<std::uint8_t>(sym + 4, "st_info");
+        const auto st_shndx = r.read<std::uint16_t>(sym + 6, "st_shndx");
+        const auto binding = static_cast<std::uint8_t>(st_info >> 4);
+        if (st_shndx == elf::SHN_UNDEF || binding == elf::STB_LOCAL) continue;
+        const auto parsed = split_nid_name(str_at(r.read<std::uint32_t>(sym + 0, "st_name"), "symbol"));
+        if (!parsed) continue;  // a plain-named helper, not part of the NID interface
+        ExportedSymbol e;
+        e.nid = parsed->nid;
+        e.library_id = parsed->lib;
+        for (const auto& l : export_libraries_) {
+            if (l.id == e.library_id) e.library = l.name;
+        }
+        e.value = r.read<std::uint64_t>(sym + 8, "st_value");
+        e.size = r.read<std::uint64_t>(sym + 16, "st_size");
+        e.type = static_cast<std::uint8_t>(st_info & 0x0F);
+        e.binding = binding;
+        exports_.push_back(std::move(e));
+    }
 
     auto scan_relocs = [&](std::optional<std::uint64_t> table, std::optional<std::uint64_t> size,
                            const char* what) {
@@ -299,7 +359,9 @@ void ElfImage::parse_dynamic() {
             const auto st_shndx = r.read<std::uint16_t>(sym + 6, "st_shndx");
             rel.symbol_index = static_cast<std::uint32_t>(sym_index);
             rel.symbol_type = static_cast<std::uint8_t>(st_info & 0x0F);
-            if (st_shndx != elf::SHN_UNDEF) {  // defined locally, not an import
+            // Defined here, or local to this module (PS4 strips section headers, so a local
+            // section symbol can carry SHN_UNDEF): not an import.
+            if (st_shndx != elf::SHN_UNDEF || (st_info >> 4) == elf::STB_LOCAL) {
                 rel.symbol_defined = true;
                 rel.symbol_value = r.read<std::uint64_t>(sym + 8, "st_value");
                 relocations_.push_back(rel);
@@ -307,22 +369,14 @@ void ElfImage::parse_dynamic() {
             }
 
             const std::string name = str_at(st_name, "symbol");
-            // Expected form: "<11-char NID>#<library id>#<module id>"
-            const auto h1 = name.find('#');
-            const auto h2 = h1 == std::string::npos ? h1 : name.find('#', h1 + 1);
-            if (h1 == std::string::npos || h2 == std::string::npos) {
-                throw ElfError("imported symbol '" + name + "' is not in NID#lib#mod form");
-            }
-            const auto lib_id = decode_sce_base64(std::string_view(name).substr(h1 + 1, h2 - h1 - 1));
-            const auto mod_id = decode_sce_base64(std::string_view(name).substr(h2 + 1));
-            if (!lib_id || !mod_id || *lib_id > 0xFFFF || *mod_id > 0xFFFF) {
-                throw ElfError("imported symbol '" + name + "' has invalid library/module id");
-            }
+            const auto parsed = split_nid_name(name);
+            if (!parsed) throw ElfError("imported symbol '" + name + "' is not in NID#lib#mod form");
 
             ImportedSymbol s;
-            s.nid = name.substr(0, h1);
-            s.library_id = static_cast<std::uint16_t>(*lib_id);
-            s.module_id = static_cast<std::uint16_t>(*mod_id);
+            s.nid = parsed->nid;
+            s.library_id = parsed->lib;
+            s.module_id = parsed->mod;
+            s.weak = (st_info >> 4) == elf::STB_WEAK;
             s.library = library_name(s.library_id);
             s.module = module_name(s.module_id);
             s.reloc_type = type;

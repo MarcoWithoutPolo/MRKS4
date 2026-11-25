@@ -2,11 +2,15 @@
 // Behaviour is tested through the native API (ps4::libkernel::*), which may throw;
 // guest entry points (::sceKernel*) are only exercised on paths that succeed.
 
+#include <x86intrin.h>
+
 #include <chrono>
 #include <cstring>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "ps4/libkernel.h"
 #include "ps4/libkernel_runtime.h"
@@ -26,6 +30,38 @@ const ps4::NidEntry* find_entry(const char* name) {
 }
 
 }  // namespace
+
+TEST_CASE(__stack_chk_guard_is_a_random_data_export) {
+    const ps4::NidEntry* e = find_entry("__stack_chk_guard");
+    CHECK(e != nullptr);
+    CHECK(e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("f7uOxY9mM1U"));
+    // The registered address is the variable itself (data), not a function.
+    CHECK(e->address == static_cast<void*>(&ps4___stack_chk_guard));
+    CHECK(ps4___stack_chk_guard != 0);
+    CHECK_EQ(ps4___stack_chk_guard & 0xFF, uint64_t{0});
+
+    std::set<uint64_t> seen;
+    for (int i = 0; i < 8; ++i) seen.insert(kernel::make_stack_guard());
+    CHECK(seen.size() > 1);  // random, not a constant
+    for (uint64_t g : seen) CHECK_EQ(g & 0xFF, uint64_t{0});
+}
+
+TEST_CASE(sceKernelGetTscFrequency_matches_rdtsc_against_wall_time) {
+    const uint64_t hz = kernel::sceKernelGetTscFrequency();
+    CHECK(hz > 100'000'000ull);         // > 100 MHz
+    CHECK(hz < 10'000'000'000ull);      // < 10 GHz
+    CHECK_EQ(kernel::sceKernelGetTscFrequency(), hz);  // calibrated once
+    CHECK_EQ(hz % 1'000'000, uint64_t{0});
+
+    const auto t0 = std::chrono::steady_clock::now();
+    const uint64_t c0 = __rdtsc();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const uint64_t c1 = __rdtsc();
+    const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double tsc = static_cast<double>(c1 - c0) / static_cast<double>(hz);
+    CHECK(tsc > wall * 0.9 && tsc < wall * 1.1);
+}
 
 TEST_CASE(sceKernelUsleep_sleeps_at_least_requested_time) {
     const auto start = std::chrono::steady_clock::now();
@@ -195,12 +231,222 @@ TEST_CASE(runtime_calls_entry_with_sysv_start_registers) {
     CHECK_EQ(g_entry_rdx, g_entry_rsi);  // both conventions get the same cleanup function
 }
 
+TEST_CASE(runtime_static_tls_for_several_modules_and___tls_get_addr) {
+    // Module 1 (the executable): 4 bytes of 16; module 2 (a bundled PRX): 8 bytes of 32.
+    static const std::uint8_t image1[4] = {11, 0, 0, 0};
+    static const std::uint8_t image2[8] = {22, 0, 0, 0, 0, 0, 0, 33};
+    const std::uint64_t off1 = ps4::rt::static_tls_offset(16, 8);
+    const std::uint64_t off2 = ps4::rt::next_static_tls_offset(off1, 32, 16);
+    CHECK_EQ(off1, std::uint64_t{16});
+    CHECK_EQ(off2, std::uint64_t{48});
+    const ps4::rt::TlsModule mods[2] = {
+        {static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(image1)), 4, 16, 8, off1},
+        {static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(image2)), 8, 32, 16, off2},
+    };
+    rtk::set_tls_modules(mods, 2);
+    bool ok = false;
+    std::string error;
+    std::thread([&] {
+        std::uint8_t* tp = rtk::thread_pointer();
+        ok = tp[-16] == 11 && tp[-48] == 22 && tp[-41] == 33 && tp[-40] == 0;  // bss part is zero
+        const ps4::rt::TlsIndex m1{1, 0}, m2{2, 7};
+        ok = ok && rtk::tls_get_addr(&m1) == tp - 16;  // __tls_get_addr
+        ok = ok && rtk::tls_get_addr(&m2) == tp - 48 + 7;
+        static_cast<std::uint8_t*>(rtk::tls_get_addr(&m2))[0] = 99;  // per-thread, writable
+        ok = ok && tp[-41] == 99;
+        ps4::rt::GuestFrame f{};
+        rtk::handle_fs_load(f, ps4::rt::encode_fs_load(0, -48));  // the whole static area is visible
+        ok = ok && (f.rax & 0xFF) == 22;
+        try {
+            const ps4::rt::TlsIndex bad{3, 0};
+            rtk::tls_get_addr(&bad);
+        } catch (const std::out_of_range& e) {
+            error = e.what();
+        }
+    }).join();
+    CHECK(ok);
+    CHECK(error.find("unknown TLS module 3") != std::string::npos);
+    const ps4::rt::TlsIndex past_end{2, 32};
+    CHECK_THROWS_WITH(rtk::tls_get_addr(&past_end), "outside TLS module 2");
+
+    // Offsets must grow in module order and fit each block.
+    const ps4::rt::TlsModule bad_order[2] = {mods[1], mods[0]};
+    CHECK_THROWS_WITH(rtk::set_tls_modules(bad_order, 2), "bad static offset");
+    rtk::set_tls_template(nullptr, 0, 0, 1);  // leave a neutral layout for later tests
+}
+
+namespace {
+std::string g_init_calls;
+int PS4_SYSV_ABI module_init_a(std::uint64_t args, const void* argp, const void* start) {
+    g_init_calls += (args == 0 && argp == nullptr && start == nullptr) ? "a" : "?";
+    return 0;
+}
+int PS4_SYSV_ABI module_init_b(std::uint64_t, const void*, const void*) {
+    g_init_calls += "b";
+    return 0;
+}
+int PS4_SYSV_ABI module_init_fails(std::uint64_t, const void*, const void*) { return static_cast<int>(0x80020016u); }
+}  // namespace
+
+TEST_CASE(runtime_runs_module_inits_in_order_and_fails_loudly) {
+    static const char name_a[] = "libSceFios2", name_b[] = "libc", name_bad[] = "dlcldr";
+    auto addr = [](const void* p) { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(p)); };
+    const ps4::rt::ModuleInit inits[2] = {
+        {addr(reinterpret_cast<const void*>(&module_init_a)), addr(name_a)},
+        {addr(reinterpret_cast<const void*>(&module_init_b)), addr(name_b)},
+    };
+    g_init_calls.clear();
+    rtk::run_module_inits(inits, 2);
+    CHECK_EQ(g_init_calls, std::string("ab"));
+    const ps4::rt::ModuleInit failing[1] = {{addr(reinterpret_cast<const void*>(&module_init_fails)), addr(name_bad)}};
+    CHECK_THROWS_WITH(rtk::run_module_inits(failing, 1), "module dlcldr: initializer failed with 0x80020016");
+}
+
 TEST_CASE(runtime_start_rejects_foreign_start_info) {
     ps4::rt::StartInfo info{};
     CHECK_THROWS_WITH(rtk::run(&info), "bad StartInfo");
     info.magic = ps4::rt::kStartInfoMagic;
     info.version = ps4::rt::kStartInfoVersion + 1;
     CHECK_THROWS_WITH(rtk::run(&info), "relink the title");
+}
+
+// ---- pthread mutexes ------------------------------------------------------------------
+namespace {
+int32_t sce(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | err); }
+
+template <typename F>
+int32_t on_other_thread(F f) {
+    int32_t r = -1;
+    std::thread t([&] { r = f(); });
+    t.join();
+    return r;
+}
+}  // namespace
+
+TEST_CASE(scePthreadMutexattr_init_settype_destroy) {
+    kernel::ScePthreadMutexattr attr = nullptr;
+    CHECK_EQ(kernel::scePthreadMutexattrInit(&attr), PS4_OK);
+    CHECK(attr != nullptr);
+    CHECK_EQ(kernel::scePthreadMutexattrSettype(&attr, kernel::kMutexRecursive), PS4_OK);
+    CHECK_EQ(kernel::scePthreadMutexattrSettype(&attr, 99), sce(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadMutexattrDestroy(&attr), PS4_OK);
+    CHECK(attr == nullptr);
+    CHECK_EQ(kernel::scePthreadMutexattrInit(nullptr), sce(kernel::kEINVAL));
+    // POSIX layer: same objects, plain errno results.
+    CHECK_EQ(kernel::pthread_mutexattr_init(&attr), 0);
+    CHECK_EQ(kernel::pthread_mutexattr_settype(&attr, 0), kernel::kEINVAL);
+    CHECK_EQ(kernel::pthread_mutexattr_settype(&attr, kernel::kMutexNormal), 0);
+    CHECK_EQ(kernel::pthread_mutexattr_destroy(&attr), 0);
+    CHECK_EQ(kernel::pthread_mutexattr_destroy(&attr), kernel::kEINVAL);  // already destroyed
+}
+
+TEST_CASE(scePthreadMutex_errorcheck_is_the_default) {
+    kernel::ScePthreadMutex m = nullptr;
+    CHECK_EQ(kernel::scePthreadMutexInit(&m, nullptr, "test"), PS4_OK);
+    CHECK_EQ(kernel::scePthreadMutexLock(&m), PS4_OK);
+    CHECK_EQ(kernel::scePthreadMutexLock(&m), sce(kernel::kEDEADLK));  // relock by owner
+    CHECK_EQ(on_other_thread([&] { return kernel::scePthreadMutexUnlock(&m); }), sce(kernel::kEPERM));
+    CHECK_EQ(kernel::scePthreadMutexDestroy(&m), sce(kernel::kEBUSY));
+    CHECK_EQ(kernel::scePthreadMutexUnlock(&m), PS4_OK);
+    CHECK_EQ(kernel::scePthreadMutexUnlock(&m), sce(kernel::kEPERM));  // not locked
+    CHECK_EQ(kernel::scePthreadMutexDestroy(&m), PS4_OK);
+    CHECK(m == nullptr);
+}
+
+TEST_CASE(pthread_mutex_recursive_and_trylock) {
+    kernel::ScePthreadMutexattr attr = nullptr;
+    CHECK_EQ(kernel::pthread_mutexattr_init(&attr), 0);
+    CHECK_EQ(kernel::pthread_mutexattr_settype(&attr, kernel::kMutexRecursive), 0);
+    kernel::ScePthreadMutex m = nullptr;
+    CHECK_EQ(kernel::pthread_mutex_init(&m, &attr), 0);
+    CHECK_EQ(kernel::pthread_mutexattr_destroy(&attr), 0);  // the mutex keeps its type
+
+    CHECK_EQ(kernel::pthread_mutex_lock(&m), 0);
+    CHECK_EQ(kernel::pthread_mutex_lock(&m), 0);
+    CHECK_EQ(kernel::pthread_mutex_trylock(&m), 0);
+    CHECK_EQ(on_other_thread([&] { return kernel::pthread_mutex_trylock(&m); }), kernel::kEBUSY);
+    CHECK_EQ(kernel::pthread_mutex_unlock(&m), 0);
+    CHECK_EQ(kernel::pthread_mutex_unlock(&m), 0);
+    CHECK_EQ(on_other_thread([&] { return kernel::pthread_mutex_trylock(&m); }), kernel::kEBUSY);
+    CHECK_EQ(kernel::pthread_mutex_unlock(&m), 0);  // third unlock releases it
+    CHECK_EQ(on_other_thread([&] {
+                 const int32_t r = kernel::pthread_mutex_trylock(&m);
+                 if (r == 0) kernel::pthread_mutex_unlock(&m);
+                 return r;
+             }),
+             0);
+    CHECK_EQ(kernel::pthread_mutex_destroy(&m), 0);
+}
+
+TEST_CASE(pthread_mutex_static_initializers_work_without_init) {
+    kernel::ScePthreadMutex plain = nullptr;  // PTHREAD_MUTEX_INITIALIZER
+    CHECK_EQ(kernel::pthread_mutex_lock(&plain), 0);
+    CHECK(plain != nullptr);
+    CHECK_EQ(kernel::pthread_mutex_lock(&plain), kernel::kEDEADLK);  // default: errorcheck
+    CHECK_EQ(kernel::pthread_mutex_unlock(&plain), 0);
+    CHECK_EQ(kernel::pthread_mutex_destroy(&plain), 0);
+
+    auto adaptive = reinterpret_cast<kernel::ScePthreadMutex>(uintptr_t{1});  // ADAPTIVE_INITIALIZER
+    CHECK_EQ(kernel::pthread_mutex_trylock(&adaptive), 0);
+    CHECK(adaptive != reinterpret_cast<kernel::ScePthreadMutex>(uintptr_t{1}));
+    CHECK_EQ(kernel::pthread_mutex_unlock(&adaptive), 0);
+    CHECK_EQ(kernel::pthread_mutex_destroy(&adaptive), 0);
+
+    kernel::ScePthreadMutex unused = nullptr;  // destroying an untouched initializer is fine
+    CHECK_EQ(kernel::pthread_mutex_destroy(&unused), 0);
+    CHECK_EQ(kernel::pthread_mutex_lock(nullptr), kernel::kEINVAL);
+}
+
+TEST_CASE(pthread_mutex_normal_relock_fails_loudly_instead_of_hanging) {
+    kernel::ScePthreadMutexattr attr = nullptr;
+    kernel::ScePthreadMutex m = nullptr;
+    CHECK_EQ(kernel::pthread_mutexattr_init(&attr), 0);
+    CHECK_EQ(kernel::pthread_mutexattr_settype(&attr, kernel::kMutexNormal), 0);
+    CHECK_EQ(kernel::pthread_mutex_init(&m, &attr), 0);
+    CHECK_EQ(kernel::pthread_mutex_lock(&m), 0);
+    bool threw = false;
+    try {
+        kernel::pthread_mutex_lock(&m);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    CHECK_EQ(kernel::pthread_mutex_unlock(&m), 0);
+    CHECK_EQ(kernel::pthread_mutex_destroy(&m), 0);
+    CHECK_EQ(kernel::pthread_mutexattr_destroy(&attr), 0);
+}
+
+TEST_CASE(pthread_mutex_excludes_concurrent_threads) {
+    kernel::ScePthreadMutex m = nullptr;
+    CHECK_EQ(kernel::scePthreadMutexInit(&m, nullptr, nullptr), PS4_OK);
+    long counter = 0;
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&] {
+            for (int i = 0; i < 2000; ++i) {
+                kernel::scePthreadMutexLock(&m);
+                const long v = counter;
+                std::this_thread::yield();
+                counter = v + 1;
+                kernel::scePthreadMutexUnlock(&m);
+            }
+        });
+    }
+    for (auto& t : threads) t.join();
+    CHECK_EQ(counter, 8000L);
+    CHECK_EQ(kernel::scePthreadMutexDestroy(&m), PS4_OK);
+}
+
+TEST_CASE(pthread_mutex_functions_are_registered_as_implemented) {
+    for (const char* name : {"scePthreadMutexattrInit", "scePthreadMutexattrDestroy", "scePthreadMutexattrSettype",
+                             "scePthreadMutexInit", "scePthreadMutexDestroy", "scePthreadMutexLock",
+                             "scePthreadMutexUnlock", "pthread_mutexattr_init", "pthread_mutexattr_destroy",
+                             "pthread_mutexattr_settype", "pthread_mutex_init", "pthread_mutex_destroy",
+                             "pthread_mutex_lock", "pthread_mutex_trylock", "pthread_mutex_unlock"}) {
+        const ps4::NidEntry* e = find_entry(name);
+        CHECK(e != nullptr);
+        if (e != nullptr) CHECK(e->implemented);
+    }
 }
 
 int main() { return tf::run_all(); }

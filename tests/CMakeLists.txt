@@ -15,6 +15,8 @@ ps4rl_add_test(test_pe_emitter relinker_core)
 
 # Native replacement libraries
 ps4rl_add_test(test_libkernel libkernel Threads::Threads)
+ps4rl_add_test(test_libc libc)
+ps4rl_add_test(test_libSceSysmodule libSceSysmodule)
 ps4rl_add_test(test_lib_stubs libSceVideoOut libSceGnmDriver libSceAudioOut libScePad)
 
 # Guest boundary death test: the process must abort with the FATAL/UNIMPLEMENTED line.
@@ -52,8 +54,11 @@ if(WIN32)
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=stub -DEXPECT_EXIT=nonzero
       "-DEXPECT=FATAL: sceKernelAllocateDirectMemory: UNIMPLEMENTED: libkernel::sceKernelAllocateDirectMemory \\(rTXw65xmLIA\\)"
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
+  add_test(NAME e2e_bundled_module_runs
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=module -DEXPECT_EXIT=42
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
   set_tests_properties(e2e_run_translated_guest e2e_unresolved_import_aborts
-    e2e_stubbed_import_aborts PROPERTIES TIMEOUT 60)
+    e2e_stubbed_import_aborts e2e_bundled_module_runs PROPERTIES TIMEOUT 60)
 endif()
 
 # Python tooling + repository guard

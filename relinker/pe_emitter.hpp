@@ -11,9 +11,12 @@
 // placed `header_reserve` (64 KiB, the PE ImageBase granularity) below the guest base:
 // ImageBase = 0x3F0000 and guest 0x400000 == RVA 0x10000.
 //
+// Bundled modules (the title's own sce_module/*.prx, unwrapped to ELF) are linked into the
+// same image: each is placed after the previous one on a 64 KiB boundary and relocated there.
+//
 // Output image (RVA order):
 //   headers | .gap ... | guest segments at their guest addresses (pages shared by two
-//   segments are merged into one section) | .ps4rt | .ps4tr
+//   segments are merged into one section) | bundled modules' segments | .ps4rt | .ps4tr
 //
 //   .ps4rt (RW data): ps4::rt::StartInfo, the import fixup table, the import directory,
 //          ILT/IAT, hint/name table and diagnostic strings.
@@ -26,6 +29,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -82,6 +86,14 @@ struct PeSection {
     std::uint64_t source_offset = 0;  ///< offset of the data in the input ELF (first segment)
     std::uint64_t source_size = 0;    ///< bytes to copy from the input ELF (first segment)
     std::vector<std::size_t> segments;  ///< program header indices mapped by this section
+    std::size_t module = 0;             ///< which linked image (0 = the executable)
+};
+
+/// Where one linked image lives (images[0] is the executable, then bundled modules).
+struct PlacedModule {
+    std::string name;
+    std::uint64_t bias = 0;  ///< runtime address = ELF vaddr + bias
+    std::uint64_t end = 0;   ///< first address past its mapped segments
 };
 
 struct PeImportLibrary {
@@ -101,6 +113,7 @@ struct PeLayout {
     std::uint32_t iat_size = 0;
     std::vector<PeImportLibrary> imports;
     std::vector<std::string> unsupported_libraries;  ///< PS4 modules with no native DLL yet
+    std::vector<PlacedModule> modules;               ///< link order; TLS module id = index + 1
 };
 
 /// What build() did, for the CLI and tests.
@@ -116,7 +129,12 @@ struct EmitReport {
     std::vector<std::string> stubbed;     ///< imports bound to a PS4_UNIMPLEMENTED stub
     std::vector<std::string> unresolved;  ///< imports with no native export at all
     std::vector<std::string> warnings;
+    std::size_t static_bindings = 0;        ///< imports bound directly to a bundled module
+    std::vector<std::string> module_inits;  ///< bundled modules whose DT_INIT runs, in order
 };
+
+/// Name a linked image is known by: DT_SCE_MODULE_INFO, else DT_SONAME without extension.
+std::string module_name(const ElfImage& image, std::size_t index);
 
 /// Maps a PS4 module name (DT_SCE_NEEDED_MODULE) to the native DLL that replaces it.
 std::optional<std::string_view> native_dll_for_module(std::string_view ps4_module);
@@ -130,6 +148,9 @@ public:
     /// Computes section layout and import grouping. Throws std::runtime_error on images
     /// that cannot be placed at their preferred address.
     PeLayout plan(const ElfImage& image) const;
+    /// Same for an executable (images[0]) linked with bundled modules (PRX), which are
+    /// placed after it on 64 KiB boundaries.
+    PeLayout plan(std::span<const ElfImage* const> images) const;
 
     /// Serializes DOS header, NT headers and section table, padded to file_alignment.
     std::vector<std::uint8_t> build_headers(const PeLayout& layout) const;
@@ -140,9 +161,18 @@ public:
     /// are not written yet).
     std::vector<std::uint8_t> build(const ElfImage& image, const NidResolver& resolver,
                                     EmitReport* report = nullptr) const;
+    /// Static link of an executable (images[0]) with the title's bundled modules: an import
+    /// from a module that is bundled binds directly to its export (never to a native DLL);
+    /// every image is patched and relocated; each gets its own static TLS block (module id
+    /// = position + 1); bundled modules' DT_INIT run before the entry point, dependencies
+    /// first (see ps4::rt::StartInfo).
+    std::vector<std::uint8_t> build(std::span<const ElfImage* const> images, const NidResolver& resolver,
+                                    EmitReport* report = nullptr) const;
 
     /// build() and write the result to `output`.
     void emit(const ElfImage& image, const NidResolver& resolver,
+              const std::filesystem::path& output, EmitReport* report = nullptr) const;
+    void emit(std::span<const ElfImage* const> images, const NidResolver& resolver,
               const std::filesystem::path& output, EmitReport* report = nullptr) const;
 
 private:

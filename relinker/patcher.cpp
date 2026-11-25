@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "code_extent.hpp"
 #include "ps4/runtime_abi.hpp"
 #include "x86_code.hpp"
 
@@ -149,7 +150,8 @@ std::vector<PatchSite> scan_image(const ElfImage& image) {
     std::vector<PatchSite> all;
     for (const auto& ph : image.program_headers()) {
         if (!ph.is_mapped() || !ph.is_executable() || ph.filesz == 0) continue;
-        auto sites = scan_code(image.segment_data(ph), ph.vaddr, ph.offset);
+        const auto ext = code_extent(image, ph);
+        auto sites = scan_code(image.segment_data(ph).first(ext.end - ext.begin), ph.vaddr, ph.offset);
         all.insert(all.end(), sites.begin(), sites.end());
     }
     return all;
@@ -171,7 +173,8 @@ CodeMap CodeMap::build(const ElfImage& image) {
     CodeMap map;
     for (const auto& ph : image.program_headers()) {
         if (!ph.is_mapped() || !ph.is_executable() || ph.filesz == 0) continue;
-        const auto data = image.segment_data(ph);
+        const auto ext = code_extent(image, ph);  // stop before .rodata / .eh_frame
+        const auto data = image.segment_data(ph).first(ext.end - ext.begin);
         Region r;
         r.vaddr = ph.vaddr;
         r.code.assign(data.begin(), data.end());

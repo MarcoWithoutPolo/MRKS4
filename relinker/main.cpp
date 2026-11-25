@@ -3,8 +3,8 @@
 //   ps4-relinker <input.elf> --dump-imports
 //   ps4-relinker <input.elf> --dump-segments
 //   ps4-relinker <input.elf> --dump-entry
-//   ps4-relinker <input.elf> -o <output.exe> [--target windows|linux] [--lib-dir <dir>]
-//                [--allow-unpatched]
+//   ps4-relinker <input.elf> -o <output.exe> [--module <prx.elf>]... [--target windows|linux]
+//                [--lib-dir <dir>] [--allow-unpatched]
 //
 // Exit codes: 0 ok, 1 usage error, 2 invalid input, 3 unimplemented stage reached.
 
@@ -14,6 +14,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,13 +52,17 @@ void print_usage(std::FILE* to) {
                  "  ps4-relinker <input.elf> --dump-segments   list program headers\n"
                  "  ps4-relinker <input.elf> --dump-entry      disassemble _start; show which argument\n"
                  "                                            registers / stack slots it reads\n"
-                 "  ps4-relinker <input.elf> -o <output.exe> [--target windows|linux]\n"
-                 "               [--lib-dir <dir>] [--allow-unpatched]\n"
+                 "  ps4-relinker <input.elf> -o <output.exe> [--module <prx.elf>]...\n"
+                 "               [--target windows|linux] [--lib-dir <dir>] [--allow-unpatched]\n"
                  "  ps4-relinker --help | --version\n"
                  "\n"
                  "  --lib-dir <dir>      folder with the native libs/*.dll; their NID tables decide\n"
                  "                       which export each import binds to (default: the folder\n"
                  "                       containing ps4-relinker)\n"
+                 "  --module <prx.elf>   link one of the title's bundled modules (sce_module/*.prx,\n"
+                 "                       unwrapped with tools/self_to_elf.py) into the output;\n"
+                 "                       imports from it bind to its exports instead of a DLL.\n"
+                 "                       Repeatable.\n"
                  "  --allow-unpatched    turn syscall/fs sites that cannot be rewritten safely into\n"
                  "                       ud2 traps instead of failing\n"
                  "\n"
@@ -71,6 +76,7 @@ struct Options {
     std::string output;
     std::string target = "windows";
     std::string lib_dir;
+    std::vector<std::string> modules;
     bool allow_unpatched = false;
     bool dump_imports = false;
     bool dump_segments = false;
@@ -128,6 +134,19 @@ void dump_imports(const ps4rl::ElfImage& image) {
         unique += nids.size();
     }
     std::printf("\n%zu unique NIDs, %zu import relocations\n", unique, image.imports().size());
+
+    if (const auto& mi = image.module_info()) {
+        std::printf("\nModule: %s v%u.%u%s%s\n", mi->name.c_str(), mi->version_major, mi->version_minor,
+                    image.soname().empty() ? "" : ", soname ", image.soname().c_str());
+    }
+    const auto& init = image.init_info();
+    if (init.init) std::printf("DT_INIT 0x%llx\n", static_cast<unsigned long long>(*init.init));
+    if (!image.exports().empty()) {
+        std::map<std::string, std::size_t> per_lib;
+        for (const auto& e : image.exports()) ++per_lib[e.library.empty() ? "?" : e.library];
+        std::printf("Exports: %zu symbols\n", image.exports().size());
+        for (const auto& [lib, n] : per_lib) std::printf("  %-24s %zu\n", lib.c_str(), n);
+    }
 }
 
 void dump_entry(const ps4rl::ElfImage& image) {
@@ -168,7 +187,18 @@ int translate(const ps4rl::ElfImage& image, const Options& opt, const std::files
     const ps4rl::PeEmitter emitter(options);
     const ps4rl::DllNidResolver resolver(lib_dir);
     ps4rl::EmitReport report;
-    emitter.emit(image, resolver, opt.output, &report);
+    std::vector<ps4rl::ElfImage> modules;
+    modules.reserve(opt.modules.size());
+    for (const auto& path : opt.modules) {
+        try {
+            modules.push_back(ps4rl::ElfImage::from_file(path));
+        } catch (const ps4rl::ElfError& e) {
+            throw ps4rl::ElfError(path + ": " + e.what());
+        }
+    }
+    std::vector<const ps4rl::ElfImage*> images = {&image};
+    for (const auto& m : modules) images.push_back(&m);
+    emitter.emit(std::span<const ps4rl::ElfImage* const>(images), resolver, opt.output, &report);
 
     const auto& layout = report.layout;
     std::printf("patch sites: %zu byte-scan candidates, %zu rejected by Zydis, "
@@ -186,6 +216,17 @@ int translate(const ps4rl::ElfImage& image, const Options& opt, const std::files
                 layout.sections.size(), layout.size_of_image, report.import_fixups);
     for (const auto& lib : layout.imports) {
         std::printf("  import %-20s %zu symbols\n", lib.dll.c_str(), lib.nids.size());
+    }
+    if (layout.modules.size() > 1) {
+        std::printf("linked modules (TLS id, base):\n");
+        for (std::size_t i = 0; i < layout.modules.size(); ++i) {
+            std::printf("  [%zu] %-20s 0x%llx\n", i + 1, layout.modules[i].name.c_str(),
+                        static_cast<unsigned long long>(layout.modules[i].bias));
+        }
+        std::string order;
+        for (const auto& n : report.module_inits) order += (order.empty() ? "" : " -> ") + n;
+        std::printf("%zu import(s) bound statically to bundled modules; init order: %s\n",
+                    report.static_bindings, order.empty() ? "(none)" : order.c_str());
     }
     if (!report.stubbed.empty()) {
         std::printf("%zu imported function(s) are PS4_UNIMPLEMENTED stubs (abort if called):\n",
@@ -223,6 +264,12 @@ int main(int argc, char** argv) {
             opt.dump_entry = true;
         } else if (a == "--allow-unpatched") {
             opt.allow_unpatched = true;
+        } else if (a == "--module") {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "error: --module needs a value\n");
+                return kExitUsage;
+            }
+            opt.modules.emplace_back(args[++i]);
         } else if (a == "-o" || a == "--target" || a == "--lib-dir") {
             if (i + 1 >= args.size()) {
                 std::fprintf(stderr, "error: %s needs a value\n", std::string(a).c_str());

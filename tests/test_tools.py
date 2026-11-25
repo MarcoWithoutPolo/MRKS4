@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import struct
 import sys
 import tempfile
 import textwrap
@@ -16,6 +17,7 @@ sys.path.insert(0, str(TOOLS))
 
 import check_repo  # noqa: E402
 import gen_stubs  # noqa: E402
+import self_to_elf  # noqa: E402
 
 HANDWRITTEN = textwrap.dedent(
     """\
@@ -117,6 +119,32 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(debt.count("\n- ["), 4)
         self.assertFalse((self.root / "docs" / "debt" / "libSceNotOurs.md").exists())
 
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+
+    def test_readme_progress_table_is_generated_and_guarded(self):
+        readme = self.root / "README.md"
+        readme.write_text("# x\n<!-- library-progress:begin -->\nold\n<!-- library-progress:end -->\ntail\n",
+                          encoding="utf-8")
+        rc, out = self.gen_stubs("--db", str(self.db))
+        self.assertEqual(rc, 0, out)
+        text = readme.read_text(encoding="utf-8")
+        self.assertNotIn("old", text)
+        self.assertTrue(text.endswith("<!-- library-progress:end -->\ntail\n"))
+        self.assertIn("| [libScePad](docs/debt/libScePad.md) | 0 / 4 |", text)
+        self.assertIn("0.0%", text)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+
+        # Marking a NID done without regenerating leaves the table stale: the guard fails.
+        self.debt.write_text(self.debt.read_text(encoding="utf-8").replace(
+            "- [ ] `scePadOpen`", "- [x] `scePadOpen`"), encoding="utf-8")
+        rc, out = self.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("library progress table is stale", out)
+        rc, out = self.gen_stubs("--normalize")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("| 1 / 4 | `█████░░░░░░░░░░░░░░░` 25.0% |", readme.read_text(encoding="utf-8"))
         rc, out = self.check()
         self.assertEqual(rc, 0, out)
 
@@ -240,6 +268,29 @@ class ToolsTest(unittest.TestCase):
         rc, out = self.check()
         self.assertEqual(rc, 0, out)
 
+    def test_data_exports_count_as_implemented_and_need_tests(self):
+        impl = self.root / "libs" / "libScePad" / "src" / "data.cpp"
+        impl.write_text(
+            'extern "C" { PS4_API uint64_t ps4_padTable = 7;\n'
+            'PS4_REGISTER_DATA("BBBBBBBBBBB", "scePadOpen", ps4_padTable); }\n'
+        )
+        rc, out = self.gen_stubs("--db", str(self.db))
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("scePadOpen", self.gen.read_text())  # no function stub for data
+        self.assertIn("- [x] `scePadOpen` `BBBBBBBBBBB`", self.debt.read_text(encoding="utf-8"))
+        rc, out = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("data export scePadOpen has no unit test", out)
+        (self.root / "tests" / "test_libScePad.cpp").write_text("// scePadOpen table\n")
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        # A registered name that is not an exported object is rejected.
+        impl.write_text('static uint64_t ps4_padTable = 7;\n'
+                        'PS4_REGISTER_DATA("BBBBBBBBBBB", "scePadOpen", ps4_padTable);\n')
+        rc, out = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("must be defined as a PS4_API object", out)
+
     def test_debt_format_errors_are_reported(self):
         self.gen_stubs("--db", str(self.db))
         with self.debt.open("a", encoding="utf-8") as fh:
@@ -247,6 +298,40 @@ class ToolsTest(unittest.TestCase):
         rc, out = self.check()
         self.assertEqual(rc, 1)
         self.assertIn("malformed checklist line", out)
+
+
+def synthetic_self(props_extra: int = 0) -> tuple[bytes, bytes]:
+    """A SELF holding one PT_LOAD segment (b"CODE" at p_offset 0x100), and the expected ELF."""
+    phdr = struct.pack("<IIQQQQQQ", 1, 5, 0x100, 0, 0, 4, 4, 0x10)
+    ehdr = bytearray(64)
+    ehdr[:4] = b"ELF"
+    struct.pack_into("<Q", ehdr, 0x20, 64)       # e_phoff
+    struct.pack_into("<HH", ehdr, 0x36, 56, 1)   # e_phentsize, e_phnum
+    elf_headers = bytes(ehdr) + phdr
+    seg_off = 0x20 + 2 * 32 + len(elf_headers)
+    header = bytearray(0x20)
+    header[:4] = b"O="
+    struct.pack_into("<H", header, 0x18, 2)
+    seg_table = struct.pack("<QQQQ", 0x4, 0, 0, 0)  # signature-style entry: no program header
+    seg_table += struct.pack("<QQQQ", (0 << 20) | (1 << 11) | props_extra, seg_off, 4, 4)
+    self_bytes = bytes(header) + seg_table + elf_headers + b"CODE"
+    expected = elf_headers + bytes(0x100 - len(elf_headers)) + b"CODE"
+    return self_bytes, expected
+
+
+class SelfToElfTest(unittest.TestCase):
+    def test_unwraps_plain_text_segments(self):
+        data, expected = synthetic_self()
+        self.assertEqual(self_to_elf.self_to_elf(data), expected)
+
+    def test_refuses_encrypted_segments_and_non_self_input(self):
+        data, _ = synthetic_self(props_extra=self_to_elf.SEG_ENCRYPTED)
+        with self.assertRaisesRegex(self_to_elf.SelfError, "encrypted"):
+            self_to_elf.self_to_elf(data)
+        with self.assertRaisesRegex(self_to_elf.SelfError, "not a SELF"):
+            self_to_elf.self_to_elf(b"ELF" + bytes(60))
+        with self.assertRaises(self_to_elf.SelfError):
+            self_to_elf.self_to_elf(data[:0x30])  # truncated
 
 
 if __name__ == "__main__":

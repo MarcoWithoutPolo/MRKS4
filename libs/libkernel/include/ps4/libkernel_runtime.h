@@ -15,9 +15,21 @@ namespace ps4::libkernel::rt {
 /// Applies `*target = *slot + addend` for each fixup.
 PS4_API void apply_fixups(const ps4::rt::ImportFixup* fixups, std::size_t count);
 
-/// Registers the executable's PT_TLS image; threads created afterwards get a copy.
+/// Registers the static TLS layout of every linked module (index k-1 = TLS module k);
+/// threads created afterwards get a copy of each block. Validates offsets/alignment.
+PS4_API void set_tls_modules(const ps4::rt::TlsModule* modules, std::size_t count);
+
+/// Single-module form of set_tls_modules (the executable only, TLS module 1).
 PS4_API void set_tls_template(const void* image, std::size_t filesz, std::size_t memsz,
                               std::size_t align);
+
+/// __tls_get_addr: address of `index->offset` in TLS module `index->module` for the
+/// calling thread. Throws for an unknown module or an offset outside its block.
+PS4_API void* tls_get_addr(const ps4::rt::TlsIndex* index);
+
+/// Runs bundled modules' initializers in order (see ps4::rt::ModuleInit). Throws if one
+/// returns a negative value.
+PS4_API void run_module_inits(const ps4::rt::ModuleInit* inits, std::size_t count);
 
 /// The calling thread's guest thread pointer (what guest code sees as fs:[0]).
 /// Created on first use: static TLS block initialised from the template, then the TCB.

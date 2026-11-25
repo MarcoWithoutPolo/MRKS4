@@ -58,6 +58,15 @@ inline constexpr std::uint32_t PF_R = 4;
 inline constexpr std::int64_t DT_NULL = 0;
 inline constexpr std::int64_t DT_NEEDED = 1;
 inline constexpr std::int64_t DT_RELA = 7;
+inline constexpr std::int64_t DT_INIT = 12;
+inline constexpr std::int64_t DT_FINI = 13;
+inline constexpr std::int64_t DT_SONAME = 14;
+inline constexpr std::int64_t DT_INIT_ARRAY = 25;
+inline constexpr std::int64_t DT_FINI_ARRAY = 26;
+inline constexpr std::int64_t DT_INIT_ARRAYSZ = 27;
+inline constexpr std::int64_t DT_FINI_ARRAYSZ = 28;
+inline constexpr std::int64_t DT_PREINIT_ARRAY = 32;
+inline constexpr std::int64_t DT_PREINIT_ARRAYSZ = 33;
 // d_tag (SCE). Table offsets are relative to the PT_SCE_DYNLIBDATA segment.
 inline constexpr std::int64_t DT_SCE_FINGERPRINT = 0x61000007;
 inline constexpr std::int64_t DT_SCE_ORIGINAL_FILENAME = 0x61000009;
@@ -98,6 +107,11 @@ inline constexpr std::uint8_t STT_NOTYPE = 0;
 inline constexpr std::uint8_t STT_OBJECT = 1;
 inline constexpr std::uint8_t STT_FUNC = 2;
 inline constexpr std::uint8_t STT_TLS = 6;
+
+// Symbol bindings (high nibble of st_info)
+inline constexpr std::uint8_t STB_LOCAL = 0;
+inline constexpr std::uint8_t STB_GLOBAL = 1;
+inline constexpr std::uint8_t STB_WEAK = 2;
 
 inline constexpr std::uint16_t SHN_UNDEF = 0;
 
@@ -161,10 +175,30 @@ struct ImportedSymbol {
     std::uint64_t reloc_offset = 0;  ///< guest virtual address of the slot to patch
     std::int64_t addend = 0;         ///< r_addend
     std::uint8_t symbol_type = 0;    ///< STT_* of the symbol
+    bool weak = false;               ///< STB_WEAK: may stay unresolved (binds to 0)
 
     bool is_function() const {
         return reloc_type == elf::R_X86_64_JUMP_SLOT || symbol_type == elf::STT_FUNC;
     }
+};
+
+/// A symbol this module (PRX) exports: defined, global or weak, named "<nid>#<lib>#<mod>".
+struct ExportedSymbol {
+    std::string nid;
+    std::uint16_t library_id = 0;
+    std::string library;      ///< DT_SCE_EXPORT_LIB name, empty if unknown id
+    std::uint64_t value = 0;  ///< st_value (ELF vaddr; offset in the TLS block for STT_TLS)
+    std::uint64_t size = 0;
+    std::uint8_t type = 0;     ///< STT_*
+    std::uint8_t binding = 0;  ///< STB_*
+};
+
+/// Constructors the loader runs for a shared module (DT_INIT etc.). Addresses are vaddrs.
+struct InitInfo {
+    std::optional<std::uint64_t> init;  ///< DT_INIT (0 is a valid address in a PRX)
+    std::optional<std::uint64_t> fini;  ///< DT_FINI
+    std::uint64_t preinit_array = 0, preinit_array_size = 0;
+    std::uint64_t init_array = 0, init_array_size = 0;
 };
 
 /// Any dynamic relocation (DT_SCE_JMPREL and DT_SCE_RELA), in table order.
@@ -192,6 +226,15 @@ public:
     const std::vector<ModuleInfo>& needed_modules() const { return modules_; }
     const std::vector<LibraryInfo>& imported_libraries() const { return libraries_; }
     const std::vector<ImportedSymbol>& imports() const { return imports_; }
+    /// Symbols this module exports (empty for executables).
+    const std::vector<ExportedSymbol>& exports() const { return exports_; }
+    /// DT_SCE_EXPORT_LIB entries.
+    const std::vector<LibraryInfo>& exported_libraries() const { return export_libraries_; }
+    /// DT_SCE_MODULE_INFO: the module's own name ("libc"), if present.
+    const std::optional<ModuleInfo>& module_info() const { return module_info_; }
+    /// DT_SONAME ("libc.prx"), empty if absent.
+    const std::string& soname() const { return soname_; }
+    const InitInfo& init_info() const { return init_; }
     const std::vector<Relocation>& relocations() const { return relocations_; }
     const std::vector<std::uint8_t>& bytes() const { return bytes_; }
 
@@ -216,6 +259,11 @@ private:
     std::vector<ModuleInfo> modules_;
     std::vector<LibraryInfo> libraries_;
     std::vector<ImportedSymbol> imports_;
+    std::vector<ExportedSymbol> exports_;
+    std::vector<LibraryInfo> export_libraries_;
+    std::optional<ModuleInfo> module_info_;
+    std::string soname_;
+    InitInfo init_;
     std::vector<Relocation> relocations_;
 };
 

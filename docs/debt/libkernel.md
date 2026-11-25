@@ -5,14 +5,14 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 2/414 -->
+<!-- progress: 20/414 -->
 
 - [ ] `__error` `9BcDykPmo1I`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
 - [ ] `__pthread_cleanup_push_imp` `1xvtUVx1-Sg`
 - [ ] `__stack_chk_fail` `Ou3iL1abvng`
-- [ ] `__stack_chk_guard` `f7uOxY9mM1U`
-- [ ] `__tls_get_addr` `vNe1w4diLCs`
+- [x] `__stack_chk_guard` `f7uOxY9mM1U`
+- [x] `__tls_get_addr` `vNe1w4diLCs`
 - [ ] `accept` `3e+4Iv7IJ8U`
 - [ ] `bind` `KuOmgKoqCdY`
 - [ ] `chflags` `ixrw0h2tWuI`
@@ -122,24 +122,24 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_join` `h9CcP3J0oVM`
 - [ ] `pthread_key_create` `mqULNdimTn0`
 - [ ] `pthread_key_delete` `6BpEZuDT7YI`
-- [ ] `pthread_mutex_destroy` `ltCfaGr2JGE`
+- [x] `pthread_mutex_destroy` `ltCfaGr2JGE`
 - [ ] `pthread_mutex_getprioceiling` `itv-U5mFPso`
-- [ ] `pthread_mutex_init` `ttHNfU+qDBU`
-- [ ] `pthread_mutex_lock` `7H0iTOciTLo`
+- [x] `pthread_mutex_init` `ttHNfU+qDBU`
+- [x] `pthread_mutex_lock` `7H0iTOciTLo`
 - [ ] `pthread_mutex_setprioceiling` `XS3kGVt4q+4`
 - [ ] `pthread_mutex_timedlock` `Io9+nTKXZtA`
-- [ ] `pthread_mutex_trylock` `K-jXhbt2gn4`
-- [ ] `pthread_mutex_unlock` `2Z+PpY6CaJg`
-- [ ] `pthread_mutexattr_destroy` `HF7lK46xzjY`
+- [x] `pthread_mutex_trylock` `K-jXhbt2gn4`
+- [x] `pthread_mutex_unlock` `2Z+PpY6CaJg`
+- [x] `pthread_mutexattr_destroy` `HF7lK46xzjY`
 - [ ] `pthread_mutexattr_getprioceiling` `+m8+quqOwhM`
 - [ ] `pthread_mutexattr_getprotocol` `yDaWxUE50s0`
 - [ ] `pthread_mutexattr_getpshared` `PmL-TwKUzXI`
 - [ ] `pthread_mutexattr_gettype` `GZFlI7RhuQo`
-- [ ] `pthread_mutexattr_init` `dQHWEsJtoE4`
+- [x] `pthread_mutexattr_init` `dQHWEsJtoE4`
 - [ ] `pthread_mutexattr_setprioceiling` `ZLvf6lVAc4M`
 - [ ] `pthread_mutexattr_setprotocol` `5txKfcMUAok`
 - [ ] `pthread_mutexattr_setpshared` `EXv3ztGqtDM`
-- [ ] `pthread_mutexattr_settype` `mDmgMOGVUqg`
+- [x] `pthread_mutexattr_settype` `mDmgMOGVUqg`
 - [ ] `pthread_once` `Z4QosVuAsA0`
 - [ ] `pthread_rwlock_destroy` `1471ajPzxh0`
 - [ ] `pthread_rwlock_init` `ytQULN-nhL4`
@@ -224,7 +224,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelGetProcParam` `959qrazPIrg`
 - [ ] `sceKernelGetPrtAperture` `L0v2Go5jOuM`
 - [ ] `sceKernelGettimeofday` `ejekcaNQNq0`
-- [ ] `sceKernelGetTscFrequency` `1j3S3n-tTW4`
+- [x] `sceKernelGetTscFrequency` `1j3S3n-tTW4`
 - [ ] `sceKernelIsStack` `yDBwVAolDgg`
 - [ ] `sceKernelLoadStartModule` `wzvqT4UqKX8`
 - [ ] `sceKernelLseek` `oib76F-12fk`
@@ -340,31 +340,31 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `scePthreadJoin` `onNY9Byn-W8`
 - [ ] `scePthreadKeyCreate` `geDaqgH9lTg`
 - [ ] `scePthreadKeyDelete` `PrdHuuDekhY`
-- [ ] `scePthreadMutexattrDestroy` `smWEktiyyG0`
+- [x] `scePthreadMutexattrDestroy` `smWEktiyyG0`
 - [ ] `scePthreadMutexattrGetkind` `rH2mWEndluc`
 - [ ] `scePthreadMutexattrGetprioceiling` `SgjMpyH9Z9I`
 - [ ] `scePthreadMutexattrGetprotocol` `GoTmFeui+hQ`
 - [ ] `scePthreadMutexattrGetpshared` `losEubHc64c`
 - [ ] `scePthreadMutexattrGettype` `gquEhBrS2iw`
-- [ ] `scePthreadMutexattrInit` `F8bUHwAG284`
+- [x] `scePthreadMutexattrInit` `F8bUHwAG284`
 - [ ] `scePthreadMutexattrSetkind` `UWZbVSFze24`
 - [ ] `scePthreadMutexattrSetprioceiling` `532IaQguwMg`
 - [ ] `scePthreadMutexattrSetprotocol` `1FGvU0i9saQ`
 - [ ] `scePthreadMutexattrSetpshared` `mxKx9bxXF2I`
-- [ ] `scePthreadMutexattrSettype` `iMp8QpE+XO4`
-- [ ] `scePthreadMutexDestroy` `2Of0f+3mhhE`
+- [x] `scePthreadMutexattrSettype` `iMp8QpE+XO4`
+- [x] `scePthreadMutexDestroy` `2Of0f+3mhhE`
 - [ ] `scePthreadMutexGetprioceiling` `5mO+cXIAaRI`
 - [ ] `scePthreadMutexGetspinloops` `pOmNmyRKlIE`
 - [ ] `scePthreadMutexGetyieldloops` `AWS3NyViL9o`
-- [ ] `scePthreadMutexInit` `cmo1RIYva9o`
+- [x] `scePthreadMutexInit` `cmo1RIYva9o`
 - [ ] `scePthreadMutexIsowned` `W6OrTBO95UY`
-- [ ] `scePthreadMutexLock` `9UK1vLZQft4`
+- [x] `scePthreadMutexLock` `9UK1vLZQft4`
 - [ ] `scePthreadMutexSetprioceiling` `XAzZo12sbN8`
 - [ ] `scePthreadMutexSetspinloops` `42YkUouoMI0`
 - [ ] `scePthreadMutexSetyieldloops` `bP+cqFmBW+A`
 - [ ] `scePthreadMutexTimedlock` `IafI2PxcPnQ`
 - [ ] `scePthreadMutexTrylock` `upoVrzMHFeE`
-- [ ] `scePthreadMutexUnlock` `tn3VlD0hG60`
+- [x] `scePthreadMutexUnlock` `tn3VlD0hG60`
 - [ ] `scePthreadOnce` `14bOACANTBo`
 - [ ] `scePthreadRename` `GBUY7ywdULE`
 - [ ] `scePthreadRwlockattrDestroy` `i2ifZ3fS2fo`

@@ -132,6 +132,9 @@ struct NidRegistrar {
 #define PS4_REGISTER_NID(nid, name, fn) PS4_DETAIL_REGISTER(nid, name, fn, true)
 /// Register a loud-failure stub.
 #define PS4_REGISTER_STUB(nid, name, fn) PS4_DETAIL_REGISTER(nid, name, fn, false)
+/// Register a data export (a variable the guest reads through its GOT, e.g. a canary or a
+/// FILE* table). `var` must be an exported (PS4_API) object; the relinker binds its address.
+#define PS4_REGISTER_DATA(nid, name, var) PS4_DETAIL_REGISTER(nid, name, var, true)
 
 /// Exports `ps4_<module>_nid_table(size_t* count)` so the relinker/runtime can bind NIDs.
 #define PS4_DEFINE_NID_TABLE(module)                                                     \

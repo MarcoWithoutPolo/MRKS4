@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -83,12 +84,14 @@ std::size_t used_size(const std::vector<std::uint8_t>& data) {
 }  // namespace
 
 std::optional<std::string_view> native_dll_for_module(std::string_view ps4_module) {
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 5> kTable{{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kTable{{
         {"libkernel", "libkernel.dll"},
         {"libSceVideoOut", "libSceVideoOut.dll"},
         {"libSceGnmDriver", "libSceGnmDriver.dll"},
         {"libSceAudioOut", "libSceAudioOut.dll"},
         {"libScePad", "libScePad.dll"},
+        {"libc", "libc.dll"},
+        {"libSceSysmodule", "libSceSysmodule.dll"},
     }};
     for (const auto& [module, dll] : kTable) {
         if (module == ps4_module) return dll;
@@ -97,28 +100,97 @@ std::optional<std::string_view> native_dll_for_module(std::string_view ps4_modul
 }
 
 // ---------------------------------------------------------------------------
+// Module placement
+// ---------------------------------------------------------------------------
+namespace {
+
+constexpr std::uint64_t kModuleAlignment = 0x10000;  // bundled modules start on 64 KiB
+
+struct Placed {
+    const ElfImage* image = nullptr;
+    std::uint64_t bias = 0;  ///< runtime address = ELF vaddr + bias
+    std::string name;
+};
+
+std::uint64_t mapped_end(const ElfImage& image, std::uint64_t bias) {
+    std::uint64_t end = 0;
+    for (const auto& ph : image.program_headers()) {
+        if (ph.is_mapped() && ph.memsz > 0) end = std::max(end, bias + ph.vaddr + ph.memsz);
+    }
+    return end;
+}
+
+/// images[0] is the executable; the rest are bundled modules placed after it in order.
+std::vector<Placed> place_modules(std::span<const ElfImage* const> images, const PeEmitOptions& o) {
+    if (images.empty() || images[0] == nullptr) throw std::invalid_argument("no executable to link");
+    std::vector<Placed> out;
+    std::set<std::string> names;
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        const ElfImage& image = *images[i];
+        Placed p;
+        p.image = &image;
+        p.name = module_name(image, i);
+        if (i == 0) {
+            p.bias = image.is_relocatable() ? o.guest_base : 0;
+        } else {
+            if (!image.is_relocatable()) {
+                throw std::runtime_error("bundled module " + p.name + " is not position independent");
+            }
+            if (!names.insert(p.name).second) throw std::runtime_error("module " + p.name + " given twice");
+            p.bias = align_up(mapped_end(*out.back().image, out.back().bias), kModuleAlignment);
+        }
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string module_name(const ElfImage& image, std::size_t index) {
+    if (image.module_info() && !image.module_info()->name.empty()) return image.module_info()->name;
+    if (!image.soname().empty()) {
+        std::string n = image.soname();
+        for (const char* ext : {".sprx", ".prx"}) {
+            const std::string e = ext;
+            if (n.size() > e.size() && n.compare(n.size() - e.size(), e.size(), e) == 0) n.resize(n.size() - e.size());
+        }
+        return n;
+    }
+    return index == 0 ? "main" : "module" + std::to_string(index);
+}
+
+// ---------------------------------------------------------------------------
 // Guest section layout
 // ---------------------------------------------------------------------------
 PeLayout PeEmitter::plan(const ElfImage& image) const {
+    const ElfImage* one[] = {&image};
+    return plan(std::span<const ElfImage* const>(one));
+}
+
+PeLayout PeEmitter::plan(std::span<const ElfImage* const> images) const {
     const auto& o = options_;
     if (o.section_alignment == 0 || o.file_alignment == 0 || o.header_reserve == 0 ||
         o.header_reserve % kImageBaseGranularity != 0) {
         throw std::runtime_error("invalid PeEmitOptions alignment/header_reserve");
     }
-    const bool relocatable = image.is_relocatable();
-    auto guest_addr = [&](std::uint64_t vaddr) { return relocatable ? o.guest_base + vaddr : vaddr; };
+    const auto placed = place_modules(images, o);
 
-    std::vector<std::size_t> segs;
-    const auto& phdrs = image.program_headers();
-    for (std::size_t i = 0; i < phdrs.size(); ++i) {
-        if (phdrs[i].is_mapped() && phdrs[i].memsz > 0) segs.push_back(i);
+    struct Seg {
+        std::size_t module, index;
+        std::uint64_t start;  // absolute
+    };
+    std::vector<Seg> segs;
+    for (std::size_t m = 0; m < placed.size(); ++m) {
+        const auto& phdrs = placed[m].image->program_headers();
+        for (std::size_t i = 0; i < phdrs.size(); ++i) {
+            if (phdrs[i].is_mapped() && phdrs[i].memsz > 0) segs.push_back({m, i, placed[m].bias + phdrs[i].vaddr});
+        }
     }
     if (segs.empty()) throw std::runtime_error("ELF has no loadable segments");
-    std::sort(segs.begin(), segs.end(),
-              [&](std::size_t a, std::size_t b) { return phdrs[a].vaddr < phdrs[b].vaddr; });
+    std::stable_sort(segs.begin(), segs.end(), [](const Seg& a, const Seg& b) { return a.start < b.start; });
 
     PeLayout layout;
-    const std::uint64_t lowest = align_down(guest_addr(phdrs[segs.front()].vaddr), kImageBaseGranularity);
+    const std::uint64_t lowest = align_down(segs.front().start, kImageBaseGranularity);
     if (lowest < o.header_reserve) {
         throw std::runtime_error("guest image starts below the PE header reserve");
     }
@@ -127,14 +199,18 @@ PeLayout PeEmitter::plan(const ElfImage& image) const {
     // 1. One section per group of segments that share pages, at exactly its guest address.
     std::vector<PeSection> segment_sections;
     std::uint64_t group_end = 0;  // absolute, page aligned
-    for (std::size_t idx : segs) {
-        const ProgramHeader& ph = phdrs[idx];
-        const std::uint64_t start = guest_addr(ph.vaddr);
+    for (const Seg& sg : segs) {
+        const ProgramHeader& ph = placed[sg.module].image->program_headers()[sg.index];
+        const std::uint64_t start = sg.start;
         const std::uint64_t aligned = align_down(start, o.section_alignment);
         const std::uint64_t end = align_up(start + ph.memsz, o.section_alignment);
         if (!segment_sections.empty() && aligned < group_end) {
-            // Shares a page with the previous section: merge (permissions are the union).
             PeSection& s = segment_sections.back();
+            if (s.module != sg.module) {
+                throw std::runtime_error("modules " + placed[s.module].name + " and " + placed[sg.module].name +
+                                         " overlap");
+            }
+            // Shares a page with the previous section: merge (permissions are the union).
             group_end = std::max(group_end, end);
             s.virtual_size = to_u32(group_end - (layout.image_base + s.rva), "virtual size");
             s.characteristics |= section_characteristics_for(ph);
@@ -142,19 +218,20 @@ PeLayout PeEmitter::plan(const ElfImage& image) const {
                 s.characteristics &= ~pe::IMAGE_SCN_CNT_INITIALIZED_DATA;
                 s.name = ".text";
             }
-            s.segments.push_back(idx);
+            s.segments.push_back(sg.index);
             continue;
         }
         const std::uint64_t lead = start - aligned;  // bytes of the page before the segment
         PeSection s;
         s.name = section_name_for(ph);
+        s.module = sg.module;
         s.rva = to_u32(aligned - layout.image_base, "section rva");
         s.virtual_size = to_u32(end - aligned, "virtual size");
         s.characteristics = section_characteristics_for(ph);
         s.source_offset = ph.offset >= lead ? ph.offset - lead : 0;
         s.source_size = ph.filesz + lead;
         s.raw_size = to_u32(align_up(s.source_size, o.file_alignment), "raw size");
-        s.segments.push_back(idx);
+        s.segments.push_back(sg.index);
         group_end = end;
         segment_sections.push_back(s);
     }
@@ -191,8 +268,8 @@ PeLayout PeEmitter::plan(const ElfImage& image) const {
         file_cursor += s.raw_size;
     }
 
-    // 4. Guest entry point must land in executable code.
-    const std::uint64_t entry = guest_addr(image.header().entry);
+    // 4. Guest entry point (the executable's) must land in executable code.
+    const std::uint64_t entry = placed[0].bias + images[0]->header().entry;
     if (entry < layout.image_base) throw std::runtime_error("entry point below image base");
     layout.entry_rva = to_u32(entry - layout.image_base, "entry rva");
     const bool entry_ok = std::any_of(layout.sections.begin(), layout.sections.end(), [&](const PeSection& s) {
@@ -201,20 +278,27 @@ PeLayout PeEmitter::plan(const ElfImage& image) const {
     });
     if (!entry_ok) throw std::runtime_error("entry point is not inside an executable segment");
 
-    // 5. Group imports by the native DLL that replaces each PS4 module.
+    // 5. Group imports by the native DLL that replaces each PS4 module (imports served by a
+    //    bundled module are linked statically and need no DLL).
+    std::set<std::string> bundled;
+    for (std::size_t m = 1; m < placed.size(); ++m) bundled.insert(placed[m].name);
     std::map<std::string, std::set<std::string>> by_dll;
     std::set<std::string> unsupported;
-    for (const auto& imp : image.imports()) {
-        const std::string& module = imp.module.empty() ? imp.library : imp.module;
-        if (auto dll = native_dll_for_module(module)) {
-            by_dll[std::string(*dll)].insert(imp.nid);
-        } else {
-            unsupported.insert(module.empty() ? "<unknown module id " + std::to_string(imp.module_id) + ">"
-                                              : module);
+    for (const auto& p : placed) {
+        for (const auto& imp : p.image->imports()) {
+            const std::string& module = imp.module.empty() ? imp.library : imp.module;
+            if (bundled.count(module) != 0) continue;
+            if (auto dll = native_dll_for_module(module)) {
+                by_dll[std::string(*dll)].insert(imp.nid);
+            } else {
+                unsupported.insert(module.empty() ? "<unknown module id " + std::to_string(imp.module_id) + ">"
+                                                  : module);
+            }
         }
     }
     for (auto& [dll, nids] : by_dll) layout.imports.push_back({dll, {nids.begin(), nids.end()}});
     layout.unsupported_libraries.assign(unsupported.begin(), unsupported.end());
+    for (const auto& p : placed) layout.modules.push_back({p.name, p.bias, mapped_end(*p.image, p.bias)});
     return layout;
 }
 
@@ -336,33 +420,103 @@ private:
 };
 
 struct ImportBinding {
-    enum Kind { Native, UnresolvedFunction, UnresolvedData } kind = Native;
-    std::string dll, symbol;  // Native
-    std::size_t stub = 0;     // UnresolvedFunction: index into unresolved stubs
+    enum Kind { Native, Static, UnresolvedFunction, UnresolvedData } kind = Native;
+    std::string dll, symbol;   // Native
+    std::size_t stub = 0;      // UnresolvedFunction: index into unresolved stubs
+    std::size_t provider = 0;  // Static: index of the bundled module that exports it
+    std::uint64_t value = 0;   // Static: st_value in the provider (vaddr, or TLS offset)
+    std::uint8_t type = 0;     // Static: STT_* of the export
 };
+
+/// Exports of one bundled module, by NID (and by library + NID when the library is known).
+struct ExportIndex {
+    std::map<std::pair<std::string, std::string>, const ExportedSymbol*> by_lib;
+    std::map<std::string, const ExportedSymbol*> by_nid;
+
+    explicit ExportIndex(const ElfImage& image) {
+        for (const auto& e : image.exports()) {
+            by_lib.emplace(std::make_pair(e.library, e.nid), &e);
+            by_nid.emplace(e.nid, &e);
+        }
+    }
+    const ExportedSymbol* find(const std::string& library, const std::string& nid) const {
+        if (auto it = by_lib.find({library, nid}); it != by_lib.end()) return it->second;
+        if (auto it = by_nid.find(nid); it != by_nid.end()) return it->second;
+        return nullptr;
+    }
+};
+
+/// Bundled modules (indices >= 1) in initialization order: a module runs after the bundled
+/// modules it lists in DT_NEEDED; ties keep link order; a cycle falls back to link order.
+std::vector<std::size_t> init_order(const std::vector<Placed>& placed, std::vector<std::string>& warnings) {
+    auto file_names = [](const Placed& p) {
+        std::set<std::string> n;
+        if (!p.image->soname().empty()) n.insert(p.image->soname());
+        n.insert(p.name + ".prx");
+        n.insert(p.name + ".sprx");
+        return n;
+    };
+    std::map<std::string, std::size_t> by_file;
+    for (std::size_t m = 1; m < placed.size(); ++m) {
+        for (const auto& f : file_names(placed[m])) by_file[f] = m;
+    }
+    std::vector<std::set<std::size_t>> deps(placed.size());
+    for (std::size_t m = 1; m < placed.size(); ++m) {
+        for (const auto& f : placed[m].image->needed_files()) {
+            if (auto it = by_file.find(f); it != by_file.end() && it->second != m) deps[m].insert(it->second);
+        }
+    }
+    std::vector<std::size_t> order;
+    std::vector<bool> done(placed.size(), false);
+    for (bool progress = true; progress;) {
+        progress = false;
+        for (std::size_t m = 1; m < placed.size(); ++m) {
+            if (done[m]) continue;
+            if (std::all_of(deps[m].begin(), deps[m].end(), [&](std::size_t d) { return done[d]; })) {
+                order.push_back(m);
+                done[m] = true;
+                progress = true;
+            }
+        }
+    }
+    for (std::size_t m = 1; m < placed.size(); ++m) {
+        if (!done[m]) {
+            warnings.push_back("module " + placed[m].name + " is in a DT_NEEDED cycle; initialized in link order");
+            order.push_back(m);
+        }
+    }
+    return order;
+}
 
 }  // namespace
 
 std::vector<std::uint8_t> PeEmitter::build(const ElfImage& image, const NidResolver& resolver,
                                            EmitReport* report_out) const {
+    const ElfImage* one[] = {&image};
+    return build(std::span<const ElfImage* const>(one), resolver, report_out);
+}
+
+std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> images, const NidResolver& resolver,
+                                           EmitReport* report_out) const {
     namespace rt = ps4::rt;
     const auto& o = options_;
     EmitReport report;
-    PeLayout layout = plan(image);
-    const std::uint64_t bias = image.is_relocatable() ? o.guest_base : 0;
+    PeLayout layout = plan(images);
+    const auto placed = place_modules(images, o);
     const std::uint64_t base = layout.image_base;
-    const auto& phdrs = image.program_headers();
+    const ElfImage& main_image = *placed[0].image;
 
     // ---- 1. Guest memory images -------------------------------------------------------
     std::vector<std::vector<std::uint8_t>> mem(layout.sections.size());
     for (std::size_t i = 0; i < layout.sections.size(); ++i) {
         const PeSection& s = layout.sections[i];
         if (s.segments.empty()) continue;
+        const Placed& p = placed[s.module];
         mem[i].assign(s.virtual_size, 0);
         for (std::size_t idx : s.segments) {
-            const ProgramHeader& ph = phdrs[idx];
-            const auto data = image.segment_data(ph);
-            const std::uint64_t at = ph.vaddr + bias - (base + s.rva);
+            const ProgramHeader& ph = p.image->program_headers()[idx];
+            const auto data = p.image->segment_data(ph);
+            const std::uint64_t at = ph.vaddr + p.bias - (base + s.rva);
             std::copy(data.begin(), data.end(), mem[i].begin() + static_cast<std::ptrdiff_t>(at));
         }
     }
@@ -381,53 +535,133 @@ std::vector<std::uint8_t> PeEmitter::build(const ElfImage& image, const NidResol
         for (int b = 0; b < 8; ++b) p[b] = static_cast<std::uint8_t>(v >> (8 * b));
     };
 
-    // ---- 2. Resolve imports ----------------------------------------------------------
+    // ---- 2. Resolve imports: bundled modules first, then native DLLs ---------------------
+    std::map<std::string, std::size_t> provider_of;
+    std::vector<ExportIndex> exports;
+    for (std::size_t m = 0; m < placed.size(); ++m) {
+        exports.emplace_back(*placed[m].image);
+        if (m > 0) provider_of[placed[m].name] = m;
+    }
     ImportTable imports;
     for (const char* sym : {rt::kStartSymbol, rt::kTrapSyscallSymbol, rt::kTrapFsLoadSymbol,
                             rt::kUnresolvedImportSymbol}) {
         imports.want(kRuntimeDll, sym);
     }
-    std::vector<ImportBinding> bindings(image.imports().size());
+    std::vector<std::vector<ImportBinding>> bindings(placed.size());
     std::vector<std::string> unresolved_msgs;  // one stub per message
     std::map<std::string, std::size_t> unresolved_index;
     std::set<std::string> stubbed, unresolved_report;
-    for (std::size_t i = 0; i < image.imports().size(); ++i) {
-        const ImportedSymbol& imp = image.imports()[i];
-        const std::string module = !imp.module.empty() ? imp.module
-                                   : !imp.library.empty() ? imp.library
-                                   : "<module id " + std::to_string(imp.module_id) + ">";
-        const auto dll = native_dll_for_module(module);
-        const auto found = dll ? resolver.resolve(module, imp.nid) : std::nullopt;
-        ImportBinding& b = bindings[i];
-        if (found) {
-            b.kind = ImportBinding::Native;
-            b.dll = std::string(*dll);
-            b.symbol = found->export_name;
-            imports.want(b.dll, b.symbol);
-            if (!found->implemented) stubbed.insert(module + "::" + found->name + " (" + imp.nid + ")");
-            continue;
-        }
-        const std::string msg = module + "::nid_" + imp.nid + " (" + imp.nid + ")";
-        unresolved_report.insert(msg + (dll ? " - not exported by " + std::string(*dll)
-                                            : " - no native library for " + module));
-        if (imp.is_function()) {
+    auto unresolved = [&](ImportBinding& b, const ImportedSymbol& imp, const std::string& msg,
+                          const std::string& why) {
+        unresolved_report.insert(msg + " - " + why);
+        if (imp.weak) {  // ELF: an unresolved weak reference is 0
+            b.kind = ImportBinding::UnresolvedData;
+        } else if (imp.is_function()) {
             b.kind = ImportBinding::UnresolvedFunction;
             auto [it, inserted] = unresolved_index.emplace(msg, unresolved_msgs.size());
             if (inserted) unresolved_msgs.push_back(msg);
             b.stub = it->second;
         } else {
             b.kind = ImportBinding::UnresolvedData;
-            report.warnings.push_back("data import " + msg + " has no native export; bound to NULL");
+            report.warnings.push_back("data import " + msg + " has no definition; bound to NULL");
+        }
+    };
+    for (std::size_t m = 0; m < placed.size(); ++m) {
+        const ElfImage& img = *placed[m].image;
+        bindings[m].resize(img.imports().size());
+        for (std::size_t i = 0; i < img.imports().size(); ++i) {
+            const ImportedSymbol& imp = img.imports()[i];
+            ImportBinding& b = bindings[m][i];
+            const std::string module = !imp.module.empty() ? imp.module
+                                       : !imp.library.empty() ? imp.library
+                                       : "<module id " + std::to_string(imp.module_id) + ">";
+            const std::string msg = module + "::nid_" + imp.nid + " (" + imp.nid + ")";
+
+            if (auto pv = provider_of.find(module); pv != provider_of.end() && pv->second != m) {
+                const ExportedSymbol* e = exports[pv->second].find(imp.library, imp.nid);
+                if (e == nullptr) {
+                    unresolved(b, imp, msg, "not exported by bundled module " + module);
+                    continue;
+                }
+                b.kind = ImportBinding::Static;
+                b.provider = pv->second;
+                b.value = e->value;
+                b.type = e->type;
+                ++report.static_bindings;
+                continue;
+            }
+
+            const auto dll = native_dll_for_module(module);
+            auto found = dll ? resolver.resolve(module, imp.nid) : std::nullopt;
+            if (found && !found->implemented && !imp.is_function()) {
+                // A generated stub is code: binding a data import to it would let the guest read
+                // instruction bytes as data. Treat it as missing (NULL + warning) instead.
+                report.warnings.push_back("data import " + module + "::" + found->name + " (" + imp.nid +
+                                          ") is only a PS4_UNIMPLEMENTED stub in " + std::string(*dll) +
+                                          "; bound to NULL");
+                b.kind = ImportBinding::UnresolvedData;
+                unresolved_report.insert(module + "::" + found->name + " (" + imp.nid +
+                                         ") - data import without a native definition");
+                continue;
+            }
+            if (found) {
+                b.kind = ImportBinding::Native;
+                b.dll = std::string(*dll);
+                b.symbol = found->export_name;
+                imports.want(b.dll, b.symbol);
+                if (!found->implemented) stubbed.insert(module + "::" + found->name + " (" + imp.nid + ")");
+                continue;
+            }
+            unresolved(b, imp, msg, dll ? "not exported by " + std::string(*dll) : "no native library for " + module);
         }
     }
 
     std::size_t fixup_count = 0;
-    for (const auto& rel : image.relocations()) {
-        if (rel.import_index >= 0 &&
-            bindings[static_cast<std::size_t>(rel.import_index)].kind == ImportBinding::Native) {
-            ++fixup_count;
+    for (std::size_t m = 0; m < placed.size(); ++m) {
+        for (const auto& rel : placed[m].image->relocations()) {
+            if (rel.import_index >= 0 &&
+                bindings[m][static_cast<std::size_t>(rel.import_index)].kind == ImportBinding::Native) {
+                ++fixup_count;
+            }
         }
     }
+
+    // TLS: one static block per module, module k (1-based) = placed[k-1].
+    std::vector<rt::TlsModule> tls_modules;
+    {
+        std::uint64_t previous = 0;
+        for (const auto& p : placed) {
+            const ProgramHeader* tls = p.image->find_segment(elf::PT_TLS);
+            rt::TlsModule t{};
+            if (tls != nullptr) {
+                t.image = tls->filesz ? p.bias + tls->vaddr : 0;
+                t.filesz = tls->filesz;
+                t.memsz = tls->memsz;
+                t.align = tls->align == 0 ? 1 : tls->align;
+            } else {
+                t.align = 1;
+            }
+            t.offset = rt::next_static_tls_offset(previous, t.memsz, t.align);
+            previous = t.offset;
+            tls_modules.push_back(t);
+        }
+    }
+
+    // Module initializers, dependencies first.
+    struct InitCall {
+        std::uint64_t address;
+        std::string name;
+    };
+    std::vector<InitCall> inits;
+    for (std::size_t m : init_order(placed, report.warnings)) {
+        const InitInfo& ii = placed[m].image->init_info();
+        if (ii.init) {
+            inits.push_back({placed[m].bias + *ii.init, placed[m].name});
+        } else if (ii.init_array_size != 0 || ii.preinit_array_size != 0) {
+            relinker_unimplemented("module " + placed[m].name + " has init arrays but no DT_INIT");
+        }
+    }
+    for (const auto& c : inits) report.module_inits.push_back(c.name);
 
     // ---- 3. Runtime data section (.ps4rt) layout ----------------------------------------
     const std::uint32_t rt_rva = layout.size_of_image;
@@ -436,6 +670,10 @@ std::vector<std::uint8_t> PeEmitter::build(const ElfImage& image, const NidResol
     cur += sizeof(rt::StartInfo);
     const std::size_t o_fixups = cur;
     cur += fixup_count * sizeof(rt::ImportFixup);
+    const std::size_t o_tls = cur;
+    cur += tls_modules.size() * sizeof(rt::TlsModule);
+    const std::size_t o_inits = cur;
+    cur += inits.size() * sizeof(rt::ModuleInit);
     cur = align_up(cur, 8);
     const std::size_t o_idir = cur;
     const std::size_t ndll = imports.dlls().size();
@@ -469,6 +707,11 @@ std::vector<std::uint8_t> PeEmitter::build(const ElfImage& image, const NidResol
         msg_off.push_back(cur);
         cur += m.size() + 1;
     }
+    std::vector<std::size_t> init_name_off;
+    for (const auto& c : inits) {
+        init_name_off.push_back(cur);
+        cur += c.name.size() + 1;
+    }
     const std::size_t rt_size = align_up(std::max<std::size_t>(cur, 1), 16);
     auto slot_abs = [&](const std::string& dll, const std::string& sym) {
         return base + rt_rva + imports.slot_offset.at({dll, sym});
@@ -480,49 +723,64 @@ std::vector<std::uint8_t> PeEmitter::build(const ElfImage& image, const NidResol
 
     // Sites come from the Zydis sweep (every syscall / fs: memory instruction); the byte scan
     // is kept as a cross-check and reports how many of its hits were false positives.
-    const CodeMap code_map = CodeMap::build(image);
-    const auto candidates = scan_image(image);
-    const auto verified = verify_patch_sites(code_map, candidates);
-    const auto sites = find_patch_sites(code_map);
-    TrampolineConfig tcfg;
-    tcfg.load_bias = bias;
-    tcfg.base = tr_base;
-    tcfg.syscall_hook_slot = slot_abs(kRuntimeDll, rt::kTrapSyscallSymbol);
-    tcfg.fs_load_hook_slot = slot_abs(kRuntimeDll, rt::kTrapFsLoadSymbol);
-    const auto rewritten = rewrite_patch_sites(code_map, sites, tcfg);
-    report.patch_candidates = candidates.size();
-    report.false_positives = verified.rejected.size();
-    for (const auto& s : rewritten.patched) {
-        switch (s.kind) {
-            case PatchKind::Syscall: ++report.patched_syscalls; break;
-            case PatchKind::FsTlsLoad: ++report.patched_fs_loads; break;
-            case PatchKind::FsAccess: ++report.patched_fs_accesses; break;
+    x86::CodeBuffer tr;
+    struct Unpatched {
+        std::size_t module;
+        RejectedSite site;
+    };
+    std::vector<Unpatched> unpatched;
+    for (std::size_t m = 0; m < placed.size(); ++m) {
+        const ElfImage& img = *placed[m].image;
+        const CodeMap code_map = CodeMap::build(img);
+        const auto candidates = scan_image(img);
+        const auto verified = verify_patch_sites(code_map, candidates);
+        const auto sites = find_patch_sites(code_map);
+        tr.align(16);
+        TrampolineConfig tcfg;
+        tcfg.load_bias = placed[m].bias;
+        tcfg.base = tr_base + tr.size();
+        tcfg.syscall_hook_slot = slot_abs(kRuntimeDll, rt::kTrapSyscallSymbol);
+        tcfg.fs_load_hook_slot = slot_abs(kRuntimeDll, rt::kTrapFsLoadSymbol);
+        const auto rewritten = rewrite_patch_sites(code_map, sites, tcfg);
+        report.patch_candidates += candidates.size();
+        report.false_positives += verified.rejected.size();
+        for (const auto& s : rewritten.patched) {
+            switch (s.kind) {
+                case PatchKind::Syscall: ++report.patched_syscalls; break;
+                case PatchKind::FsTlsLoad: ++report.patched_fs_loads; break;
+                case PatchKind::FsAccess: ++report.patched_fs_accesses; break;
+            }
         }
+        for (const auto& u : rewritten.unpatchable) unpatched.push_back({m, u});
+        for (const auto& e : rewritten.edits) {
+            std::copy(e.bytes.begin(), e.bytes.end(), guest_bytes(e.vaddr + placed[m].bias, e.bytes.size()));
+        }
+        tr.raw(rewritten.trampolines);
     }
-    report.unpatchable = rewritten.unpatchable;
-    if (!rewritten.unpatchable.empty() && !o.allow_unpatched) {
-        std::string msg = std::to_string(rewritten.unpatchable.size()) +
-                          " instruction site(s) cannot be rewritten safely:";
-        for (std::size_t i = 0; i < rewritten.unpatchable.size() && i < 8; ++i) {
-            const auto& u = rewritten.unpatchable[i];
-            msg += "\n  " + std::string(patch_kind_name(u.site.kind)) + " at " + hex(u.site.vaddr) +
-                   ": " + u.reason;
+    auto where = [&](const Unpatched& u) {
+        return (placed.size() > 1 ? placed[u.module].name + ":" : std::string()) + hex(u.site.site.vaddr);
+    };
+    for (const auto& u : unpatched) {
+        RejectedSite r = u.site;
+        if (placed.size() > 1) r.reason = "[" + placed[u.module].name + "] " + r.reason;
+        report.unpatchable.push_back(r);
+    }
+    if (!unpatched.empty() && !o.allow_unpatched) {
+        std::string msg = std::to_string(unpatched.size()) + " instruction site(s) cannot be rewritten safely:";
+        for (std::size_t i = 0; i < unpatched.size() && i < 8; ++i) {
+            msg += "\n  " + std::string(patch_kind_name(unpatched[i].site.site.kind)) + " at " + where(unpatched[i]) +
+                   ": " + unpatched[i].site.reason;
         }
         msg += "\n(--allow-unpatched turns them into ud2 traps)";
         throw std::runtime_error(msg);
     }
-    for (const auto& e : rewritten.edits) {
-        std::copy(e.bytes.begin(), e.bytes.end(), guest_bytes(e.vaddr + bias, e.bytes.size()));
-    }
-    for (const auto& u : rewritten.unpatchable) {  // only reached with allow_unpatched
-        std::uint8_t* p = guest_bytes(u.site.vaddr + bias, u.site.length);
-        std::fill(p, p + u.site.length, 0xCC);
+    for (const auto& u : unpatched) {  // only reached with allow_unpatched
+        std::uint8_t* p = guest_bytes(u.site.site.vaddr + placed[u.module].bias, u.site.site.length);
+        std::fill(p, p + u.site.site.length, 0xCC);
         p[0] = 0x0F;  // ud2
         p[1] = 0x0B;
     }
 
-    x86::CodeBuffer tr;
-    tr.raw(rewritten.trampolines);
     tr.align(16);
     const std::size_t entry_off = tr.size();
     tr.raw({0x48, 0x83, 0xEC, 0x28});                     // sub rsp, 40
@@ -544,54 +802,80 @@ std::vector<std::uint8_t> PeEmitter::build(const ElfImage& image, const NidResol
 
     // ---- 5. Relocations ----------------------------------------------------------------
     std::vector<rt::ImportFixup> fixups;
-    const ProgramHeader* tls = image.find_segment(elf::PT_TLS);
-    const std::uint64_t tls_offset = tls ? rt::static_tls_offset(tls->memsz, tls->align) : 0;
-    for (const auto& rel : image.relocations()) {
-        const std::uint64_t P = rel.offset + bias;
-        const bool has_symbol = rel.symbol_index != 0;
-        const bool local = !has_symbol || rel.symbol_defined;
-        switch (rel.type) {
-            case elf::R_X86_64_NONE:
-                break;
-            case elf::R_X86_64_RELATIVE:
-                put64(P, bias + static_cast<std::uint64_t>(rel.addend));
-                break;
-            case elf::R_X86_64_64:
-            case elf::R_X86_64_GLOB_DAT:
-            case elf::R_X86_64_JUMP_SLOT: {
-                const std::int64_t A = rel.type == elf::R_X86_64_64 ? rel.addend : 0;
-                if (local) {
-                    const std::uint64_t S = rel.symbol_defined ? bias + rel.symbol_value : 0;
-                    put64(P, S + static_cast<std::uint64_t>(A));
+    for (std::size_t m = 0; m < placed.size(); ++m) {
+        const ElfImage& img = *placed[m].image;
+        const std::uint64_t bias = placed[m].bias;
+        const bool has_tls = img.find_segment(elf::PT_TLS) != nullptr;
+        for (const auto& rel : img.relocations()) {
+            const std::uint64_t P = rel.offset + bias;
+            const bool has_symbol = rel.symbol_index != 0;
+            const bool local = !has_symbol || rel.symbol_defined;
+            const ImportBinding* b =
+                rel.import_index >= 0 ? &bindings[m].at(static_cast<std::size_t>(rel.import_index)) : nullptr;
+            const bool static_tls = b != nullptr && b->kind == ImportBinding::Static && b->type == elf::STT_TLS;
+            auto where_rel = [&] { return placed[m].name + ":" + hex(rel.offset); };
+            switch (rel.type) {
+                case elf::R_X86_64_NONE:
+                    break;
+                case elf::R_X86_64_RELATIVE:
+                    put64(P, bias + static_cast<std::uint64_t>(rel.addend));
+                    break;
+                case elf::R_X86_64_64:
+                case elf::R_X86_64_GLOB_DAT:
+                case elf::R_X86_64_JUMP_SLOT: {
+                    const std::int64_t A = rel.type == elf::R_X86_64_64 ? rel.addend : 0;
+                    if (local) {
+                        const std::uint64_t S = rel.symbol_defined ? bias + rel.symbol_value : 0;
+                        put64(P, S + static_cast<std::uint64_t>(A));
+                        break;
+                    }
+                    if (b->kind == ImportBinding::Native) {
+                        fixups.push_back({P, slot_abs(b->dll, b->symbol), A});
+                        put64(P, 0);  // filled by ps4_start
+                    } else if (b->kind == ImportBinding::Static) {
+                        if (b->type == elf::STT_TLS) {
+                            relinker_unimplemented("absolute relocation against TLS export at " + where_rel());
+                        }
+                        put64(P, placed[b->provider].bias + b->value + static_cast<std::uint64_t>(A));
+                    } else if (b->kind == ImportBinding::UnresolvedFunction) {
+                        put64(P, stub_addr[b->stub] + static_cast<std::uint64_t>(A));
+                    } else {
+                        put64(P, 0);
+                    }
                     break;
                 }
-                const ImportBinding& b = bindings.at(static_cast<std::size_t>(rel.import_index));
-                if (b.kind == ImportBinding::Native) {
-                    fixups.push_back({P, slot_abs(b.dll, b.symbol), A});
-                    put64(P, 0);  // filled by ps4_start
-                } else if (b.kind == ImportBinding::UnresolvedFunction) {
-                    put64(P, stub_addr[b.stub] + static_cast<std::uint64_t>(A));
-                } else {
-                    put64(P, 0);
-                }
-                break;
+                case elf::R_X86_64_DTPMOD64:
+                    if (local) {
+                        put64(P, m + 1);  // TLS module id = link position + 1
+                    } else if (static_tls) {
+                        put64(P, b->provider + 1);
+                    } else {
+                        relinker_unimplemented("R_X86_64_DTPMOD64 against an unbound import at " + where_rel());
+                    }
+                    break;
+                case elf::R_X86_64_DTPOFF64:
+                    if (local) {
+                        put64(P, rel.symbol_value + static_cast<std::uint64_t>(rel.addend));
+                    } else if (static_tls) {
+                        put64(P, b->value + static_cast<std::uint64_t>(rel.addend));
+                    } else {
+                        relinker_unimplemented("R_X86_64_DTPOFF64 against an unbound import at " + where_rel());
+                    }
+                    break;
+                case elf::R_X86_64_TPOFF64:
+                    if (local) {
+                        if (!has_tls) throw std::runtime_error("R_X86_64_TPOFF64 without a PT_TLS segment at " + where_rel());
+                        put64(P, rel.symbol_value + static_cast<std::uint64_t>(rel.addend) - tls_modules[m].offset);
+                    } else if (static_tls) {
+                        put64(P, b->value + static_cast<std::uint64_t>(rel.addend) - tls_modules[b->provider].offset);
+                    } else {
+                        relinker_unimplemented("R_X86_64_TPOFF64 against an unbound import at " + where_rel());
+                    }
+                    break;
+                default:
+                    relinker_unimplemented("relocation type " + std::to_string(rel.type) + " (" +
+                                           std::string(reloc_type_name(rel.type)) + ") at " + where_rel());
             }
-            case elf::R_X86_64_DTPMOD64:
-                if (!local) relinker_unimplemented("R_X86_64_DTPMOD64 against an imported symbol");
-                put64(P, 1);  // the executable is TLS module 1
-                break;
-            case elf::R_X86_64_DTPOFF64:
-                if (!local) relinker_unimplemented("R_X86_64_DTPOFF64 against an imported symbol");
-                put64(P, rel.symbol_value + static_cast<std::uint64_t>(rel.addend));
-                break;
-            case elf::R_X86_64_TPOFF64:
-                if (!local) relinker_unimplemented("R_X86_64_TPOFF64 against an imported symbol");
-                if (tls == nullptr) throw std::runtime_error("R_X86_64_TPOFF64 without a PT_TLS segment");
-                put64(P, rel.symbol_value + static_cast<std::uint64_t>(rel.addend) - tls_offset);
-                break;
-            default:
-                relinker_unimplemented("relocation type " + std::to_string(rel.type) + " (" +
-                                       std::string(reloc_type_name(rel.type)) + ") at " + hex(rel.offset));
         }
     }
     if (fixups.size() != fixup_count) throw std::logic_error("import fixup count mismatch");
@@ -601,17 +885,32 @@ std::vector<std::uint8_t> PeEmitter::build(const ElfImage& image, const NidResol
     Writer w(rtd);
     w.u32(o_start + 0, rt::kStartInfoMagic);
     w.u32(o_start + 4, rt::kStartInfoVersion);
-    w.u64(o_start + 8, image.header().entry + bias);
+    w.u64(o_start + 8, main_image.header().entry + placed[0].bias);
     w.u64(o_start + 16, base + rt_rva + o_fixups);
     w.u64(o_start + 24, fixups.size());
-    w.u64(o_start + 32, tls ? tls->vaddr + bias : 0);
-    w.u64(o_start + 40, tls ? tls->filesz : 0);
-    w.u64(o_start + 48, tls ? tls->memsz : 0);
-    w.u64(o_start + 56, tls ? tls->align : 0);
+    w.u64(o_start + 32, base + rt_rva + o_tls);
+    w.u64(o_start + 40, tls_modules.size());
+    w.u64(o_start + 48, base + rt_rva + o_inits);
+    w.u64(o_start + 56, inits.size());
     for (std::size_t i = 0; i < fixups.size(); ++i) {
         w.u64(o_fixups + 24 * i + 0, fixups[i].target);
         w.u64(o_fixups + 24 * i + 8, fixups[i].slot);
         w.u64(o_fixups + 24 * i + 16, static_cast<std::uint64_t>(fixups[i].addend));
+    }
+    for (std::size_t k = 0; k < tls_modules.size(); ++k) {
+        const auto& t = tls_modules[k];
+        const std::size_t at = o_tls + sizeof(rt::TlsModule) * k;
+        w.u64(at + 0, t.image);
+        w.u64(at + 8, t.filesz);
+        w.u64(at + 16, t.memsz);
+        w.u64(at + 24, t.align);
+        w.u64(at + 32, t.offset);
+    }
+    for (std::size_t k = 0; k < inits.size(); ++k) {
+        const std::size_t at = o_inits + sizeof(rt::ModuleInit) * k;
+        w.u64(at + 0, inits[k].address);
+        w.u64(at + 8, base + rt_rva + init_name_off[k]);
+        w.bytes(init_name_off[k], inits[k].name, inits[k].name.size());
     }
     std::size_t d = 0;
     for (const auto& [dll, syms] : imports.dlls()) {
@@ -696,7 +995,13 @@ std::vector<std::uint8_t> PeEmitter::build(const ElfImage& image, const NidResol
 
 void PeEmitter::emit(const ElfImage& image, const NidResolver& resolver,
                      const std::filesystem::path& output, EmitReport* report) const {
-    const auto bytes = build(image, resolver, report);
+    const ElfImage* one[] = {&image};
+    emit(std::span<const ElfImage* const>(one), resolver, output, report);
+}
+
+void PeEmitter::emit(std::span<const ElfImage* const> images, const NidResolver& resolver,
+                     const std::filesystem::path& output, EmitReport* report) const {
+    const auto bytes = build(images, resolver, report);
     std::ofstream out(output, std::ios::binary | std::ios::trunc);
     if (!out) throw std::runtime_error("cannot open output file: " + output.string());
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));

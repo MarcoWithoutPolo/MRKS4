@@ -113,3 +113,57 @@ def render_debt(module: str, items: list[DebtItem]) -> str:
 
 def debt_path(root: Path, module: str) -> Path:
     return root / "docs" / "debt" / f"{module}.md"
+
+
+# ---------------------------------------------------------------------------
+# Library progress table in the top-level README.md
+# ---------------------------------------------------------------------------
+PROGRESS_BEGIN = "<!-- library-progress:begin -->"
+PROGRESS_END = "<!-- library-progress:end -->"
+_BAR_WIDTH = 20
+
+
+def module_progress(root: Path) -> list[tuple[str, int, int]]:
+    """(module, implemented, total) for every docs/debt/<module>.md, sorted by name."""
+    rows = []
+    for md in sorted((root / "docs" / "debt").glob("*.md"), key=lambda p: p.stem.lower()):
+        if md.name == "README.md":
+            continue
+        items, _ = parse_debt(md.read_text(encoding="utf-8"))
+        rows.append((md.stem, sum(1 for i in items if i.done), len(items)))
+    return rows
+
+
+def _bar(done: int, total: int) -> str:
+    pct = 100.0 * done / total if total else 0.0
+    filled = round(_BAR_WIDTH * done / total) if total else 0
+    if done and not filled:
+        filled = 1  # any progress at all is visible
+    return f"`{'█' * filled}{'░' * (_BAR_WIDTH - filled)}` {pct:.1f}%"
+
+
+def render_progress(rows: list[tuple[str, int, int]]) -> str:
+    lines = [
+        "| Library | Implemented NIDs | Progress |",
+        "|---|---:|---|",
+    ]
+    for module, done, total in rows:
+        lines.append(f"| [{module}](docs/debt/{module}.md) | {done} / {total} | {_bar(done, total)} |")
+    done = sum(r[1] for r in rows)
+    total = sum(r[2] for r in rows)
+    lines.append(f"| **All libraries** | **{done} / {total}** | {_bar(done, total)} |")
+    return "\n".join(lines)
+
+
+def readme_with_progress(root: Path) -> tuple[str, str] | None:
+    """(current README text, README text with a fresh table), or None without markers."""
+    path = root / "README.md"
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8")
+    begin, end = text.find(PROGRESS_BEGIN), text.find(PROGRESS_END)
+    if begin < 0 or end < begin:
+        return None
+    fresh = (text[: begin + len(PROGRESS_BEGIN)] + "\n" + render_progress(module_progress(root))
+             + "\n" + text[end:])
+    return text, fresh

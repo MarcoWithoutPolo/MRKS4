@@ -30,6 +30,25 @@ confirmed on a retail title: `--dump-entry` shows what a real `_start` reads. On
 syscalls and library functions are implemented so far: real titles stop at the first
 `UNIMPLEMENTED` call (see `docs/debt/`).
 
+## Library progress
+
+PS4 system modules with a clean-room replacement in `libs/`: share of their exported NIDs
+that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/` by
+`tools/gen_stubs.py`; `tools/check_repo.py` fails when it is out of date.
+
+<!-- library-progress:begin -->
+| Library | Implemented NIDs | Progress |
+|---|---:|---|
+| [libc](docs/debt/libc.md) | 8 / 2092 | `█░░░░░░░░░░░░░░░░░░░` 0.4% |
+| [libkernel](docs/debt/libkernel.md) | 20 / 414 | `█░░░░░░░░░░░░░░░░░░░` 4.8% |
+| [libSceAudioOut](docs/debt/libSceAudioOut.md) | 0 / 8 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 0 / 41 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libScePad](docs/debt/libScePad.md) | 0 / 13 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
+| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 0 / 35 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| **All libraries** | **30 / 2606** | `█░░░░░░░░░░░░░░░░░░░` 1.2% |
+<!-- library-progress:end -->
+
 ## Build
 
 ```sh
@@ -47,11 +66,28 @@ The first configure downloads Zydis v4.1.1 with `FetchContent`; for offline buil
 
 ## Usage
 
+A dumped `eboot.bin` is often still a SELF container with plain-text segments; turn it into
+the ELF the relinker accepts first (encrypted SELFs are refused):
+
+```sh
+python tools/self_to_elf.py <dump>/eboot.bin eboot.elf
+```
+
 ```sh
 build/bin/ps4-relinker eboot.elf --dump-imports
 build/bin/ps4-relinker eboot.elf --dump-segments
 build/bin/ps4-relinker eboot.elf --dump-entry      # which registers/stack slots _start reads
 build/bin/ps4-relinker eboot.elf -o build/bin/game.exe   # keep it next to the DLLs
+```
+
+Titles ship some libraries themselves (`sce_module/libc.prx`, `libSceFios2.prx`, ...). Unwrap
+them the same way and link them into the executable; imports from a bundled module then bind
+straight to its exports, every module gets its own TLS block, and their `DT_INIT` run (in
+dependency order) before the title's entry point:
+
+```sh
+python tools/self_to_elf.py <dump>/sce_module/libc.prx libc.elf
+build/bin/ps4-relinker eboot.elf -o build/bin/game.exe --module libc.elf --module libSceFios2.elf
 ```
 
 NID stubs and the `docs/debt/` checklists are generated from a NID database:

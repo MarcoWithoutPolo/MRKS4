@@ -1,7 +1,9 @@
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
 #include <vector>
 
+#include "code_extent.hpp"
 #include "elf_parser.hpp"
 #include "patcher.hpp"
 #include "ps4/common.hpp"
@@ -96,6 +98,89 @@ TEST_CASE(zydis_rejects_patterns_inside_other_instructions) {
     CHECK(v.confirmed.empty());  // ...the disassembler is not
     CHECK_EQ(v.rejected.size(), std::size_t{2});
     CHECK(v.rejected[0].reason.find("instruction boundary") != std::string::npos);
+}
+
+// ---------------------------------------------------------------------------
+// Code extent: .rodata after .text / .plt in the same R-X segment is not swept
+// ---------------------------------------------------------------------------
+namespace {
+const ProgramHeader& text_segment(const ElfImage& img) {
+    for (const auto& ph : img.program_headers()) {
+        if (ph.is_mapped() && ph.is_executable()) return ph;
+    }
+    throw std::runtime_error("no executable segment");
+}
+
+bool any_site_at_or_after(const std::vector<PatchSite>& sites, std::uint64_t vaddr) {
+    for (const auto& s : sites) {
+        if (s.vaddr >= vaddr) return true;
+    }
+    return false;
+}
+}  // namespace
+
+TEST_CASE(code_extent_ends_after_last_fde_and_plt_stub) {
+    synth::Options opt;
+    opt.with_rodata = opt.with_plt = opt.with_eh_frame = true;
+    const auto img = ElfImage::from_bytes(synth::build(opt));
+    const auto ext = code_extent(img, text_segment(img));
+    CHECK(ext.from_metadata);
+    CHECK_EQ(ext.begin, std::uint64_t{0});
+    CHECK_EQ(ext.end, std::uint64_t{0x30});  // PLT stub 0x20..0x30 outlasts the FDE (..0x1F)
+
+    // The fs: look-alike in .rodata (0x41) is neither a candidate nor a sweep site.
+    const auto candidates = scan_image(img);
+    CHECK_EQ(candidates.size(), std::size_t{3});
+    const auto map = CodeMap::build(img);
+    CHECK(!map.contains(0x41));
+    const auto sites = find_patch_sites(map);
+    CHECK_EQ(sites.size(), std::size_t{3});
+    CHECK(!any_site_at_or_after(sites, 0x30));
+    CHECK(verify_patch_sites(map, candidates).rejected.empty());
+}
+
+TEST_CASE(code_extent_from_eh_frame_alone) {
+    synth::Options opt;
+    opt.with_rodata = opt.with_eh_frame = true;
+    const auto img = ElfImage::from_bytes(synth::build(opt));
+    const auto ext = code_extent(img, text_segment(img));
+    CHECK(ext.from_metadata);
+    CHECK_EQ(ext.end, std::uint64_t{sizeof synth::kCode});
+    CHECK_EQ(find_patch_sites(CodeMap::build(img)).size(), std::size_t{3});
+}
+
+TEST_CASE(code_extent_from_plt_alone_and_absolute_vaddrs) {
+    synth::Options opt;
+    opt.e_type = elf::ET_SCE_EXEC;
+    opt.vaddr_base = 0x400000;
+    opt.with_rodata = opt.with_plt = true;
+    const auto img = ElfImage::from_bytes(synth::build(opt));
+    const auto ext = code_extent(img, text_segment(img));
+    CHECK(ext.from_metadata);
+    CHECK_EQ(ext.begin, std::uint64_t{0x400000});
+    CHECK_EQ(ext.end, std::uint64_t{0x400030});
+    CHECK(!any_site_at_or_after(find_patch_sites(CodeMap::build(img)), 0x400030));
+}
+
+TEST_CASE(code_extent_is_whole_segment_without_metadata) {
+    synth::Options opt;
+    opt.with_rodata = true;
+    const auto img = ElfImage::from_bytes(synth::build(opt));
+    const auto ext = code_extent(img, text_segment(img));
+    CHECK(!ext.from_metadata);
+    CHECK_EQ(ext.end, std::uint64_t{0x100});
+    // Nothing tells data from code, so the look-alike is still found (and later reported).
+    CHECK_EQ(scan_image(img).size(), std::size_t{4});
+    CHECK(any_site_at_or_after(find_patch_sites(CodeMap::build(img)), 0x41));
+}
+
+TEST_CASE(code_extent_distrusts_inconsistent_unwind_table) {
+    synth::Options opt;
+    opt.with_rodata = opt.with_plt = opt.with_eh_frame = opt.eh_frame_mismatch = true;
+    const auto img = ElfImage::from_bytes(synth::build(opt));
+    const auto ext = code_extent(img, text_segment(img));
+    CHECK(!ext.from_metadata);  // even though the PLT alone would have given an end
+    CHECK_EQ(ext.end, std::uint64_t{0x100});
 }
 
 // ---------------------------------------------------------------------------

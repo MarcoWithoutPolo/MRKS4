@@ -142,6 +142,48 @@ TEST_CASE(rejects_symbol_index_out_of_range) {
     CHECK_THROWS_WITH(ElfImage::from_bytes(bytes), "beyond symbol table");
 }
 
+TEST_CASE(parses_prx_exports_module_info_and_init) {
+    const auto img = ElfImage::from_bytes(synth::build_prx());
+    CHECK_EQ(img.header().type, elf::ET_SCE_DYNAMIC);
+    CHECK(img.is_relocatable());
+    CHECK(img.module_info().has_value());
+    CHECK_EQ(img.module_info()->name, std::string("libSceVideoOut"));
+    CHECK_EQ(img.soname(), std::string("libSceVideoOut.prx"));
+    CHECK(img.init_info().init.has_value());
+    CHECK_EQ(*img.init_info().init, synth::kPrxInit);
+    CHECK_EQ(img.exported_libraries().size(), std::size_t{1});
+    CHECK_EQ(img.exported_libraries()[0].name, std::string("libSceVideoOut"));
+
+    CHECK_EQ(img.exports().size(), std::size_t{2});
+    const auto& vout = img.exports()[0];
+    CHECK_EQ(vout.nid, std::string("TestNidVout"));
+    CHECK_EQ(vout.library, std::string("libSceVideoOut"));
+    CHECK_EQ(vout.value, synth::kPrxFunc);
+    CHECK_EQ(int{vout.type}, int{elf::STT_FUNC});
+    CHECK_EQ(int{img.exports()[1].type}, int{elf::STT_TLS});
+    CHECK_EQ(img.exports()[1].value, std::uint64_t{8});
+
+    // Imports: the strong function and the weak reference; the local section symbol used by
+    // DTPMOD64 is not an import even though it carries SHN_UNDEF.
+    CHECK_EQ(img.imports().size(), std::size_t{2});
+    CHECK_EQ(img.imports()[0].nid, std::string("TestNidKern"));
+    CHECK(!img.imports()[0].weak);
+    CHECK_EQ(img.imports()[1].nid, std::string("TestNidWeak"));
+    CHECK(img.imports()[1].weak);
+    bool saw_local_dtpmod = false;
+    for (const auto& rel : img.relocations()) {
+        if (rel.type == elf::R_X86_64_DTPMOD64) saw_local_dtpmod = rel.symbol_defined && rel.import_index < 0;
+    }
+    CHECK(saw_local_dtpmod);
+}
+
+TEST_CASE(executables_have_no_exports) {
+    const auto img = ElfImage::from_bytes(synth::build());
+    CHECK(img.exports().empty());
+    CHECK(!img.module_info().has_value());
+    CHECK(!img.init_info().init.has_value());
+}
+
 TEST_CASE(missing_file_is_an_elf_error) {
     CHECK_THROWS_WITH(ElfImage::from_file("definitely/not/here/eboot.elf"), "cannot open");
 }

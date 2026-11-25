@@ -19,12 +19,6 @@ PS4_REGISTER_STUB("1xvtUVx1-Sg", "__pthread_cleanup_push_imp", ps4___pthread_cle
 namespace { int64_t impl_ps4___stack_chk_fail() { PS4_UNIMPLEMENTED("libkernel", "__stack_chk_fail", "Ou3iL1abvng"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4___stack_chk_fail() { return ::ps4::guest_call<&impl_ps4___stack_chk_fail>("__stack_chk_fail"); }
 PS4_REGISTER_STUB("Ou3iL1abvng", "__stack_chk_fail", ps4___stack_chk_fail);
-namespace { int64_t impl_ps4___stack_chk_guard() { PS4_UNIMPLEMENTED("libkernel", "__stack_chk_guard", "f7uOxY9mM1U"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4___stack_chk_guard() { return ::ps4::guest_call<&impl_ps4___stack_chk_guard>("__stack_chk_guard"); }
-PS4_REGISTER_STUB("f7uOxY9mM1U", "__stack_chk_guard", ps4___stack_chk_guard);
-namespace { int64_t impl_ps4___tls_get_addr() { PS4_UNIMPLEMENTED("libkernel", "__tls_get_addr", "vNe1w4diLCs"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4___tls_get_addr() { return ::ps4::guest_call<&impl_ps4___tls_get_addr>("__tls_get_addr"); }
-PS4_REGISTER_STUB("vNe1w4diLCs", "__tls_get_addr", ps4___tls_get_addr);
 namespace { int64_t impl_ps4_accept() { PS4_UNIMPLEMENTED("libkernel", "accept", "3e+4Iv7IJ8U"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_accept() { return ::ps4::guest_call<&impl_ps4_accept>("accept"); }
 PS4_REGISTER_STUB("3e+4Iv7IJ8U", "accept", ps4_accept);
@@ -352,33 +346,15 @@ PS4_REGISTER_STUB("mqULNdimTn0", "pthread_key_create", ps4_pthread_key_create);
 namespace { int64_t impl_ps4_pthread_key_delete() { PS4_UNIMPLEMENTED("libkernel", "pthread_key_delete", "6BpEZuDT7YI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_key_delete() { return ::ps4::guest_call<&impl_ps4_pthread_key_delete>("pthread_key_delete"); }
 PS4_REGISTER_STUB("6BpEZuDT7YI", "pthread_key_delete", ps4_pthread_key_delete);
-namespace { int64_t impl_ps4_pthread_mutex_destroy() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutex_destroy", "ltCfaGr2JGE"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutex_destroy() { return ::ps4::guest_call<&impl_ps4_pthread_mutex_destroy>("pthread_mutex_destroy"); }
-PS4_REGISTER_STUB("ltCfaGr2JGE", "pthread_mutex_destroy", ps4_pthread_mutex_destroy);
 namespace { int64_t impl_ps4_pthread_mutex_getprioceiling() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutex_getprioceiling", "itv-U5mFPso"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutex_getprioceiling() { return ::ps4::guest_call<&impl_ps4_pthread_mutex_getprioceiling>("pthread_mutex_getprioceiling"); }
 PS4_REGISTER_STUB("itv-U5mFPso", "pthread_mutex_getprioceiling", ps4_pthread_mutex_getprioceiling);
-namespace { int64_t impl_ps4_pthread_mutex_init() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutex_init", "ttHNfU+qDBU"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutex_init() { return ::ps4::guest_call<&impl_ps4_pthread_mutex_init>("pthread_mutex_init"); }
-PS4_REGISTER_STUB("ttHNfU+qDBU", "pthread_mutex_init", ps4_pthread_mutex_init);
-namespace { int64_t impl_ps4_pthread_mutex_lock() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutex_lock", "7H0iTOciTLo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutex_lock() { return ::ps4::guest_call<&impl_ps4_pthread_mutex_lock>("pthread_mutex_lock"); }
-PS4_REGISTER_STUB("7H0iTOciTLo", "pthread_mutex_lock", ps4_pthread_mutex_lock);
 namespace { int64_t impl_ps4_pthread_mutex_setprioceiling() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutex_setprioceiling", "XS3kGVt4q+4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutex_setprioceiling() { return ::ps4::guest_call<&impl_ps4_pthread_mutex_setprioceiling>("pthread_mutex_setprioceiling"); }
 PS4_REGISTER_STUB("XS3kGVt4q+4", "pthread_mutex_setprioceiling", ps4_pthread_mutex_setprioceiling);
 namespace { int64_t impl_ps4_pthread_mutex_timedlock() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutex_timedlock", "Io9+nTKXZtA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutex_timedlock() { return ::ps4::guest_call<&impl_ps4_pthread_mutex_timedlock>("pthread_mutex_timedlock"); }
 PS4_REGISTER_STUB("Io9+nTKXZtA", "pthread_mutex_timedlock", ps4_pthread_mutex_timedlock);
-namespace { int64_t impl_ps4_pthread_mutex_trylock() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutex_trylock", "K-jXhbt2gn4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutex_trylock() { return ::ps4::guest_call<&impl_ps4_pthread_mutex_trylock>("pthread_mutex_trylock"); }
-PS4_REGISTER_STUB("K-jXhbt2gn4", "pthread_mutex_trylock", ps4_pthread_mutex_trylock);
-namespace { int64_t impl_ps4_pthread_mutex_unlock() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutex_unlock", "2Z+PpY6CaJg"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutex_unlock() { return ::ps4::guest_call<&impl_ps4_pthread_mutex_unlock>("pthread_mutex_unlock"); }
-PS4_REGISTER_STUB("2Z+PpY6CaJg", "pthread_mutex_unlock", ps4_pthread_mutex_unlock);
-namespace { int64_t impl_ps4_pthread_mutexattr_destroy() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutexattr_destroy", "HF7lK46xzjY"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutexattr_destroy() { return ::ps4::guest_call<&impl_ps4_pthread_mutexattr_destroy>("pthread_mutexattr_destroy"); }
-PS4_REGISTER_STUB("HF7lK46xzjY", "pthread_mutexattr_destroy", ps4_pthread_mutexattr_destroy);
 namespace { int64_t impl_ps4_pthread_mutexattr_getprioceiling() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutexattr_getprioceiling", "+m8+quqOwhM"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutexattr_getprioceiling() { return ::ps4::guest_call<&impl_ps4_pthread_mutexattr_getprioceiling>("pthread_mutexattr_getprioceiling"); }
 PS4_REGISTER_STUB("+m8+quqOwhM", "pthread_mutexattr_getprioceiling", ps4_pthread_mutexattr_getprioceiling);
@@ -391,9 +367,6 @@ PS4_REGISTER_STUB("PmL-TwKUzXI", "pthread_mutexattr_getpshared", ps4_pthread_mut
 namespace { int64_t impl_ps4_pthread_mutexattr_gettype() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutexattr_gettype", "GZFlI7RhuQo"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutexattr_gettype() { return ::ps4::guest_call<&impl_ps4_pthread_mutexattr_gettype>("pthread_mutexattr_gettype"); }
 PS4_REGISTER_STUB("GZFlI7RhuQo", "pthread_mutexattr_gettype", ps4_pthread_mutexattr_gettype);
-namespace { int64_t impl_ps4_pthread_mutexattr_init() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutexattr_init", "dQHWEsJtoE4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutexattr_init() { return ::ps4::guest_call<&impl_ps4_pthread_mutexattr_init>("pthread_mutexattr_init"); }
-PS4_REGISTER_STUB("dQHWEsJtoE4", "pthread_mutexattr_init", ps4_pthread_mutexattr_init);
 namespace { int64_t impl_ps4_pthread_mutexattr_setprioceiling() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutexattr_setprioceiling", "ZLvf6lVAc4M"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutexattr_setprioceiling() { return ::ps4::guest_call<&impl_ps4_pthread_mutexattr_setprioceiling>("pthread_mutexattr_setprioceiling"); }
 PS4_REGISTER_STUB("ZLvf6lVAc4M", "pthread_mutexattr_setprioceiling", ps4_pthread_mutexattr_setprioceiling);
@@ -403,9 +376,6 @@ PS4_REGISTER_STUB("5txKfcMUAok", "pthread_mutexattr_setprotocol", ps4_pthread_mu
 namespace { int64_t impl_ps4_pthread_mutexattr_setpshared() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutexattr_setpshared", "EXv3ztGqtDM"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutexattr_setpshared() { return ::ps4::guest_call<&impl_ps4_pthread_mutexattr_setpshared>("pthread_mutexattr_setpshared"); }
 PS4_REGISTER_STUB("EXv3ztGqtDM", "pthread_mutexattr_setpshared", ps4_pthread_mutexattr_setpshared);
-namespace { int64_t impl_ps4_pthread_mutexattr_settype() { PS4_UNIMPLEMENTED("libkernel", "pthread_mutexattr_settype", "mDmgMOGVUqg"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_mutexattr_settype() { return ::ps4::guest_call<&impl_ps4_pthread_mutexattr_settype>("pthread_mutexattr_settype"); }
-PS4_REGISTER_STUB("mDmgMOGVUqg", "pthread_mutexattr_settype", ps4_pthread_mutexattr_settype);
 namespace { int64_t impl_ps4_pthread_once() { PS4_UNIMPLEMENTED("libkernel", "pthread_once", "Z4QosVuAsA0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_pthread_once() { return ::ps4::guest_call<&impl_ps4_pthread_once>("pthread_once"); }
 PS4_REGISTER_STUB("Z4QosVuAsA0", "pthread_once", ps4_pthread_once);
@@ -652,9 +622,6 @@ PS4_REGISTER_STUB("L0v2Go5jOuM", "sceKernelGetPrtAperture", sceKernelGetPrtApert
 namespace { int64_t impl_sceKernelGettimeofday() { PS4_UNIMPLEMENTED("libkernel", "sceKernelGettimeofday", "ejekcaNQNq0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelGettimeofday() { return ::ps4::guest_call<&impl_sceKernelGettimeofday>("sceKernelGettimeofday"); }
 PS4_REGISTER_STUB("ejekcaNQNq0", "sceKernelGettimeofday", sceKernelGettimeofday);
-namespace { int64_t impl_sceKernelGetTscFrequency() { PS4_UNIMPLEMENTED("libkernel", "sceKernelGetTscFrequency", "1j3S3n-tTW4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelGetTscFrequency() { return ::ps4::guest_call<&impl_sceKernelGetTscFrequency>("sceKernelGetTscFrequency"); }
-PS4_REGISTER_STUB("1j3S3n-tTW4", "sceKernelGetTscFrequency", sceKernelGetTscFrequency);
 namespace { int64_t impl_sceKernelIsStack() { PS4_UNIMPLEMENTED("libkernel", "sceKernelIsStack", "yDBwVAolDgg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelIsStack() { return ::ps4::guest_call<&impl_sceKernelIsStack>("sceKernelIsStack"); }
 PS4_REGISTER_STUB("yDBwVAolDgg", "sceKernelIsStack", sceKernelIsStack);
@@ -994,9 +961,6 @@ PS4_REGISTER_STUB("geDaqgH9lTg", "scePthreadKeyCreate", scePthreadKeyCreate);
 namespace { int64_t impl_scePthreadKeyDelete() { PS4_UNIMPLEMENTED("libkernel", "scePthreadKeyDelete", "PrdHuuDekhY"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadKeyDelete() { return ::ps4::guest_call<&impl_scePthreadKeyDelete>("scePthreadKeyDelete"); }
 PS4_REGISTER_STUB("PrdHuuDekhY", "scePthreadKeyDelete", scePthreadKeyDelete);
-namespace { int64_t impl_scePthreadMutexattrDestroy() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexattrDestroy", "smWEktiyyG0"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexattrDestroy() { return ::ps4::guest_call<&impl_scePthreadMutexattrDestroy>("scePthreadMutexattrDestroy"); }
-PS4_REGISTER_STUB("smWEktiyyG0", "scePthreadMutexattrDestroy", scePthreadMutexattrDestroy);
 namespace { int64_t impl_scePthreadMutexattrGetkind() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexattrGetkind", "rH2mWEndluc"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexattrGetkind() { return ::ps4::guest_call<&impl_scePthreadMutexattrGetkind>("scePthreadMutexattrGetkind"); }
 PS4_REGISTER_STUB("rH2mWEndluc", "scePthreadMutexattrGetkind", scePthreadMutexattrGetkind);
@@ -1012,9 +976,6 @@ PS4_REGISTER_STUB("losEubHc64c", "scePthreadMutexattrGetpshared", scePthreadMute
 namespace { int64_t impl_scePthreadMutexattrGettype() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexattrGettype", "gquEhBrS2iw"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexattrGettype() { return ::ps4::guest_call<&impl_scePthreadMutexattrGettype>("scePthreadMutexattrGettype"); }
 PS4_REGISTER_STUB("gquEhBrS2iw", "scePthreadMutexattrGettype", scePthreadMutexattrGettype);
-namespace { int64_t impl_scePthreadMutexattrInit() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexattrInit", "F8bUHwAG284"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexattrInit() { return ::ps4::guest_call<&impl_scePthreadMutexattrInit>("scePthreadMutexattrInit"); }
-PS4_REGISTER_STUB("F8bUHwAG284", "scePthreadMutexattrInit", scePthreadMutexattrInit);
 namespace { int64_t impl_scePthreadMutexattrSetkind() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexattrSetkind", "UWZbVSFze24"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexattrSetkind() { return ::ps4::guest_call<&impl_scePthreadMutexattrSetkind>("scePthreadMutexattrSetkind"); }
 PS4_REGISTER_STUB("UWZbVSFze24", "scePthreadMutexattrSetkind", scePthreadMutexattrSetkind);
@@ -1027,12 +988,6 @@ PS4_REGISTER_STUB("1FGvU0i9saQ", "scePthreadMutexattrSetprotocol", scePthreadMut
 namespace { int64_t impl_scePthreadMutexattrSetpshared() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexattrSetpshared", "mxKx9bxXF2I"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexattrSetpshared() { return ::ps4::guest_call<&impl_scePthreadMutexattrSetpshared>("scePthreadMutexattrSetpshared"); }
 PS4_REGISTER_STUB("mxKx9bxXF2I", "scePthreadMutexattrSetpshared", scePthreadMutexattrSetpshared);
-namespace { int64_t impl_scePthreadMutexattrSettype() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexattrSettype", "iMp8QpE+XO4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexattrSettype() { return ::ps4::guest_call<&impl_scePthreadMutexattrSettype>("scePthreadMutexattrSettype"); }
-PS4_REGISTER_STUB("iMp8QpE+XO4", "scePthreadMutexattrSettype", scePthreadMutexattrSettype);
-namespace { int64_t impl_scePthreadMutexDestroy() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexDestroy", "2Of0f+3mhhE"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexDestroy() { return ::ps4::guest_call<&impl_scePthreadMutexDestroy>("scePthreadMutexDestroy"); }
-PS4_REGISTER_STUB("2Of0f+3mhhE", "scePthreadMutexDestroy", scePthreadMutexDestroy);
 namespace { int64_t impl_scePthreadMutexGetprioceiling() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexGetprioceiling", "5mO+cXIAaRI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexGetprioceiling() { return ::ps4::guest_call<&impl_scePthreadMutexGetprioceiling>("scePthreadMutexGetprioceiling"); }
 PS4_REGISTER_STUB("5mO+cXIAaRI", "scePthreadMutexGetprioceiling", scePthreadMutexGetprioceiling);
@@ -1042,15 +997,9 @@ PS4_REGISTER_STUB("pOmNmyRKlIE", "scePthreadMutexGetspinloops", scePthreadMutexG
 namespace { int64_t impl_scePthreadMutexGetyieldloops() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexGetyieldloops", "AWS3NyViL9o"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexGetyieldloops() { return ::ps4::guest_call<&impl_scePthreadMutexGetyieldloops>("scePthreadMutexGetyieldloops"); }
 PS4_REGISTER_STUB("AWS3NyViL9o", "scePthreadMutexGetyieldloops", scePthreadMutexGetyieldloops);
-namespace { int64_t impl_scePthreadMutexInit() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexInit", "cmo1RIYva9o"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexInit() { return ::ps4::guest_call<&impl_scePthreadMutexInit>("scePthreadMutexInit"); }
-PS4_REGISTER_STUB("cmo1RIYva9o", "scePthreadMutexInit", scePthreadMutexInit);
 namespace { int64_t impl_scePthreadMutexIsowned() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexIsowned", "W6OrTBO95UY"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexIsowned() { return ::ps4::guest_call<&impl_scePthreadMutexIsowned>("scePthreadMutexIsowned"); }
 PS4_REGISTER_STUB("W6OrTBO95UY", "scePthreadMutexIsowned", scePthreadMutexIsowned);
-namespace { int64_t impl_scePthreadMutexLock() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexLock", "9UK1vLZQft4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexLock() { return ::ps4::guest_call<&impl_scePthreadMutexLock>("scePthreadMutexLock"); }
-PS4_REGISTER_STUB("9UK1vLZQft4", "scePthreadMutexLock", scePthreadMutexLock);
 namespace { int64_t impl_scePthreadMutexSetprioceiling() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexSetprioceiling", "XAzZo12sbN8"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexSetprioceiling() { return ::ps4::guest_call<&impl_scePthreadMutexSetprioceiling>("scePthreadMutexSetprioceiling"); }
 PS4_REGISTER_STUB("XAzZo12sbN8", "scePthreadMutexSetprioceiling", scePthreadMutexSetprioceiling);
@@ -1066,9 +1015,6 @@ PS4_REGISTER_STUB("IafI2PxcPnQ", "scePthreadMutexTimedlock", scePthreadMutexTime
 namespace { int64_t impl_scePthreadMutexTrylock() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexTrylock", "upoVrzMHFeE"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexTrylock() { return ::ps4::guest_call<&impl_scePthreadMutexTrylock>("scePthreadMutexTrylock"); }
 PS4_REGISTER_STUB("upoVrzMHFeE", "scePthreadMutexTrylock", scePthreadMutexTrylock);
-namespace { int64_t impl_scePthreadMutexUnlock() { PS4_UNIMPLEMENTED("libkernel", "scePthreadMutexUnlock", "tn3VlD0hG60"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadMutexUnlock() { return ::ps4::guest_call<&impl_scePthreadMutexUnlock>("scePthreadMutexUnlock"); }
-PS4_REGISTER_STUB("tn3VlD0hG60", "scePthreadMutexUnlock", scePthreadMutexUnlock);
 namespace { int64_t impl_scePthreadOnce() { PS4_UNIMPLEMENTED("libkernel", "scePthreadOnce", "14bOACANTBo"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePthreadOnce() { return ::ps4::guest_call<&impl_scePthreadOnce>("scePthreadOnce"); }
 PS4_REGISTER_STUB("14bOACANTBo", "scePthreadOnce", scePthreadOnce);

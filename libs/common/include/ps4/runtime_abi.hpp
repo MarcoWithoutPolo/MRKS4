@@ -87,12 +87,47 @@ constexpr std::int32_t fs_load_disp(std::uint64_t info) {
 }
 
 /// Thread-pointer layout (x86-64 "variant II", as on FreeBSD): fs:[0] holds the thread
-/// pointer itself, and the executable's static TLS block ends at the thread pointer, i.e.
-/// starts at `tp - static_tls_offset(memsz, align)`. TPOFF64 relocations use the same value.
-constexpr std::uint64_t static_tls_offset(std::uint64_t memsz, std::uint64_t align) {
+/// pointer itself, and static TLS blocks sit below it. Every module linked into the image
+/// has one: module k's block starts at `tp - offset_k`, where offsets accumulate in link
+/// order (the executable first, so its block ends at the thread pointer):
+///   offset_1 = static_tls_offset(memsz_1, align_1)
+///   offset_k = next_static_tls_offset(offset_{k-1}, memsz_k, align_k)
+/// TPOFF64 relocations of module k use -offset_k as the block base.
+constexpr std::uint64_t next_static_tls_offset(std::uint64_t previous, std::uint64_t memsz,
+                                               std::uint64_t align) {
     if (align == 0) align = 1;
-    return (memsz + align - 1) / align * align;
+    return (previous + memsz + align - 1) / align * align;
 }
+constexpr std::uint64_t static_tls_offset(std::uint64_t memsz, std::uint64_t align) {
+    return next_static_tls_offset(0, memsz, align);
+}
+
+/// One module's static TLS block (module ids are 1-based: TlsModule[k-1] is module k, the
+/// value R_X86_64_DTPMOD64 stores and __tls_get_addr receives). memsz may be 0.
+struct TlsModule {
+    std::uint64_t image;   ///< PT_TLS initialisation image (absolute), 0 if none
+    std::uint64_t filesz;
+    std::uint64_t memsz;
+    std::uint64_t align;
+    std::uint64_t offset;  ///< the block starts at thread_pointer - offset
+};
+static_assert(sizeof(TlsModule) == 40);
+
+/// Argument of __tls_get_addr (general-dynamic TLS access).
+struct TlsIndex {
+    std::uint64_t module;  ///< 1-based TLS module id
+    std::uint64_t offset;  ///< offset inside that module's block
+};
+
+/// A bundled module's initializer (its DT_INIT), run by ps4_start in this order before the
+/// executable's entry point. System V call: int init(uint64_t args, const void* argp,
+/// const void* start); ps4_start passes (0, nullptr, nullptr), as for a module loaded at
+/// process start. A negative result is fatal.
+struct ModuleInit {
+    std::uint64_t init;  ///< absolute address
+    std::uint64_t name;  ///< C string (diagnostics)
+};
+static_assert(sizeof(ModuleInit) == 16);
 
 /// *target = *slot + addend, applied by ps4_start before the guest runs. `slot` is an IAT
 /// entry the Windows loader filled with a DLL export address.
@@ -104,7 +139,7 @@ struct ImportFixup {
 static_assert(sizeof(ImportFixup) == 24);
 
 inline constexpr std::uint32_t kStartInfoMagic = 0x54524C50;  // "PLRT"
-inline constexpr std::uint32_t kStartInfoVersion = 1;
+inline constexpr std::uint32_t kStartInfoVersion = 2;
 
 /// Written into the executable by the relinker; all addresses are absolute (the image is
 /// never relocated, see pe_emitter.hpp).
@@ -114,10 +149,10 @@ struct StartInfo {
     std::uint64_t guest_entry;  ///< System V: int entry(GuestParams*, void (*exit_handler)())
     std::uint64_t fixups;       ///< ImportFixup[fixup_count]
     std::uint64_t fixup_count;
-    std::uint64_t tls_image;  ///< PT_TLS initialisation image, 0 if the guest has no TLS
-    std::uint64_t tls_filesz;
-    std::uint64_t tls_memsz;
-    std::uint64_t tls_align;
+    std::uint64_t tls_modules;  ///< TlsModule[tls_module_count], one per linked module
+    std::uint64_t tls_module_count;
+    std::uint64_t module_inits;  ///< ModuleInit[module_init_count], in call order
+    std::uint64_t module_init_count;
 };
 static_assert(sizeof(StartInfo) == 64);
 

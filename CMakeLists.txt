@@ -97,6 +97,7 @@ unset(CMAKE_POLICY_VERSION_MINIMUM)
 # Relinker core + CLI (relinker/)
 # ---------------------------------------------------------------------------
 add_library(relinker_core STATIC
+  relinker/code_extent.cpp
   relinker/elf_parser.cpp
   relinker/patcher.cpp
   relinker/pe_emitter.cpp

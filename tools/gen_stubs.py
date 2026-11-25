@@ -21,7 +21,8 @@ For every module that has a directory in libs/ (or all with --create-missing):
     is not already defined in a hand-written src/*.cpp (matched by NID or name);
   * PS4_NID_PENDING in hand-written src/*.cpp is replaced by the database NID for that
     function name (disable with --no-fill-pending);
-  * docs/debt/<module>.md is rewritten, preserving existing [x] / claimed / noop state.
+  * docs/debt/<module>.md is rewritten, preserving existing [x] / claimed / noop state;
+  * the library progress table in README.md (between its marker comments) is refreshed.
 
 The NID database is only *read*; nothing from reference/ is copied besides NID/name facts.
 
@@ -51,17 +52,18 @@ from debt_format import (  # noqa: E402
     debt_path,
     merge_duplicates,
     parse_debt,
+    readme_with_progress,
     render_debt,
 )
 
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 NID_RE = re.compile(r"^[A-Za-z0-9+\-]{1,16}$")
 REGISTER_RE = re.compile(
-    r'PS4_REGISTER_(?P<kind>NID|STUB)\(\s*(?:PS4_NID_PENDING|"(?P<nid>[^"]*)")\s*,\s*"(?P<name>[^"]+)"'
+    r'PS4_REGISTER_(?P<kind>NID|STUB|DATA)\(\s*(?:PS4_NID_PENDING|"(?P<nid>[^"]*)")\s*,\s*"(?P<name>[^"]+)"'
 )
 # Hand-written uses of the placeholder that --fill-pending rewrites, keyed by function name.
 PENDING_REGISTER_RE = re.compile(
-    r'(?P<head>PS4_REGISTER_(?:NID|STUB)\(\s*)PS4_NID_PENDING(?P<tail>\s*,\s*"(?P<name>[^"]+)")'
+    r'(?P<head>PS4_REGISTER_(?:NID|STUB|DATA)\(\s*)PS4_NID_PENDING(?P<tail>\s*,\s*"(?P<name>[^"]+)")'
 )
 PENDING_UNIMPL_RE = re.compile(
     r'(?P<head>PS4_UNIMPLEMENTED\(\s*"[^"]*"\s*,\s*"(?P<name>[^"]+)"\s*,\s*)PS4_NID_PENDING(?P<tail>\s*\))'
@@ -212,7 +214,7 @@ def handwritten_registrations(src_dir: Path) -> list[dict]:
                 {
                     "nid": m["nid"] if m["nid"] is not None else NID_PENDING,
                     "name": m["name"],
-                    "implemented": m["kind"] == "NID",
+                    "implemented": m["kind"] in ("NID", "DATA"),
                     "file": cpp,
                 }
             )
@@ -305,6 +307,13 @@ def write(path: Path, text: str, dry_run: bool) -> None:
         path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def update_readme(root: Path, dry_run: bool) -> None:
+    """Refreshes the library progress table in README.md (between its marker comments)."""
+    texts = readme_with_progress(root)
+    if texts is not None:
+        write(root / "README.md", texts[1], dry_run)
+
+
 def update_debt(root: Path, module: str, db_syms: list[tuple[str, str]] | None,
                 regs: list[dict], dry_run: bool) -> None:
     path = debt_path(root, module)
@@ -366,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             regs = handwritten_registrations(libs_dir / module / "src")
             update_debt(root, module, None, regs, args.dry_run)
+        update_readme(root, args.dry_run)
         return 0
 
     db = load_db(args.db)
@@ -413,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
                     gen_path.unlink()
         update_debt(root, module, syms, regs, args.dry_run)
         print(f"{module}: {len(syms)} NIDs, {len(syms) - len(stubs)} hand-written, {len(stubs)} stubbed")
+    update_readme(root, args.dry_run)
     return 0
 
 

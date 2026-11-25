@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -7,6 +8,7 @@
 #include "elf_parser.hpp"
 #include "nid_resolver.hpp"
 #include "pe_emitter.hpp"
+#include "ps4/runtime_abi.hpp"
 #include "synthetic_elf.hpp"
 #include "test_framework.hpp"
 
@@ -172,6 +174,20 @@ MapNidResolver test_resolver() {
 
 }  // namespace
 
+TEST_CASE(data_import_is_never_bound_to_a_function_stub) {
+    // TestNidData is an object (R_X86_64_GLOB_DAT). If the library only has a generated
+    // PS4_UNIMPLEMENTED stub for it, the slot must stay NULL rather than point at code.
+    MapNidResolver r = test_resolver();
+    r.add("libkernel", "TestNidData", {"ps4_nid_TestNidData", "someDataSymbol", false});
+    const auto img = ElfImage::from_bytes(synth::build());
+    EmitReport report;
+    const LoadedPe pe(PeEmitter().build(img, r, &report));
+    CHECK_EQ(report.import_fixups, std::size_t{1});            // only the real function
+    CHECK_EQ(pe.read(0x404020, 8), std::uint64_t{0});
+    CHECK_EQ(report.warnings.size(), std::size_t{1});
+    CHECK(report.warnings[0].find("only a PS4_UNIMPLEMENTED stub") != std::string::npos);
+}
+
 TEST_CASE(build_writes_a_complete_image) {
     const auto img = ElfImage::from_bytes(synth::build());
     EmitReport report;
@@ -242,6 +258,85 @@ TEST_CASE(build_writes_a_complete_image) {
     const std::uint64_t fix = pe.read(si + 16, 8);
     CHECK_EQ(pe.read(fix, 8), std::uint64_t{0x404010});    // GOT slot
     CHECK_EQ(pe.read(fix + 8, 8), iat + 8 * 4);             // IAT[sceKernelUsleep]
+}
+
+// ---------------------------------------------------------------------------
+// Bundled modules linked into the same image
+// ---------------------------------------------------------------------------
+TEST_CASE(build_links_a_bundled_module_statically) {
+    const auto exe = ElfImage::from_bytes(synth::build());
+    const auto prx = ElfImage::from_bytes(synth::build_prx());
+    const ElfImage* images[] = {&exe, &prx};
+    EmitReport report;
+    const LoadedPe pe(PeEmitter().build(std::span<const ElfImage* const>(images), test_resolver(), &report));
+
+    // Placement: after the executable (ends at 0x408020), on a 64 KiB boundary.
+    const std::uint64_t mbase = 0x410000;
+    CHECK_EQ(report.layout.modules.size(), std::size_t{2});
+    CHECK_EQ(report.layout.modules[1].name, std::string("libSceVideoOut"));
+    CHECK_EQ(report.layout.modules[1].bias, mbase);
+    CHECK_EQ(pe.read(mbase + synth::kPrxFunc, 1), std::uint64_t{0xB8});  // module code is there
+
+    // The executable's TestNidVout import binds straight to the module's export: no DLL,
+    // no fixup, no loud stub.
+    CHECK_EQ(pe.read(0x404018, 8), mbase + synth::kPrxFunc);
+    CHECK_EQ(report.static_bindings, std::size_t{1});
+    CHECK_EQ(report.unresolved.size(), std::size_t{2});  // exe's TestNidData + module's weak ref
+    for (const auto& u : report.unresolved) CHECK(u.find("TestNidVout") == std::string::npos);
+
+    // Module relocations use the module's bias and TLS module id.
+    CHECK_EQ(pe.read(mbase + 0x4000, 8), mbase + synth::kPrxFunc);  // RELATIVE
+    CHECK_EQ(pe.read(mbase + 0x4008, 8), std::uint64_t{2});         // DTPMOD64: TLS module 2
+    CHECK_EQ(pe.read(mbase + 0x4018, 8), std::uint64_t{0});         // unresolved weak -> 0
+    CHECK_EQ(report.import_fixups, std::size_t{2});  // exe + module both import TestNidKern natively
+
+    // StartInfo v2: TLS table (exe: no TLS; module: 0x20 bytes) and the module's DT_INIT.
+    const std::uint64_t si = pe.base + pe.secs[pe.secs.size() - 2].rva;
+    CHECK_EQ(pe.read(si + 4, 4), std::uint64_t{ps4::rt::kStartInfoVersion});
+    CHECK_EQ(pe.read(si + 40, 8), std::uint64_t{2});  // TLS modules
+    const std::uint64_t tls = pe.read(si + 32, 8);
+    CHECK_EQ(pe.read(tls + 32, 8), std::uint64_t{0});            // exe: offset 0 (no block)
+    CHECK_EQ(pe.read(tls + 40 + 0, 8), mbase + 0x4020);          // module image
+    CHECK_EQ(pe.read(tls + 40 + 16, 8), std::uint64_t{0x20});    // memsz
+    CHECK_EQ(pe.read(tls + 40 + 32, 8), std::uint64_t{0x20});    // offset
+    CHECK_EQ(pe.read(si + 56, 8), std::uint64_t{1});              // one module init
+    const std::uint64_t init = pe.read(si + 48, 8);
+    CHECK_EQ(pe.read(init, 8), mbase + synth::kPrxInit);
+    CHECK_EQ(pe.cstr(pe.read(init + 8, 8)), std::string("libSceVideoOut"));
+    CHECK_EQ(report.module_inits.size(), std::size_t{1});
+}
+
+TEST_CASE(import_missing_from_a_bundled_module_gets_a_loud_stub_not_a_dll) {
+    // The bundled module does not export TestNidVout: the import must not fall back to a
+    // native DLL of the same name (two copies of one module); it becomes a loud stub.
+    MapNidResolver r = test_resolver();
+    r.add("libSceVideoOut", "TestNidVout", {"sceVideoOutOpen", "sceVideoOutOpen", true});
+    const auto exe = ElfImage::from_bytes(synth::build());
+    const auto prx = ElfImage::from_bytes(synth::build_prx(/*export_vout=*/false));
+    const ElfImage* images[] = {&exe, &prx};
+    EmitReport report;
+    const LoadedPe pe(PeEmitter().build(std::span<const ElfImage* const>(images), r, &report));
+    const std::uint64_t stub = pe.read(0x404018, 8);
+    CHECK_EQ(pe.section_name(stub), std::string(".ps4tr"));
+    bool reported = false;
+    for (const auto& u : report.unresolved) {
+        reported = reported || u.find("not exported by bundled module libSceVideoOut") != std::string::npos;
+    }
+    CHECK(reported);
+    CHECK_EQ(report.static_bindings, std::size_t{0});
+}
+
+TEST_CASE(bundled_modules_must_be_position_independent_and_unique) {
+    const auto exe = ElfImage::from_bytes(synth::build());
+    synth::Options abs;
+    abs.e_type = elf::ET_SCE_EXEC;
+    abs.vaddr_base = 0x400000;
+    const auto fixed = ElfImage::from_bytes(synth::build(abs));
+    const ElfImage* bad[] = {&exe, &fixed};
+    CHECK_THROWS_WITH(PeEmitter().plan(std::span<const ElfImage* const>(bad)), "not position independent");
+    const auto prx = ElfImage::from_bytes(synth::build_prx());
+    const ElfImage* twice[] = {&exe, &prx, &prx};
+    CHECK_THROWS_WITH(PeEmitter().plan(std::span<const ElfImage* const>(twice)), "given twice");
 }
 
 TEST_CASE(build_places_absolute_sce_exec_without_bias) {

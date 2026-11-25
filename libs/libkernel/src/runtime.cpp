@@ -11,6 +11,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #if defined(_WIN32)
 #  include <process.h>
@@ -29,15 +30,22 @@ constexpr std::size_t kTcbSize = 0x100;
 // FreeBSD system call numbers (public ABI) handled natively.
 constexpr std::uint64_t kSysGetpid = 20;
 
-struct TlsTemplate {
-    const std::uint8_t* image = nullptr;
-    std::size_t filesz = 0;
-    std::size_t memsz = 0;
-    std::size_t align = 1;
-};
-
+// Static TLS layout of every linked module (index k-1 = module k), fixed before the first
+// thread pointer is created.
 std::mutex g_tls_mutex;
-TlsTemplate g_tls;
+std::vector<ps4::rt::TlsModule> g_tls;
+
+std::size_t static_tls_size(const std::vector<ps4::rt::TlsModule>& mods) {
+    std::size_t total = 0;
+    for (const auto& m : mods) total = std::max<std::size_t>(total, static_cast<std::size_t>(m.offset));
+    return total;
+}
+
+std::size_t static_tls_align(const std::vector<ps4::rt::TlsModule>& mods) {
+    std::size_t align = 16;
+    for (const auto& m : mods) align = std::max<std::size_t>(align, static_cast<std::size_t>(m.align));
+    return align;
+}
 
 struct ThreadBlock {
     std::uint8_t* base = nullptr;
@@ -84,30 +92,51 @@ void apply_fixups(const ps4::rt::ImportFixup* fixups, std::size_t count) {
     }
 }
 
-void set_tls_template(const void* image, std::size_t filesz, std::size_t memsz, std::size_t align) {
-    if (filesz > memsz) throw std::invalid_argument("TLS template: filesz > memsz");
-    if (align != 0 && (align & (align - 1)) != 0) {
-        throw std::invalid_argument("TLS template: alignment is not a power of two");
+void set_tls_modules(const ps4::rt::TlsModule* modules, std::size_t count) {
+    std::vector<ps4::rt::TlsModule> mods(modules, modules + count);
+    std::uint64_t previous = 0;
+    for (std::size_t k = 0; k < mods.size(); ++k) {
+        auto& m = mods[k];
+        const std::string which = "TLS module " + std::to_string(k + 1);
+        if (m.align == 0) m.align = 1;
+        if ((m.align & (m.align - 1)) != 0) throw std::invalid_argument(which + ": alignment is not a power of two");
+        if (m.filesz > m.memsz) throw std::invalid_argument(which + ": filesz > memsz");
+        if (m.offset < previous || m.offset < m.memsz || m.offset % m.align != 0) {
+            throw std::invalid_argument(which + ": bad static offset");
+        }
+        previous = m.offset;
     }
     const std::lock_guard<std::mutex> lock(g_tls_mutex);
-    g_tls = {static_cast<const std::uint8_t*>(image), filesz, memsz, align == 0 ? 1 : align};
+    g_tls = std::move(mods);
+}
+
+void set_tls_template(const void* image, std::size_t filesz, std::size_t memsz, std::size_t align) {
+    const ps4::rt::TlsModule m{static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(image)), filesz, memsz,
+                               align == 0 ? 1 : align, ps4::rt::static_tls_offset(memsz, align)};
+    set_tls_modules(&m, 1);
 }
 
 std::uint8_t* thread_pointer() {
     if (t_block.tp != nullptr) return t_block.tp;
-    TlsTemplate t;
+    std::vector<ps4::rt::TlsModule> mods;
     {
         const std::lock_guard<std::mutex> lock(g_tls_mutex);
-        t = g_tls;
+        mods = g_tls;
     }
-    const std::size_t offset = ps4::rt::static_tls_offset(t.memsz, t.align);
-    const std::size_t align = std::max<std::size_t>(t.align, 16);
+    const std::size_t offset = static_tls_size(mods);
+    const std::size_t align = static_tls_align(mods);
     const std::size_t total = offset + kTcbSize;
     auto* base = static_cast<std::uint8_t*>(::operator new(total, std::align_val_t{align}));
     std::memset(base, 0, total);
-    if (t.filesz > 0) std::memcpy(base, t.image, t.filesz);  // block starts at tp - offset
+    std::uint8_t* const tp_at = base + offset;
+    for (const auto& m : mods) {  // module k's block starts at tp - offset_k
+        if (m.filesz > 0) {
+            std::memcpy(tp_at - m.offset, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(m.image)),
+                        static_cast<std::size_t>(m.filesz));
+        }
+    }
 
-    std::uint8_t* tp = base + offset;
+    std::uint8_t* tp = tp_at;
     const auto self = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(tp));
     std::memcpy(tp, &self, sizeof self);  // fs:[0] == thread pointer
     t_block.base = base;
@@ -132,7 +161,7 @@ void handle_fs_load(ps4::rt::GuestFrame& frame, std::uint64_t info) {
     std::size_t tls_offset = 0;
     {
         const std::lock_guard<std::mutex> lock(g_tls_mutex);
-        tls_offset = ps4::rt::static_tls_offset(g_tls.memsz, g_tls.align);
+        tls_offset = static_tls_size(g_tls);
     }
     const std::int64_t lo = -static_cast<std::int64_t>(tls_offset);
     const std::int64_t hi = static_cast<std::int64_t>(kTcbSize) - 8;
@@ -141,6 +170,39 @@ void handle_fs_load(ps4::rt::GuestFrame& frame, std::uint64_t info) {
                                 "] is outside the modelled static TLS block and TCB");
     }
     std::memcpy(dest, tp + disp, sizeof *dest);
+}
+
+void* tls_get_addr(const ps4::rt::TlsIndex* index) {
+    if (index == nullptr) throw std::invalid_argument("__tls_get_addr: null tls_index");
+    std::uint64_t offset = 0;
+    {
+        const std::lock_guard<std::mutex> lock(g_tls_mutex);
+        if (index->module == 0 || index->module > g_tls.size()) {
+            throw std::out_of_range("__tls_get_addr: unknown TLS module " + std::to_string(index->module));
+        }
+        const auto& m = g_tls[static_cast<std::size_t>(index->module - 1)];
+        if (index->offset >= std::max<std::uint64_t>(m.memsz, 1)) {
+            throw std::out_of_range("__tls_get_addr: offset " + std::to_string(index->offset) +
+                                    " outside TLS module " + std::to_string(index->module));
+        }
+        offset = m.offset;
+    }
+    return thread_pointer() - offset + index->offset;
+}
+
+void run_module_inits(const ps4::rt::ModuleInit* inits, std::size_t count) {
+    using Init = int(PS4_SYSV_ABI*)(std::uint64_t args, const void* argp, const void* start);
+    for (std::size_t i = 0; i < count; ++i) {
+        const char* name = reinterpret_cast<const char*>(static_cast<std::uintptr_t>(inits[i].name));
+        const auto fn = reinterpret_cast<Init>(static_cast<std::uintptr_t>(inits[i].init));
+        const int result = fn(0, nullptr, nullptr);
+        if (result < 0) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "0x%08x", static_cast<unsigned>(result));
+            throw std::runtime_error(std::string("module ") + (name ? name : "?") +
+                                     ": initializer failed with " + buf);
+        }
+    }
 }
 
 void handle_syscall(ps4::rt::GuestFrame& frame, std::uint64_t /*site*/) {
@@ -167,10 +229,11 @@ int run(const ps4::rt::StartInfo* info) {
     }
     apply_fixups(reinterpret_cast<const ps4::rt::ImportFixup*>(static_cast<std::uintptr_t>(info->fixups)),
                  static_cast<std::size_t>(info->fixup_count));
-    set_tls_template(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(info->tls_image)),
-                     static_cast<std::size_t>(info->tls_filesz), static_cast<std::size_t>(info->tls_memsz),
-                     static_cast<std::size_t>(info->tls_align));
+    set_tls_modules(reinterpret_cast<const ps4::rt::TlsModule*>(static_cast<std::uintptr_t>(info->tls_modules)),
+                    static_cast<std::size_t>(info->tls_module_count));
     (void)thread_pointer();
+    run_module_inits(reinterpret_cast<const ps4::rt::ModuleInit*>(static_cast<std::uintptr_t>(info->module_inits)),
+                     static_cast<std::size_t>(info->module_init_count));
 
     // The block (and the strings it points to) must stay valid for the whole process.
     static const std::vector<const char*> argv = {"eboot.bin"};
@@ -239,6 +302,12 @@ PS4_API void ps4_trap_fs_load(ps4::rt::GuestFrame* frame, std::uint64_t info) {
         ps4::guest_fatal("fs trap", e.what());
     }
 }
+
+// __tls_get_addr: general-dynamic TLS access from guest code (libkernel export).
+PS4_API void* PS4_SYSV_ABI ps4___tls_get_addr(const ps4::rt::TlsIndex* index) {
+    return ps4::guest_call<&ps4::libkernel::rt::tls_get_addr>("__tls_get_addr", index);
+}
+PS4_REGISTER_NID("vNe1w4diLCs", "__tls_get_addr", ps4___tls_get_addr);
 
 PS4_API void ps4_unresolved_import(const char* what) {
     const std::string msg = std::string("UNIMPLEMENTED: ") + (what != nullptr ? what : "?");

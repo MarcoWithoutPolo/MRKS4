@@ -2,7 +2,10 @@
 
 #include "ps4/libkernel.h"
 
+#include <x86intrin.h>
+
 #include <chrono>
+#include <random>
 #include <thread>
 
 namespace {
@@ -31,6 +34,32 @@ int32_t sceKernelAllocateDirectMemory(int64_t, int64_t, size_t, size_t, int32_t,
 
 int32_t sceKernelMapDirectMemory(void**, size_t, int32_t, int32_t, int64_t, size_t) {
     PS4_UNIMPLEMENTED("libkernel", "sceKernelMapDirectMemory", "L-Q3LEjIbgA");
+}
+
+uint64_t sceKernelGetTscFrequency() {
+    static const uint64_t hz = [] {
+        // Best of a few short windows: a preempted sample only ever looks slower.
+        uint64_t best = 0;
+        for (int i = 0; i < 3; ++i) {
+            const auto t0 = Clock::now();
+            const uint64_t c0 = __rdtsc();
+            while (Clock::now() - t0 < std::chrono::milliseconds(20)) {
+            }
+            const uint64_t c1 = __rdtsc();
+            const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
+            const uint64_t estimate = static_cast<uint64_t>(static_cast<double>(c1 - c0) * 1e9 / static_cast<double>(ns));
+            if (estimate > best) best = estimate;
+        }
+        constexpr uint64_t kRound = 1'000'000;  // nominal TSC rates are whole MHz
+        return (best + kRound / 2) / kRound * kRound;
+    }();
+    return hz;
+}
+
+uint64_t make_stack_guard() {
+    std::random_device rd;
+    const uint64_t v = (static_cast<uint64_t>(rd()) << 32) ^ rd();
+    return v & ~uint64_t{0xFF};
 }
 
 }  // namespace ps4::libkernel
@@ -64,6 +93,15 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelMapDirectMemory(void** address, size_t len
         "sceKernelMapDirectMemory", address, length, protection, flags, direct_memory_start, alignment);
 }
 PS4_REGISTER_STUB("L-Q3LEjIbgA", "sceKernelMapDirectMemory", sceKernelMapDirectMemory);
+
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelGetTscFrequency>("sceKernelGetTscFrequency");
+}
+PS4_REGISTER_NID("1j3S3n-tTW4", "sceKernelGetTscFrequency", sceKernelGetTscFrequency);
+
+// ---- Data exports ----------------------------------------------------------------
+PS4_API uint64_t ps4___stack_chk_guard = ps4::libkernel::make_stack_guard();
+PS4_REGISTER_DATA("f7uOxY9mM1U", "__stack_chk_guard", ps4___stack_chk_guard);
 
 }  // extern "C"
 
