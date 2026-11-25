@@ -85,6 +85,10 @@ add_subdirectory(libs)
 add_executable(ps4rl_at9_wav tools/at9_wav.cpp)
 target_link_libraries(ps4rl_at9_wav PRIVATE ps4rl_build_flags libSceAjm)
 
+# Local check: disassemble GCN shaders dumped with PS4RL_DUMP_SHADERS (tools/gcn_dis.cpp).
+add_executable(ps4rl_gcn_dis tools/gcn_dis.cpp)
+target_link_libraries(ps4rl_gcn_dis PRIVATE ps4rl_build_flags libSceGnmDriver)
+
 # ---------------------------------------------------------------------------
 # Zydis x86-64 disassembler (MIT) - confirms patch sites before rewriting.
 # Offline builds: -DFETCHCONTENT_SOURCE_DIR_ZYDIS=<path to a zydis checkout with submodules>

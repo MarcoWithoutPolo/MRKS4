@@ -45,8 +45,8 @@
     {
       "name": "Start menu rendered (stage G3: shaders, draws, textures)",
       "weight": 25,
-      "percent": 0,
-      "status": "not started"
+      "percent": 5,
+      "status": "in progress: every shader the title binds is found and decodes; next: SPIR-V translation"
     },
     {
       "name": "In-game",

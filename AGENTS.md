@@ -2,9 +2,11 @@
 
 `ps4-relinker` is an **Ahead-of-Time static relinker / binary translator**. It takes a
 decrypted PS4 x86-64 ELF (`eboot.elf`), rewrites PS4-specific ELF segments, NID import
-tables, raw `syscall` sites and `fs:`-segment TLS accesses, translates GCN shaders to
-SPIR-V, and emits a native Windows PE (`.exe`) or Linux ELF linked against our clean-room
-replacement libraries in `libs/`.
+tables, raw `syscall` sites and `fs:`-segment TLS accesses, and emits a native Windows PE
+(`.exe`) or Linux ELF linked against our clean-room replacement libraries in `libs/`. GCN
+shaders are translated to SPIR-V by the GPU library (`libs/libSceGnmDriver`) when a title
+first binds them, and cached: most titles load shaders from data files at run time, so the
+relinker never sees them (docs/gpu.md).
 
 **It is NOT an emulator or VM.** Do not add an interpreter, JIT, CPU loop or instruction
 emulator. Guest x86-64 code runs natively; we only relink and patch it.

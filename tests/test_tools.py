@@ -21,6 +21,7 @@ import nid as nid_tool  # noqa: E402
 import self_to_elf  # noqa: E402
 import title_progress  # noqa: E402
 import atrac9_tables  # noqa: E402
+import gcn_opcodes  # noqa: E402
 import psarc  # noqa: E402
 
 HANDWRITTEN = textwrap.dedent(
@@ -451,6 +452,23 @@ class Atrac9TablesTest(unittest.TestCase):
         self.assertEqual(len(t["books"]), 52)
         self.assertEqual(len(t["T3_coarse"]), 16)
         self.assertEqual([len(r) for r in t["T4"]], [32, 32, 16, 8, 8])
+
+
+class GcnOpcodesTest(unittest.TestCase):
+    def test_generated_table_matches_the_csv(self):
+        # libs/libSceGnmDriver/src/gcn_opcodes.gen.cpp must be regenerated whenever the CSV changes.
+        self.assertEqual(gcn_opcodes.main(["--check"]), 0)
+
+    def test_every_format_has_opcodes(self):
+        rows = gcn_opcodes.parse(gcn_opcodes.CSV.read_text(encoding="utf-8"))
+        formats = {f for f, _, _ in rows}
+        self.assertEqual(formats, set(gcn_opcodes.FORMATS) - {"EXP"})
+        self.assertIn(("SOPP", 1, "S_ENDPGM"), rows)
+        self.assertEqual(len([r for r in rows if r[0] == "VOPC"]), 196)
+
+    def test_duplicates_are_rejected(self):
+        with self.assertRaises(ValueError):
+            gcn_opcodes.parse("format,opcode,name\nSOP2,0,S_ADD_U32\nSOP2,0,S_SUB_U32\n")
 
 
 class PsarcTest(unittest.TestCase):
