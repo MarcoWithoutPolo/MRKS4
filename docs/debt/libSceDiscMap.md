@@ -5,6 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 1/1 -->
+<!-- progress: 2/2 -->
 
+- [x] `nid_fJgP+wqifno` `fJgP+wqifno`
 - [x] `sceDiscMapIsRequestOnHDD` `lbQKqsERhtE`

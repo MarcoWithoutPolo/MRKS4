@@ -21,3 +21,4 @@ libSceNpManager,qQJfO8HAiaY,sceNpRegisterStateCallbackA
 libSceNpManager,rbknaUjpqWo,sceNpGetAccountIdA
 libkernel,WslcK1FQcGI,sceKernelIsNeoMode
 libSceDiscMap,lbQKqsERhtE,sceDiscMapIsRequestOnHDD
+libSceDiscMap,fJgP+wqifno,
