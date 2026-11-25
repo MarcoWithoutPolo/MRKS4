@@ -27,8 +27,8 @@
     {
       "name": "Audio, input and network setup",
       "weight": 5,
-      "percent": 60,
-      "status": "in progress: audio plays, decoding is silent, HTTP/SSL next"
+      "percent": 70,
+      "status": "in progress: audio plays, decoding is silent, network set up offline"
     },
     {
       "name": "GPU command processing (stage G1)",
@@ -98,7 +98,7 @@
         85
       ],
       "libSceHttp": [
-        2,
+        8,
         18
       ],
       "libSceLibcInternal": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceHttp::sceHttpCreateTemplate"
+    "stopped_at": "libSceNpManager::sceNpSetContentRestriction"
   }
 }

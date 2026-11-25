@@ -1,6 +1,7 @@
 // Tests for libSceHttp (AGENTS.md §4): native API ps4::libSceHttp::*.
 
 #include <stdexcept>
+#include <string>
 
 #include "ps4/libSceHttp.h"
 #include "ps4/libSceNet.h"
@@ -19,6 +20,42 @@ TEST_CASE(sceHttpInit_and_sceHttpTerm) {
     CHECK_THROWS_WITH(http::sceHttpInit(pool, ssl + 100, 0x40000), "SSL context");
     CHECK_EQ(http::sceHttpTerm(h), PS4_OK);  // sceHttpTerm
     CHECK_THROWS_WITH(http::sceHttpTerm(h), "does not exist");
+    CHECK_EQ(ps4::libSceSsl::sceSslTerm(ssl), PS4_OK);
+    CHECK_EQ(ps4::libSceNet::sceNetPoolDestroy(pool), PS4_OK);
+}
+
+TEST_CASE(templates_timeouts_and_certificates) {
+    const int32_t pool = ps4::libSceNet::sceNetPoolCreate("net", 0x4000, 0);
+    const int32_t ssl = ps4::libSceSsl::sceSslInit(0x40000);
+    const int32_t ctx = http::sceHttpInit(pool, ssl, 0x40000);
+    // The test title's set-up: a template with its user agent, HTTP/1.1, auto proxy, 30 s timeouts.
+    const int32_t t = http::sceHttpCreateTemplate(ctx, "agent/1.0", http::kVersion1_1, 1);  // sceHttpCreateTemplate
+    CHECK(t > 0);
+    CHECK_EQ(http::sceHttpSetConnectTimeOut(t, 30000000), PS4_OK);  // sceHttpSetConnectTimeOut
+    CHECK_EQ(http::sceHttpSetRecvTimeOut(t, 30000000), PS4_OK);     // sceHttpSetRecvTimeOut
+    CHECK_EQ(http::sceHttpSetSendTimeOut(t, 20000000), PS4_OK);     // sceHttpSetSendTimeOut
+    const http::TemplateInfo info = http::template_info(t);
+    CHECK_EQ(info.user_agent, std::string("agent/1.0"));
+    CHECK_EQ(info.version, 2);
+    CHECK(info.auto_proxy);
+    CHECK_EQ(info.connect_timeout_us, 30000000u);
+    CHECK_EQ(info.send_timeout_us, 20000000u);
+    CHECK_THROWS_WITH(http::sceHttpSetConnectTimeOut(ctx, 1), "not a template");
+    CHECK_THROWS_WITH(http::sceHttpCreateTemplate(ctx, "a", 3, 0), "HTTP version 3");
+
+    const unsigned char der[4] = {0x30, 0x82, 0x01, 0x00};
+    const http::SslData a{der, sizeof der}, b{der, 2};
+    const http::SslData* list[2] = {&a, &b};
+    CHECK_EQ(http::sceHttpsLoadCert(ctx, 2, list, nullptr, nullptr), PS4_OK);  // sceHttpsLoadCert
+    CHECK_EQ(http::ca_certificates(ctx), 2);
+    CHECK_THROWS_WITH(http::sceHttpsLoadCert(ctx, 1, list, &a, nullptr), "client certificates");
+    const http::SslData empty{nullptr, 0};
+    const http::SslData* bad[1] = {&empty};
+    CHECK_THROWS_WITH(http::sceHttpsLoadCert(ctx, 1, bad, nullptr, nullptr), "is empty");
+
+    CHECK_EQ(http::sceHttpDeleteTemplate(t), PS4_OK);  // sceHttpDeleteTemplate
+    CHECK_THROWS_WITH(http::sceHttpDeleteTemplate(t), "not a template");
+    CHECK_EQ(http::sceHttpTerm(ctx), PS4_OK);
     CHECK_EQ(ps4::libSceSsl::sceSslTerm(ssl), PS4_OK);
     CHECK_EQ(ps4::libSceNet::sceNetPoolDestroy(pool), PS4_OK);
 }

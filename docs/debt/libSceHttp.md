@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 2/83 -->
+<!-- progress: 8/83 -->
 
 - [ ] `sceHttpAbortRequest` `hvG6GfBMXg8`
 - [ ] `sceHttpAbortWaitRequest` `sWQiqKvYTVA`
@@ -24,10 +24,10 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpCreateRequest2` `rGNm+FjIXKk`
 - [ ] `sceHttpCreateRequestWithURL` `Aeu5wVKkF9w`
 - [ ] `sceHttpCreateRequestWithURL2` `Cnp77podkCU`
-- [ ] `sceHttpCreateTemplate` `0gYjPTR-6cY`
+- [x] `sceHttpCreateTemplate` `0gYjPTR-6cY`
 - [ ] `sceHttpDeleteConnection` `P6A3ytpsiYc`
 - [ ] `sceHttpDeleteRequest` `qe7oZ+v4PWA`
-- [ ] `sceHttpDeleteTemplate` `4I8vEpuEhZ8`
+- [x] `sceHttpDeleteTemplate` `4I8vEpuEhZ8`
 - [ ] `sceHttpDestroyEpoll` `wYhXVfS2Et4`
 - [ ] `sceHttpGetAllResponseHeaders` `aCYPMSUIaP8`
 - [ ] `sceHttpGetAuthEnabled` `9m8EcOGzcIQ`
@@ -56,7 +56,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpSetAuthInfoCallback` `jf4TB2nUO40`
 - [ ] `sceHttpSetAutoRedirect` `T-mGo9f3Pu4`
 - [ ] `sceHttpSetChunkedTransferEnabled` `PDxS48xGQLs`
-- [ ] `sceHttpSetConnectTimeOut` `0S9tTH0uqTU`
+- [x] `sceHttpSetConnectTimeOut` `0S9tTH0uqTU`
 - [ ] `sceHttpSetCookieEnabled` `XNUoD2B9a6A`
 - [ ] `sceHttpSetCookieMaxNum` `pM--+kIeW-8`
 - [ ] `sceHttpSetCookieMaxNumPerDomain` `Kp6juCJUJGQ`
@@ -67,16 +67,16 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpSetEpoll` `-xm7kZQNpHI`
 - [ ] `sceHttpSetEpollId` `LG1YW1Uhkgo`
 - [ ] `sceHttpSetNonblock` `s2-NPIvz+iA`
-- [ ] `sceHttpSetRecvTimeOut` `yigr4V0-HTM`
+- [x] `sceHttpSetRecvTimeOut` `yigr4V0-HTM`
 - [ ] `sceHttpSetRedirectCallback` `h9wmFZX4i-4`
 - [ ] `sceHttpSetRequestContentLength` `PTiFIUxCpJc`
 - [ ] `sceHttpSetResolveRetry` `K1d1LqZRQHQ`
 - [ ] `sceHttpSetResolveTimeOut` `Tc-hAYDKtQc`
-- [ ] `sceHttpSetSendTimeOut` `xegFfZKBVlw`
+- [x] `sceHttpSetSendTimeOut` `xegFfZKBVlw`
 - [ ] `sceHttpsFreeCaList` `7WcNoAI9Zcw`
 - [ ] `sceHttpsGetCaList` `gcUjwU3fa0M`
 - [ ] `sceHttpsGetSslError` `JBN6N-EY+3M`
-- [ ] `sceHttpsLoadCert` `DK+GoXCNT04`
+- [x] `sceHttpsLoadCert` `DK+GoXCNT04`
 - [ ] `sceHttpsSetSslCallback` `htyBOoWeS58`
 - [ ] `sceHttpsSetSslVersion` `U5ExQGyyx9s`
 - [ ] `sceHttpsUnloadCert` `zXqcE0fizz0`

@@ -1,11 +1,13 @@
 #pragma once
 // libSceHttp — clean-room native replacement (HTTP client).
 //
-// Only library start-up is modelled. Requests stay stubs: whether a relinked title may reach
-// the internet is still to be decided. Error codes of this library are not in our
-// references: misuse fails loudly.
+// Relinked titles are offline (the user's choice, matching libSceNetCtl's "disconnected"):
+// contexts, templates and settings are kept, nothing is sent to a host. Error codes of this
+// library are not in our references: misuse fails loudly.
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include "ps4/common.hpp"
 
@@ -15,8 +17,39 @@ namespace ps4::libSceHttp {
 /// Starts an HTTP context on a libSceNet pool and a libSceSsl context and returns its id
 /// (1, 2, ...). Throws for a pool or SSL context that does not exist and for size 0.
 PS4_API int32_t sceHttpInit(int32_t net_pool, int32_t ssl_context, uint64_t pool_size);
-/// Ends a context. Throws for an unknown id.
+/// Ends a context and its templates. Throws for an unknown id.
 PS4_API int32_t sceHttpTerm(int32_t context);
+
+inline constexpr int32_t kVersion1_0 = 1, kVersion1_1 = 2;  // SCE_HTTP_VERSION_*
+
+/// SceSslData: one certificate in memory.
+struct SslData {
+    const void* data;
+    size_t size;
+};
+
+/// Creates a request template (user agent, HTTP version, auto proxy) and returns its id.
+/// Throws for an unknown context or version.
+PS4_API int32_t sceHttpCreateTemplate(int32_t context, const char* user_agent, int32_t version, int32_t auto_proxy);
+PS4_API int32_t sceHttpDeleteTemplate(int32_t id);
+/// Timeouts of a template, in microseconds. Throws for an id that is not a template.
+PS4_API int32_t sceHttpSetConnectTimeOut(int32_t id, uint32_t usec);
+PS4_API int32_t sceHttpSetSendTimeOut(int32_t id, uint32_t usec);
+PS4_API int32_t sceHttpSetRecvTimeOut(int32_t id, uint32_t usec);
+/// Adds `ca_count` CA certificates to a context. Client certificates throw (not modelled).
+PS4_API int32_t sceHttpsLoadCert(int32_t context, int32_t ca_count, const SslData* const* ca_list,
+                                 const SslData* cert, const SslData* private_key);
+
+/// What a template holds and how many CA certificates a context has (tests, diagnostics).
+struct TemplateInfo {
+    int32_t context;
+    std::string user_agent;
+    int32_t version;
+    bool auto_proxy;
+    uint32_t connect_timeout_us, send_timeout_us, recv_timeout_us;
+};
+PS4_API TemplateInfo template_info(int32_t id);
+PS4_API int32_t ca_certificates(int32_t context);
 
 }  // namespace ps4::libSceHttp
 

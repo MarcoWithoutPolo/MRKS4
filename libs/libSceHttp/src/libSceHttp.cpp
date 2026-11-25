@@ -1,9 +1,12 @@
 // libSceHttp: hand-written functions. Generated stubs live in libSceHttp_stubs.gen.cpp.
+//
+// Relinked titles are offline (the user's choice; libSceNetCtl reports "disconnected"):
+// contexts, templates and their settings are kept, but nothing is ever sent to a host.
 
 #include "ps4/libSceHttp.h"
 
+#include <map>
 #include <mutex>
-#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -11,9 +14,34 @@
 #include "ps4/libSceSsl.h"
 
 namespace {
+
+namespace http = ps4::libSceHttp;
+
+struct Context {
+    int32_t ca_certificates = 0;
+};
+
+struct Template {
+    int32_t context = 0;
+    std::string user_agent;
+    int32_t version = 0;
+    bool auto_proxy = false;
+    uint32_t connect_timeout_us = 0, send_timeout_us = 0, recv_timeout_us = 0;
+};
+
 std::mutex g_lock;
-std::set<int32_t> g_contexts;
-int32_t g_next = 1;
+std::map<int32_t, Context> g_contexts;
+std::map<int32_t, Template> g_templates;
+int32_t g_next_id = 1;  // one id space for contexts and templates, as titles store them alike
+
+Template& template_of(const char* fn, int32_t id) {
+    const auto it = g_templates.find(id);
+    if (it == g_templates.end()) {
+        throw std::invalid_argument(std::string(fn) + ": " + std::to_string(id) + " is not a template");
+    }
+    return it->second;
+}
+
 }  // namespace
 
 // ---- Native implementations -------------------------------------------------
@@ -28,8 +56,8 @@ int32_t sceHttpInit(int32_t net_pool, int32_t ssl_context, uint64_t pool_size) {
     }
     if (pool_size == 0) throw std::invalid_argument("sceHttpInit: pool size 0");
     const std::lock_guard<std::mutex> guard(g_lock);
-    const int32_t id = g_next++;
-    g_contexts.insert(id);
+    const int32_t id = g_next_id++;
+    g_contexts.emplace(id, Context{});
     return id;
 }
 
@@ -38,7 +66,89 @@ int32_t sceHttpTerm(int32_t context) {
     if (g_contexts.erase(context) == 0) {
         throw std::invalid_argument("sceHttpTerm: context " + std::to_string(context) + " does not exist");
     }
+    for (auto it = g_templates.begin(); it != g_templates.end();) {
+        it = it->second.context == context ? g_templates.erase(it) : std::next(it);
+    }
     return PS4_OK;
+}
+
+int32_t sceHttpCreateTemplate(int32_t context, const char* user_agent, int32_t version, int32_t auto_proxy) {
+    if (version != kVersion1_0 && version != kVersion1_1) {
+        throw std::invalid_argument("sceHttpCreateTemplate: HTTP version " + std::to_string(version));
+    }
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (g_contexts.count(context) == 0) {
+        throw std::invalid_argument("sceHttpCreateTemplate: context " + std::to_string(context) + " does not exist");
+    }
+    Template t;
+    t.context = context;
+    t.user_agent = user_agent != nullptr ? user_agent : "";
+    t.version = version;
+    t.auto_proxy = auto_proxy != 0;
+    const int32_t id = g_next_id++;
+    g_templates.emplace(id, std::move(t));
+    return id;
+}
+
+int32_t sceHttpDeleteTemplate(int32_t id) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    template_of("sceHttpDeleteTemplate", id);
+    g_templates.erase(id);
+    return PS4_OK;
+}
+
+int32_t sceHttpSetConnectTimeOut(int32_t id, uint32_t usec) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    template_of("sceHttpSetConnectTimeOut", id).connect_timeout_us = usec;
+    return PS4_OK;
+}
+
+int32_t sceHttpSetSendTimeOut(int32_t id, uint32_t usec) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    template_of("sceHttpSetSendTimeOut", id).send_timeout_us = usec;
+    return PS4_OK;
+}
+
+int32_t sceHttpSetRecvTimeOut(int32_t id, uint32_t usec) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    template_of("sceHttpSetRecvTimeOut", id).recv_timeout_us = usec;
+    return PS4_OK;
+}
+
+int32_t sceHttpsLoadCert(int32_t context, int32_t ca_count, const SslData* const* ca_list, const SslData* cert,
+                         const SslData* private_key) {
+    if (cert != nullptr || private_key != nullptr) {
+        throw std::runtime_error("sceHttpsLoadCert: client certificates are not modelled yet");
+    }
+    if (ca_count < 0 || (ca_count > 0 && ca_list == nullptr)) {
+        throw std::invalid_argument("sceHttpsLoadCert: " + std::to_string(ca_count) + " CA certificates, list " +
+                                    (ca_list == nullptr ? "NULL" : "given"));
+    }
+    for (int32_t i = 0; i < ca_count; ++i) {
+        if (ca_list[i] == nullptr || ca_list[i]->data == nullptr || ca_list[i]->size == 0) {
+            throw std::invalid_argument("sceHttpsLoadCert: CA certificate " + std::to_string(i) + " is empty");
+        }
+    }
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_contexts.find(context);
+    if (it == g_contexts.end()) {
+        throw std::invalid_argument("sceHttpsLoadCert: context " + std::to_string(context) + " does not exist");
+    }
+    it->second.ca_certificates += ca_count;  // kept for TLS; nothing connects while offline
+    return PS4_OK;
+}
+
+TemplateInfo template_info(int32_t id) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const Template& t = template_of("template_info", id);
+    return TemplateInfo{t.context, t.user_agent, t.version, t.auto_proxy, t.connect_timeout_us, t.send_timeout_us,
+                        t.recv_timeout_us};
+}
+
+int32_t ca_certificates(int32_t context) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_contexts.find(context);
+    return it == g_contexts.end() ? -1 : it->second.ca_certificates;
 }
 
 }  // namespace ps4::libSceHttp
@@ -47,14 +157,49 @@ int32_t sceHttpTerm(int32_t context) {
 extern "C" {
 
 PS4_API int32_t PS4_SYSV_ABI sceHttpInit(int32_t net_pool, int32_t ssl_context, uint64_t pool_size) {
-    return ps4::guest_call<&ps4::libSceHttp::sceHttpInit>("sceHttpInit", net_pool, ssl_context, pool_size);
+    return ps4::guest_call<&http::sceHttpInit>("sceHttpInit", net_pool, ssl_context, pool_size);
 }
 PS4_REGISTER_NID("A9cVMUtEp4Y", "sceHttpInit", sceHttpInit);
 
 PS4_API int32_t PS4_SYSV_ABI sceHttpTerm(int32_t context) {
-    return ps4::guest_call<&ps4::libSceHttp::sceHttpTerm>("sceHttpTerm", context);
+    return ps4::guest_call<&http::sceHttpTerm>("sceHttpTerm", context);
 }
 PS4_REGISTER_NID("Ik-KpLTlf7Q", "sceHttpTerm", sceHttpTerm);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpCreateTemplate(int32_t context, const char* user_agent, int32_t version,
+                                                   int32_t auto_proxy) {
+    return ps4::guest_call<&http::sceHttpCreateTemplate>("sceHttpCreateTemplate", context, user_agent, version,
+                                                         auto_proxy);
+}
+PS4_REGISTER_NID("0gYjPTR-6cY", "sceHttpCreateTemplate", sceHttpCreateTemplate);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpDeleteTemplate(int32_t id) {
+    return ps4::guest_call<&http::sceHttpDeleteTemplate>("sceHttpDeleteTemplate", id);
+}
+PS4_REGISTER_NID("4I8vEpuEhZ8", "sceHttpDeleteTemplate", sceHttpDeleteTemplate);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpSetConnectTimeOut(int32_t id, uint32_t usec) {
+    return ps4::guest_call<&http::sceHttpSetConnectTimeOut>("sceHttpSetConnectTimeOut", id, usec);
+}
+PS4_REGISTER_NID("0S9tTH0uqTU", "sceHttpSetConnectTimeOut", sceHttpSetConnectTimeOut);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpSetSendTimeOut(int32_t id, uint32_t usec) {
+    return ps4::guest_call<&http::sceHttpSetSendTimeOut>("sceHttpSetSendTimeOut", id, usec);
+}
+PS4_REGISTER_NID("xegFfZKBVlw", "sceHttpSetSendTimeOut", sceHttpSetSendTimeOut);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpSetRecvTimeOut(int32_t id, uint32_t usec) {
+    return ps4::guest_call<&http::sceHttpSetRecvTimeOut>("sceHttpSetRecvTimeOut", id, usec);
+}
+PS4_REGISTER_NID("yigr4V0-HTM", "sceHttpSetRecvTimeOut", sceHttpSetRecvTimeOut);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpsLoadCert(int32_t context, int32_t ca_count,
+                                              const http::SslData* const* ca_list, const http::SslData* cert,
+                                              const http::SslData* private_key) {
+    return ps4::guest_call<&http::sceHttpsLoadCert>("sceHttpsLoadCert", context, ca_count, ca_list, cert,
+                                                    private_key);
+}
+PS4_REGISTER_NID("DK+GoXCNT04", "sceHttpsLoadCert", sceHttpsLoadCert);
 
 }  // extern "C"
 
