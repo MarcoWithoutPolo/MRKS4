@@ -13,12 +13,6 @@ PS4_REGISTER_STUB("HXzjK9yI30k", "sceVideoOutAddFlipEvent", sceVideoOutAddFlipEv
 namespace { int64_t impl_sceVideoOutAddVblankEvent() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutAddVblankEvent", "Xru92wHJRmg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutAddVblankEvent() { return ::ps4::guest_call<&impl_sceVideoOutAddVblankEvent>("sceVideoOutAddVblankEvent"); }
 PS4_REGISTER_STUB("Xru92wHJRmg", "sceVideoOutAddVblankEvent", sceVideoOutAddVblankEvent);
-namespace { int64_t impl_sceVideoOutAdjustColor_() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutAdjustColor_", "pv9CI5VC+R0"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutAdjustColor_() { return ::ps4::guest_call<&impl_sceVideoOutAdjustColor_>("sceVideoOutAdjustColor_"); }
-PS4_REGISTER_STUB("pv9CI5VC+R0", "sceVideoOutAdjustColor_", sceVideoOutAdjustColor_);
-namespace { int64_t impl_sceVideoOutColorSettingsSetGamma_() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutColorSettingsSetGamma_", "DYhhWbJSeRg"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutColorSettingsSetGamma_() { return ::ps4::guest_call<&impl_sceVideoOutColorSettingsSetGamma_>("sceVideoOutColorSettingsSetGamma_"); }
-PS4_REGISTER_STUB("DYhhWbJSeRg", "sceVideoOutColorSettingsSetGamma_", sceVideoOutColorSettingsSetGamma_);
 namespace { int64_t impl_sceVideoOutCursorDisable() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutCursorDisable", "fEPEwROdCwM"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutCursorDisable() { return ::ps4::guest_call<&impl_sceVideoOutCursorDisable>("sceVideoOutCursorDisable"); }
 PS4_REGISTER_STUB("fEPEwROdCwM", "sceVideoOutCursorDisable", sceVideoOutCursorDisable);

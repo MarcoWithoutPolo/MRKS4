@@ -5,13 +5,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 7/35 -->
+<!-- progress: 9/35 -->
 
 - [ ] `sceVideoOutAddFlipEvent` `HXzjK9yI30k`
 - [ ] `sceVideoOutAddVblankEvent` `Xru92wHJRmg`
-- [ ] `sceVideoOutAdjustColor_` `pv9CI5VC+R0`
+- [x] `sceVideoOutAdjustColor_` `pv9CI5VC+R0`
 - [x] `sceVideoOutClose` `uquVH4-Du78`
-- [ ] `sceVideoOutColorSettingsSetGamma_` `DYhhWbJSeRg`
+- [x] `sceVideoOutColorSettingsSetGamma_` `DYhhWbJSeRg`
 - [x] `sceVideoOutConfigureOutputMode_` `N1bEoJ4SRw4`
 - [ ] `sceVideoOutCursorDisable` `fEPEwROdCwM`
 - [ ] `sceVideoOutCursorEnable` `UPZWCH8qTM4`

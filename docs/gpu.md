@@ -32,5 +32,5 @@ no code is taken from other drivers or emulators (AGENTS.md §1).
 |---|---|---|
 | G0 | Name every GNM import of the test title (`docs/nids_extra.csv`) | done |
 | G1 | Driver without drawing: queues, submissions, sync packets (memory writes, waits, end-of-pipe events), flips of black frames; draws/dispatches counted, not rendered | in progress |
-| G2 | First pixels: detile and present flipped buffers; clears and DMA packets | |
+| G2 | First pixels: detile and present flipped buffers (applying the port gamma the title set with sceVideoOutAdjustColor_); clears and DMA packets | |
 | G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | |

@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -25,6 +26,7 @@ struct Port {
     std::unique_ptr<ps4::videoout::Presenter> presenter;  // null when headless
     std::array<Slot, ps4::libSceVideoOut::kBufferSlots> slots{};
     std::vector<ps4::libSceVideoOut::BufferAttribute> sets;  // indexed by buffer set
+    float gamma = 1.0f;
 };
 
 std::mutex g_lock;
@@ -128,6 +130,37 @@ int32_t sceVideoOutConfigureOutputMode_(int32_t handle, uint32_t reserved, const
         }
     }
     return PS4_OK;  // "any" mode: the window keeps its format
+}
+
+int32_t sceVideoOutColorSettingsSetGamma_(ColorSettings* settings, float gamma, uint64_t size) {
+    if (settings == nullptr) throw std::invalid_argument("sceVideoOutColorSettingsSetGamma_: null settings");
+    if (size != sizeof(ColorSettings)) {
+        throw std::invalid_argument("sceVideoOutColorSettingsSetGamma_: settings size " + std::to_string(size));
+    }
+    if (!(gamma > 0.0f) || !std::isfinite(gamma)) {
+        throw std::invalid_argument("sceVideoOutColorSettingsSetGamma_: gamma " + std::to_string(gamma));
+    }
+    *settings = ColorSettings{{gamma, gamma, gamma}, 0};
+    return PS4_OK;
+}
+
+int32_t sceVideoOutAdjustColor_(int32_t handle, const ColorSettings* settings, uint64_t size) {
+    if (settings == nullptr) throw std::invalid_argument("sceVideoOutAdjustColor_: null settings");
+    if (size != sizeof(ColorSettings)) {
+        throw std::invalid_argument("sceVideoOutAdjustColor_: settings size " + std::to_string(size));
+    }
+    if (settings->gamma[0] != settings->gamma[1] || settings->gamma[0] != settings->gamma[2]) {
+        throw std::runtime_error("sceVideoOutAdjustColor_: per-channel gamma is not modelled yet");
+    }
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
+    g_main.gamma = settings->gamma[0];
+    return PS4_OK;
+}
+
+float port_gamma(int32_t handle) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    return handle == kMainHandle && g_main.open ? g_main.gamma : 1.0f;
 }
 
 int32_t sceVideoOutRegisterBuffers(int32_t handle, int32_t start_index, void* const* addresses,
@@ -243,6 +276,20 @@ PS4_API int32_t PS4_SYSV_ABI sceVideoOutConfigureOutputMode_(int32_t handle, uin
         "sceVideoOutConfigureOutputMode_", handle, reserved, mode, options, mode_size, options_size);
 }
 PS4_REGISTER_NID("N1bEoJ4SRw4", "sceVideoOutConfigureOutputMode_", sceVideoOutConfigureOutputMode_);
+
+PS4_API int32_t PS4_SYSV_ABI sceVideoOutColorSettingsSetGamma_(ps4::libSceVideoOut::ColorSettings* settings,
+                                                               float gamma, uint64_t size) {
+    return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutColorSettingsSetGamma_>(
+        "sceVideoOutColorSettingsSetGamma_", settings, gamma, size);
+}
+PS4_REGISTER_NID("DYhhWbJSeRg", "sceVideoOutColorSettingsSetGamma_", sceVideoOutColorSettingsSetGamma_);
+
+PS4_API int32_t PS4_SYSV_ABI sceVideoOutAdjustColor_(int32_t handle, const ps4::libSceVideoOut::ColorSettings* settings,
+                                                     uint64_t size) {
+    return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutAdjustColor_>("sceVideoOutAdjustColor_", handle,
+                                                                          settings, size);
+}
+PS4_REGISTER_NID("pv9CI5VC+R0", "sceVideoOutAdjustColor_", sceVideoOutAdjustColor_);
 
 }  // extern "C"
 

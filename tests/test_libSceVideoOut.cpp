@@ -149,6 +149,24 @@ TEST_CASE(sceVideoOutModeSetAny_and_sceVideoOutConfigureOutputMode_accept_any_mo
     CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);
 }
 
+TEST_CASE(color_settings_gamma_is_kept_with_the_port) {
+    set_headless(true);
+    vo::ColorSettings cs{};
+    CHECK_EQ(vo::sceVideoOutColorSettingsSetGamma_(&cs, 0.9166667f, sizeof cs), PS4_OK);  // sceVideoOutColorSettingsSetGamma_
+    CHECK(cs.gamma[0] == 0.9166667f && cs.gamma[2] == 0.9166667f);
+    CHECK_THROWS_WITH(vo::sceVideoOutColorSettingsSetGamma_(&cs, -1.0f, sizeof cs), "gamma");
+    CHECK_THROWS_WITH(vo::sceVideoOutColorSettingsSetGamma_(&cs, 1.0f, 12), "settings size 12");
+    CHECK_EQ(vo::sceVideoOutAdjustColor_(vo::kMainHandle, &cs, sizeof cs), vo::kErrorInvalidHandle);  // not open
+    const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
+    CHECK(vo::port_gamma(h) == 1.0f);
+    CHECK_EQ(vo::sceVideoOutAdjustColor_(h, &cs, sizeof cs), PS4_OK);  // sceVideoOutAdjustColor_
+    CHECK(vo::port_gamma(h) == 0.9166667f);
+    vo::ColorSettings mixed = cs;
+    mixed.gamma[1] = 2.0f;
+    CHECK_THROWS_WITH(vo::sceVideoOutAdjustColor_(h, &mixed, sizeof mixed), "per-channel");
+    CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);
+}
+
 TEST_CASE(presenter_opens_a_vulkan_window_and_shows_frames) {
     set_headless(false);
     const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);

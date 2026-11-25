@@ -100,6 +100,21 @@ PS4_API int32_t sceVideoOutModeSetAny_(void* mode, uint64_t size);
 /// kErrorInvalidHandle, kErrorInvalidAddress (NULL mode), kErrorInvalidValue (reserved != 0).
 PS4_API int32_t sceVideoOutConfigureOutputMode_(int32_t handle, uint32_t reserved, const void* mode,
                                                 const void* options, uint64_t mode_size, uint64_t options_size);
+/// Colour adjustment (the title's brightness setting): a 16-byte settings structure that
+/// titles fill with sceVideoOutColorSettingsSetGamma_ and apply with sceVideoOutAdjustColor_.
+/// Only these two functions read it, so its layout is ours: one gamma per RGB channel.
+struct ColorSettings {
+    float gamma[3];
+    uint32_t reserved;
+};
+static_assert(sizeof(ColorSettings) == 16);
+/// Sets all three gammas (a positive, finite value). Throws for NULL, size != 16 or a bad gamma.
+PS4_API int32_t sceVideoOutColorSettingsSetGamma_(ColorSettings* settings, float gamma, uint64_t size);
+/// Applies colour settings to the port: the gamma is kept with the port and applied to frames
+/// once they are presented (GPU stage G2, docs/gpu.md). kErrorInvalidHandle; NULL / size throw.
+PS4_API int32_t sceVideoOutAdjustColor_(int32_t handle, const ColorSettings* settings, uint64_t size);
+/// The port's current gamma (1.0 until adjusted).
+PS4_API float port_gamma(int32_t handle);
 /// Frames the port's window has shown so far (0 when headless or not open).
 PS4_API uint64_t frames_presented(int32_t handle);
 

@@ -45,6 +45,7 @@ TEST_CASE(video_out_stubs_fail_loudly) {
     check_all_stubs(t, n, 35, "sceVideoOutSubmitFlip", "U46NwOiJpys", {"sceVideoOutOpen", "sceVideoOutClose", "sceVideoOutGetDeviceCapabilityInfo_",
                                                                      "sceVideoOutSetBufferAttribute",
                                                                      "sceVideoOutRegisterBuffers", "sceVideoOutModeSetAny_",
+                                                                     "sceVideoOutColorSettingsSetGamma_", "sceVideoOutAdjustColor_",
                                                                      "sceVideoOutConfigureOutputMode_"});
 }
 
