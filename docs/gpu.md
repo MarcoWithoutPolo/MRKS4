@@ -36,6 +36,6 @@ register / packet definitions AMD publishes in the Linux kernel's amdgpu headers
 | Stage | Goal | State |
 |---|---|---|
 | G0 | Name every GNM import of the test title (`docs/nids_extra.csv`) | done |
-| G1 | Driver without drawing: queues, submissions, sync packets (memory writes, waits, end-of-pipe events), flips of black frames; draws/dispatches counted, not rendered | in progress |
+| G1 | Driver without drawing: queues, submissions, sync packets (memory writes, waits, end-of-pipe events), flips of black frames; draws/dispatches counted, not rendered | done: the test title's main loop runs at 60 flips/s (`PS4RL_STATS=1` prints the rates) |
 | G2 | First pixels: detile and present flipped buffers (applying the port gamma the title set with sceVideoOutAdjustColor_); clears and DMA packets | |
 | G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | |

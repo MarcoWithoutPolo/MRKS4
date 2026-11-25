@@ -33,8 +33,8 @@
     {
       "name": "GPU command processing (stage G1)",
       "weight": 10,
-      "percent": 60,
-      "status": "in progress: frames submitted and flipped (black), draws counted; next: a DMA_DATA to registers"
+      "percent": 100,
+      "status": "done: the title runs its main loop at 60 flips/s (~2000 draws, ~38 dispatches per frame, counted not rendered)"
     },
     {
       "name": "First frame on screen (stage G2)",
@@ -94,7 +94,7 @@
         4
       ],
       "libSceGnmDriver": [
-        19,
+        20,
         85
       ],
       "libSceHttp": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceGnmDriver::sceGnmDrawIndexIndirect"
+    "stopped_at": "main loop at 60 flips/s, nothing rendered yet (stage G2)"
   }
 }

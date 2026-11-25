@@ -59,6 +59,7 @@ $r | Where-Object { $_ -match '^patch sites|^PE:|bound statically|imported funct
 # ---- 4. Run ---------------------------------------------------------------------------------
 $out = Join-Path $env:TEMP "ps4rl_title_out.txt"
 $err = Join-Path $env:TEMP "ps4rl_title_err.txt"
+$env:PS4RL_STATS = '1'  # frame-rate / draw counts every 5 s (libSceGnmDriver)
 $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -NoNewWindow -PassThru `
     -RedirectStandardOutput $out -RedirectStandardError $err
 $null = $p.Handle  # keep the handle so ExitCode stays readable

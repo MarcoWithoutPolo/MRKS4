@@ -4,6 +4,9 @@
 // buffer (if any) first, then the draw buffer. A flip is queued at submit time (the display
 // buffer's flip becomes pending) and completed by the queue once the commands ran.
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -29,6 +32,31 @@ gnm::GpuQueue& graphics_queue() {
     // and joining it then would hang. The process exit reclaims it.
     static gnm::GpuQueue* queue = new gnm::GpuQueue("graphics", gnm::pm4::kInterruptGfxEop);
     return *queue;
+}
+
+/// With PS4RL_STATS=1, prints the frame rate and the graphics queue's draw / dispatch counts
+/// every 5 seconds of flipping (diagnostic for the stages before frames are rendered).
+void report_stats(const gnm::CommandProcessor& cp) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("PS4RL_STATS");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    if (!enabled) return;
+    using clock = std::chrono::steady_clock;
+    static clock::time_point last = clock::now();
+    static uint64_t flips = 0, last_draws = 0;
+    ++flips;
+    const auto now = clock::now();
+    const double seconds = std::chrono::duration<double>(now - last).count();
+    if (seconds < 5.0) return;
+    std::fprintf(stderr, "[ps4] stats: %.1f flips/s, %llu draws (+%llu), %llu dispatches on the graphics queue\n",
+                 static_cast<double>(flips) / seconds, static_cast<unsigned long long>(cp.draws_skipped()),
+                 static_cast<unsigned long long>(cp.draws_skipped() - last_draws),
+                 static_cast<unsigned long long>(cp.dispatches_skipped()));
+    std::fflush(stderr);
+    last = now;
+    flips = 0;
+    last_draws = cp.draws_skipped();
 }
 
 /// Validates and collects the submission's buffers (byte sizes must be whole dwords).
@@ -84,6 +112,7 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
     graphics_queue().submit([buffers = std::move(buffers), handle, slot, flip_arg](gnm::CommandProcessor& cp) {
         run(cp, buffers);
         libSceVideoOut::complete_flip(handle, slot, flip_arg);
+        report_stats(cp);
     });
     return PS4_OK;
 }
