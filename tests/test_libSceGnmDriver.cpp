@@ -382,6 +382,20 @@ TEST_CASE(sceGnmSubmitAndFlipCommandBuffers_runs_the_frame_then_flips) {
     CHECK_EQ(vo::sceVideoOutIsFlipPending(h), vo::kErrorInvalidHandle);
 }
 
+TEST_CASE(sceGnmSetCsShaderWithModifier_writes_register_packets) {
+    uint32_t cmd[25];
+    const gd::CsStageRegisters cs{0x100, 0x2, 0x33, 0x44, 64, 1, 1};
+    CHECK_EQ(gd::sceGnmSetCsShaderWithModifier(cmd, 25, &cs, 0), PS4_OK);  // sceGnmSetCsShaderWithModifier
+    CHECK_EQ(cmd[0], type3(kSetShReg, 3));
+    CHECK_EQ(cmd[1], 0x20Cu);  // COMPUTE_PGM_LO - 0x2C00
+    CHECK_EQ(cmd[2], 0x100u);
+    CHECK_EQ(cmd[5], 0x212u);  // COMPUTE_PGM_RSRC1
+    CHECK_EQ(cmd[9], 0x207u);  // COMPUTE_NUM_THREAD_X
+    CHECK_EQ(cmd[10], 64u);
+    CHECK_EQ(cmd[13], type3(kNop, 11));  // padding to the 25 dwords the title reserves
+    CHECK_THROWS_WITH(gd::sceGnmSetCsShaderWithModifier(cmd, 25, &cs, 5), "modifiers");
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone

@@ -150,7 +150,7 @@
         2
       ],
       "libSceSystemService": [
-        4,
+        5,
         6
       ],
       "libSceUserService": [
@@ -166,11 +166,11 @@
         6
       ],
       "libkernel": [
-        115,
+        119,
         148
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceSystemService::sceSystemServiceHideSplashScreen"
+    "stopped_at": "libSceGnmDriver::sceGnmSetCsShaderWithModifier"
   }
 }

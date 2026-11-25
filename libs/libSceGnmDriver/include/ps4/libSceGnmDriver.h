@@ -71,6 +71,18 @@ inline constexpr uint32_t kDrawFlagPredicate = 1;
 /// Writes a DRAW_INDEX_AUTO packet (3 dwords, then a NOP; titles reserve 7) and returns 0.
 PS4_API int32_t sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count, uint32_t flags);
 
+/// The compute-shader stage registers: program address (>> 8, low/high), resource words and
+/// the thread-group size.
+struct CsStageRegisters {
+    uint32_t compute_pgm_lo, compute_pgm_hi, compute_pgm_rsrc1, compute_pgm_rsrc2;
+    uint32_t compute_num_thread_x, compute_num_thread_y, compute_num_thread_z;
+};
+static_assert(sizeof(CsStageRegisters) == 28);
+/// Writes the CS registers as three SET_SH_REG packets (13 dwords, then a NOP; titles reserve
+/// 25) and returns 0. Shader modifiers (non-zero) throw: not modelled yet.
+PS4_API int32_t sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32_t num_dwords, const CsStageRegisters* regs,
+                                              uint32_t modifier);
+
 /// Shader changes between draws (titles reserve the same 29 / 40 dwords). The console may
 /// skip unchanged state on this path; writing every stage register, as the Set* functions do,
 /// leaves the command processor in the same register state.

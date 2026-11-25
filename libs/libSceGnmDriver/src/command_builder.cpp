@@ -121,6 +121,19 @@ int32_t sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_c
     return PS4_OK;
 }
 
+int32_t sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32_t num_dwords, const CsStageRegisters* regs,
+                                      uint32_t modifier) {
+    namespace pm4 = gnm::pm4;
+    if (regs == nullptr) throw std::invalid_argument("sceGnmSetCsShaderWithModifier: null registers");
+    if (modifier != 0) throw std::runtime_error("sceGnmSetCsShaderWithModifier: shader modifiers are not modelled yet");
+    PacketWriter w("sceGnmSetCsShaderWithModifier", cmd, num_dwords);
+    w.sh(pm4::kComputePgmLo, {regs->compute_pgm_lo, regs->compute_pgm_hi});
+    w.sh(pm4::kComputePgmRsrc1, {regs->compute_pgm_rsrc1, regs->compute_pgm_rsrc2});
+    w.sh(pm4::kComputeNumThreadX, {regs->compute_num_thread_x, regs->compute_num_thread_y, regs->compute_num_thread_z});
+    w.finish();
+    return PS4_OK;
+}
+
 int32_t sceGnmUpdateVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier) {
     return sceGnmSetVsShader(cmd, num_dwords, regs, modifier);
 }
@@ -223,5 +236,12 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmUpdatePsShader350(uint32_t* cmd, uint32_t num
     return ps4::guest_call<&gd::sceGnmUpdatePsShader350>("sceGnmUpdatePsShader350", cmd, num_dwords, regs);
 }
 PS4_REGISTER_NID("mLVL7N7BVBg", "sceGnmUpdatePsShader350", sceGnmUpdatePsShader350);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32_t num_dwords,
+                                                           const gd::CsStageRegisters* regs, uint32_t modifier) {
+    return ps4::guest_call<&gd::sceGnmSetCsShaderWithModifier>("sceGnmSetCsShaderWithModifier", cmd, num_dwords, regs,
+                                                               modifier);
+}
+PS4_REGISTER_NID("Kx-h-nWQJ8A", "sceGnmSetCsShaderWithModifier", sceGnmSetCsShaderWithModifier);
 
 }  // extern "C"
