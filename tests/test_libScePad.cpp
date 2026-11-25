@@ -23,4 +23,16 @@ TEST_CASE(scePadInit_scePadOpen_and_scePadClose) {
     CHECK_EQ(pad::scePadClose(h), PS4_OK);
 }
 
+TEST_CASE(scePadSetLightBar_is_kept_with_the_port) {
+    CHECK_EQ(pad::scePadInit(), PS4_OK);
+    const int32_t h = pad::scePadOpen(1, pad::kPortTypeStandard, 0, nullptr);
+    const pad::PadColor c{13, 13, 13, 0};  // the test title's colour
+    CHECK_EQ(pad::scePadSetLightBar(h, &c), PS4_OK);  // scePadSetLightBar
+    CHECK_EQ(int{pad::pad_light_bar(h).g}, 13);
+    CHECK_EQ(pad::scePadSetLightBar(h + 1, &c), pad::kErrorInvalidHandle);
+    CHECK_THROWS_WITH(pad::scePadSetLightBar(h, nullptr), "null colour");
+    CHECK_EQ(pad::scePadClose(h), PS4_OK);
+    CHECK_EQ(int{pad::pad_light_bar(h).g}, 0);
+}
+
 int main() { return tf::run_all(); }

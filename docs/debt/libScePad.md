@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 3/13 -->
+<!-- progress: 4/13 -->
 
 - [x] `scePadClose` `6ncge5+l5Qs`
 - [ ] `scePadGetControllerInformation` `gjP9-KQzoUk`
@@ -16,7 +16,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `scePadResetLightBar` `DscD1i9HX1w`
 - [ ] `scePadResetOrientation` `rIZnR6eSpvk`
 - [ ] `scePadSetAngularVelocityDeadbandState` `r44mAxdSG+U`
-- [ ] `scePadSetLightBar` `RR4novUEENY`
+- [x] `scePadSetLightBar` `RR4novUEENY`
 - [ ] `scePadSetMotionSensorState` `clVvL4ZDntw`
 - [ ] `scePadSetTiltCorrectionState` `vDLMoJLde8I`
 - [ ] `scePadSetVibration` `yFVnOdGxvZY`

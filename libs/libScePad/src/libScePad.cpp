@@ -15,6 +15,7 @@ constexpr int32_t kMainPadHandle = 1;  // the logged-in user's standard port
 std::mutex g_lock;
 bool g_initialized = false;
 bool g_open = false;
+ps4::libScePad::PadColor g_light_bar{};
 
 }  // namespace
 
@@ -46,7 +47,21 @@ int32_t scePadClose(int32_t handle) {
     const std::lock_guard<std::mutex> guard(g_lock);
     if (handle != kMainPadHandle || !g_open) return kErrorInvalidHandle;
     g_open = false;
+    g_light_bar = {};
     return PS4_OK;
+}
+
+int32_t scePadSetLightBar(int32_t handle, const PadColor* color) {
+    if (color == nullptr) throw std::invalid_argument("scePadSetLightBar: null colour");
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainPadHandle || !g_open) return kErrorInvalidHandle;
+    g_light_bar = *color;
+    return PS4_OK;
+}
+
+PadColor pad_light_bar(int32_t handle) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    return handle == kMainPadHandle && g_open ? g_light_bar : PadColor{};
 }
 
 int32_t scePadReadState(int32_t, void*) {
@@ -77,6 +92,11 @@ PS4_API int32_t PS4_SYSV_ABI scePadReadState(int32_t handle, void* data) {
     return ps4::guest_call<&ps4::libScePad::scePadReadState>("scePadReadState", handle, data);
 }
 PS4_REGISTER_STUB("YndgXqQVV7c", "scePadReadState", scePadReadState);
+
+PS4_API int32_t PS4_SYSV_ABI scePadSetLightBar(int32_t handle, const ps4::libScePad::PadColor* color) {
+    return ps4::guest_call<&ps4::libScePad::scePadSetLightBar>("scePadSetLightBar", handle, color);
+}
+PS4_REGISTER_NID("RR4novUEENY", "scePadSetLightBar", scePadSetLightBar);
 
 }  // extern "C"
 

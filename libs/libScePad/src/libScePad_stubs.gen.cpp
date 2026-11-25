@@ -22,9 +22,6 @@ PS4_REGISTER_STUB("rIZnR6eSpvk", "scePadResetOrientation", scePadResetOrientatio
 namespace { int64_t impl_scePadSetAngularVelocityDeadbandState() { PS4_UNIMPLEMENTED("libScePad", "scePadSetAngularVelocityDeadbandState", "r44mAxdSG+U"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePadSetAngularVelocityDeadbandState() { return ::ps4::guest_call<&impl_scePadSetAngularVelocityDeadbandState>("scePadSetAngularVelocityDeadbandState"); }
 PS4_REGISTER_STUB("r44mAxdSG+U", "scePadSetAngularVelocityDeadbandState", scePadSetAngularVelocityDeadbandState);
-namespace { int64_t impl_scePadSetLightBar() { PS4_UNIMPLEMENTED("libScePad", "scePadSetLightBar", "RR4novUEENY"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePadSetLightBar() { return ::ps4::guest_call<&impl_scePadSetLightBar>("scePadSetLightBar"); }
-PS4_REGISTER_STUB("RR4novUEENY", "scePadSetLightBar", scePadSetLightBar);
 namespace { int64_t impl_scePadSetMotionSensorState() { PS4_UNIMPLEMENTED("libScePad", "scePadSetMotionSensorState", "clVvL4ZDntw"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePadSetMotionSensorState() { return ::ps4::guest_call<&impl_scePadSetMotionSensorState>("scePadSetMotionSensorState"); }
 PS4_REGISTER_STUB("clVvL4ZDntw", "scePadSetMotionSensorState", scePadSetMotionSensorState);

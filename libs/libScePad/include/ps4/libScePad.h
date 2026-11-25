@@ -22,6 +22,16 @@ PS4_API int32_t scePadInit();
 PS4_API int32_t scePadOpen(int32_t user_id, int32_t type, int32_t index, const void* param);
 /// Closes a port. kErrorInvalidHandle for anything but an open port's handle.
 PS4_API int32_t scePadClose(int32_t handle);
+
+/// ScePadLightBarParam / colour of the DualShock 4 light bar: red, green, blue, reserved.
+struct PadColor {
+    uint8_t r, g, b, reserved;
+};
+/// Sets the port's light bar colour. Host controllers have no light bar; the colour is kept
+/// with the port (pad_light_bar) for a backend that has one. kErrorInvalidHandle; NULL throws.
+PS4_API int32_t scePadSetLightBar(int32_t handle, const PadColor* color);
+/// The port's light bar colour (all zero before it is set or for a closed port).
+PS4_API PadColor pad_light_bar(int32_t handle);
 PS4_API int32_t scePadReadState(int32_t handle, void* data);
 
 }  // namespace ps4::libScePad
