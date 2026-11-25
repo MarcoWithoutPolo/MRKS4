@@ -732,8 +732,10 @@ TEST_CASE(sceKernelOpen_read_lseek_pread_on_the_read_only_app0) {
     CHECK(kernel::translate_path("/app0/sub/../../../a.txt") == tree.root / "app0" / "a.txt");
     CHECK_THROWS_WITH(kernel::sceKernelOpen("/hostapp/x", 0, 0), "mount /hostapp is not modelled");
     CHECK_THROWS_WITH(kernel::sceKernelOpen("relative.txt", 0, 0), "relative path");
-    kernel::unmount_all();
+    CHECK(kernel::unmount("/app0"));  // unmount: one mount at a time
+    CHECK(!kernel::unmount("/app0"));
     CHECK_THROWS_WITH(kernel::sceKernelStat("/app0/a.txt", &st), "relink with --app0");
+    kernel::unmount_all();
 }
 
 TEST_CASE(sceKernelWrite_and_friends_on_a_writable_mount) {

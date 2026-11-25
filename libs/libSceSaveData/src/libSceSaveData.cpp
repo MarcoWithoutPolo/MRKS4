@@ -6,18 +6,25 @@
 #include <atomic>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "ps4/libSceUserService.h"
+#include "ps4/libkernel.h"
 #include "ps4/libkernel_runtime.h"
 
 namespace {
 std::atomic<bool> g_initialized{false};
 std::mutex g_root_lock;
 std::filesystem::path g_root;  // empty: next to the executable
+
+std::mutex g_mounts_lock;
+std::map<int, std::string> g_mounts;  // N of "/savedataN" -> "<user>/<dir>"
+
+std::string mount_name(int slot) { return "/savedata" + std::to_string(slot); }
 }  // namespace
 
 // ---- Native implementations -------------------------------------------------
@@ -129,6 +136,112 @@ int32_t sceSaveDataDirNameSearch(const DirNameSearchCond* cond, DirNameSearchRes
     return PS4_OK;
 }
 
+namespace {
+
+void check_user(const char* fn, int32_t user_id) {
+    if (!g_initialized) throw std::runtime_error(std::string(fn) + ": save data is not initialized");
+    if (user_id != libSceUserService::kUserId) {
+        throw std::invalid_argument(std::string(fn) + ": user " + std::to_string(user_id) + " is not logged in");
+    }
+}
+
+std::string dir_name(const char* fn, const DirName* name) {
+    if (name == nullptr) throw std::invalid_argument(std::string(fn) + ": no directory name");
+    const char* end = static_cast<const char*>(std::memchr(name->data, '\0', sizeof name->data));
+    if (end == nullptr || end == name->data) {
+        throw std::invalid_argument(std::string(fn) + ": directory name is empty or not terminated");
+    }
+    std::string s(name->data, end);
+    if (s.find_first_of("/\\:.") != std::string::npos) {
+        throw std::invalid_argument(std::string(fn) + ": directory name '" + s + "' is not valid");
+    }
+    return s;
+}
+
+}  // namespace
+
+int32_t sceSaveDataMount2(const Mount2* mount, MountResult* result) {
+    if (mount == nullptr || result == nullptr) throw std::invalid_argument("sceSaveDataMount2: null argument");
+    check_user("sceSaveDataMount2", mount->user_id);
+    const std::string name = dir_name("sceSaveDataMount2", mount->dir_name);
+    const uint32_t mode = mount->mount_mode;
+    if ((mode & (kMountModeDestructOff | kMountModeCopyIcon)) != 0) {
+        throw std::runtime_error("sceSaveDataMount2: mount mode " + std::to_string(mode) + " is not modelled yet");
+    }
+    if ((mode & ~(kMountModeReadOnly | kMountModeReadWrite | kMountModeCreate | kMountModeCreate2)) != 0 ||
+        ((mode & kMountModeReadOnly) != 0) == ((mode & kMountModeReadWrite) != 0) ||
+        ((mode & kMountModeCreate) != 0 && (mode & kMountModeCreate2) != 0)) {
+        throw std::invalid_argument("sceSaveDataMount2: mount mode " + std::to_string(mode));
+    }
+    const std::string key = std::to_string(mount->user_id) + "/" + name;
+    const std::filesystem::path host = save_root() / std::to_string(mount->user_id) / name;
+    const std::lock_guard<std::mutex> guard(g_mounts_lock);
+    for (const auto& [slot, k] : g_mounts) {
+        if (k == key) throw std::runtime_error("sceSaveDataMount2: '" + name + "' is already mounted (error code not modelled)");
+    }
+    int slot = 0;
+    while (g_mounts.count(slot) != 0) ++slot;
+    if (slot >= kMaxMounts) throw std::runtime_error("sceSaveDataMount2: all 16 mount points are in use (error code not modelled)");
+    std::error_code ec;
+    const bool exists = std::filesystem::is_directory(host, ec);
+    if (exists && (mode & kMountModeCreate) != 0) {
+        throw std::runtime_error("sceSaveDataMount2: CREATE but '" + name + "' exists (error code not modelled)");
+    }
+    if (!exists) {
+        if ((mode & (kMountModeCreate | kMountModeCreate2)) == 0) {
+            throw std::runtime_error("sceSaveDataMount2: '" + name + "' does not exist (error code not modelled)");
+        }
+        std::filesystem::create_directories(host, ec);
+        if (ec) throw std::runtime_error("sceSaveDataMount2: cannot create " + host.string() + ": " + ec.message());
+    }
+    const std::string point = mount_name(slot);
+    libkernel::mount(point, host, (mode & kMountModeReadOnly) != 0);
+    g_mounts.emplace(slot, key);
+    std::memset(result, 0, sizeof *result);
+    std::memcpy(result->mount_point.data, point.data(), point.size());
+    return PS4_OK;
+}
+
+int32_t sceSaveDataUmount(const MountPoint* mount_point) {
+    if (mount_point == nullptr) throw std::invalid_argument("sceSaveDataUmount: null argument");
+    const char* end = static_cast<const char*>(std::memchr(mount_point->data, '\0', sizeof mount_point->data));
+    if (end == nullptr) throw std::invalid_argument("sceSaveDataUmount: mount point is not terminated");
+    const std::string point(mount_point->data, end);
+    const std::lock_guard<std::mutex> guard(g_mounts_lock);
+    for (auto it = g_mounts.begin(); it != g_mounts.end(); ++it) {
+        if (mount_name(it->first) != point) continue;
+        libkernel::unmount(point);
+        g_mounts.erase(it);
+        return PS4_OK;
+    }
+    throw std::runtime_error("sceSaveDataUmount: '" + point + "' is not mounted (error code not modelled)");
+}
+
+int32_t sceSaveDataDelete(const Delete* del) {
+    if (del == nullptr) throw std::invalid_argument("sceSaveDataDelete: null argument");
+    check_user("sceSaveDataDelete", del->user_id);
+    if (del->title_id != nullptr) throw std::runtime_error("sceSaveDataDelete: other titles' saves are not modelled yet");
+    const std::string name = dir_name("sceSaveDataDelete", del->dir_name);
+    const std::string key = std::to_string(del->user_id) + "/" + name;
+    const std::lock_guard<std::mutex> guard(g_mounts_lock);
+    for (const auto& [slot, k] : g_mounts) {
+        if (k == key) throw std::runtime_error("sceSaveDataDelete: '" + name + "' is mounted (error code not modelled)");
+    }
+    const std::filesystem::path host = save_root() / std::to_string(del->user_id) / name;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(host, ec)) {
+        throw std::runtime_error("sceSaveDataDelete: '" + name + "' does not exist (error code not modelled)");
+    }
+    std::filesystem::remove_all(host, ec);
+    if (ec) throw std::runtime_error("sceSaveDataDelete: cannot remove " + host.string() + ": " + ec.message());
+    return PS4_OK;
+}
+
+int mounted_count() {
+    const std::lock_guard<std::mutex> guard(g_mounts_lock);
+    return static_cast<int>(g_mounts.size());
+}
+
 }  // namespace ps4::libSceSaveData
 
 // ---- Guest entry points -------------------------------------------------------
@@ -151,6 +264,21 @@ PS4_API int32_t PS4_SYSV_ABI sceSaveDataDirNameSearch(const ps4::libSceSaveData:
     return ps4::guest_call<&ps4::libSceSaveData::sceSaveDataDirNameSearch>("sceSaveDataDirNameSearch", cond, result);
 }
 PS4_REGISTER_NID("dyIhnXq-0SM", "sceSaveDataDirNameSearch", sceSaveDataDirNameSearch);
+
+PS4_API int32_t PS4_SYSV_ABI sceSaveDataMount2(const sd::Mount2* mount, sd::MountResult* result) {
+    return ps4::guest_call<&sd::sceSaveDataMount2>("sceSaveDataMount2", mount, result);
+}
+PS4_REGISTER_NID("0z45PIH+SNI", "sceSaveDataMount2", sceSaveDataMount2);
+
+PS4_API int32_t PS4_SYSV_ABI sceSaveDataUmount(const sd::MountPoint* mount_point) {
+    return ps4::guest_call<&sd::sceSaveDataUmount>("sceSaveDataUmount", mount_point);
+}
+PS4_REGISTER_NID("BMR4F-Uek3E", "sceSaveDataUmount", sceSaveDataUmount);
+
+PS4_API int32_t PS4_SYSV_ABI sceSaveDataDelete(const sd::Delete* del) {
+    return ps4::guest_call<&sd::sceSaveDataDelete>("sceSaveDataDelete", del);
+}
+PS4_REGISTER_NID("S1GkePI17zQ", "sceSaveDataDelete", sceSaveDataDelete);
 
 }  // extern "C"
 

@@ -253,6 +253,8 @@ static_assert(offsetof(KernelStat, st_size) == 72 && offsetof(KernelStat, st_bir
 /// Maps guest paths "/<name>/..." to `host`/... (`guest_root` is "/<name>").
 PS4_API void mount(const std::string& guest_root, const std::filesystem::path& host, bool read_only);
 PS4_API void unmount_all();
+/// Removes one mount; false when `guest_root` is not mounted.
+PS4_API bool unmount(const std::string& guest_root);
 /// Host path for a guest path ("." / ".." resolved inside the mount). Throws for unmounted or
 /// relative paths.
 PS4_API std::filesystem::path translate_path(const char* guest);

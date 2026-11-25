@@ -8,6 +8,7 @@
 #include <fstream>
 #include <string>
 #include "ps4/libSceSaveData.h"
+#include "ps4/libkernel.h"
 #include "test_framework.hpp"
 
 namespace sd = ps4::libSceSaveData;
@@ -24,7 +25,7 @@ TEST_CASE(sceSaveDataInitialize3_and_sceSaveDataTerminate) {
     const ps4::NidEntry* table = ps4_libSceSaveData_nid_table(&count);
     int implemented = 0;
     for (std::size_t i = 0; i < count; ++i) implemented += table[i].implemented ? 1 : 0;
-    CHECK_EQ(implemented, 3);  // Initialize3, Terminate, DirNameSearch
+    CHECK_EQ(implemented, 6);  // Initialize3, Terminate, DirNameSearch, Mount2, Umount, Delete
 }
 
 TEST_CASE(sceSaveDataDirNameSearch_lists_save_directories) {
@@ -94,6 +95,77 @@ TEST_CASE(sceSaveDataDirNameSearch_lists_save_directories) {
     CHECK_EQ(sd::sceSaveDataTerminate(), PS4_OK);
     cond.user_id = 1;
     CHECK_THROWS_WITH(sd::sceSaveDataDirNameSearch(&cond, &res), "not initialized");
+    sd::set_save_root({});
+    fs::remove_all(root);
+}
+
+TEST_CASE(sceSaveDataMount2_sceSaveDataUmount_sceSaveDataDelete) {
+    namespace fs = std::filesystem;
+    namespace kernel = ps4::libkernel;
+    const fs::path root = fs::temp_directory_path() / "ps4rl_savedata_mount_test";
+    fs::remove_all(root);
+    sd::set_save_root(root);
+    CHECK_EQ(sd::sceSaveDataInitialize3(nullptr), PS4_OK);
+
+    // The test title's first launch: no save yet, mount it read/write with CREATE.
+    sd::DirName name{};
+    std::strcpy(name.data, "SAVEDATA00");
+    sd::Mount2 m{};
+    m.user_id = 1;
+    m.dir_name = &name;
+    m.blocks = 96;
+    m.mount_mode = sd::kMountModeReadWrite | sd::kMountModeCreate;
+    sd::MountResult res{};
+    CHECK_EQ(sd::sceSaveDataMount2(&m, &res), PS4_OK);  // sceSaveDataMount2
+    CHECK_EQ(std::string(res.mount_point.data), std::string("/savedata0"));
+    CHECK_EQ(res.required_blocks, 0u);
+    CHECK(fs::is_directory(root / "1" / "SAVEDATA00"));
+    const int32_t fd = kernel::sceKernelOpen("/savedata0/game.sav", kernel::kOpenCreate | kernel::kOpenReadWrite, 0666);
+    CHECK(fd >= 3);
+    CHECK_EQ(kernel::sceKernelClose(fd), PS4_OK);
+    CHECK(fs::exists(root / "1" / "SAVEDATA00" / "game.sav"));
+    CHECK_THROWS_WITH(sd::sceSaveDataMount2(&m, &res), "already mounted");
+    CHECK_THROWS_WITH(sd::sceSaveDataDelete(nullptr), "null argument");
+
+    // A second save mounts at the next point; read-only mounts refuse writes.
+    sd::DirName other{};
+    std::strcpy(other.data, "OPTIONS");
+    sd::Mount2 ro = m;
+    ro.dir_name = &other;
+    ro.mount_mode = sd::kMountModeReadOnly;
+    CHECK_THROWS_WITH(sd::sceSaveDataMount2(&ro, &res), "does not exist");
+    ro.mount_mode = sd::kMountModeReadOnly | sd::kMountModeCreate2;
+    CHECK_EQ(sd::sceSaveDataMount2(&ro, &res), PS4_OK);
+    CHECK_EQ(std::string(res.mount_point.data), std::string("/savedata1"));
+    CHECK_EQ(sd::mounted_count(), 2);
+    CHECK(kernel::sceKernelOpen("/savedata1/x", kernel::kOpenCreate | kernel::kOpenReadWrite, 0666) < 0);  // EROFS
+    CHECK_EQ(sd::sceSaveDataUmount(&res.mount_point), PS4_OK);  // sceSaveDataUmount
+
+    sd::MountPoint first{};
+    std::strcpy(first.data, "/savedata0");
+    sd::Delete del{};
+    del.user_id = 1;
+    del.dir_name = &name;
+    CHECK_THROWS_WITH(sd::sceSaveDataDelete(&del), "is mounted");
+    CHECK_EQ(sd::sceSaveDataUmount(&first), PS4_OK);
+    CHECK_EQ(sd::mounted_count(), 0);
+    CHECK_THROWS_WITH(sd::sceSaveDataUmount(&first), "not mounted");
+    CHECK_THROWS_WITH(kernel::translate_path("/savedata0/game.sav"), "mount /savedata0");
+    m.mount_mode = sd::kMountModeReadWrite | sd::kMountModeCreate;
+    CHECK_THROWS_WITH(sd::sceSaveDataMount2(&m, &res), "exists");
+    CHECK_EQ(sd::sceSaveDataDelete(&del), PS4_OK);  // sceSaveDataDelete
+    CHECK(!fs::exists(root / "1" / "SAVEDATA00"));
+    CHECK_THROWS_WITH(sd::sceSaveDataDelete(&del), "does not exist");
+
+    m.mount_mode = sd::kMountModeReadOnly | sd::kMountModeReadWrite;
+    CHECK_THROWS_WITH(sd::sceSaveDataMount2(&m, &res), "mount mode 3");
+    m.mount_mode = sd::kMountModeReadWrite | sd::kMountModeCopyIcon;
+    CHECK_THROWS_WITH(sd::sceSaveDataMount2(&m, &res), "not modelled");
+    std::strcpy(name.data, "../x");
+    m.mount_mode = sd::kMountModeReadWrite;
+    CHECK_THROWS_WITH(sd::sceSaveDataMount2(&m, &res), "not valid");
+
+    CHECK_EQ(sd::sceSaveDataTerminate(), PS4_OK);
     sd::set_save_root({});
     fs::remove_all(root);
 }

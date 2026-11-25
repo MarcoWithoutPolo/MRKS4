@@ -51,7 +51,7 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `████████░░░░░░░░░░░░` 40.0% |
 
-Last run (2026-11-25): stops at `libSceGnmDriver::sceGnmDrawIndex`.
+Last run (2026-11-25): stops at `libSceSaveData::sceSaveDataMount2`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 
@@ -64,7 +64,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libSceCommonDialog](docs/debt/libSceCommonDialog.md) | 1 / 1 | `████████████████████` 100.0% |
 | [libSceDiscMap](docs/debt/libSceDiscMap.md) | 2 / 2 | `████████████████████` 100.0% |
 | libSceErrorDialog (no library yet) | 0 / 4 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 18 / 85 | `████░░░░░░░░░░░░░░░░` 21.2% |
+| [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 19 / 85 | `████░░░░░░░░░░░░░░░░` 22.4% |
 | [libSceHttp](docs/debt/libSceHttp.md) | 8 / 18 | `█████████░░░░░░░░░░░` 44.4% |
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 17 | `█░░░░░░░░░░░░░░░░░░░` 5.9% |
 | libSceMsgDialog (no library yet) | 0 / 3 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
@@ -83,7 +83,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 13 | `█████████████████░░░` 84.6% |
 | Bound to bundled modules (dlcldr, libSceFios2, libc) | 148 | relinked |
-| **All imports** | **384 / 590** | `█████████████░░░░░░░` 65.1% |
+| **All imports** | **385 / 590** | `█████████████░░░░░░░` 65.3% |
 <!-- title-progress:end -->
 
 ## Library progress
@@ -111,14 +111,14 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 14 | `██████████░░░░░░░░░░` 50.0% |
 | [libScePad](docs/debt/libScePad.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
-| [libSceSaveData](docs/debt/libSceSaveData.md) | 3 / 13 | `█████░░░░░░░░░░░░░░░` 23.1% |
+| [libSceSaveData](docs/debt/libSceSaveData.md) | 6 / 13 | `█████████░░░░░░░░░░░` 46.2% |
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 5 / 12 | `████████░░░░░░░░░░░░` 41.7% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 35 | `██████░░░░░░░░░░░░░░` 31.4% |
-| **All libraries** | **255 / 2985** | `██░░░░░░░░░░░░░░░░░░` 8.5% |
+| **All libraries** | **258 / 2985** | `██░░░░░░░░░░░░░░░░░░` 8.6% |
 <!-- library-progress:end -->
 
 ## Build

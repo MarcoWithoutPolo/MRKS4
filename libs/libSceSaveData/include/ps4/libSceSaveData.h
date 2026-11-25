@@ -72,6 +72,65 @@ static_assert(sizeof(DirNameSearchResult) == 56);
 /// for parameters or block information throw (not modelled yet).
 PS4_API int32_t sceSaveDataDirNameSearch(const DirNameSearchCond* cond, DirNameSearchResult* result);
 
+// SCE_SAVE_DATA_MOUNT_MODE_*.
+inline constexpr uint32_t kMountModeReadOnly = 1, kMountModeReadWrite = 2, kMountModeCreate = 4,
+                          kMountModeDestructOff = 8, kMountModeCopyIcon = 16, kMountModeCreate2 = 32;
+inline constexpr int kMaxMounts = 16;  // SCE_SAVE_DATA_MOUNT_MAX_COUNT
+
+/// SceSaveDataMountPoint: "/savedata0" .. "/savedata15".
+struct MountPoint {
+    char data[16];
+};
+
+/// SceSaveDataMount2 (64 bytes).
+struct Mount2 {
+    int32_t user_id;
+    uint32_t padding0;
+    const DirName* dir_name;
+    uint64_t blocks;  // size to reserve when creating, in 32 KiB blocks
+    uint32_t mount_mode;
+    uint8_t reserved[32];
+    uint32_t padding1;
+};
+static_assert(sizeof(Mount2) == 64);
+
+#pragma pack(push, 1)
+/// SceSaveDataMountResult (60 bytes, packed).
+struct MountResult {
+    MountPoint mount_point;
+    uint64_t required_blocks;  // blocks missing when there is no room
+    uint32_t progress;
+    uint8_t reserved[32];
+};
+#pragma pack(pop)
+static_assert(sizeof(MountResult) == 60);
+
+/// SceSaveDataDelete (64 bytes).
+struct Delete {
+    int32_t user_id;
+    int32_t padding0;
+    const TitleId* title_id;  // NULL: this title
+    const DirName* dir_name;
+    uint32_t unused;
+    uint8_t reserved[32];
+    int32_t padding1;
+};
+static_assert(sizeof(Delete) == 64);
+
+/// Mounts save directory `dir_name` of the logged-in user at the first free "/savedataN".
+/// Exactly one of READ_ONLY / READ_WRITE; CREATE makes a new save, CREATE2 makes one or
+/// mounts the one there. The host has room, so required_blocks is 0 and `blocks` is not
+/// reserved. Cases whose PS4 error code we do not know throw: CREATE on an existing save,
+/// a missing save without CREATE/CREATE2, a save mounted twice, a 17th mount, and the
+/// DESTRUCT_OFF / COPY_ICON modes (not modelled yet).
+PS4_API int32_t sceSaveDataMount2(const Mount2* mount, MountResult* result);
+/// Unmounts a mount point returned by sceSaveDataMount2; unknown mount points throw.
+PS4_API int32_t sceSaveDataUmount(const MountPoint* mount_point);
+/// Deletes a save directory of this title. A missing or mounted save throws (code not known).
+PS4_API int32_t sceSaveDataDelete(const Delete* del);
+/// Mount points in use (tests).
+PS4_API int mounted_count();
+
 }  // namespace ps4::libSceSaveData
 
 PS4_DECLARE_NID_TABLE(libSceSaveData);

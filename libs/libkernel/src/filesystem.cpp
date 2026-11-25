@@ -256,6 +256,11 @@ void unmount_all() {
     g_mounts.clear();
 }
 
+bool unmount(const std::string& guest_root) {
+    const std::lock_guard<std::mutex> guard(g_mount_lock);
+    return g_mounts.erase(guest_root) != 0;
+}
+
 fs::path translate_path(const char* guest) { return resolve(guest).host; }
 
 // ---- files ----------------------------------------------------------------------------------------
