@@ -61,11 +61,16 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     ring.put({type3(kNop, 2), 0xDEAD, 0xBEEF});
     ring.put({type3(kIndirectBuffer, 3), lo(ib), hi(ib) & 0xFFFF, n});
     ring.put({type3(kSetShReg, 3), 0x10, 7, 8});
+    // RELEASE_MEM with an interrupt (INT_SEL 2): raises compute pipe 0's source after writing.
+    ring.put({type3(kReleaseMem, 6), 0, (1u << 29) | (2u << 24), lo(out + 3), hi(out + 3), 77, 0});
+    const uint64_t interrupts_before = gd::gpu_interrupts(0);
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);  // sceGnmDingDong
     gd::wait_gpu_idle();
     CHECK_EQ(out[0], 11u);
     CHECK_EQ(out[1], 22u);
     CHECK_EQ(label, uint64_t{0x0123456789ABCDEFull});
+    CHECK_EQ(out[3], 77u);
+    CHECK_EQ(gd::gpu_interrupts(0), interrupts_before + 1);
     CHECK_EQ(ring.read_ptr, ring.wp);
 
     // WAIT_REG_MEM blocks the queue until the CPU writes the awaited value.

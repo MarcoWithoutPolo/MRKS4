@@ -25,7 +25,9 @@ namespace ps4::gnm {
 class CommandProcessor {
 public:
     /// `stop` (may be null) aborts a WAIT_REG_MEM that is still waiting when it turns true.
-    CommandProcessor(std::string name, const std::atomic<bool>* stop);
+    /// `interrupt_source`: the event id this queue's end-of-pipe interrupts raise
+    /// (pm4::kInterruptCompute0 + pipe, or pm4::kInterruptGfxEop).
+    CommandProcessor(std::string name, const std::atomic<bool>* stop, uint32_t interrupt_source);
 
     void execute(const uint32_t* dwords, std::size_t count);
 
@@ -46,6 +48,7 @@ private:
 
     std::string name_;
     const std::atomic<bool>* stop_;
+    uint32_t interrupt_source_;
     std::vector<uint32_t> regs_;
     uint64_t draws_skipped_ = 0;
     uint64_t dispatches_skipped_ = 0;
@@ -58,7 +61,7 @@ class GpuQueue {
 public:
     using Job = std::function<void(CommandProcessor&)>;
 
-    explicit GpuQueue(std::string name);
+    GpuQueue(std::string name, uint32_t interrupt_source);
     ~GpuQueue();
     GpuQueue(const GpuQueue&) = delete;
     GpuQueue& operator=(const GpuQueue&) = delete;
@@ -81,6 +84,15 @@ private:
     std::exception_ptr error_;
     std::thread thread_;
 };
+
+/// End-of-pipe interrupts. A queue raises its source id when a packet asks for an
+/// interrupt; listeners registered for that id (sceGnmAddEqEvent) are told. With no listener
+/// an interrupt has no effect, as on the hardware. Counted per source for tests.
+using InterruptListener = std::function<void(uint32_t source)>;
+int add_interrupt_listener(InterruptListener listener);
+void remove_interrupt_listener(int id);
+void raise_interrupt(uint32_t source);
+uint64_t interrupts_raised(uint32_t source);
 
 /// The GPU's global data share (shared by every queue; see pm4::kGdsBytes). Tests read it.
 uint8_t* gds();

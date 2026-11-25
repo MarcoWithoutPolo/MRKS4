@@ -19,6 +19,9 @@ no code is taken from other drivers or emulators (AGENTS.md §1).
   guest addresses, so a GPU address is a host pointer.
 - **Queues.** Each hardware queue (the graphics ring, every mapped compute ring) is a thread
   that runs its work in submission order, like a GPU consuming a ring asynchronously.
+- **Interrupts.** A packet that asks for an end-of-pipe interrupt raises its queue's source
+  (compute pipe *p*: event id *p*; graphics end of pipe: 0x40) after its memory write. Listeners
+  registered with `sceGnmAddEqEvent` hear it; with none, as on the hardware, nothing happens.
 - **Failures.** An unknown or unsupported packet throws; on a queue thread that aborts the
   process with `[ps4] FATAL: GPU queue ...` (tests make it non-fatal and read it back).
 - **Shaders** (stage G3) are translated from GCN to SPIR-V when first used and cached, because

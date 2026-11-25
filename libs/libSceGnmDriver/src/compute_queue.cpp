@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "gpu.hpp"
+#include "pm4.hpp"
 #include "ps4/libSceGnmDriver.h"
 
 namespace {
@@ -71,7 +72,8 @@ int32_t sceGnmMapComputeQueue(uint32_t pipe_id, uint32_t queue_id, void* ring_ba
     q->size_dw = ring_size_dw;
     q->read_ptr = static_cast<volatile uint32_t*>(read_ptr);
     *q->read_ptr = 0;
-    q->worker = std::make_unique<gnm::GpuQueue>("compute " + std::to_string(pipe_id) + "." + std::to_string(queue_id));
+    q->worker = std::make_unique<gnm::GpuQueue>("compute " + std::to_string(pipe_id) + "." + std::to_string(queue_id),
+                                                gnm::pm4::kInterruptCompute0 + pipe_id);
     const uint32_t id = g_next_id++;
     g_queues.emplace(id, std::move(q));
     return static_cast<int32_t>(id);
@@ -120,6 +122,8 @@ void wait_gpu_idle() {
 }
 
 void set_gpu_errors_fatal(bool fatal) { gnm::set_errors_fatal(fatal); }
+
+uint64_t gpu_interrupts(uint32_t source) { return gnm::interrupts_raised(source); }
 
 }  // namespace ps4::libSceGnmDriver
 

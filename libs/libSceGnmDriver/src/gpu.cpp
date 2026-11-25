@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -17,6 +18,10 @@ namespace ps4::gnm {
 namespace {
 
 std::atomic<bool> g_errors_fatal{true};
+std::mutex g_interrupt_lock;
+std::map<int, InterruptListener> g_listeners;
+std::map<uint32_t, uint64_t> g_interrupts;
+int g_next_listener = 1;
 std::mutex g_gds_lock;
 uint8_t g_gds[pm4::kGdsBytes];
 
@@ -33,12 +38,40 @@ constexpr std::size_t kRegisterCount = 0x10000;
 
 void set_errors_fatal(bool fatal) { g_errors_fatal = fatal; }
 uint8_t* gds() { return g_gds; }
+
+int add_interrupt_listener(InterruptListener listener) {
+    const std::lock_guard<std::mutex> guard(g_interrupt_lock);
+    const int id = g_next_listener++;
+    g_listeners.emplace(id, std::move(listener));
+    return id;
+}
+
+void remove_interrupt_listener(int id) {
+    const std::lock_guard<std::mutex> guard(g_interrupt_lock);
+    g_listeners.erase(id);
+}
+
+void raise_interrupt(uint32_t source) {
+    std::vector<InterruptListener> listeners;
+    {
+        const std::lock_guard<std::mutex> guard(g_interrupt_lock);
+        ++g_interrupts[source];
+        for (const auto& [id, l] : g_listeners) listeners.push_back(l);
+    }
+    for (const auto& l : listeners) l(source);
+}
+
+uint64_t interrupts_raised(uint32_t source) {
+    const std::lock_guard<std::mutex> guard(g_interrupt_lock);
+    const auto it = g_interrupts.find(source);
+    return it == g_interrupts.end() ? 0 : it->second;
+}
 bool errors_fatal() { return g_errors_fatal; }
 
 // ---- CommandProcessor --------------------------------------------------------
 
-CommandProcessor::CommandProcessor(std::string name, const std::atomic<bool>* stop)
-    : name_(std::move(name)), stop_(stop), regs_(kRegisterCount, 0) {}
+CommandProcessor::CommandProcessor(std::string name, const std::atomic<bool>* stop, uint32_t interrupt_source)
+    : name_(std::move(name)), stop_(stop), interrupt_source_(interrupt_source), regs_(kRegisterCount, 0) {}
 
 void CommandProcessor::fail(const std::string& what) const {
     throw std::runtime_error("GPU " + name_ + ": " + what + " (PM4 opcode " + hex(current_op_) + ")");
@@ -126,7 +159,7 @@ void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t
             break;
         default: fail("end-of-pipe data select " + std::to_string(data_sel) + " is not modelled yet");
     }
-    if (int_sel != pm4::kIntSelNone) fail("end-of-pipe interrupts (graphics events) are not modelled yet");
+    if (int_sel != pm4::kIntSelNone) raise_interrupt(interrupt_source_);  // after the data write
 }
 
 void CommandProcessor::driver_command(uint32_t command) {
@@ -252,7 +285,8 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
 
 // ---- GpuQueue ----------------------------------------------------------------
 
-GpuQueue::GpuQueue(std::string name) : name_(std::move(name)), cp_(name_, &stop_), thread_([this] { run(); }) {}
+GpuQueue::GpuQueue(std::string name, uint32_t interrupt_source)
+    : name_(std::move(name)), cp_(name_, &stop_, interrupt_source), thread_([this] { run(); }) {}
 
 GpuQueue::~GpuQueue() {
     {

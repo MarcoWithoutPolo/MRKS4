@@ -64,6 +64,8 @@ PS4_API void wait_gpu_idle();
 /// GPU failures abort the process by default (like guest failures); tests turn that off to
 /// see them from wait_gpu_idle().
 PS4_API void set_gpu_errors_fatal(bool fatal);
+/// End-of-pipe interrupts raised so far by a source (compute pipe p: p; graphics: 0x40).
+PS4_API uint64_t gpu_interrupts(uint32_t source);
 
 }  // namespace ps4::libSceGnmDriver
 

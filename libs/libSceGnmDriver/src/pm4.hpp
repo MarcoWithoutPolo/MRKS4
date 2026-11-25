@@ -67,6 +67,11 @@ inline constexpr uint32_t kDataSel64 = 2;
 inline constexpr uint32_t kDataSelGpuClock = 3;
 inline constexpr uint32_t kIntSelNone = 0;
 
+// Interrupt sources, as Gnm equeue event ids: compute pipe p's RELEASE_MEM raises p, the
+// graphics ring's end of pipe raises 0x40.
+inline constexpr uint32_t kInterruptCompute0 = 0x00;
+inline constexpr uint32_t kInterruptGfxEop = 0x40;
+
 // ---- Driver-private packets ----------------------------------------------------
 // Commands that only this driver's command processor executes, written by sceGnm* functions
 // into title command buffers: a NOP whose body is [kDriverTag, command]. Real hardware would
