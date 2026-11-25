@@ -53,11 +53,16 @@ inline constexpr uint32_t kWriteDstTcL2 = 2;
 inline constexpr uint32_t kWriteDstGds = 3;
 inline constexpr uint32_t kWriteDstMemoryAsync = 5;
 
-// DMA_DATA: control dword SRC_SEL bits 30:29, DST_SEL bits 21:20; command dword BYTE_COUNT
-// bits 20:0, SAS bit 26 / DAS bit 27 (register address space), SAIC bit 28 / DAIC bit 29 (no
-// address increment).
+// DMA_DATA (layout as in the Linux amdgpu CIK header): control dword SRC_SEL bits 30:29,
+// DST_SEL bits 21:20, CP_SYNC bit 31; command dword BYTE_COUNT bits 20:0, SAS bit 26 / DAS
+// bit 27 (1 = register space), SAIC bit 28 / DAIC bit 29 (taken as 1 = no address increment).
 inline constexpr uint32_t kDmaSrcAddress = 0, kDmaSrcGds = 1, kDmaSrcData = 2, kDmaSrcAddressL2 = 3;
 inline constexpr uint32_t kDmaDstAddress = 0, kDmaDstGds = 1, kDmaDstAddressL2 = 3;
+
+/// CP_DMA_READ_TAGS (byte address 0x3022C, dword register 0xC08B). A DMA from memory into this
+/// register, without destination increment, only makes the command processor read the memory:
+/// it prefetches it into the GPU's L2 cache.
+inline constexpr uint64_t kCpDmaReadTagsByte = 0x3022C;
 
 /// Global data share: on-chip memory shared by all queues (shader counters, append buffers).
 inline constexpr uint32_t kGdsBytes = 64 * 1024;
@@ -69,10 +74,12 @@ enum class Compare : uint32_t { Always = 0, Less = 1, LessEqual = 2, Equal = 3, 
 inline constexpr uint32_t kDataSelNone = 0;
 inline constexpr uint32_t kDataSelLow32 = 1;
 inline constexpr uint32_t kDataSel64 = 2;
-inline constexpr uint32_t kDataSelGlobalClock = 3;  // 64-bit global (reference) clock counter
-inline constexpr uint32_t kDataSelCoreClock = 4;    // 64-bit GPU core clock counter
-inline constexpr uint64_t kGlobalClockHz = 100000000;  // GCN reference clock
-inline constexpr uint64_t kCoreClockHz = 800000000;    // PS4 GPU core clock
+inline constexpr uint32_t kDataSelGpuCounter = 3;     // "send 64bit GPU counter value"
+inline constexpr uint32_t kDataSelSystemCounter = 4;  // "send 64bit sys counter value"
+// The counters' rates are our model (not in our references): the GPU counter at the PS4 GPU's
+// 800 MHz core clock, the system counter at a 100 MHz reference clock.
+inline constexpr uint64_t kGpuCounterHz = 800000000;
+inline constexpr uint64_t kSystemCounterHz = 100000000;
 inline constexpr uint32_t kIntSelNone = 0;
 
 // Interrupt sources, as Gnm equeue event ids: compute pipe p's RELEASE_MEM raises p, the

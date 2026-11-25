@@ -10,8 +10,10 @@ This is a GPU driver back end, not CPU emulation: guest x86-64 code still runs n
 ## Sources
 
 Packet formats, opcodes, register offsets and shader instruction encodings come from AMD's
-public GCN documentation (programming guides, register references, ISA manuals). Facts only:
-no code is taken from other drivers or emulators (AGENTS.md §1).
+public GCN documentation (programming guides, register references, ISA manuals) and the
+register / packet definitions AMD publishes in the Linux kernel's amdgpu headers (for GFX7:
+`cikd.h`, `gfx_7_2_d.h`). Facts only: no code is taken from other drivers or emulators
+(AGENTS.md §1).
 
 ## Model
 

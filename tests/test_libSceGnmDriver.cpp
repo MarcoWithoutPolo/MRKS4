@@ -66,7 +66,7 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     ring.put({type3(0x2A, 1), 1});  // INDEX_TYPE: 32-bit indices
     // RELEASE_MEM with an interrupt (INT_SEL 2): raises compute pipe 0's source after writing.
     ring.put({type3(kReleaseMem, 6), 0, (1u << 29) | (2u << 24), lo(out + 3), hi(out + 3), 77, 0});
-    // EVENT_WRITE_EOP timestamps: DATA_SEL 3 (global clock, 100 MHz) and 4 (core clock, 800 MHz).
+    // EVENT_WRITE_EOP timestamps: DATA_SEL 3 (GPU counter) and 4 (system counter).
     static uint64_t stamps[2] = {};
     ring.put({type3(0x47, 5), 0, lo(&stamps[0]), (3u << 29) | (hi(&stamps[0]) & 0xFFFF), 0, 0});
     ring.put({type3(0x47, 5), 0, lo(&stamps[1]), (4u << 29) | (hi(&stamps[1]) & 0xFFFF), 0, 0});
@@ -77,7 +77,7 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     CHECK_EQ(out[1], 22u);
     CHECK_EQ(label, uint64_t{0x0123456789ABCDEFull});
     CHECK_EQ(out[3], 77u);
-    CHECK(stamps[1] > stamps[0]);  // core clock counter written after the global one, both running
+    CHECK(stamps[1] > 0);  // both counters run
     CHECK(stamps[0] > 0);
     CHECK_EQ(gd::gpu_interrupts(0), interrupts_before + 1);
     CHECK_EQ(ring.read_ptr, ring.wp);
@@ -176,7 +176,11 @@ TEST_CASE(dma_data_fills_and_copies_memory_and_gds) {
     ring.put({type3(kDma, 6), kSync | (2u << 29) | (1u << 20), 0, 0, 0xFFF0, 0, 64});  // past the end of GDS
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     CHECK_THROWS_WITH(gd::wait_gpu_idle(), "outside GDS");
-    ring.put({type3(kDma, 6), kSync, lo(src), hi(src), 0x100, 0, 4 | (1u << 27)});  // to a register
+    // The test title's L2 prefetch: 29 dwords from memory into CP_DMA_READ_TAGS (DAS, DAIC).
+    ring.put({type3(kDma, 6), 0x60000000u, lo(src), hi(src), 0x3022C, 0, 0x28200074u});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    ring.put({type3(kDma, 6), kSync, lo(src), hi(src), 0x100, 0, 4 | (1u << 27)});  // to another register
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     CHECK_THROWS_WITH(gd::wait_gpu_idle(), "registers");
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);

@@ -165,8 +165,10 @@ void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t
         case pm4::kDataSel64:
             *gpu_pointer<volatile uint64_t>(address) = (static_cast<uint64_t>(hi) << 32) | lo;
             break;
-        case pm4::kDataSelGlobalClock: *gpu_pointer<volatile uint64_t>(address) = gpu_clock(pm4::kGlobalClockHz); break;
-        case pm4::kDataSelCoreClock: *gpu_pointer<volatile uint64_t>(address) = gpu_clock(pm4::kCoreClockHz); break;
+        case pm4::kDataSelGpuCounter: *gpu_pointer<volatile uint64_t>(address) = gpu_clock(pm4::kGpuCounterHz); break;
+        case pm4::kDataSelSystemCounter:
+            *gpu_pointer<volatile uint64_t>(address) = gpu_clock(pm4::kSystemCounterHz);
+            break;
         default: fail("end-of-pipe data select " + std::to_string(data_sel) + " is not modelled yet");
     }
     if (int_sel != pm4::kIntSelNone) raise_interrupt(interrupt_source_);  // after the data write
@@ -196,6 +198,11 @@ void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
     const uint32_t control = body[0], command = body[5];
     const uint32_t src_sel = (control >> 29) & 3u, dst_sel = (control >> 20) & 3u;
     const uint32_t bytes = command & 0x1FFFFFu;
+    const uint64_t dst_reg = (static_cast<uint64_t>(body[4]) << 32) | body[3];
+    if ((command & (1u << 27)) != 0 && (command & (1u << 26)) == 0 && dst_reg == pm4::kCpDmaReadTagsByte &&
+        (src_sel == pm4::kDmaSrcAddress || src_sel == pm4::kDmaSrcAddressL2)) {
+        return;  // prefetch into L2: memory is coherent here, so there is nothing to do
+    }
     if ((command & ((1u << 26) | (1u << 27))) != 0) fail("DMA_DATA to or from registers is not modelled yet");
     if ((command & (1u << 29)) != 0) fail("DMA_DATA without destination increment is not modelled yet");
     if ((command & (1u << 28)) != 0 && src_sel != pm4::kDmaSrcData) {
