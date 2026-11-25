@@ -128,11 +128,40 @@ instructions (IMAGE_SAMPLE on 1D images, IMAGE_LOAD_MIP, IMAGE_SAMPLE_C_LZ, IMAG
 the cube-map helpers (V_CUBE*). Offline, `ps4rl_gcn_dis --translate --spv <dir>` translates dumped programs that need no
 draw-time values; every translated program passes `spirv-val`.
 
+## Rendering
+
+`src/renderer.cpp` turns draws whose shaders translated into Vulkan draws, on the renderer's own
+Vulkan device (`src/vk_device.cpp`; `PS4RL_VK_VALIDATION=1` enables the Khronos validation layer).
+First version:
+
+- **Render targets** live on the GPU as Vulkan images keyed by guest address (CB_COLORn_BASE),
+  sized by CB_COLORn_PITCH / SLICE; COLOR_8_8_8_8 in UNORM or SRGB, SWAP_STD as RGBA and SWAP_ALT
+  as BGRA. Only target 0 is drawn; depth is ignored for now (said once).
+- **Pipelines** per (vertex translation, pixel translation, topology, format, CB_BLEND0_CONTROL,
+  write mask); the vertex shader's bindings are set 0 and the pixel shader's set 1. Viewport from
+  PA_CL_VPORT_* (offset ± scale; a negative height keeps the PS4's Y flip); scissor = the target.
+- **Resources**: the constants block per stage; the memory each V# names, copied into an upload
+  ring per submission (de-duplicated) until guest memory is imported directly
+  (VK_EXT_external_memory_host); index data likewise. Images: a T# whose base is a render target
+  drawn here samples that image (render to texture); a linear T# (tiling index 8, e.g. video
+  frames our decoder writes) is uploaded row by row by its pitch; other images bind a magenta
+  placeholder until untiling (docs/gpu/tiling.md) and the PS4 tile-mode table are in place.
+- **Presenting**: a flip reads back the render target at the display buffer's address and hands
+  the RGBA pixels to the VideoOut presenter (black when nothing was drawn there).
+  `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 as PNG.
+- **Diagnostics**: `PS4RL_TRACE_DRAWS=<n>` prints the first n distinct render states,
+  `PS4RL_TRACE_TEXTURES=<n>` the first n image bindings and render targets.
+
+Test title: the intro movie (H.264 decoded by Media Foundation, converted from NV12 by the
+title's own pixel shader, translated here) renders and is presented at 1920×1080 with no
+validation-layer errors. Each submission is still waited on and each flip read back on the CPU:
+2–5 frames a second in a debug build.
+
 ## Stages
 
 | Stage | Goal | State |
 |---|---|---|
 | G0 | Name every GNM import of the test title (`docs/nids_extra.csv`) | done |
 | G1 | Driver without drawing: queues, submissions, sync packets (memory writes, waits, end-of-pipe events), flips of black frames; draws/dispatches counted, not rendered | done: the test title's main loop runs at 60 flips/s (`PS4RL_STATS=1` prints the rates) |
-| G2 | First pixels: detile and present flipped buffers (applying the port gamma the title set with sceVideoOutAdjustColor_); clears and DMA packets | |
-| G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | in progress: draw-time translation (descriptor tables, fetch shaders, lane masks, branches), shaders ready for 92.7 % of the test title's draws; next: remaining image instructions, then pipelines and drawing |
+| G2 | First pixels: render and present the displayed buffer | done: the test title's intro movie renders and is presented (Vulkan) |
+| G3 | Rendering: GCN → SPIR-V, pipeline state from registers, draws, textures | in progress: draw-time translation (descriptor tables, fetch shaders, lane masks, branches), shaders ready for 92.7 % of the test title's draws; next: untiled textures, depth, more formats and performance |

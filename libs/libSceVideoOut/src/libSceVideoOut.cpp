@@ -211,7 +211,7 @@ int32_t sceVideoOutIsFlipPending(int32_t handle) {
     return g_main.pending;
 }
 
-void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg) {
+void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg, const uint32_t* rgba, uint32_t width, uint32_t height) {
     if (slot < 0 || slot >= kBufferSlots) return;
     g_flip_pending[slot] = 1;  // about to be on screen
     int64_t last = -1, interval = 1;
@@ -234,7 +234,8 @@ void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg) {
         g_main.on_screen = slot;
         g_main.last_vblank = shown_at;
     }
-    if (presenter != nullptr) presenter->present(nullptr, 0, 0, 0);  // black until stage G2 renders
+    // The rendered frame (stage G3), or black when nothing was drawn into the display buffer.
+    if (presenter != nullptr) presenter->present(rgba, rgba != nullptr ? width : 0, rgba != nullptr ? height : 0, width);
     if (replaced >= 0 && replaced != slot) g_flip_pending[replaced] = 0;  // no longer shown: free
 }
 

@@ -9,7 +9,22 @@
 #include <utility>
 #include <vector>
 
+#include "ps4/gcn_translate.h"
+
 namespace ps4::gnm {
+
+/// One stage of a draw whose shader translated: the (cached, never freed) translation and the
+/// draw's values for it (user data and the table words of its loads).
+struct PreparedStage {
+    const gcn::Translation* translation = nullptr;
+    gcn::DrawValues draw;
+    std::vector<uint32_t> words;
+};
+
+struct PreparedDraw {
+    PreparedStage vs;
+    PreparedStage ps;  // translation null: no pixel shader
+};
 
 struct DrawShaderStats {
     uint64_t draws_ready = 0;       // draws whose shaders all translated
@@ -22,7 +37,7 @@ struct DrawShaderStats {
 
 /// Prepares the shaders of a draw given the queue's register file. Never throws: a shader that
 /// cannot be translated blocks the draw and is reported.
-bool prepare_draw_shaders(const std::vector<uint32_t>& regs);
+bool prepare_draw_shaders(const std::vector<uint32_t>& regs, PreparedDraw* prepared = nullptr);
 DrawShaderStats draw_shader_stats();
 
 /// Whether [address, address + bytes) is committed, readable guest memory.

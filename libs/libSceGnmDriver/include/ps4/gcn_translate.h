@@ -72,6 +72,7 @@ struct DrawValues {
 struct TranslateOptions {
     ShaderKind kind = ShaderKind::Vertex;
     uint32_t user_sgprs = 16;  // SGPRs filled from user data (SPI_SHADER_PGM_RSRC2 USER_SGPR)
+    uint32_t descriptor_set = 0;  // the set every binding goes in (a pipeline gives each stage its own)
     /// Pixel shaders: input location of each interpolated attribute (from SPI_PS_INPUT_CNTL_n);
     /// -1 keeps the attribute's own number.
     int8_t ps_input_location[32] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -84,7 +85,7 @@ struct TranslateOptions {
     const DrawValues* draw = nullptr;
 };
 
-/// A descriptor-set-0 binding of a translated shader.
+/// A binding of a translated shader (in TranslateOptions::descriptor_set).
 struct ShaderBinding {
     enum class Kind : uint8_t { Constants, Buffer, Image, Sampler };
     Kind kind;

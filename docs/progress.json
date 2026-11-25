@@ -39,14 +39,14 @@
     {
       "name": "First frame on screen (stage G2)",
       "weight": 10,
-      "percent": 0,
-      "status": "not started"
+      "percent": 100,
+      "status": "done: the intro movie renders through translated shaders on Vulkan and is presented"
     },
     {
       "name": "Start menu rendered (stage G3: shaders, draws, textures)",
       "weight": 25,
-      "percent": 30,
-      "status": "in progress: shaders translate at draw time for 92.7% of draws (tables, fetch shaders, masks, branches); next: images, then pipelines and drawing"
+      "percent": 35,
+      "status": "in progress: draws render on Vulkan (render to texture, linear textures); next: untiled textures, depth, formats, performance"
     },
     {
       "name": "In-game",
@@ -170,7 +170,7 @@
         148
       ]
     },
-    "date": "2026-11-25",
-    "stopped_at": "main loop at 40-60 flips/s; shaders translate for 92.7% of draws, nothing rendered yet (stage G3)"
+    "date": "2026-11-26",
+    "stopped_at": "intro movie on screen; game textures are placeholders until untiling (stage G3)"
   }
 }

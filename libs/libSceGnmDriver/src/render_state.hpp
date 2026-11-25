@@ -1,0 +1,66 @@
+#pragma once
+// Render state of a draw, decoded from the GFX7 context registers (stage G3).
+//
+// Register offsets, fields and enum values are from the Linux amdgpu headers gfx_7_2_d.h,
+// gfx_7_2_sh_mask.h and gfx_7_2_enum.h (facts only).
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ps4::gnm {
+
+namespace reg {
+inline constexpr uint32_t kDbRenderControl = 0xA000, kDbDepthView = 0xA002, kDbZInfo = 0xA010, kDbZReadBase = 0xA012,
+                          kDbZWriteBase = 0xA014, kDbDepthSize = 0xA016;
+inline constexpr uint32_t kPaScScreenScissorTl = 0xA00C, kPaScScreenScissorBr = 0xA00D;
+inline constexpr uint32_t kPaScWindowOffset = 0xA080, kPaScWindowScissorTl = 0xA081, kPaScWindowScissorBr = 0xA082;
+inline constexpr uint32_t kCbTargetMask = 0xA08E, kCbShaderMask = 0xA08F;
+inline constexpr uint32_t kPaScGenericScissorTl = 0xA090, kPaScGenericScissorBr = 0xA091;
+inline constexpr uint32_t kPaScVportScissor0Tl = 0xA094, kPaScVportScissor0Br = 0xA095;
+inline constexpr uint32_t kCbBlendRed = 0xA105;  // + GREEN, BLUE, ALPHA
+inline constexpr uint32_t kPaClVportXscale = 0xA10F;  // XSCALE, XOFFSET, YSCALE, YOFFSET, ZSCALE, ZOFFSET
+inline constexpr uint32_t kSpiVsOutConfig = 0xA1B1, kSpiPsInputEna = 0xA1B3, kSpiPsInputAddr = 0xA1B4;
+inline constexpr uint32_t kSpiShaderPosFormat = 0xA1C3, kSpiShaderZFormat = 0xA1C4, kSpiShaderColFormat = 0xA1C5;
+inline constexpr uint32_t kCbBlend0Control = 0xA1E0;  // one per target
+inline constexpr uint32_t kDbDepthControl = 0xA200, kCbColorControl = 0xA202, kDbShaderControl = 0xA203;
+inline constexpr uint32_t kPaClClipCntl = 0xA204, kPaSuScModeCntl = 0xA205, kPaClVteCntl = 0xA206, kPaClVsOutCntl = 0xA207;
+inline constexpr uint32_t kCbColor0Base = 0xA318;  // BASE, PITCH, SLICE, VIEW, INFO, ATTRIB; next target +0xF
+inline constexpr uint32_t kCbColorStride = 0xF;
+inline constexpr uint32_t kVgtPrimitiveType = 0xC242;
+}  // namespace reg
+
+// VGT_DI_PRIM_TYPE.
+inline constexpr uint32_t kPrimPointList = 1, kPrimLineList = 2, kPrimLineStrip = 3, kPrimTriList = 4, kPrimTriFan = 5,
+                          kPrimTriStrip = 6, kPrimRectList = 0x11, kPrimQuadList = 0x13;
+
+struct ColorTarget {
+    uint64_t address = 0;   // CB_COLORn_BASE << 8
+    uint32_t pitch = 0;     // pixels: (PITCH.TILE_MAX + 1) * 8
+    uint32_t height = 0;    // pixels: (SLICE.TILE_MAX + 1) * 64 / pitch
+    uint32_t format = 0;    // INFO.FORMAT (ColorFormat)
+    uint32_t number = 0;    // INFO.NUMBER_TYPE (SurfaceNumber)
+    uint32_t swap = 0;      // INFO.COMP_SWAP (SurfaceSwap)
+    uint32_t tile_index = 0;  // ATTRIB.TILE_MODE_INDEX
+    uint32_t blend = 0;     // CB_BLENDn_CONTROL
+};
+
+struct RenderState {
+    uint32_t primitive = 0;
+    uint32_t target_mask = 0;  // CB_TARGET_MASK: 4 bits per target
+    ColorTarget targets[8];
+    float viewport[6] = {};    // x scale, x offset, y scale, y offset, z scale, z offset
+    uint32_t vte = 0;          // PA_CL_VTE_CNTL
+    uint32_t mode = 0;         // PA_SU_SC_MODE_CNTL (culling, face)
+    uint32_t depth_control = 0;  // DB_DEPTH_CONTROL
+    uint32_t z_info = 0;
+    uint32_t color_control = 0;
+    uint32_t col_format = 0;   // SPI_SHADER_COL_FORMAT
+    uint32_t screen_scissor[2] = {};  // TL, BR
+};
+
+RenderState decode_render_state(const std::vector<uint32_t>& regs);
+/// One line describing the state (for PS4RL_TRACE_DRAWS).
+std::string describe(const RenderState& s);
+
+}  // namespace ps4::gnm

@@ -48,7 +48,7 @@ private:
     void driver_command(uint32_t command);
     void dma_data(const uint32_t* body, uint32_t n);
     void note_skipped(const char* kind, const std::string& first);
-    void count_draw();
+    void count_draw(const struct DrawCall* call = nullptr);
     void count_dispatch();
     void end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t address, uint32_t lo, uint32_t hi);
     [[noreturn]] void fail(const std::string& what) const;

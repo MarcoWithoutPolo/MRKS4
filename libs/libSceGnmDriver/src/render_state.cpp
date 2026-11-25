@@ -1,0 +1,52 @@
+// Render state of a draw (see render_state.hpp).
+
+#include "render_state.hpp"
+
+#include <cstdio>
+#include <cstring>
+
+namespace ps4::gnm {
+
+RenderState decode_render_state(const std::vector<uint32_t>& regs) {
+    RenderState s;
+    s.primitive = regs[reg::kVgtPrimitiveType] & 0x3Fu;
+    s.target_mask = regs[reg::kCbTargetMask];
+    for (uint32_t t = 0; t < 8; ++t) {
+        const uint32_t base = reg::kCbColor0Base + t * reg::kCbColorStride;
+        ColorTarget& c = s.targets[t];
+        c.address = static_cast<uint64_t>(regs[base]) << 8;
+        c.pitch = ((regs[base + 1] & 0x7FFu) + 1) * 8;
+        const uint64_t slice_pixels = (static_cast<uint64_t>(regs[base + 2] & 0x3FFFFFu) + 1) * 64;
+        c.height = static_cast<uint32_t>(slice_pixels / c.pitch);
+        const uint32_t info = regs[base + 4];
+        c.format = (info >> 2) & 0x1Fu;
+        c.number = (info >> 8) & 7u;
+        c.swap = (info >> 11) & 3u;
+        c.tile_index = regs[base + 5] & 0x1Fu;
+        c.blend = regs[reg::kCbBlend0Control + t];
+    }
+    for (int i = 0; i < 6; ++i) std::memcpy(&s.viewport[i], &regs[reg::kPaClVportXscale + i], 4);
+    s.vte = regs[reg::kPaClVteCntl];
+    s.mode = regs[reg::kPaSuScModeCntl];
+    s.depth_control = regs[reg::kDbDepthControl];
+    s.z_info = regs[reg::kDbZInfo];
+    s.color_control = regs[reg::kCbColorControl];
+    s.col_format = regs[reg::kSpiShaderColFormat];
+    s.screen_scissor[0] = regs[reg::kPaScScreenScissorTl];
+    s.screen_scissor[1] = regs[reg::kPaScScreenScissorBr];
+    return s;
+}
+
+std::string describe(const RenderState& s) {
+    char b[512];
+    const ColorTarget& c = s.targets[0];
+    std::snprintf(b, sizeof b,
+                  "prim 0x%x mask 0x%x rt0 0x%llx %ux%u fmt %u num %u swap %u tile %u blend 0x%08x col_fmt 0x%x "
+                  "vp [%g %g %g %g %g %g] vte 0x%x mode 0x%x depth 0x%x z_info 0x%x color_ctl 0x%x",
+                  s.primitive, s.target_mask, static_cast<unsigned long long>(c.address), c.pitch, c.height, c.format,
+                  c.number, c.swap, c.tile_index, c.blend, s.col_format, s.viewport[0], s.viewport[1], s.viewport[2],
+                  s.viewport[3], s.viewport[4], s.viewport[5], s.vte, s.mode, s.depth_control, s.z_info, s.color_control);
+    return b;
+}
+
+}  // namespace ps4::gnm

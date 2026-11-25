@@ -13,6 +13,7 @@
 
 #include "pm4.hpp"
 #include "draw_shaders.hpp"
+#include "renderer.hpp"
 #include "shaders.hpp"
 #include "ps4/common.hpp"
 
@@ -238,7 +239,7 @@ void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
     }
 }
 
-void CommandProcessor::count_draw() {
+void CommandProcessor::count_draw(const DrawCall* call) {
     // The programs this draw would run (stage G3 translates them).
     try {
         shader_at(ShaderStage::Vertex, shader_address(regs_[pm4::kSpiShaderPgmLoVs], regs_[pm4::kSpiShaderPgmLoVs + 1]));
@@ -247,7 +248,14 @@ void CommandProcessor::count_draw() {
     } catch (const std::runtime_error& e) {
         fail(std::string("draw: ") + e.what());
     }
-    prepare_draw_shaders(regs_);  // translate (stage G3); not drawn yet
+    // Translate the draw's shaders (stage G3) and, on the graphics queue, render it.
+    Renderer* renderer = name_ == "graphics" && call != nullptr ? Renderer::get() : nullptr;
+    PreparedDraw prepared;
+    if (prepare_draw_shaders(regs_, renderer != nullptr ? &prepared : nullptr) && renderer != nullptr) {
+        DrawCall c = *call;
+        c.instances = instances_;
+        renderer->draw(regs_, prepared, c);
+    }
     ++draws_skipped_;
 }
 
@@ -352,7 +360,23 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             const char* name = op == pm4::kDrawIndex2 ? "DRAW_INDEX_2" : op == pm4::kDrawIndexOffset2 ? "DRAW_INDEX_OFFSET_2"
                                                                                                     : "DRAW_INDEX_INDIRECT";
             note_skipped("draw", name);
-            count_draw();
+            if (op == pm4::kDrawIndex2 && n >= 4) {  // max size, address lo, hi, count, initiator
+                DrawCall call;
+                call.count = body[3];
+                call.indexed = true;
+                call.index_address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | body[1];
+                call.index_type = index_type_;
+                count_draw(&call);
+            } else if (op == pm4::kDrawIndexOffset2 && n >= 3) {  // max size, offset (indices), count, initiator
+                DrawCall call;
+                call.count = body[2];
+                call.indexed = true;
+                call.index_address = index_base_ + uint64_t{body[1]} * (index_type_ ? 4 : 2);
+                call.index_type = index_type_;
+                count_draw(&call);
+            } else {
+                count_draw();  // indirect: not rendered yet
+            }
             return;
         }
         case pm4::kDispatchIndirect:
@@ -387,7 +411,9 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
         case pm4::kDrawIndexAuto: {
             if (n < 2) fail("DRAW_INDEX_AUTO with " + std::to_string(n) + " body dwords");
             note_skipped("draw", "DRAW_INDEX_AUTO of " + std::to_string(body[0]) + " indices");
-            count_draw();
+            DrawCall call;
+            call.count = body[0];
+            count_draw(&call);
             return;
         }
         case pm4::kAcquireMem: return;  // cache invalidation: memory is coherent here

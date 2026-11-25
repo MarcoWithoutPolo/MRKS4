@@ -15,6 +15,8 @@
 
 #include "draw_shaders.hpp"
 #include "gpu.hpp"
+#include "frame_dump.hpp"
+#include "renderer.hpp"
 #include "pm4.hpp"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
@@ -108,7 +110,10 @@ namespace ps4::libSceGnmDriver {
 
 int32_t sceGnmSubmitCommandBuffers(uint32_t count, void* dcb[], uint32_t* dcb_sizes, void* ccb[], uint32_t* ccb_sizes) {
     auto buffers = collect("sceGnmSubmitCommandBuffers", count, dcb, dcb_sizes, ccb, ccb_sizes);
-    graphics_queue().submit([buffers = std::move(buffers)](gnm::CommandProcessor& cp) { run(cp, buffers); });
+    graphics_queue().submit([buffers = std::move(buffers)](gnm::CommandProcessor& cp) {
+        run(cp, buffers);
+        if (auto* r = gnm::Renderer::get()) r->flush();
+    });
     return PS4_OK;
 }
 
@@ -122,7 +127,19 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
     if (queued != PS4_OK) return queued;
     graphics_queue().submit([buffers = std::move(buffers), handle, slot, flip_arg](gnm::CommandProcessor& cp) {
         run(cp, buffers);
-        libSceVideoOut::complete_flip(handle, slot, flip_arg);
+        // The display buffer's render target, read back for the presenter (black if none).
+        std::vector<uint32_t> rgba;
+        void* address = nullptr;
+        libSceVideoOut::BufferAttribute attr{};
+        auto* r = gnm::Renderer::get();
+        if (r != nullptr && libSceVideoOut::registered_buffer(handle, slot, &address, &attr) &&
+            r->read_target(reinterpret_cast<uintptr_t>(address), attr.width, attr.height, rgba)) {
+            gnm::maybe_dump_frame(rgba, attr.width, attr.height);
+            libSceVideoOut::complete_flip(handle, slot, flip_arg, rgba.data(), attr.width, attr.height);
+        } else {
+            if (r != nullptr) r->flush();
+            libSceVideoOut::complete_flip(handle, slot, flip_arg);
+        }
         report_stats(cp);
     });
     return PS4_OK;

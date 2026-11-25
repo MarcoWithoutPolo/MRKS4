@@ -29,6 +29,7 @@
 #include "pm4.hpp"
 #include "ps4/gcn.h"
 #include "ps4/gcn_translate.h"
+#include "render_state.hpp"
 #include "shaders.hpp"
 
 namespace ps4::gnm {
@@ -116,7 +117,8 @@ const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_progr
 }
 
 // Finds or makes the translation of one stage; false (reported once) when it cannot be made.
-bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, const ShaderProgram& program) {
+bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, const ShaderProgram& program,
+                   PreparedStage* out) {
     const bool vs = kind == gcn::ShaderKind::Vertex;
     const uint32_t user_sgprs = (regs[vs ? kRsrc2Vs : kRsrc2Ps] >> 1) & 0x1Fu;
     const gcn::DrawValues draw = draw_values(regs, vs ? kUserDataVs : kUserDataPs);
@@ -124,6 +126,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     gcn::TranslateOptions options;
     options.kind = kind;
     options.user_sgprs = std::min<uint32_t>(user_sgprs, 16);
+    options.descriptor_set = vs ? 0 : 1;  // a pipeline gives each stage its own set
     if (!vs) {
         for (uint32_t i = 0; i < 32; ++i) {
             options.ps_input_location[i] = static_cast<int8_t>(regs[kPsInputCntl0 + i] & 0x3Fu);
@@ -140,11 +143,19 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         auto& entries = g_translations[key];
         std::vector<uint32_t> words;
         for (const auto& t : entries) {
-            if (gcn::evaluate_loads(*t, draw, words, nullptr) && gcn::matches(*t, draw, words)) return true;
+            if (gcn::evaluate_loads(*t, draw, words, nullptr) && gcn::matches(*t, draw, words)) {
+                if (out != nullptr) *out = PreparedStage{t.get(), draw, std::move(words)};
+                return true;
+            }
         }
         options.draw = &draw;
         entries.push_back(std::make_unique<gcn::Translation>(gcn::translate(prog, options)));
         ++g_stats.translations;
+        if (out != nullptr) {
+            std::vector<uint32_t> fresh;
+            gcn::evaluate_loads(*entries.back(), draw, fresh, nullptr);
+            *out = PreparedStage{entries.back().get(), draw, std::move(fresh)};
+        }
         // PS4RL_DUMP_SPIRV=<dir>: every translation as <stage>_<address>_<n>.spv (check with spirv-val).
         if (const char* dir = std::getenv("PS4RL_DUMP_SPIRV"); dir != nullptr && *dir != '\0') {
             char name[80];
@@ -214,19 +225,34 @@ bool guest_readable(uint64_t address, uint64_t bytes) {
 #endif
 }
 
-bool prepare_draw_shaders(const std::vector<uint32_t>& regs) {
+bool prepare_draw_shaders(const std::vector<uint32_t>& regs, PreparedDraw* prepared) {
     const std::lock_guard<std::mutex> guard(g_lock);
     const auto start = Clock::now();
     bool ok = true;
     try {
         const auto& vs = shader_at(ShaderStage::Vertex, shader_address(regs[pm4::kSpiShaderPgmLoVs], regs[pm4::kSpiShaderPgmLoVs + 1]));
-        ok = prepare_stage(regs, gcn::ShaderKind::Vertex, vs);
+        ok = prepare_stage(regs, gcn::ShaderKind::Vertex, vs, prepared != nullptr ? &prepared->vs : nullptr);
         const uint64_t ps_address = shader_address(regs[pm4::kSpiShaderPgmLoPs], regs[pm4::kSpiShaderPgmLoPs + 1]);
-        if (ps_address != 0) ok = prepare_stage(regs, gcn::ShaderKind::Pixel, shader_at(ShaderStage::Pixel, ps_address)) && ok;
+        if (ps_address != 0) {
+            ok = prepare_stage(regs, gcn::ShaderKind::Pixel, shader_at(ShaderStage::Pixel, ps_address),
+                               prepared != nullptr ? &prepared->ps : nullptr) && ok;
+        }
     } catch (const std::exception&) {
         ok = false;  // the program itself is not readable: count_draw reports that loudly
     }
     ++(ok ? g_stats.draws_ready : g_stats.draws_blocked);
+    // PS4RL_TRACE_DRAWS=<n>: the first n distinct render states, for studying what titles draw.
+    static const long trace_limit = [] {
+        const char* v = std::getenv("PS4RL_TRACE_DRAWS");
+        return v != nullptr ? std::strtol(v, nullptr, 10) : 0L;
+    }();
+    if (trace_limit > 0) {
+        static auto& seen = *new std::set<std::string>();
+        const std::string line = describe(decode_render_state(regs));
+        if (static_cast<long>(seen.size()) < trace_limit && seen.insert(line).second) {
+            std::fprintf(stderr, "[ps4] draw %s: %s\n", ok ? "ready" : "blocked", line.c_str());
+        }
+    }
     g_stats.nanoseconds += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
     return ok;
 }

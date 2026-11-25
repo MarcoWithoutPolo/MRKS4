@@ -277,7 +277,7 @@ uint32_t Translator::buffer_var(const Instruction& in, uint32_t sgpr) {
     m_.member_decorate(block, 0, spv::DecorationNonWritable);
     const uint32_t var = m_.variable(m_.type_pointer(spv::StorageClassStorageBuffer, block), spv::StorageClassStorageBuffer);
     const uint32_t binding = next_binding_++;
-    m_.decorate(var, spv::DecorationDescriptorSet, {0});
+    m_.decorate(var, spv::DecorationDescriptorSet, {opt_.descriptor_set});
     m_.decorate(var, spv::DecorationBinding, {binding});
     m_.name(var, "buffer_s" + std::to_string(sgpr));
     out_.bindings.push_back({ShaderBinding::Kind::Buffer, binding, sgpr, words});
@@ -298,7 +298,7 @@ uint32_t Translator::image_var(const Instruction& in, uint32_t sgpr) {
     const uint32_t type = m_.type_image(f32_, spv::Dim2D, 0, 0, 0, 1, spv::ImageFormatUnknown);
     const uint32_t var = m_.variable(m_.type_pointer(spv::StorageClassUniformConstant, type), spv::StorageClassUniformConstant);
     const uint32_t binding = next_binding_++;
-    m_.decorate(var, spv::DecorationDescriptorSet, {0});
+    m_.decorate(var, spv::DecorationDescriptorSet, {opt_.descriptor_set});
     m_.decorate(var, spv::DecorationBinding, {binding});
     m_.name(var, "image_s" + std::to_string(sgpr));
     out_.bindings.push_back({ShaderBinding::Kind::Image, binding, sgpr, words});
@@ -313,7 +313,7 @@ uint32_t Translator::sampler_var(const Instruction& in, uint32_t sgpr) {
     const uint32_t type = m_.type_sampler();
     const uint32_t var = m_.variable(m_.type_pointer(spv::StorageClassUniformConstant, type), spv::StorageClassUniformConstant);
     const uint32_t binding = next_binding_++;
-    m_.decorate(var, spv::DecorationDescriptorSet, {0});
+    m_.decorate(var, spv::DecorationDescriptorSet, {opt_.descriptor_set});
     m_.decorate(var, spv::DecorationBinding, {binding});
     m_.name(var, "sampler_s" + std::to_string(sgpr));
     out_.bindings.push_back({ShaderBinding::Kind::Sampler, binding, sgpr, words});
@@ -1296,7 +1296,7 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     m_.decorate(ud_block, spv::DecorationBlock);
     m_.member_decorate(ud_block, 0, spv::DecorationOffset, {0});
     constants_ = m_.variable(m_.type_pointer(spv::StorageClassUniform, ud_block), spv::StorageClassUniform);
-    m_.decorate(constants_, spv::DecorationDescriptorSet, {0});
+    m_.decorate(constants_, spv::DecorationDescriptorSet, {opt_.descriptor_set});
     m_.decorate(constants_, spv::DecorationBinding, {0});
     m_.name(constants_, "constants");
     out_.bindings.push_back({ShaderBinding::Kind::Constants, 0, 0, {}});

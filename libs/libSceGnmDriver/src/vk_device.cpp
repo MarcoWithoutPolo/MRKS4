@@ -1,0 +1,136 @@
+// The GPU library's Vulkan device (see vk_device.hpp).
+
+#include "vk_device.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <vector>
+
+#if defined(_WIN32)
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#else
+#  include <dlfcn.h>
+#endif
+
+namespace ps4::gnm::vk {
+
+void check(VkResult r, const char* what) {
+    if (r != VK_SUCCESS) throw std::runtime_error(std::string(what) + ": VkResult " + std::to_string(static_cast<int>(r)));
+}
+
+uint32_t Device::memory_type(uint32_t bits, VkMemoryPropertyFlags flags) const {
+    for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
+        if ((bits & (1u << i)) != 0 && (memory.memoryTypes[i].propertyFlags & flags) == flags) return i;
+    }
+    throw std::runtime_error("Vulkan: no memory type with flags " + std::to_string(flags));
+}
+
+namespace {
+
+std::unique_ptr<Device> create() {
+    auto d = std::make_unique<Device>();
+#if defined(_WIN32)
+    HMODULE lib = LoadLibraryA("vulkan-1.dll");
+    if (lib == nullptr) throw std::runtime_error("vulkan-1.dll not found (no Vulkan driver)");
+    d->vkGetInstanceProcAddr =
+        reinterpret_cast<PFN_vkGetInstanceProcAddr>(reinterpret_cast<void*>(GetProcAddress(lib, "vkGetInstanceProcAddr")));
+#else
+    void* lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (lib == nullptr) throw std::runtime_error("libvulkan.so.1 not found (no Vulkan driver)");
+    d->vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr"));
+#endif
+    if (d->vkGetInstanceProcAddr == nullptr) throw std::runtime_error("Vulkan loader without vkGetInstanceProcAddr");
+    d->vkCreateInstance = reinterpret_cast<PFN_vkCreateInstance>(d->vkGetInstanceProcAddr(nullptr, "vkCreateInstance"));
+
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.pApplicationName = "ps4-relinker";
+    app.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    ici.pApplicationInfo = &app;
+    const char* layer = "VK_LAYER_KHRONOS_validation";
+    const char* validation = std::getenv("PS4RL_VK_VALIDATION");
+    if (validation != nullptr && *validation == '1') {
+        ici.enabledLayerCount = 1;
+        ici.ppEnabledLayerNames = &layer;
+    }
+    check(d->vkCreateInstance(&ici, nullptr, &d->instance), "vkCreateInstance");
+#define PS4_GNM_VK_LOAD(name)                                                                                     \
+    d->name = reinterpret_cast<PFN_##name>(d->vkGetInstanceProcAddr(d->instance, #name));                       \
+    if (d->name == nullptr) throw std::runtime_error("Vulkan: missing " #name);
+    PS4_GNM_VK_INSTANCE_FUNCS(PS4_GNM_VK_LOAD)
+#undef PS4_GNM_VK_LOAD
+
+    // A GPU with a graphics queue; discrete GPUs first, like the presenter's choice.
+    uint32_t count = 0;
+    d->vkEnumeratePhysicalDevices(d->instance, &count, nullptr);
+    std::vector<VkPhysicalDevice> gpus(count);
+    d->vkEnumeratePhysicalDevices(d->instance, &count, gpus.data());
+    int best = -1;
+    for (VkPhysicalDevice g : gpus) {
+        VkPhysicalDeviceProperties p;
+        d->vkGetPhysicalDeviceProperties(g, &p);
+        uint32_t qn = 0;
+        d->vkGetPhysicalDeviceQueueFamilyProperties(g, &qn, nullptr);
+        std::vector<VkQueueFamilyProperties> qs(qn);
+        d->vkGetPhysicalDeviceQueueFamilyProperties(g, &qn, qs.data());
+        for (uint32_t q = 0; q < qn; ++q) {
+            if (!(qs[q].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
+            const int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+            if (score > best) {
+                best = score;
+                d->gpu = g;
+                d->queue_family = q;
+                d->properties = p;
+            }
+            break;
+        }
+    }
+    if (d->gpu == VK_NULL_HANDLE) throw std::runtime_error("Vulkan: no GPU with a graphics queue");
+    d->name = d->properties.deviceName;
+    d->vkGetPhysicalDeviceMemoryProperties(d->gpu, &d->memory);
+
+    // Translated shaders use subgroup ballot and shuffle in vertex and fragment shaders.
+    VkPhysicalDeviceSubgroupProperties sub{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+    VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    p2.pNext = &sub;
+    d->vkGetPhysicalDeviceProperties2(d->gpu, &p2);
+    const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    const VkSubgroupFeatureFlags ops = VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_SHUFFLE_BIT;
+    if ((sub.supportedStages & stages) != stages || (sub.supportedOperations & ops) != ops || sub.subgroupSize > 64) {
+        std::fprintf(stderr, "[ps4] GPU: %s lacks subgroup ballot/shuffle in vertex and pixel shaders (size %u); shaders "
+                             "with lane masks may misrender\n", d->name.c_str(), sub.subgroupSize);
+    }
+
+    const float priority = 1.0f;
+    VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    qci.queueFamilyIndex = d->queue_family;
+    qci.queueCount = 1;
+    qci.pQueuePriorities = &priority;
+    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    dci.queueCreateInfoCount = 1;
+    dci.pQueueCreateInfos = &qci;
+    check(d->vkCreateDevice(d->gpu, &dci, nullptr, &d->device), "vkCreateDevice");
+#define PS4_GNM_VK_LOAD(name)                                                                                     \
+    d->name = reinterpret_cast<PFN_##name>(d->vkGetDeviceProcAddr(d->device, #name));                           \
+    if (d->name == nullptr) throw std::runtime_error("Vulkan: missing " #name);
+    PS4_GNM_VK_DEVICE_FUNCS(PS4_GNM_VK_LOAD)
+#undef PS4_GNM_VK_LOAD
+    d->vkGetDeviceQueue(d->device, d->queue_family, 0, &d->queue);
+    std::fprintf(stderr, "[ps4] GPU: rendering with %s (subgroup size %u)\n", d->name.c_str(), sub.subgroupSize);
+    return d;
+}
+
+}  // namespace
+
+Device& device() {
+    // Never destroyed: process-lifetime, like the GPU queues.
+    static Device* d = create().release();
+    return *d;
+}
+
+}  // namespace ps4::gnm::vk

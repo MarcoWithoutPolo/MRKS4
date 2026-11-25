@@ -1,0 +1,104 @@
+#pragma once
+// The GPU library's Vulkan device (stage G3): instance, device and queue used to render draws.
+//
+// The Vulkan driver is loaded at run time (vulkan-1.dll / libvulkan.so.1), like the presenter
+// in libSceVideoOut does, so the build needs only the Khronos headers. With
+// PS4RL_VK_VALIDATION=1 the Khronos validation layer is enabled (Vulkan SDK).
+
+#include <cstdint>
+#include <string>
+
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+
+namespace ps4::gnm::vk {
+
+#define PS4_GNM_VK_INSTANCE_FUNCS(X)              \
+    X(vkDestroyInstance)                          \
+    X(vkEnumeratePhysicalDevices)                 \
+    X(vkGetPhysicalDeviceProperties)              \
+    X(vkGetPhysicalDeviceProperties2)             \
+    X(vkGetPhysicalDeviceQueueFamilyProperties)   \
+    X(vkGetPhysicalDeviceMemoryProperties)        \
+    X(vkGetPhysicalDeviceFormatProperties)        \
+    X(vkEnumerateDeviceExtensionProperties)       \
+    X(vkCreateDevice)                             \
+    X(vkGetDeviceProcAddr)
+
+#define PS4_GNM_VK_DEVICE_FUNCS(X)    \
+    X(vkDestroyDevice)                \
+    X(vkDeviceWaitIdle)               \
+    X(vkGetDeviceQueue)               \
+    X(vkQueueSubmit)                  \
+    X(vkCreateCommandPool)            \
+    X(vkAllocateCommandBuffers)       \
+    X(vkResetCommandBuffer)           \
+    X(vkBeginCommandBuffer)           \
+    X(vkEndCommandBuffer)             \
+    X(vkCreateFence)                  \
+    X(vkWaitForFences)                \
+    X(vkResetFences)                  \
+    X(vkCreateImage)                  \
+    X(vkGetImageMemoryRequirements)   \
+    X(vkBindImageMemory)              \
+    X(vkCreateImageView)              \
+    X(vkCreateBuffer)                 \
+    X(vkGetBufferMemoryRequirements)  \
+    X(vkBindBufferMemory)             \
+    X(vkAllocateMemory)               \
+    X(vkMapMemory)                    \
+    X(vkCreateRenderPass)             \
+    X(vkCreateFramebuffer)            \
+    X(vkCreateShaderModule)           \
+    X(vkCreateDescriptorSetLayout)    \
+    X(vkCreatePipelineLayout)         \
+    X(vkCreateGraphicsPipelines)      \
+    X(vkCreateDescriptorPool)         \
+    X(vkResetDescriptorPool)          \
+    X(vkAllocateDescriptorSets)       \
+    X(vkUpdateDescriptorSets)         \
+    X(vkCreateSampler)                \
+    X(vkCmdBeginRenderPass)           \
+    X(vkCmdEndRenderPass)             \
+    X(vkCmdBindPipeline)              \
+    X(vkCmdBindDescriptorSets)        \
+    X(vkCmdBindIndexBuffer)           \
+    X(vkCmdSetViewport)               \
+    X(vkCmdSetScissor)                \
+    X(vkCmdDraw)                      \
+    X(vkCmdDrawIndexed)               \
+    X(vkCmdPipelineBarrier)           \
+    X(vkCmdClearColorImage)           \
+    X(vkCmdCopyImageToBuffer)         \
+    X(vkCmdCopyBufferToImage)
+
+/// The loaded device. Every function pointer of the lists above is a member.
+struct Device {
+    PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
+    PFN_vkCreateInstance vkCreateInstance = nullptr;
+#define PS4_GNM_VK_DECLARE(name) PFN_##name name = nullptr;
+    PS4_GNM_VK_INSTANCE_FUNCS(PS4_GNM_VK_DECLARE)
+    PS4_GNM_VK_DEVICE_FUNCS(PS4_GNM_VK_DECLARE)
+#undef PS4_GNM_VK_DECLARE
+
+    VkInstance instance = VK_NULL_HANDLE;
+    VkPhysicalDevice gpu = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    VkQueue queue = VK_NULL_HANDLE;
+    uint32_t queue_family = 0;
+    VkPhysicalDeviceProperties properties{};
+    VkPhysicalDeviceMemoryProperties memory{};
+    std::string name;
+
+    /// A memory type index with `flags` among `bits`; throws when none fits.
+    uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags flags) const;
+};
+
+/// The process's renderer device, created on first use. Throws std::runtime_error with the
+/// reason when the host has no usable Vulkan driver (the renderer then stays off).
+Device& device();
+
+/// Throws std::runtime_error("<what>: VkResult n") unless r is VK_SUCCESS.
+void check(VkResult r, const char* what);
+
+}  // namespace ps4::gnm::vk

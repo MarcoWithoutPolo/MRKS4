@@ -1,0 +1,58 @@
+#pragma once
+// The renderer (stage G3): turns draws whose shaders translated into Vulkan draws.
+//
+// First version: colour target 0 in 8_8_8_8 formats, no depth, triangles / lines / points,
+// blending from CB_BLEND0_CONTROL, the viewport from PA_CL_VPORT_*. Buffers a draw's shaders
+// read are copied into an upload ring per submission (de-duplicated); importing guest memory
+// directly (VK_EXT_external_memory_host) is the planned replacement. Textures bind a magenta
+// placeholder until untiling (docs/gpu/tiling.md) and the PS4 tile-mode table are in place.
+// Render targets live on the GPU, keyed by guest address; a flip reads the displayed one back.
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "draw_shaders.hpp"
+
+namespace ps4::gnm {
+
+struct DrawCall {
+    uint32_t count = 0;          // vertices (auto) or indices
+    bool indexed = false;
+    uint64_t index_address = 0;  // guest address of the first index
+    uint32_t index_type = 0;     // 0: 16-bit, 1: 32-bit
+    uint32_t instances = 1;
+};
+
+struct RendererStats {
+    uint64_t drawn = 0;
+    uint64_t skipped = 0;
+    uint64_t placeholder_textures = 0;
+};
+
+class Renderer {
+public:
+    /// The process's renderer, or null when rendering is off: PS4RL_HEADLESS or PS4RL_NO_RENDER
+    /// set, or no usable Vulkan device (said once on stderr).
+    static Renderer* get();
+
+    /// Records a draw. Never throws: a draw that cannot be rendered yet is skipped, its reason
+    /// said once.
+    void draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepared, const DrawCall& call);
+    /// Submits what was recorded and waits for it.
+    void flush();
+    /// RGBA8 pixels (rows of `width`) of the render target at `address`, after flushing; false
+    /// when nothing was drawn there.
+    bool read_target(uint64_t address, uint32_t width, uint32_t height, std::vector<uint32_t>& rgba);
+    RendererStats stats() const;
+
+    struct Impl;
+    ~Renderer();
+
+private:
+    explicit Renderer(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace ps4::gnm
