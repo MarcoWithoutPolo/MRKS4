@@ -1,1 +1,1 @@
-ps4_add_library(libSceNpTrophy LINK libSceUserService)
+ps4_add_library(libSceNpTrophy LINK libSceUserService libkernel)

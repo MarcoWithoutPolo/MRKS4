@@ -28,12 +28,3 @@ PS4_REGISTER_STUB("eBL+l6HG9xk", "sceNpTrophyGetTrophyIcon", sceNpTrophyGetTroph
 namespace { int64_t impl_sceNpTrophyGetTrophyInfo() { PS4_UNIMPLEMENTED("libSceNpTrophy", "sceNpTrophyGetTrophyInfo", "qqUVGDgQBm0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTrophyGetTrophyInfo() { return ::ps4::guest_call<&impl_sceNpTrophyGetTrophyInfo>("sceNpTrophyGetTrophyInfo"); }
 PS4_REGISTER_STUB("qqUVGDgQBm0", "sceNpTrophyGetTrophyInfo", sceNpTrophyGetTrophyInfo);
-namespace { int64_t impl_sceNpTrophyGetTrophyUnlockState() { PS4_UNIMPLEMENTED("libSceNpTrophy", "sceNpTrophyGetTrophyUnlockState", "LHuSmO3SLd8"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTrophyGetTrophyUnlockState() { return ::ps4::guest_call<&impl_sceNpTrophyGetTrophyUnlockState>("sceNpTrophyGetTrophyUnlockState"); }
-PS4_REGISTER_STUB("LHuSmO3SLd8", "sceNpTrophyGetTrophyUnlockState", sceNpTrophyGetTrophyUnlockState);
-namespace { int64_t impl_sceNpTrophyRegisterContext() { PS4_UNIMPLEMENTED("libSceNpTrophy", "sceNpTrophyRegisterContext", "TJCAxto9SEU"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTrophyRegisterContext() { return ::ps4::guest_call<&impl_sceNpTrophyRegisterContext>("sceNpTrophyRegisterContext"); }
-PS4_REGISTER_STUB("TJCAxto9SEU", "sceNpTrophyRegisterContext", sceNpTrophyRegisterContext);
-namespace { int64_t impl_sceNpTrophyUnlockTrophy() { PS4_UNIMPLEMENTED("libSceNpTrophy", "sceNpTrophyUnlockTrophy", "28xmRUFao68"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTrophyUnlockTrophy() { return ::ps4::guest_call<&impl_sceNpTrophyUnlockTrophy>("sceNpTrophyUnlockTrophy"); }
-PS4_REGISTER_STUB("28xmRUFao68", "sceNpTrophyUnlockTrophy", sceNpTrophyUnlockTrophy);

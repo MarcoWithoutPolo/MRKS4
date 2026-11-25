@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 4/14 -->
+<!-- progress: 7/14 -->
 
 - [ ] `sceNpTrophyAbortHandle` `aTnHs7W-9Uk`
 - [x] `sceNpTrophyCreateContext` `XbkjbobZlCY`
@@ -18,6 +18,6 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpTrophyGetGroupInfo` `wTUwGfspKic`
 - [ ] `sceNpTrophyGetTrophyIcon` `eBL+l6HG9xk`
 - [ ] `sceNpTrophyGetTrophyInfo` `qqUVGDgQBm0`
-- [ ] `sceNpTrophyGetTrophyUnlockState` `LHuSmO3SLd8`
-- [ ] `sceNpTrophyRegisterContext` `TJCAxto9SEU`
-- [ ] `sceNpTrophyUnlockTrophy` `28xmRUFao68`
+- [x] `sceNpTrophyGetTrophyUnlockState` `LHuSmO3SLd8`
+- [x] `sceNpTrophyRegisterContext` `TJCAxto9SEU`
+- [x] `sceNpTrophyUnlockTrophy` `28xmRUFao68`
