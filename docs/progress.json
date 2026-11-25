@@ -45,8 +45,8 @@
     {
       "name": "Start menu rendered (stage G3: shaders, draws, textures)",
       "weight": 25,
-      "percent": 35,
-      "status": "in progress: draws render on Vulkan (render to texture, linear textures); next: untiled textures, depth, formats, performance"
+      "percent": 60,
+      "status": "in progress: the title screen renders (MRT, depth, BC textures, 1D untiling); next: 2D-tiled textures, stencil, culling, performance"
     },
     {
       "name": "In-game",
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-26",
-    "stopped_at": "timeout after 100 s"
+    "stopped_at": "title screen (Continue) on screen; waits for input"
   }
 }

@@ -133,7 +133,9 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
         libSceVideoOut::BufferAttribute attr{};
         auto* r = gnm::Renderer::get();
         if (r != nullptr && libSceVideoOut::registered_buffer(handle, slot, &address, &attr) &&
-            r->read_target(reinterpret_cast<uintptr_t>(address), attr.width, attr.height, rgba)) {
+            r->read_target(reinterpret_cast<uintptr_t>(address), attr.width, attr.height,
+                           // A8R8G8B8 is stored B G R A; A8B8G8R8 R G B A.
+                           attr.pixel_format != libSceVideoOut::kPixelFormatA8B8G8R8Srgb, rgba)) {
             gnm::maybe_dump_frame(rgba, attr.width, attr.height);
             libSceVideoOut::complete_flip(handle, slot, flip_arg, rgba.data(), attr.width, attr.height);
         } else {

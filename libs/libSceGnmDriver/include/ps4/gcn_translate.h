@@ -77,6 +77,9 @@ struct TranslateOptions {
     /// -1 keeps the attribute's own number.
     int8_t ps_input_location[32] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
                                     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    /// Pixel shaders: CB_COLORn_INFO.COMP_SWAP of each colour target. Render targets are kept in
+    /// memory component order, so an export to a SWAP_ALT target writes (z, y, x, w).
+    uint8_t mrt_swap[8] = {};
     /// Vertex shaders: the fetch program the shader calls (decoded up to its S_SETPC_B64), or
     /// null when there is none.
     const std::vector<Instruction>* fetch_program = nullptr;

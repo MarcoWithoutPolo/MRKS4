@@ -1099,7 +1099,7 @@ void Translator::export_(const Instruction& in) {
     } else {
         for (unsigned i = 0; i < 4; ++i) c[i] = (in.exp_en >> i) & 1u ? to_f(vg(in.exp_src[i])) : f(0.0f);
     }
-    const uint32_t value = m_.op(spv::OpCompositeConstruct, v4f_, {c[0], c[1], c[2], c[3]});
+    uint32_t value = m_.op(spv::OpCompositeConstruct, v4f_, {c[0], c[1], c[2], c[3]});
     uint32_t var = 0;
     if (opt_.kind == ShaderKind::Vertex && target == 12) {
         if (position_ == 0) {
@@ -1114,6 +1114,11 @@ void Translator::export_(const Instruction& in) {
     } else if (opt_.kind == ShaderKind::Pixel && target <= 7) {
         var = output_var(colours_, target, "mrt");
         out_.colour_targets |= 1u << target;
+        if (opt_.mrt_swap[target] == 1) {  // SWAP_ALT: memory order B G R A for an R G B A export
+            value = m_.op(spv::OpVectorShuffle, v4f_, {value, value, 2, 1, 0, 3});
+        } else if (opt_.mrt_swap[target] != 0) {
+            not_translated(in, "colour swap " + std::to_string(opt_.mrt_swap[target]));
+        }
     } else {
         not_translated(in, "export target " + std::to_string(target));
     }

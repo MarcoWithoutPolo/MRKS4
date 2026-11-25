@@ -46,12 +46,12 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Audio, input and network setup | 5 | in progress: audio plays, ATRAC9 decoder built (AJM batches not reached), network set up offline | `███████████████░░░░░` 75.0% |
 | GPU command processing (stage G1) | 10 | done: the title runs its main loop at 60 flips/s (~2000 draws, ~38 dispatches per frame, counted not rendered) | `████████████████████` 100.0% |
 | First frame on screen (stage G2) | 10 | done: the intro movie renders through translated shaders on Vulkan and is presented | `████████████████████` 100.0% |
-| Start menu rendered (stage G3: shaders, draws, textures) | 25 | in progress: draws render on Vulkan (render to texture, linear textures); next: untiled textures, depth, formats, performance | `███████░░░░░░░░░░░░░` 35.0% |
+| Start menu rendered (stage G3: shaders, draws, textures) | 25 | in progress: the title screen renders (MRT, depth, BC textures, 1D untiling); next: 2D-tiled textures, stencil, culling, performance | `████████████░░░░░░░░` 60.0% |
 | In-game | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **Overall** | **100** | | `████████████░░░░░░░░` 62.0% |
+| **Overall** | **100** | | `██████████████░░░░░░` 69.0% |
 
-Last run (2026-11-26): stops at `timeout after 100 s`.
+Last run (2026-11-26): stops at `title screen (Continue) on screen; waits for input`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 

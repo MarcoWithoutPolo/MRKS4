@@ -135,11 +135,22 @@ Vulkan device (`src/vk_device.cpp`; `PS4RL_VK_VALIDATION=1` enables the Khronos 
 First version:
 
 - **Render targets** live on the GPU as Vulkan images keyed by guest address (CB_COLORn_BASE),
-  sized by CB_COLORn_PITCH / SLICE; COLOR_8_8_8_8 in UNORM or SRGB, SWAP_STD as RGBA and SWAP_ALT
-  as BGRA. Only target 0 is drawn; depth is ignored for now (said once).
-- **Pipelines** per (vertex translation, pixel translation, topology, format, CB_BLEND0_CONTROL,
-  write mask); the vertex shader's bindings are set 0 and the pixel shader's set 1. Viewport from
+  sized by CB_COLORn_PITCH / SLICE: up to eight per draw (CB_TARGET_MASK), formats 8, 16, 8_8, 32,
+  16_16, 2_10_10_10, 8_8_8_8, 32_32, 16_16_16_16, 32_32_32_32 with their number types. Images hold
+  **memory component order**: a pixel shader exporting to a SWAP_ALT target writes (z, y, x, w)
+  (TranslateOptions::mrt_swap, part of the translation key), so a later texture read sees the
+  bytes the PS4 would have, and its T# channel select does the rest. The display read-back swaps
+  by VideoOut's pixel format (A8R8G8B8 is stored B G R A).
+- **Depth**: DB_Z_INFO / DB_Z_WRITE_BASE / DB_DEPTH_SIZE give a depth image (Z_16 as D16,
+  Z_24 and Z_32_FLOAT as D32 float); DB_DEPTH_CONTROL sets test, write and compare (CompareFrag
+  has VkCompareOp's numbering). A draw with DB_RENDER_CONTROL.DEPTH_CLEAR_ENABLE clears depth to
+  DB_DEPTH_CLEAR. Depth targets can be sampled (shadow maps). Stencil is ignored (said once).
+- **Pipelines** per (vertex translation, pixel translation, topology, attachments, blend, write
+  mask and number type per target, depth control); draws without a pixel shader are depth only.
+  The vertex shader's bindings are set 0 and the pixel shader's set 1. Viewport from
   PA_CL_VPORT_* (offset ± scale; a negative height keeps the PS4's Y flip); scissor = the target.
+  Quad lists become triangle lists through a generated index buffer. Culling is off until front
+  faces are checked on screen.
 - **Resources**: the constants block per stage; the memory each V# names, copied into an upload
   ring per submission (de-duplicated) until guest memory is imported directly
   (VK_EXT_external_memory_host); index data likewise. Images: a T# whose base is a render target
@@ -147,7 +158,7 @@ First version:
   frames our decoder writes) is uploaded row by row by its pitch, once per submission; a 1D-thin
   T# (tiling index 13) is untiled on the CPU with `include/ps4/gcn_tiling.h` (written from
   docs/gpu/tiling.md only) and kept. Formats: 8, 16, 8_8, 32, 16_16, 8_8_8_8, 32_32,
-  16_16_16_16, 32_32_32_32 and BC1-BC5 (data formats 35-39, ISA table 8.13), with the number
+  16_16_16_16, 32_32_32_32 and BC1-BC7 (data formats 35-41; ISA table 8.13 lists 35-39), with the number
   formats that exist for them. Other images bind a magenta placeholder.
 - **PS4 tile indices.** Index 8 is linear aligned and 13 is 1D thin with the thin micro tile
   order, as in AMD's usual GFX7 table (spec section 12). Shown by the test title's data: its
@@ -163,7 +174,8 @@ First version:
   `PS4RL_TRACE_TEXTURES=<n>` the first n image bindings and render targets.
 
 Test title: the intro movie (H.264 decoded by Media Foundation, converted from NV12 by the
-title's own pixel shader, translated here) renders and is presented at 1920×1080 with no
+title's own pixel shader, translated here) and then the title screen ("Continue", with the
+title's own BC textures, 1D-untiled) render and are presented at 1920×1080 with no
 validation-layer errors. Each submission is still waited on and each flip read back on the CPU:
 2–5 frames a second in a debug build.
 

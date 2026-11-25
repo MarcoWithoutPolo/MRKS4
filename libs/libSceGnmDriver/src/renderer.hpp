@@ -43,8 +43,8 @@ public:
     /// Submits what was recorded and waits for it.
     void flush();
     /// RGBA8 pixels (rows of `width`) of the render target at `address`, after flushing; false
-    /// when nothing was drawn there.
-    bool read_target(uint64_t address, uint32_t width, uint32_t height, std::vector<uint32_t>& rgba);
+    /// when nothing was drawn there. `bgra`: the buffer's memory order is B G R A.
+    bool read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba);
     RendererStats stats() const;
 
     struct Impl;

@@ -39,6 +39,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kRsrc2Vs = 0x2C4B, kUserDataVs = 0x2C4C, kRsrc2Ps = 0x2C0B, kUserDataPs = 0x2C0C;
 constexpr uint32_t kPsInputCntl0 = 0xA191;
+constexpr uint32_t kCbColor0Info = 0xA31C;  // CB_COLORn_INFO, n * 0xF apart
 constexpr std::size_t kMaxFetchDwords = 4096;
 
 struct Key {
@@ -131,6 +132,10 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         for (uint32_t i = 0; i < 32; ++i) {
             options.ps_input_location[i] = static_cast<int8_t>(regs[kPsInputCntl0 + i] & 0x3Fu);
             key.inputs.push_back(options.ps_input_location[i]);
+        }
+        for (uint32_t t = 0; t < 8; ++t) {  // CB_COLORn_INFO.COMP_SWAP [12:11]
+            options.mrt_swap[t] = static_cast<uint8_t>((regs[kCbColor0Info + t * 0xF] >> 11) & 3u);
+            key.inputs.push_back(static_cast<int8_t>(options.mrt_swap[t]));
         }
     }
     try {

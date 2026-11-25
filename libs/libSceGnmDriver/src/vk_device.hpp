@@ -70,6 +70,7 @@ namespace ps4::gnm::vk {
     X(vkCmdDrawIndexed)               \
     X(vkCmdPipelineBarrier)           \
     X(vkCmdClearColorImage)           \
+    X(vkCmdClearAttachments)          \
     X(vkCmdCopyImageToBuffer)         \
     X(vkCmdCopyBufferToImage)
 

@@ -32,22 +32,30 @@ constexpr uint32_t kMaxSets = 16384;
 struct Target {
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
-    VkFramebuffer framebuffer = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0;
+    bool depth = false;
+};
+
+// Attachments of a draw: up to 8 colour targets (VK_FORMAT_UNDEFINED where unused) and a depth
+// target. Render passes, framebuffers and pipelines are keyed by these.
+struct Attachments {
+    VkFormat colour[8] = {};
+    uint32_t count = 0;  // colour slots up to the last used one
+    VkFormat depth = VK_FORMAT_UNDEFINED;
+    std::vector<uint32_t> key() const {
+        std::vector<uint32_t> k(colour, colour + 8);
+        k.push_back(count);
+        k.push_back(static_cast<uint32_t>(depth));
+        return k;
+    }
 };
 
 struct PipelineKey {
     const gcn::Translation* vs;
-    const gcn::Translation* ps;
-    VkPrimitiveTopology topology;
-    VkFormat format;
-    uint32_t blend;
-    uint32_t write_mask;
-    bool operator<(const PipelineKey& o) const {
-        return std::tie(vs, ps, topology, format, blend, write_mask) <
-               std::tie(o.vs, o.ps, o.topology, o.format, o.blend, o.write_mask);
-    }
+    const gcn::Translation* ps;  // null: depth only
+    std::vector<uint32_t> state;  // topology, attachments, blends, write masks, depth control
+    bool operator<(const PipelineKey& o) const { return std::tie(vs, ps, state) < std::tie(o.vs, o.ps, o.state); }
 };
 
 VkBlendFactor blend_factor(uint32_t v) {
@@ -94,15 +102,52 @@ VkPrimitiveTopology topology(uint32_t prim) {
     }
 }
 
-// COLOR_8_8_8_8 targets: SWAP_STD is R G B A in memory order, SWAP_ALT is B G R A.
+// CB_COLORn_INFO FORMAT / NUMBER_TYPE as a Vulkan format in memory component order
+// (ColorFormat and SurfaceNumber enums).
 VkFormat target_format(const ColorTarget& c) {
-    if (c.format != 10) throw std::runtime_error("colour format " + std::to_string(c.format) + " is not rendered yet");
-    const bool srgb = c.number == 6;
-    if (c.number != 0 && !srgb) throw std::runtime_error("colour number type " + std::to_string(c.number) + " is not rendered yet");
-    if (c.swap == 0) return srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-    if (c.swap == 1) return srgb ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_B8G8R8A8_UNORM;
-    throw std::runtime_error("colour swap " + std::to_string(c.swap) + " is not rendered yet");
+    const uint32_t n = c.number;  // 0 unorm, 1 snorm, 4 uint, 5 sint, 6 srgb, 7 float
+    auto pick = [&](VkFormat un, VkFormat sn, VkFormat ui, VkFormat si, VkFormat sr, VkFormat fl) {
+        const VkFormat f = n == 0 ? un : n == 1 ? sn : n == 4 ? ui : n == 5 ? si : n == 6 ? sr : n == 7 ? fl : VK_FORMAT_UNDEFINED;
+        if (f == VK_FORMAT_UNDEFINED) {
+            throw std::runtime_error("colour format " + std::to_string(c.format) + "/" + std::to_string(n) + " is not rendered yet");
+        }
+        return f;
+    };
+    const VkFormat x = VK_FORMAT_UNDEFINED;
+    // Images hold memory component order; the pixel shader writes SWAP_ALT targets swapped
+    // (TranslateOptions::mrt_swap), so only four-component formats may use it.
+    const bool four = c.format == 9 || c.format == 10 || c.format == 12 || c.format == 14;
+    if (c.swap > 1 || (c.swap == 1 && !four)) {
+        throw std::runtime_error("colour swap " + std::to_string(c.swap) + " of format " + std::to_string(c.format) + " is not rendered yet");
+    }
+    switch (c.format) {
+        case 1: return pick(VK_FORMAT_R8_UNORM, VK_FORMAT_R8_SNORM, VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT, VK_FORMAT_R8_SRGB, x);
+        case 2: return pick(VK_FORMAT_R16_UNORM, VK_FORMAT_R16_SNORM, VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT, x, VK_FORMAT_R16_SFLOAT);
+        case 3: return pick(VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_SNORM, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8G8_SRGB, x);
+        case 4: return pick(x, x, VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT, x, VK_FORMAT_R32_SFLOAT);
+        case 5: return pick(VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT, x, VK_FORMAT_R16G16_SFLOAT);
+        case 9: return pick(VK_FORMAT_A2B10G10R10_UNORM_PACK32, x, VK_FORMAT_A2B10G10R10_UINT_PACK32, x, x, x);  // R in bits 9:0
+        case 10: return pick(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT,
+                             VK_FORMAT_R8G8B8A8_SRGB, x);
+        case 11: return pick(x, x, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT, x, VK_FORMAT_R32G32_SFLOAT);
+        case 12: return pick(VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16B16A16_UINT,
+                             VK_FORMAT_R16G16B16A16_SINT, x, VK_FORMAT_R16G16B16A16_SFLOAT);
+        case 14: return pick(x, x, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_SINT, x, VK_FORMAT_R32G32B32A32_SFLOAT);
+        default: throw std::runtime_error("colour format " + std::to_string(c.format) + " is not rendered yet");
+    }
 }
+
+// DB_Z_INFO FORMAT: Z_16 1, Z_24 2, Z_32_FLOAT 3 (ZFormat enum). 24-bit depth is kept as 32-bit
+// float, which every Vulkan device can render.
+VkFormat depth_format(uint32_t z_format) {
+    switch (z_format) {
+        case 1: return VK_FORMAT_D16_UNORM;
+        case 2:
+        case 3: return VK_FORMAT_D32_SFLOAT;
+        default: throw std::runtime_error("depth format " + std::to_string(z_format) + " is not rendered yet");
+    }
+}
+
 
 // PS4RL_TRACE_TEXTURES=<n>: the first n image bindings and render targets, for diagnosis.
 bool trace_textures() {
@@ -165,7 +210,10 @@ struct Renderer::Impl {
     VkImage placeholder = VK_NULL_HANDLE;
     VkImageView placeholder_view = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
-    uint64_t open_target = 0;  // render pass open on this target (0: none)
+    VkFramebuffer open_fb = VK_NULL_HANDLE;  // render pass open on this framebuffer
+    std::map<std::vector<uint32_t>, VkRenderPass> passes_by_key;
+    std::map<std::vector<uint64_t>, VkFramebuffer> framebuffers;  // views + size -> framebuffer
+    std::map<uint64_t, Target> depth_targets;
     bool in_draw = false;      // a draw is allocating: the ring must not flush under it
     RendererStats stats;
     std::set<std::string> reasons;
@@ -207,6 +255,11 @@ struct Renderer::Impl {
             case 12: return {pick(VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT, none), 8, 1};
             case 14: return {pick(none, none, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_SINT, none), 16, 1};
             default: break;
+        }
+        if (dfmt == 40 || dfmt == 41) {  // BC6H (float), BC7
+            if (!d.bc_textures) throw std::runtime_error("the GPU has no BC texture support");
+            if (dfmt == 40) return {pick(VK_FORMAT_BC6H_UFLOAT_BLOCK, VK_FORMAT_BC6H_SFLOAT_BLOCK, VK_FORMAT_BC6H_UFLOAT_BLOCK, none, none, none), 16, 4};
+            return {pick(VK_FORMAT_BC7_UNORM_BLOCK, none, none, none, none, VK_FORMAT_BC7_SRGB_BLOCK), 16, 4};
         }
         if (dfmt >= 35 && dfmt <= 39) {
             if (!d.bc_textures) throw std::runtime_error("the GPU has no BC texture support");
@@ -283,9 +336,9 @@ struct Renderer::Impl {
     }
 
     void end_pass() {
-        if (open_target != 0) {
+        if (open_fb != VK_NULL_HANDLE) {
             d.vkCmdEndRenderPass(cmd);
-            open_target = 0;
+            open_fb = VK_NULL_HANDLE;
         }
     }
 
@@ -403,32 +456,74 @@ struct Renderer::Impl {
         d.vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
     }
 
-    VkRenderPass pass(VkFormat format) {
-        const auto it = passes.find(format);
-        if (it != passes.end()) return it->second;
-        VkAttachmentDescription att{};
-        att.format = format;
-        att.samples = VK_SAMPLE_COUNT_1_BIT;
-        att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        att.initialLayout = VK_IMAGE_LAYOUT_GENERAL;
-        att.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
-        VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_GENERAL};
+    VkRenderPass pass(const Attachments& at) {
+        const auto key = at.key();
+        const auto it = passes_by_key.find(key);
+        if (it != passes_by_key.end()) return it->second;
+        std::vector<VkAttachmentDescription> atts;
+        std::vector<VkAttachmentReference> refs(at.count, VkAttachmentReference{VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_GENERAL});
+        for (uint32_t i = 0; i < at.count; ++i) {
+            if (at.colour[i] == VK_FORMAT_UNDEFINED) continue;
+            VkAttachmentDescription a{};
+            a.format = at.colour[i];
+            a.samples = VK_SAMPLE_COUNT_1_BIT;
+            a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            a.initialLayout = a.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+            refs[i].attachment = static_cast<uint32_t>(atts.size());
+            atts.push_back(a);
+        }
+        VkAttachmentReference depth_ref{VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_GENERAL};
+        if (at.depth != VK_FORMAT_UNDEFINED) {
+            VkAttachmentDescription a{};
+            a.format = at.depth;
+            a.samples = VK_SAMPLE_COUNT_1_BIT;
+            a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            a.initialLayout = a.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+            depth_ref.attachment = static_cast<uint32_t>(atts.size());
+            atts.push_back(a);
+        }
         VkSubpassDescription sub{};
         sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        sub.colorAttachmentCount = 1;
-        sub.pColorAttachments = &ref;
+        sub.colorAttachmentCount = at.count;
+        sub.pColorAttachments = refs.data();
+        sub.pDepthStencilAttachment = at.depth != VK_FORMAT_UNDEFINED ? &depth_ref : nullptr;
         VkRenderPassCreateInfo rci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        rci.attachmentCount = 1;
-        rci.pAttachments = &att;
+        rci.attachmentCount = static_cast<uint32_t>(atts.size());
+        rci.pAttachments = atts.data();
         rci.subpassCount = 1;
         rci.pSubpasses = &sub;
         VkRenderPass rp;
         vk::check(d.vkCreateRenderPass(d.device, &rci, nullptr, &rp), "vkCreateRenderPass");
-        passes.emplace(format, rp);
+        passes_by_key.emplace(key, rp);
         return rp;
+    }
+
+    VkFramebuffer framebuffer(const Attachments& at, const std::vector<const Target*>& images, uint32_t w, uint32_t h) {
+        std::vector<uint64_t> key{w, h};
+        std::vector<VkImageView> views;
+        for (const Target* t : images) {
+            views.push_back(t->view);
+            key.push_back(reinterpret_cast<uint64_t>(t->view));
+        }
+        const auto it = framebuffers.find(key);
+        if (it != framebuffers.end()) return it->second;
+        VkFramebufferCreateInfo fci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fci.renderPass = pass(at);
+        fci.attachmentCount = static_cast<uint32_t>(views.size());
+        fci.pAttachments = views.data();
+        fci.width = w;
+        fci.height = h;
+        fci.layers = 1;
+        VkFramebuffer fb;
+        vk::check(d.vkCreateFramebuffer(d.device, &fci, nullptr, &fb), "vkCreateFramebuffer");
+        framebuffers.emplace(key, fb);
+        return fb;
     }
 
     Target& target(const ColorTarget& c) {
@@ -445,14 +540,6 @@ struct Renderer::Impl {
                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                              &t.view);
-        VkFramebufferCreateInfo fci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-        fci.renderPass = pass(format);
-        fci.attachmentCount = 1;
-        fci.pAttachments = &t.view;
-        fci.width = t.width;
-        fci.height = t.height;
-        fci.layers = 1;
-        vk::check(d.vkCreateFramebuffer(d.device, &fci, nullptr, &t.framebuffer), "vkCreateFramebuffer");
         end_pass();
         to_general(t.image, VkClearColorValue{{0, 0, 0, 0}});
         if (trace_textures()) {
@@ -463,8 +550,55 @@ struct Renderer::Impl {
         return targets[c.address];
     }
 
+    Target& depth_target(uint64_t address, uint32_t w, uint32_t h, VkFormat format) {
+        auto it = depth_targets.find(address);
+        if (it != depth_targets.end() && it->second.format == format && it->second.width == w && it->second.height == h) {
+            return it->second;
+        }
+        Target t;
+        t.format = format;
+        t.width = w;
+        t.height = h;
+        t.depth = true;
+        VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ici.imageType = VK_IMAGE_TYPE_2D;
+        ici.format = format;
+        ici.extent = {w, h, 1};
+        ici.mipLevels = 1;
+        ici.arrayLayers = 1;
+        ici.samples = VK_SAMPLE_COUNT_1_BIT;
+        ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        vk::check(d.vkCreateImage(d.device, &ici, nullptr, &t.image), "vkCreateImage");
+        VkMemoryRequirements req;
+        d.vkGetImageMemoryRequirements(d.device, t.image, &req);
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = d.memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        VkDeviceMemory mem;
+        vk::check(d.vkAllocateMemory(d.device, &mai, nullptr, &mem), "vkAllocateMemory");
+        vk::check(d.vkBindImageMemory(d.device, t.image, mem, 0), "vkBindImageMemory");
+        VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vci.image = t.image;
+        vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vci.format = format;
+        vci.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &t.view), "vkCreateImageView");
+        end_pass();
+        VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        ib.image = t.image;
+        ib.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
+        depth_targets[address] = t;
+        return depth_targets[address];
+    }
+
     VkDescriptorSetLayout set_layout(const gcn::Translation* t, uint32_t set, VkShaderStageFlags stage) {
-        if (t == nullptr) return empty_layout;
+        if (t == nullptr) return empty_layout;  // no pixel shader
         const auto key = std::make_pair(t, set);
         const auto it = set_layouts.find(key);
         if (it != set_layouts.end()) return it->second;
@@ -518,7 +652,9 @@ struct Renderer::Impl {
         return m;
     }
 
-    VkPipeline pipeline(const PipelineKey& k) {
+    // k.state: [0] topology, [1..10] attachments key, then per colour slot blend and write mask,
+    // then DB_DEPTH_CONTROL.
+    VkPipeline pipeline(const PipelineKey& k, const Attachments& at, const RenderState& s, VkPrimitiveTopology topo) {
         const auto it = pipelines.find(k);
         if (it != pipelines.end()) return it->second;
         VkPipelineShaderStageCreateInfo stages[2]{};
@@ -526,13 +662,15 @@ struct Renderer::Impl {
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
         stages[0].module = module(k.vs);
         stages[0].pName = "main";
-        stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        stages[1].module = module(k.ps);
-        stages[1].pName = "main";
+        if (k.ps != nullptr) {
+            stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+            stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+            stages[1].module = module(k.ps);
+            stages[1].pName = "main";
+        }
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-        ia.topology = k.topology;
+        ia.topology = topo;
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
         vp.viewportCount = 1;
         vp.scissorCount = 1;
@@ -543,27 +681,42 @@ struct Renderer::Impl {
         rs.lineWidth = 1.0f;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-        VkPipelineColorBlendAttachmentState att{};
-        att.colorWriteMask = k.write_mask;
-        if (k.blend & (1u << 30)) {
-            att.blendEnable = VK_TRUE;
-            att.srcColorBlendFactor = blend_factor(k.blend & 0x1Fu);
-            att.colorBlendOp = blend_op((k.blend >> 5) & 7u);
-            att.dstColorBlendFactor = blend_factor((k.blend >> 8) & 0x1Fu);
-            const bool separate = (k.blend & (1u << 29)) != 0;
-            att.srcAlphaBlendFactor = separate ? blend_factor((k.blend >> 16) & 0x1Fu) : att.srcColorBlendFactor;
-            att.alphaBlendOp = separate ? blend_op((k.blend >> 21) & 7u) : att.colorBlendOp;
-            att.dstAlphaBlendFactor = separate ? blend_factor((k.blend >> 24) & 0x1Fu) : att.dstColorBlendFactor;
+        std::vector<VkPipelineColorBlendAttachmentState> blends(at.count);
+        for (uint32_t i = 0; i < at.count; ++i) {
+            VkPipelineColorBlendAttachmentState& att = blends[i];
+            att = {};
+            if (at.colour[i] == VK_FORMAT_UNDEFINED) continue;
+            const uint32_t blend = s.targets[i].blend;
+            att.colorWriteMask = (s.target_mask >> (4 * i)) & 0xFu;
+            const bool integer = s.targets[i].number == 4 || s.targets[i].number == 5;
+            if ((blend & (1u << 30)) && !integer) {
+                att.blendEnable = VK_TRUE;
+                att.srcColorBlendFactor = blend_factor(blend & 0x1Fu);
+                att.colorBlendOp = blend_op((blend >> 5) & 7u);
+                att.dstColorBlendFactor = blend_factor((blend >> 8) & 0x1Fu);
+                const bool separate = (blend & (1u << 29)) != 0;
+                att.srcAlphaBlendFactor = separate ? blend_factor((blend >> 16) & 0x1Fu) : att.srcColorBlendFactor;
+                att.alphaBlendOp = separate ? blend_op((blend >> 21) & 7u) : att.colorBlendOp;
+                att.dstAlphaBlendFactor = separate ? blend_factor((blend >> 24) & 0x1Fu) : att.dstColorBlendFactor;
+            }
         }
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-        cb.attachmentCount = 1;
-        cb.pAttachments = &att;
+        cb.attachmentCount = at.count;
+        cb.pAttachments = blends.data();
+        // DB_DEPTH_CONTROL: Z_ENABLE bit 1, Z_WRITE_ENABLE bit 2, ZFUNC [6:4] (CompareFrag, the
+        // same numbering as VkCompareOp).
+        VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        if (at.depth != VK_FORMAT_UNDEFINED) {
+            dss.depthTestEnable = (s.depth_control & 2u) != 0;
+            dss.depthWriteEnable = (s.depth_control & 6u) == 6u;
+            dss.depthCompareOp = static_cast<VkCompareOp>((s.depth_control >> 4) & 7u);
+        }
         const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
         VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
         ds.dynamicStateCount = 3;
         ds.pDynamicStates = dyn;
         VkGraphicsPipelineCreateInfo pci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-        pci.stageCount = 2;
+        pci.stageCount = k.ps != nullptr ? 2 : 1;
         pci.pStages = stages;
         pci.pVertexInputState = &vi;
         pci.pInputAssemblyState = &ia;
@@ -571,18 +724,20 @@ struct Renderer::Impl {
         pci.pRasterizationState = &rs;
         pci.pMultisampleState = &ms;
         pci.pColorBlendState = &cb;
+        pci.pDepthStencilState = at.depth != VK_FORMAT_UNDEFINED ? &dss : nullptr;
         pci.pDynamicState = &ds;
         pci.layout = pipeline_layout(k.vs, k.ps);
-        pci.renderPass = pass(k.format);
-        VkPipeline p;
-        vk::check(d.vkCreateGraphicsPipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &p), "vkCreateGraphicsPipelines");
-        pipelines.emplace(k, p);
-        return p;
+        pci.renderPass = pass(at);
+        VkPipeline pipe;
+        vk::check(d.vkCreateGraphicsPipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateGraphicsPipelines");
+        pipelines.emplace(k, pipe);
+        return pipe;
     }
 
     // The descriptor set of one stage: constants, buffers (copied guest memory), images
     // (placeholder) and samplers.
-    VkDescriptorSet stage_set(const PreparedStage& st, uint32_t set, VkShaderStageFlags stage, uint64_t drawing_to) {
+    VkDescriptorSet stage_set(const PreparedStage& st, uint32_t set, VkShaderStageFlags stage,
+                              const std::vector<uint64_t>& drawing_to) {
         if (sets_used >= kMaxSets) throw std::runtime_error("descriptor sets exhausted for this submission");
         VkDescriptorSetLayout layout = set_layout(st.translation, set, stage);
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -645,8 +800,12 @@ struct Renderer::Impl {
                     VkImageView view = placeholder_view;
                     const uint32_t w2 = source_value(st, b.descriptor[2]), w3 = source_value(st, b.descriptor[3]);
                     const uint32_t tile = (w3 >> 20) & 0x1Fu, type = w3 >> 28;
-                    if (rt != targets.end() && rt->first != drawing_to) {
+                    const bool written = std::find(drawing_to.begin(), drawing_to.end(), base) != drawing_to.end();
+                    const auto dt = depth_targets.find(base);
+                    if (rt != targets.end() && !written) {
                         view = rt->second.view;
+                    } else if (dt != depth_targets.end() && !written) {
+                        view = dt->second.view;  // a depth target sampled (shadow maps)
                     } else if ((tile == 8 || tile == 13) && type == 9 && b.descriptor.size() >= 8) {
                         // T#: width [77:64] + 1, height [91:78] + 1, pitch [154:141] + 1, data
                         // format [57:52], number format [61:58].
@@ -664,7 +823,7 @@ struct Renderer::Impl {
                                      static_cast<unsigned long long>(base), (w2 & 0x3FFFu) + 1, ((w2 >> 14) & 0x3FFFu) + 1,
                                      (w1 >> 20) & 0x3Fu, (w3 >> 20) & 0x1Fu, w3 >> 28,
                                      view == placeholder_view ? "placeholder" : rt != targets.end() ? "render target" : "uploaded",
-                                     static_cast<unsigned long long>(drawing_to));
+                                     static_cast<unsigned long long>(drawing_to.empty() ? 0 : drawing_to.front()));
                     }
                     images[i] = {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -684,18 +843,43 @@ struct Renderer::Impl {
     }
 
     void draw(const std::vector<uint32_t>& regs, const PreparedDraw& p, const DrawCall& call) {
-        if (p.ps.translation == nullptr) throw std::runtime_error("draws without a pixel shader (depth only) are not rendered yet");
         const RenderState s = decode_render_state(regs);
-        const uint32_t mask0 = s.target_mask & 0xFu;
-        if (mask0 == 0) throw std::runtime_error("draws that write no colour target 0 are not rendered yet");
-        if (s.targets[0].address == 0) throw std::runtime_error("colour target 0 has no address");
-        if ((s.depth_control & 6u) != 0) {
-            static bool said = false;  // depth is ignored for now: say so once
-            if (!said) std::fprintf(stderr, "[ps4] GPU: depth testing is not rendered yet (draws ignore it)\n");
+        // Colour targets the draw writes: a CB_TARGET_MASK nibble, a format and an address.
+        Attachments at;
+        std::vector<uint64_t> drawing_to;
+        if (p.ps.translation != nullptr) {
+            for (uint32_t i = 0; i < 8; ++i) {
+                if (((s.target_mask >> (4 * i)) & 0xFu) == 0 || s.targets[i].format == 0 || s.targets[i].address == 0) continue;
+                at.colour[i] = target_format(s.targets[i]);
+                at.count = i + 1;
+                drawing_to.push_back(s.targets[i].address);
+            }
+        }
+        // Depth: used when tested, written or cleared, and the depth buffer has a format.
+        const bool depth_clear = (s.render_control & 1u) != 0;
+        const bool depth_used = s.z_format != 0 && ((s.depth_control & 6u) != 0 || depth_clear);
+        if (depth_used) {
+            at.depth = depth_format(s.z_format);
+            drawing_to.push_back(s.z_write);
+        }
+        if ((s.depth_control & 1u) != 0 || (s.render_control & 2u) != 0) {
+            static bool said = false;  // stencil is ignored for now: say so once
+            if (!said) std::fprintf(stderr, "[ps4] GPU: stencil is not rendered yet (draws ignore it)\n");
             said = true;
         }
-        const PipelineKey key{p.vs.translation, p.ps.translation, topology(s.primitive), target_format(s.targets[0]),
-                              s.targets[0].blend, mask0};
+        if (at.count == 0 && at.depth == VK_FORMAT_UNDEFINED) throw std::runtime_error("draws that write no target are not rendered yet");
+        // Quad lists have no Vulkan topology: each quad (0 1 2 3) becomes triangles 0 1 2, 0 2 3.
+        const bool quads = s.primitive == kPrimQuadList;
+        const VkPrimitiveTopology topo = quads ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : topology(s.primitive);
+        PipelineKey key{p.vs.translation, p.ps.translation, {static_cast<uint32_t>(topo)}};
+        const auto ak = at.key();
+        key.state.insert(key.state.end(), ak.begin(), ak.end());
+        for (uint32_t i = 0; i < at.count; ++i) {
+            key.state.push_back(s.targets[i].blend);
+            key.state.push_back((s.target_mask >> (4 * i)) & 0xFu);
+            key.state.push_back(s.targets[i].number);
+        }
+        key.state.push_back(at.depth != VK_FORMAT_UNDEFINED ? (s.depth_control & 0x76u) : 0);
         // Room for this draw's uploads and sets: flush now, never in the middle of the draw.
         if (ring_used > kRingBytes / 2 || sets_used + 2 > kMaxSets) flush();
         begin();
@@ -704,33 +888,78 @@ struct Renderer::Impl {
             explicit Guard(bool& f) : flag(f) { flag = true; }
             ~Guard() { flag = false; }
         } guard(in_draw);
-        const uint64_t drawing_to = s.targets[0].address;
-        const VkDescriptorSet sets[2] = {stage_set(p.vs, 0, VK_SHADER_STAGE_VERTEX_BIT, drawing_to),
-                                         stage_set(p.ps, 1, VK_SHADER_STAGE_FRAGMENT_BIT, drawing_to)};
+        // Resources first: uploads end the render pass.
+        VkDescriptorSet sets[2] = {stage_set(p.vs, 0, VK_SHADER_STAGE_VERTEX_BIT, drawing_to), VK_NULL_HANDLE};
+        if (p.ps.translation != nullptr) sets[1] = stage_set(p.ps, 1, VK_SHADER_STAGE_FRAGMENT_BIT, drawing_to);
         VkDeviceSize index_at = 0;
-        if (call.indexed) {
-            const uint64_t bytes = uint64_t{call.count} * (call.index_type ? 4 : 2);
-            index_at = upload_guest(call.index_address, bytes);
+        uint32_t index_count = call.count;
+        bool indexed = call.indexed;
+        bool index32 = call.index_type != 0;
+        if (quads) {
+            const uint32_t n = call.count / 4;
+            std::vector<uint32_t> source(n * 4);
+            if (call.indexed) {
+                const uint64_t bytes = uint64_t{n} * 4 * (index32 ? 4 : 2);
+                if (!guest_readable(call.index_address, bytes)) throw std::runtime_error("index memory is not readable");
+                const auto* base = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(call.index_address));
+                for (uint32_t i = 0; i < n * 4; ++i) {
+                    if (index32) {
+                        std::memcpy(&source[i], base + i * 4, 4);
+                    } else {
+                        uint16_t v;
+                        std::memcpy(&v, base + i * 2, 2);
+                        source[i] = v;
+                    }
+                }
+            } else {
+                for (uint32_t i = 0; i < n * 4; ++i) source[i] = i;
+            }
+            index_at = alloc(uint64_t{n} * 6 * 4);
+            auto* out = reinterpret_cast<uint32_t*>(ring_ptr + index_at);
+            static const uint32_t order[6] = {0, 1, 2, 0, 2, 3};
+            for (uint32_t q = 0; q < n; ++q) {
+                for (uint32_t k = 0; k < 6; ++k) out[q * 6 + k] = source[q * 4 + order[k]];
+            }
+            index_count = n * 6;
+            indexed = true;
+            index32 = true;
+        } else if (call.indexed) {
+            index_at = upload_guest(call.index_address, uint64_t{call.count} * (call.index_type ? 4 : 2));
         }
-        const VkPipeline pipe = pipeline(key);
-        Target& t = target(s.targets[0]);
-        if (open_target != s.targets[0].address) {
+        const VkPipeline pipe = pipeline(key, at, s, topo);
+        // The images, and a framebuffer as large as all of them.
+        std::vector<const Target*> images;
+        uint32_t w = UINT32_MAX, h = UINT32_MAX;
+        for (uint32_t i = 0; i < at.count; ++i) {
+            if (at.colour[i] == VK_FORMAT_UNDEFINED) continue;
+            const Target& t = target(s.targets[i]);
+            images.push_back(&t);
+            w = std::min(w, t.width);
+            h = std::min(h, t.height);
+        }
+        if (at.depth != VK_FORMAT_UNDEFINED) {
+            const uint32_t dw = images.empty() ? s.depth_pitch : std::min(w, s.depth_pitch);
+            const uint32_t dh = images.empty() ? s.depth_height : std::min(h, s.depth_height);
+            const Target& t = depth_target(s.z_write, s.depth_pitch, s.depth_height, at.depth);
+            images.push_back(&t);
+            w = dw;
+            h = dh;
+        }
+        const VkFramebuffer fb = framebuffer(at, images, w, h);
+        if (open_fb != fb) {
             end_pass();
             barrier();
             VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-            rb.renderPass = pass(t.format);
-            rb.framebuffer = t.framebuffer;
-            rb.renderArea = {{0, 0}, {t.width, t.height}};
+            rb.renderPass = pass(at);
+            rb.framebuffer = fb;
+            rb.renderArea = {{0, 0}, {w, h}};
             d.vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
-            open_target = s.targets[0].address;
+            open_fb = fb;
         }
-        d.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-        d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout(key.vs, key.ps), 0, 2, sets, 0, nullptr);
         // Viewport: screen = ndc * scale + offset, so the Vulkan viewport spans offset +- scale
         // (a negative height flips Y, allowed since Vulkan 1.1).
         VkViewport v{};
-        const bool scaled = (s.vte & 0x3Fu) == 0x3Fu;
-        if (scaled) {
+        if ((s.vte & 0x3Fu) == 0x3Fu) {
             v.x = s.viewport[1] - s.viewport[0];
             v.width = 2.0f * s.viewport[0];
             v.y = s.viewport[3] - s.viewport[2];
@@ -738,24 +967,39 @@ struct Renderer::Impl {
             v.minDepth = std::clamp(s.viewport[5], 0.0f, 1.0f);
             v.maxDepth = std::clamp(s.viewport[5] + s.viewport[4], 0.0f, 1.0f);
         } else {
-            v.width = static_cast<float>(t.width);
-            v.height = static_cast<float>(t.height);
+            v.width = static_cast<float>(w);
+            v.height = static_cast<float>(h);
             v.maxDepth = 1.0f;
         }
         if (v.width <= 0.0f) throw std::runtime_error("viewport with no width");
+        const VkRect2D scissor{{0, 0}, {w, h}};
+        if (depth_clear && at.depth != VK_FORMAT_UNDEFINED) {
+            // DB_RENDER_CONTROL.DEPTH_CLEAR_ENABLE: the draw writes DB_DEPTH_CLEAR to depth.
+            VkClearAttachment ca{};
+            ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            ca.clearValue.depthStencil = {std::clamp(s.depth_clear, 0.0f, 1.0f), 0};
+            VkClearRect cr{scissor, 0, 1};
+            d.vkCmdClearAttachments(cmd, 1, &ca, 1, &cr);
+            if (at.count == 0) {
+                ++stats.drawn;
+                return;
+            }
+        }
+        d.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+        d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout(key.vs, key.ps), 0,
+                                  p.ps.translation != nullptr ? 2 : 1, sets, 0, nullptr);
         d.vkCmdSetViewport(cmd, 0, 1, &v);
-        const VkRect2D scissor{{0, 0}, {t.width, t.height}};
         d.vkCmdSetScissor(cmd, 0, 1, &scissor);
-        if (call.indexed) {
-            d.vkCmdBindIndexBuffer(cmd, ring, index_at, call.index_type ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
-            d.vkCmdDrawIndexed(cmd, call.count, std::max(call.instances, 1u), 0, 0, 0);
+        if (indexed) {
+            d.vkCmdBindIndexBuffer(cmd, ring, index_at, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+            d.vkCmdDrawIndexed(cmd, index_count, std::max(call.instances, 1u), 0, 0, 0);
         } else {
             d.vkCmdDraw(cmd, call.count, std::max(call.instances, 1u), 0, 0);
         }
         ++stats.drawn;
     }
 
-    bool read_target(uint64_t address, uint32_t width, uint32_t height, std::vector<uint32_t>& rgba) {
+    bool read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba) {
         const auto it = targets.find(address);
         if (it == targets.end()) return false;
         const Target& t = it->second;
@@ -773,7 +1017,6 @@ struct Renderer::Impl {
         // Keep the bytes: flush resets the ring offset but not its contents.
         flush();
         rgba.assign(std::size_t{width} * height, 0xFF000000u);
-        const bool bgra = t.format == VK_FORMAT_B8G8R8A8_UNORM || t.format == VK_FORMAT_B8G8R8A8_SRGB;
         for (uint32_t y = 0; y < h; ++y) {
             const auto* src = reinterpret_cast<const uint32_t*>(ring_ptr + at) + std::size_t{y} * t.width;
             uint32_t* dst = rgba.data() + std::size_t{y} * width;
@@ -864,9 +1107,9 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
 
 void Renderer::flush() { impl_->flush(); }
 
-bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, std::vector<uint32_t>& rgba) {
+bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba) {
     try {
-        return impl_->read_target(address, width, height, rgba);
+        return impl_->read_target(address, width, height, bgra, rgba);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[ps4] GPU: display read-back failed: %s\n", e.what());
         return false;
