@@ -324,6 +324,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
         case pm4::kDrawIndex2:
         case pm4::kDrawIndexOffset2:
         case pm4::kDrawIndexIndirect: {
+            if (op == pm4::kDrawIndexIndirect && n < 4) fail("DRAW_INDEX_INDIRECT with " + std::to_string(n) + " body dwords");
             const char* name = op == pm4::kDrawIndex2 ? "DRAW_INDEX_2" : op == pm4::kDrawIndexOffset2 ? "DRAW_INDEX_OFFSET_2"
                                                                                                     : "DRAW_INDEX_INDIRECT";
             note_skipped("draw", name);

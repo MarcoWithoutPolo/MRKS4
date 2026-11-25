@@ -17,7 +17,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Title,
     [switch]$NoBuild,
-    [int]$TimeoutSeconds = 20,
+    [int]$TimeoutSeconds = 60,
     [string]$MinGwBin = "C:\msys64\ucrt64\bin"
 )
 $ErrorActionPreference = 'Continue'

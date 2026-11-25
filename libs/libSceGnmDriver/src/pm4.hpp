@@ -55,6 +55,7 @@ inline constexpr uint32_t kSetShReg = 0x76;
 inline constexpr uint32_t kSetUconfigReg = 0x79;
 
 // DRAW_INDEX_AUTO body: index count, then the draw initiator (SOURCE_SELECT 2: auto index).
+inline constexpr uint32_t kDrawInitiatorDma = 0;        // VGT_DRAW_INITIATOR source: indices fetched from memory
 inline constexpr uint32_t kDrawInitiatorAutoIndex = 2;
 
 // Register spaces: SET_*_REG offsets are relative to these dword register indexes.

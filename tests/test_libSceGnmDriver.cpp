@@ -436,6 +436,13 @@ TEST_CASE(sceGnmDrawIndirect_writes_an_indirect_draw) {
     CHECK_EQ(cmd[3], (2u << 8) | 13u);
     CHECK_EQ(cmd[5], type3(kNop, 3));
     CHECK_THROWS_WITH(gd::sceGnmDrawIndirect(cmd, 9, 0, 2, 0, 0, 1u << 29), "draw flags");
+    uint32_t indexed[9];
+    CHECK_EQ(gd::sceGnmDrawIndexIndirect(indexed, 9, 0x20, 2, 12, 13, 1), PS4_OK);  // sceGnmDrawIndexIndirect
+    CHECK_EQ(indexed[0], type3(0x25, 4) | 1u);  // predicated
+    CHECK_EQ(indexed[1], 0x20u);
+    CHECK_EQ(indexed[4], 0u);  // indices from the index buffer
+    CHECK_EQ(indexed[5], type3(kNop, 3));
+    CHECK_THROWS_WITH(gd::sceGnmDrawIndexIndirect(indexed, 4, 0, 2, 0, 0, 0), "");
     static Ring ring;
     const int32_t q = gd::sceGnmMapComputeQueue(6, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
     for (uint32_t d : cmd) ring.put({d});

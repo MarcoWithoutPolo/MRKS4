@@ -96,6 +96,11 @@ PS4_API int32_t sceGnmDrawIndex(uint32_t* cmd, uint32_t num_dwords, uint32_t ind
 /// (5 dwords, then a NOP; titles reserve 9). Flags as for DrawIndexAuto. Returns 0.
 PS4_API int32_t sceGnmDrawIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset, uint32_t shader_stage,
                                    uint8_t vertex_offset_sgpr, uint8_t instance_offset_sgpr, uint32_t flags);
+/// Like sceGnmDrawIndirect, as a DRAW_INDEX_INDIRECT packet: indices come from the index
+/// buffer set before (INDEX_BASE / INDEX_BUFFER_SIZE / INDEX_TYPE).
+PS4_API int32_t sceGnmDrawIndexIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset,
+                                        uint32_t shader_stage, uint8_t vertex_offset_sgpr,
+                                        uint8_t instance_offset_sgpr, uint32_t flags);
 /// Writes a DISPATCH_DIRECT packet of groups_x x groups_y x groups_z thread groups (5 dwords,
 /// then a NOP; titles reserve 9) and returns 0. Flag bit 0 predicates it; titles also pass
 /// values from bit 3 up whose meaning is not known yet, which throw.

@@ -154,21 +154,38 @@ int32_t sceGnmDrawIndex(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count
     return PS4_OK;
 }
 
-int32_t sceGnmDrawIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset, uint32_t shader_stage,
-                           uint8_t vertex_offset_sgpr, uint8_t instance_offset_sgpr, uint32_t flags) {
-    namespace pm4 = gnm::pm4;
+namespace {
+
+// DRAW_INDIRECT / DRAW_INDEX_INDIRECT: same body, the initiator says where indices come from.
+int32_t write_indirect_draw(const char* fn, uint32_t op, uint32_t initiator, uint32_t* cmd, uint32_t num_dwords,
+                            uint32_t data_offset, uint32_t shader_stage, uint8_t vertex_offset_sgpr,
+                            uint8_t instance_offset_sgpr, uint32_t flags) {
     if ((flags & ~kDrawFlagPredicate) != 0) {
-        throw std::runtime_error("sceGnmDrawIndirect: draw flags " + std::to_string(flags) + " are not modelled yet");
+        throw std::runtime_error(std::string(fn) + ": draw flags " + std::to_string(flags) + " are not modelled yet");
     }
-    if (shader_stage > 0xFF) throw std::invalid_argument("sceGnmDrawIndirect: shader stage " + std::to_string(shader_stage));
-    PacketWriter w("sceGnmDrawIndirect", cmd, num_dwords);
+    if (shader_stage > 0xFF) throw std::invalid_argument(std::string(fn) + ": shader stage " + std::to_string(shader_stage));
+    PacketWriter w(fn, cmd, num_dwords);
     // The register fields carry (stage << 8 | user SGPR); only this driver's processor reads them.
-    w.packet(pm4::kDrawIndirect,
+    w.packet(op,
              {data_offset, (shader_stage << 8) | vertex_offset_sgpr, (shader_stage << 8) | instance_offset_sgpr,
-              pm4::kDrawInitiatorAutoIndex},
+              initiator},
              (flags & kDrawFlagPredicate) != 0);
     w.finish();
     return PS4_OK;
+}
+
+}  // namespace
+
+int32_t sceGnmDrawIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset, uint32_t shader_stage,
+                           uint8_t vertex_offset_sgpr, uint8_t instance_offset_sgpr, uint32_t flags) {
+    return write_indirect_draw("sceGnmDrawIndirect", gnm::pm4::kDrawIndirect, gnm::pm4::kDrawInitiatorAutoIndex, cmd,
+                               num_dwords, data_offset, shader_stage, vertex_offset_sgpr, instance_offset_sgpr, flags);
+}
+
+int32_t sceGnmDrawIndexIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset, uint32_t shader_stage,
+                                uint8_t vertex_offset_sgpr, uint8_t instance_offset_sgpr, uint32_t flags) {
+    return write_indirect_draw("sceGnmDrawIndexIndirect", gnm::pm4::kDrawIndexIndirect, gnm::pm4::kDrawInitiatorDma, cmd,
+                               num_dwords, data_offset, shader_stage, vertex_offset_sgpr, instance_offset_sgpr, flags);
 }
 
 int32_t sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dwords, uint32_t groups_x, uint32_t groups_y,
@@ -307,6 +324,14 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndirect(uint32_t* cmd, uint32_t num_dwor
                                                     vertex_offset_sgpr, instance_offset_sgpr, flags);
 }
 PS4_REGISTER_NID("4v+otIIdjqg", "sceGnmDrawIndirect", sceGnmDrawIndirect);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndexIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset,
+                                                     uint32_t shader_stage, uint8_t vertex_offset_sgpr,
+                                                     uint8_t instance_offset_sgpr, uint32_t flags) {
+    return ps4::guest_call<&gd::sceGnmDrawIndexIndirect>("sceGnmDrawIndexIndirect", cmd, num_dwords, data_offset,
+                                                         shader_stage, vertex_offset_sgpr, instance_offset_sgpr, flags);
+}
+PS4_REGISTER_NID("ED9-Fjr8Ta4", "sceGnmDrawIndexIndirect", sceGnmDrawIndexIndirect);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndex(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count,
                                              const void* index_address, uint32_t flags, uint32_t mode) {
