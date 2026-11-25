@@ -162,7 +162,7 @@
         13
       ],
       "libSceVideodec": [
-        0,
+        3,
         6
       ],
       "libkernel": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceVideodec::nid_leCAscipfFY"
+    "stopped_at": "libSceVideodec::sceVideodecReset"
   }
 }

@@ -51,7 +51,7 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `████████░░░░░░░░░░░░` 40.0% |
 
-Last run (2026-11-25): stops at `libSceVideodec::nid_leCAscipfFY`.
+Last run (2026-11-25): stops at `libSceVideodec::sceVideodecReset`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 
@@ -80,10 +80,10 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 2 | `████████████████████` 100.0% |
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 4 / 6 | `█████████████░░░░░░░` 66.7% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 5 | `████████████████████` 100.0% |
-| libSceVideodec (no library yet) | 0 / 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceVideodec](docs/debt/libSceVideodec.md) | 3 / 6 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 13 | `█████████████████░░░` 84.6% |
 | Bound to bundled modules (dlcldr, libSceFios2, libc) | 148 | relinked |
-| **All imports** | **370 / 590** | `█████████████░░░░░░░` 62.7% |
+| **All imports** | **373 / 590** | `█████████████░░░░░░░` 63.2% |
 <!-- title-progress:end -->
 
 ## Library progress
@@ -116,8 +116,9 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 4 / 12 | `███████░░░░░░░░░░░░░` 33.3% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
+| [libSceVideodec](docs/debt/libSceVideodec.md) | 3 / 6 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 35 | `██████░░░░░░░░░░░░░░` 31.4% |
-| **All libraries** | **239 / 2979** | `██░░░░░░░░░░░░░░░░░░` 8.0% |
+| **All libraries** | **242 / 2985** | `██░░░░░░░░░░░░░░░░░░` 8.1% |
 <!-- library-progress:end -->
 
 ## Build
