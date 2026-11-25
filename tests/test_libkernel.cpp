@@ -1177,4 +1177,30 @@ TEST_CASE(sceKernelLoadStartModule_returns_the_linked_copy) {
     rtk::set_linked_modules(nullptr, 0);
 }
 
+TEST_CASE(sceKernelCreateSema_wait_signal_poll) {
+    const int32_t esrch = static_cast<int32_t>(0x80020003u), ebusy = static_cast<int32_t>(0x80020010u),
+                  einval = static_cast<int32_t>(0x80020016u), etimedout = static_cast<int32_t>(0x8002003Cu);
+    KernelSema* sem = nullptr;
+    CHECK_EQ(kernel::sceKernelCreateSema(&sem, "sema", kernel::kSemaAttrThFifo, 0, 2, nullptr), PS4_OK);  // sceKernelCreateSema
+    std::thread signaller([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK_EQ(kernel::sceKernelSignalSema(sem, 1), PS4_OK);  // sceKernelSignalSema
+    });
+    CHECK_EQ(kernel::sceKernelWaitSema(sem, 1, nullptr), PS4_OK);  // sceKernelWaitSema: woken by the signal
+    signaller.join();
+    CHECK_EQ(kernel::sceKernelPollSema(sem, 1), ebusy);  // sceKernelPollSema: the unit was taken
+    CHECK_EQ(kernel::sceKernelSignalSema(sem, 2), PS4_OK);
+    CHECK_EQ(kernel::sceKernelSignalSema(sem, 1), einval);  // past the maximum
+    CHECK_EQ(kernel::sceKernelPollSema(sem, 2), PS4_OK);
+    uint32_t timeout = 1000;
+    CHECK_EQ(kernel::sceKernelWaitSema(sem, 1, &timeout), etimedout);
+    CHECK_EQ(timeout, 0u);
+    CHECK_EQ(kernel::sceKernelWaitSema(sem, 3, nullptr), einval);  // more than the maximum
+    CHECK_EQ(kernel::sceKernelSignalSema(sem, 0), einval);
+    CHECK_EQ(kernel::sceKernelDeleteSema(sem), PS4_OK);  // sceKernelDeleteSema
+    CHECK_EQ(kernel::sceKernelSignalSema(sem, 1), esrch);
+    CHECK_EQ(kernel::sceKernelCreateSema(&sem, "bad", 0, 3, 2, nullptr), einval);
+    CHECK_THROWS_WITH(kernel::sceKernelCreateSema(&sem, "opt", 0, 0, 1, &timeout), "not modelled");
+}
+
 int main() { return tf::run_all(); }

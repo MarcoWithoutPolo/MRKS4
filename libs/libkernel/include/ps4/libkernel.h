@@ -15,7 +15,8 @@ struct PthreadAttr;
 struct PthreadCond;
 struct PthreadRwlock;
 struct KernelEqueue;
-struct KernelEventFlag;  // opaque, libs/libkernel/src/event_flag.cpp (SceKernelEventFlag)  // opaque, libs/libkernel/src/equeue.cpp (SceKernelEqueue)
+struct KernelEventFlag;
+struct KernelSema;  // opaque, libs/libkernel/src/semaphore.cpp (SceKernelSema)  // opaque, libs/libkernel/src/event_flag.cpp (SceKernelEventFlag)  // opaque, libs/libkernel/src/equeue.cpp (SceKernelEqueue)
 
 // ---- Native C++ API (host ABI). Unimplemented functions throw UNIMPLEMENTED. ----
 namespace ps4::libkernel {
@@ -449,6 +450,23 @@ PS4_API int32_t sceKernelWaitEventFlag(KernelEventFlag* ef, uint64_t pattern, ui
                                        uint32_t* timeout_us);
 /// Wait without blocking: EBUSY when not satisfied.
 PS4_API int32_t sceKernelPollEventFlag(KernelEventFlag* ef, uint64_t pattern, uint32_t mode, uint64_t* result);
+
+// ---- Semaphores (src/semaphore.cpp) ----
+inline constexpr uint32_t kSemaAttrThFifo = 0x01, kSemaAttrThPrio = 0x02;  // SCE_KERNEL_SEMA_ATTR_*
+
+/// Creates a semaphore with `init_count` of `max_count` units. EINVAL for counts outside
+/// 0 <= init <= max, max >= 1, or unknown attribute bits; NULL arguments and options throw.
+PS4_API int32_t sceKernelCreateSema(KernelSema** sem, const char* name, uint32_t attr, int32_t init_count,
+                                    int32_t max_count, const void* opt);
+/// ESRCH for a handle that is not a semaphore; deleting one with waiters throws (not modelled).
+PS4_API int32_t sceKernelDeleteSema(KernelSema* sem);
+/// Adds units; EINVAL for a count <= 0 or one that would pass the maximum. ESRCH.
+PS4_API int32_t sceKernelSignalSema(KernelSema* sem, int32_t signal_count);
+/// Takes `need_count` units, waiting until they are there. `timeout_us` (NULL: forever) is
+/// in/out remaining time; expiry returns ETIMEDOUT. EINVAL for need <= 0 or above the maximum.
+PS4_API int32_t sceKernelWaitSema(KernelSema* sem, int32_t need_count, uint32_t* timeout_us);
+/// Wait without blocking: EBUSY when the units are not there.
+PS4_API int32_t sceKernelPollSema(KernelSema* sem, int32_t need_count);
 
 }  // namespace ps4::libkernel
 

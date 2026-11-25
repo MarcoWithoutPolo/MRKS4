@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 123/427 -->
+<!-- progress: 128/427 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
@@ -196,12 +196,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelClose` `UK2Tl2DWUns`
 - [x] `sceKernelCreateEqueue` `D0OdFMjp46I`
 - [x] `sceKernelCreateEventFlag` `BpFoboUJoZU`
-- [ ] `sceKernelCreateSema` `188x57JYp0g`
+- [x] `sceKernelCreateSema` `188x57JYp0g`
 - [x] `sceKernelDeleteEqueue` `jpFjmgAC5AE`
 - [x] `sceKernelDeleteEventFlag` `8mql9OcQnd4`
 - [ ] `sceKernelDeleteFileEvent` `UmXngHKB6is`
 - [ ] `sceKernelDeleteReadEvent` `JxJ4tfgKlXA`
-- [ ] `sceKernelDeleteSema` `R1Jvn8bSCW8`
+- [x] `sceKernelDeleteSema` `R1Jvn8bSCW8`
 - [ ] `sceKernelDeleteTimerEvent` `YWQFUyXIVdU`
 - [x] `sceKernelDeleteUserEvent` `LJDwdSNTnDg`
 - [ ] `sceKernelDeleteWriteEvent` `cBGTk8S92XM`
@@ -254,7 +254,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelNanosleep` `QvsZxomvUHs`
 - [x] `sceKernelOpen` `1G3lF1Gg1k8`
 - [x] `sceKernelPollEventFlag` `9lvj5DjHZiA`
-- [ ] `sceKernelPollSema` `12wOHk8ywb0`
+- [x] `sceKernelPollSema` `12wOHk8ywb0`
 - [x] `sceKernelPread` `+r3rMFwItV4`
 - [ ] `sceKernelPreadv` `yTj62I7kw4s`
 - [x] `sceKernelPwrite` `nKWi-N2HBV4`
@@ -275,7 +275,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelSetProcessName` `8UVYwy0F2Hk`
 - [ ] `sceKernelSetPrtAperture` `BohYr-F7-is`
 - [ ] `sceKernelSetVirtualRangeName` `DGMG3JshrZU`
-- [ ] `sceKernelSignalSema` `4czppHBiriw`
+- [x] `sceKernelSignalSema` `4czppHBiriw`
 - [x] `sceKernelSleep` `-ZR+hG7aDHw`
 - [x] `sceKernelStat` `eV9wAD2riIA`
 - [ ] `sceKernelStopUnloadModule` `QKd0qM58Qes`
@@ -288,7 +288,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelVirtualQuery` `rVjRvHJ0X6c`
 - [x] `sceKernelWaitEqueue` `fzyMKs9kim0`
 - [x] `sceKernelWaitEventFlag` `JTvBflhYazQ`
-- [ ] `sceKernelWaitSema` `Zxa0VhQVTsk`
+- [x] `sceKernelWaitSema` `Zxa0VhQVTsk`
 - [x] `sceKernelWrite` `4wSze92BhLI`
 - [ ] `sceKernelWritev` `kAt6VDbHmro`
 - [ ] `scePthreadAtfork` `i1kREW2pchs`
