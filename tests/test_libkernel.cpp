@@ -89,12 +89,8 @@ TEST_CASE(guest_entry_points_forward_through_sysv_abi) {
 }
 
 TEST_CASE(unimplemented_functions_fail_loudly) {
-    int64_t phys = 0;
-    CHECK_THROWS_WITH(kernel::sceKernelAllocateDirectMemory(0, 0, 0x10000, 0x10000, 0, &phys),
-                      "UNIMPLEMENTED: libkernel::sceKernelAllocateDirectMemory (rTXw65xmLIA)");
-    void* addr = nullptr;
-    CHECK_THROWS_WITH(kernel::sceKernelMapDirectMemory(&addr, 0x10000, 3, 0, 0, 0x10000),
-                      "UNIMPLEMENTED: libkernel::sceKernelMapDirectMemory");
+    CHECK_THROWS_WITH(kernel::sceKernelReportUnpatchedFunctionCall(),
+                      "UNIMPLEMENTED: libkernel::sceKernelReportUnpatchedFunctionCall (M0z6Dr6TNnM)");
 }
 
 TEST_CASE(nid_table_lists_implemented_and_stubbed_functions) {
@@ -124,9 +120,9 @@ TEST_CASE(nid_table_lists_implemented_and_stubbed_functions) {
     CHECK(!pthread_self->implemented);
     CHECK_EQ(std::string(pthread_self->export_name), std::string("ps4_pthread_self"));
 
-    const auto* alloc = find_entry("sceKernelAllocateDirectMemory");
-    CHECK(alloc != nullptr);
-    CHECK(!alloc->implemented);
+    const auto* stub = find_entry("sceKernelReportUnpatchedFunctionCall");  // hand-written stub
+    CHECK(stub != nullptr);
+    CHECK(!stub->implemented);
 }
 
 // ---------------------------------------------------------------------------
@@ -323,6 +319,104 @@ TEST_CASE(_sceKernelRtldSetApplicationHeapAPI_records_the_table) {
     const ps4::NidEntry* e = find_entry("_sceKernelRtldSetApplicationHeapAPI");
     CHECK(e != nullptr && e->implemented);
     CHECK_EQ(std::string(e->nid), std::string("p5EcQeEeJAE"));
+}
+
+// ---- memory -----------------------------------------------------------------------------
+namespace {
+int32_t sce_err(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | static_cast<uint32_t>(err)); }
+constexpr int32_t kRW = kernel::kProtCpuRead | kernel::kProtCpuWrite;
+}  // namespace
+
+TEST_CASE(sceKernelGetDirectMemorySize_and_sceKernelAllocateDirectMemory) {
+    CHECK_EQ(kernel::sceKernelGetDirectMemorySize(), std::uint64_t{0x180000000});
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t a = -1, b = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x4000, 0, 0, &a), PS4_OK);
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x8000, 0x10000, 3, &b), PS4_OK);
+    CHECK(a >= 0 && b >= 0 && a != b);
+    CHECK_EQ(a % 0x10000, 0);  // host-view aligned, so each allocation is mappable on its own
+    CHECK_EQ(b % 0x10000, 0);
+    CHECK(b >= a + 0x4000 || a >= b + 0x8000);  // no overlap
+
+    int64_t out = 0;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0, 0, 0, &out), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x1000, 0, 0, &out), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x4000, 0x6000, 0, &out), sce_err(kernel::kEINVAL));
+    // A window that holds one 64 KiB block: the second request does not fit.
+    const int64_t win = 0x100000000;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(win, win + 0x10000, 0x10000, 0, 0, &out), PS4_OK);
+    CHECK_EQ(out, win);
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(win, win + 0x10000, 0x4000, 0, 0, &out), sce_err(kernel::kEAGAIN));
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(win, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(a, 0x4000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(b, 0x8000), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelReleaseDirectMemory(b, 0x8000), "nothing is allocated");
+}
+
+TEST_CASE(sceKernelMapDirectMemory_aliases_and_sceKernelQueryMemoryProtection) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x20000, 0x10000, 0, &phys), PS4_OK);
+    void* v1 = nullptr;
+    void* v2 = nullptr;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&v1, 0x20000, kRW | kernel::kProtGpuRead, 0, phys, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&v2, 0x20000, kRW, 0, phys, 0), PS4_OK);
+    CHECK(v1 != nullptr && v2 != nullptr && v1 != v2);
+    const auto a1 = reinterpret_cast<std::uintptr_t>(v1);
+    CHECK(a1 >= 0x200000000ull && a1 < 0x10000000000ull);  // inside the guest arena (< 1 TiB)
+    static_cast<volatile std::uint32_t*>(v1)[0x1000] = 0xC0FFEE;  // same physical bytes
+    CHECK_EQ(static_cast<volatile std::uint32_t*>(v2)[0x1000], std::uint32_t{0xC0FFEE});
+
+    void* start = nullptr;
+    void* end = nullptr;
+    int32_t prot = 0;
+    CHECK_EQ(kernel::sceKernelQueryMemoryProtection(static_cast<char*>(v1) + 0x5000, &start, &end, &prot), PS4_OK);
+    CHECK(start == v1);
+    CHECK(end == static_cast<char*>(v1) + 0x20000 - 1);
+    CHECK_EQ(prot, kRW | kernel::kProtGpuRead);
+
+    // mprotect splits the range; the GPU-visible part stays host-accessible.
+    CHECK_EQ(kernel::sceKernelMprotect(static_cast<char*>(v1) + 0x4000, 0x4000, kernel::kProtCpuRead), PS4_OK);
+    CHECK_EQ(kernel::sceKernelQueryMemoryProtection(static_cast<char*>(v1) + 0x4000, &start, &end, &prot), PS4_OK);
+    CHECK(start == static_cast<char*>(v1) + 0x4000);
+    CHECK(end == static_cast<char*>(v1) + 0x8000 - 1);
+    CHECK_EQ(prot, kernel::kProtCpuRead);
+    CHECK_EQ(kernel::sceKernelQueryMemoryProtection(static_cast<char*>(v1) + 0x9000, &start, &end, &prot), PS4_OK);
+    CHECK(start == static_cast<char*>(v1) + 0x8000);
+    CHECK_EQ(prot, kRW | kernel::kProtGpuRead);
+
+    // A fixed mapping that would overwrite another fails with NO_OVERWRITE.
+    void* fixed = v1;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&fixed, 0x10000, kRW, kernel::kMapFlagFixed | kernel::kMapFlagNoOverwrite,
+                                              phys, 0),
+             sce_err(kernel::kENOMEM));
+    void* unmapped = nullptr;
+    CHECK_THROWS_WITH(kernel::sceKernelMapDirectMemory(&unmapped, 0x10000, kRW, 0, 0x170000000, 0), "is not allocated");
+
+    // Releasing the memory unmaps both views.
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x20000), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelQueryMemoryProtection(v1, &start, &end, &prot), "is not in a mapping");
+    CHECK_THROWS_WITH(kernel::sceKernelQueryMemoryProtection(v2, &start, &end, &prot), "is not in a mapping");
+}
+
+TEST_CASE(sceKernelMapNamedFlexibleMemory_and_sceKernelMunmap) {
+    void* p = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&p, 0x8000, kRW, 0, "heap"), PS4_OK);
+    CHECK(p != nullptr);
+    static_cast<volatile std::uint8_t*>(p)[0x7FFF] = 7;  // writable to the end
+    CHECK_EQ(static_cast<volatile std::uint8_t*>(p)[0x7FFF], std::uint8_t{7});
+    CHECK_THROWS_WITH(kernel::sceKernelMunmap(static_cast<char*>(p) + 0x4000, 0x4000), "part of the mapping");
+    CHECK_EQ(kernel::sceKernelMunmap(p, 0x8000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(p, 0x8000), PS4_OK);  // POSIX: nothing mapped is fine
+    void* bad = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&bad, 0x1000, kRW, 0, "x"), sce_err(kernel::kEINVAL));
+
+    for (const char* n : {"sceKernelGetDirectMemorySize", "sceKernelAllocateDirectMemory", "sceKernelMapDirectMemory",
+                          "sceKernelReleaseDirectMemory", "sceKernelMapNamedFlexibleMemory", "sceKernelMunmap",
+                          "sceKernelMprotect", "sceKernelQueryMemoryProtection"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
 }
 
 TEST_CASE(runtime_start_rejects_foreign_start_info) {

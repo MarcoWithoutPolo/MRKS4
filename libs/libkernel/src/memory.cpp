@@ -1,0 +1,575 @@
+// libkernel: direct and flexible memory, and the guest address-space table behind
+// munmap / mprotect / query.
+//
+// Model (our own design; PS4 facts: the 6 GiB direct-memory pool, protection bits, errnos):
+//  * Direct memory is the PS4's physical pool that CPU and GPU share. Here it is one host
+//    shared-memory section of kDirectMemorySize bytes, reserved but not committed.
+//    sceKernelAllocateDirectMemory hands out offsets in it (first fit); mapping maps a view of
+//    the section into guest address space and commits it. Mapping one physical range twice
+//    aliases the same bytes, as on the PS4. Released memory keeps its host pages (they are
+//    reused by the next allocation of that range).
+//  * Flexible memory is private, anonymous memory (malloc arenas and the like).
+//  * Guest code runs natively, so a guest address is a host address. Mappings go into
+//    [kArenaBase, kArenaEnd) (below 1 TiB, so GPU addresses fit in 40 bits) unless the title
+//    asks for a fixed address.
+//  * Host protection follows the CPU bits; GPU-visible memory stays host read/write even when
+//    the CPU bits say otherwise, because our GPU emulation reads and writes it natively.
+//
+// Loud limits (std::runtime_error, never a silent success): host views are 64 KiB granular
+// (Windows), so physical offsets and addresses of direct mappings must be 64 KiB aligned;
+// unmapping or releasing part of a mapping and executable direct memory are not supported.
+// Title bugs whose PS4 error code is not documented in our references (mapping or releasing
+// unallocated memory, querying an unmapped address) also fail loudly instead of guessing.
+
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "ps4/libkernel.h"
+
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#else
+#  include <cerrno>
+#  include <sys/mman.h>
+#  include <unistd.h>
+#endif
+
+namespace ps4::libkernel {
+namespace {
+
+constexpr uint64_t kPage = 0x4000;              // PS4 page
+constexpr uint64_t kHostGranule = 0x10000;      // host view / allocation granularity
+constexpr uint64_t kArenaBase = 0x200000000;    // 8 GiB
+constexpr uint64_t kArenaEnd = 0x10000000000;   // 1 TiB
+
+bool is_pow2(uint64_t v) { return v != 0 && (v & (v - 1)) == 0; }
+uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) / a * a; }
+
+int32_t sce(int32_t err) { return static_cast<int32_t>(kSceKernelErrorBase | static_cast<uint32_t>(err)); }
+
+std::string hex(uint64_t v) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "0x%llx", static_cast<unsigned long long>(v));
+    return buf;
+}
+
+// ---- Host platform layer -------------------------------------------------------------
+#if defined(_WIN32)
+DWORD host_protect(int32_t prot, bool executable_ok) {
+    const bool cpu_r = prot & kProtCpuRead, cpu_w = prot & kProtCpuWrite, cpu_x = prot & kProtCpuExec;
+    const bool gpu = prot & (kProtGpuRead | kProtGpuWrite);
+    if (cpu_x && !executable_ok) throw std::runtime_error("executable direct memory is not supported yet");
+    if (cpu_x) return cpu_w ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ;
+    if (cpu_w || gpu) return PAGE_READWRITE;
+    if (cpu_r) return PAGE_READONLY;
+    return PAGE_NOACCESS;
+}
+
+/// True if [addr, addr+len) is entirely free host address space.
+bool host_range_free(uint64_t addr, uint64_t len, uint64_t* next) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(reinterpret_cast<void*>(addr), &mbi, sizeof mbi) == 0) {
+        *next = addr + kHostGranule;
+        return false;
+    }
+    const uint64_t region_end = reinterpret_cast<uint64_t>(mbi.BaseAddress) + mbi.RegionSize;
+    if (mbi.State == MEM_FREE && region_end >= addr + len) return true;
+    *next = region_end;
+    return false;
+}
+
+class PhysicalPool {
+public:
+    PhysicalPool() {
+        section_ = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE,
+                                      static_cast<DWORD>(kDirectMemorySize >> 32),
+                                      static_cast<DWORD>(kDirectMemorySize & 0xFFFFFFFFu), nullptr);
+        if (section_ == nullptr) {
+            throw std::runtime_error("cannot create the direct-memory section (error " +
+                                     std::to_string(GetLastError()) + ")");
+        }
+    }
+    /// Maps physical [offset, offset+len) at `at`; nullptr if the address is taken.
+    void* map(uint64_t offset, uint64_t len, uint64_t at) {
+        void* p = MapViewOfFileEx(section_, FILE_MAP_READ | FILE_MAP_WRITE, static_cast<DWORD>(offset >> 32),
+                                  static_cast<DWORD>(offset & 0xFFFFFFFFu), static_cast<SIZE_T>(len),
+                                  reinterpret_cast<void*>(at));
+        if (p == nullptr) return nullptr;
+        if (VirtualAlloc(p, static_cast<SIZE_T>(len), MEM_COMMIT, PAGE_READWRITE) == nullptr) {
+            const DWORD e = GetLastError();
+            UnmapViewOfFile(p);
+            throw std::runtime_error("cannot commit direct memory (error " + std::to_string(e) + ")");
+        }
+        return p;
+    }
+    static void unmap(uint64_t at, uint64_t) { UnmapViewOfFile(reinterpret_cast<void*>(at)); }
+
+private:
+    HANDLE section_ = nullptr;
+};
+
+void* host_map_private(uint64_t len, uint64_t at) {
+    return VirtualAlloc(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_RESERVE | MEM_COMMIT,
+                        PAGE_READWRITE);
+}
+void host_unmap_private(uint64_t at, uint64_t) { VirtualFree(reinterpret_cast<void*>(at), 0, MEM_RELEASE); }
+
+void host_set_protect(uint64_t at, uint64_t len, int32_t prot, bool executable_ok) {
+    DWORD old = 0;
+    if (!VirtualProtect(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), host_protect(prot, executable_ok), &old)) {
+        throw std::runtime_error("VirtualProtect failed at " + hex(at) + " (error " + std::to_string(GetLastError()) + ")");
+    }
+}
+#else
+int host_protect(int32_t prot, bool executable_ok) {
+    const bool gpu = prot & (kProtGpuRead | kProtGpuWrite);
+    if ((prot & kProtCpuExec) && !executable_ok) throw std::runtime_error("executable direct memory is not supported yet");
+    int p = PROT_NONE;
+    if ((prot & kProtCpuRead) || gpu) p |= PROT_READ;
+    if ((prot & kProtCpuWrite) || gpu) p |= PROT_WRITE;
+    if (prot & kProtCpuExec) p |= PROT_EXEC;
+    return p;
+}
+
+bool host_range_free(uint64_t addr, uint64_t len, uint64_t* next) {
+    void* p = mmap(reinterpret_cast<void*>(addr), len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p == MAP_FAILED) {
+        *next = addr + kHostGranule;
+        return false;
+    }
+    munmap(p, len);
+    return true;
+}
+
+class PhysicalPool {
+public:
+    PhysicalPool() {
+        fd_ = memfd_create("ps4-direct-memory", 0);
+        if (fd_ < 0 || ftruncate(fd_, static_cast<off_t>(kDirectMemorySize)) != 0) {
+            throw std::runtime_error("cannot create the direct-memory pool");
+        }
+    }
+    void* map(uint64_t offset, uint64_t len, uint64_t at) {
+        void* p = mmap(reinterpret_cast<void*>(at), len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED_NOREPLACE, fd_,
+                       static_cast<off_t>(offset));
+        return p == MAP_FAILED ? nullptr : p;
+    }
+    static void unmap(uint64_t at, uint64_t len) { munmap(reinterpret_cast<void*>(at), len); }
+
+private:
+    int fd_ = -1;
+};
+
+void* host_map_private(uint64_t len, uint64_t at) {
+    void* p = mmap(reinterpret_cast<void*>(at), len, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    return p == MAP_FAILED ? nullptr : p;
+}
+void host_unmap_private(uint64_t at, uint64_t len) { munmap(reinterpret_cast<void*>(at), len); }
+
+void host_set_protect(uint64_t at, uint64_t len, int32_t prot, bool executable_ok) {
+    if (mprotect(reinterpret_cast<void*>(at), len, host_protect(prot, executable_ok)) != 0) {
+        throw std::runtime_error("mprotect failed at " + hex(at));
+    }
+}
+#endif
+
+// ---- Bookkeeping -----------------------------------------------------------------------
+struct Allocation {
+    uint64_t length;
+    int32_t memory_type;
+};
+
+enum class Kind { Direct, Flexible };
+
+/// One host mapping (a direct view or a private allocation) and the protection ranges
+/// inside it (split by mprotect).
+struct Mapping {
+    uint64_t length = 0;
+    Kind kind = Kind::Direct;
+    uint64_t phys = 0;  // Direct: physical offset of the first byte
+    std::map<uint64_t, std::pair<uint64_t, int32_t>> prot;  // start -> (end, prot)
+};
+
+struct State {
+    std::mutex lock;
+    PhysicalPool* pool = nullptr;  // created on first direct-memory use
+    std::map<uint64_t, Allocation> allocations;  // physical offset -> allocation
+    std::map<uint64_t, Mapping> mappings;        // guest address -> mapping
+};
+
+State& state() {
+    static State s;
+    return s;
+}
+
+PhysicalPool& pool(State& s) {
+    if (s.pool == nullptr) s.pool = new PhysicalPool;  // lives for the whole process
+    return *s.pool;
+}
+
+/// The mapping containing `addr`, or end().
+std::map<uint64_t, Mapping>::iterator mapping_at(State& s, uint64_t addr) {
+    auto it = s.mappings.upper_bound(addr);
+    if (it == s.mappings.begin()) return s.mappings.end();
+    --it;
+    return addr < it->first + it->second.length ? it : s.mappings.end();
+}
+
+bool overlaps_mapping(State& s, uint64_t addr, uint64_t len, uint64_t* skip_to) {
+    auto it = s.mappings.lower_bound(addr);
+    if (it != s.mappings.begin()) {
+        auto prev = std::prev(it);
+        if (prev->first + prev->second.length > addr) {
+            *skip_to = prev->first + prev->second.length;
+            return true;
+        }
+    }
+    if (it != s.mappings.end() && it->first < addr + len) {
+        *skip_to = it->first + it->second.length;
+        return true;
+    }
+    return false;
+}
+
+/// Lowest free, `align`-aligned guest range of `len` bytes in the arena.
+uint64_t find_free(State& s, uint64_t len, uint64_t align) {
+    uint64_t addr = align_up(kArenaBase, align);
+    while (addr + len <= kArenaEnd) {
+        uint64_t next = 0;
+        if (overlaps_mapping(s, addr, len, &next) || !host_range_free(addr, len, &next)) {
+            addr = align_up(std::max(next, addr + align), align);
+            continue;
+        }
+        return addr;
+    }
+    return 0;
+}
+
+uint64_t map_alignment(uint64_t requested, uint64_t minimum) {
+    if (requested == 0) return minimum;
+    if (!is_pow2(requested) || requested % kPage != 0) return 0;
+    return std::max(requested, minimum);
+}
+
+void record(State& s, uint64_t addr, uint64_t len, Kind kind, uint64_t phys, int32_t prot) {
+    Mapping m;
+    m.length = len;
+    m.kind = kind;
+    m.phys = phys;
+    m.prot[addr] = {addr + len, prot};
+    s.mappings[addr] = std::move(m);
+}
+
+void unmap_whole(State& s, std::map<uint64_t, Mapping>::iterator it) {
+    if (it->second.kind == Kind::Direct) PhysicalPool::unmap(it->first, it->second.length);
+    else host_unmap_private(it->first, it->second.length);
+    s.mappings.erase(it);
+}
+
+constexpr int32_t kKnownMapFlags = kMapFlagShared | kMapFlagFixed | kMapFlagNoOverwrite | kMapFlagNoCoalesce;
+
+}  // namespace
+
+// ---- Direct memory ----------------------------------------------------------------------
+
+uint64_t sceKernelGetDirectMemorySize() { return kDirectMemorySize; }
+
+int32_t sceKernelAllocateDirectMemory(int64_t search_start, int64_t search_end, size_t length, size_t alignment,
+                                      int32_t memory_type, int64_t* phys_addr_out) {
+    if (phys_addr_out == nullptr || length == 0 || length % kPage != 0 || search_start < 0 ||
+        search_end <= search_start || static_cast<uint64_t>(search_end) > kDirectMemorySize ||
+        (alignment != 0 && (!is_pow2(alignment) || alignment % kPage != 0)) || memory_type < 0) {
+        return sce(kEINVAL);
+    }
+    // Physical offsets are host-view aligned so every allocation can be mapped on its own.
+    const uint64_t align = std::max<uint64_t>(alignment, kHostGranule);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    uint64_t at = align_up(static_cast<uint64_t>(search_start), align);
+    for (auto it = s.allocations.begin(); it != s.allocations.end() && at + length <= static_cast<uint64_t>(search_end);
+         ++it) {
+        if (it->first + it->second.length <= at) continue;
+        if (it->first >= at + length) break;
+        at = align_up(it->first + it->second.length, align);
+    }
+    if (at + length > static_cast<uint64_t>(search_end)) return sce(kEAGAIN);
+    s.allocations[at] = {length, memory_type};
+    *phys_addr_out = static_cast<int64_t>(at);
+    return PS4_OK;
+}
+
+int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protection, int32_t flags,
+                                 int64_t direct_memory_start, size_t alignment) {
+    if (address == nullptr || length == 0 || length % kPage != 0 || direct_memory_start < 0 ||
+        direct_memory_start % static_cast<int64_t>(kPage) != 0 || (flags & ~kKnownMapFlags) != 0) {
+        return sce(kEINVAL);
+    }
+    const uint64_t phys = static_cast<uint64_t>(direct_memory_start);
+    const uint64_t align = map_alignment(alignment, kHostGranule);
+    if (align == 0) return sce(kEINVAL);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+
+    // The whole physical range must be allocated.
+    for (uint64_t p = phys; p < phys + length;) {
+        auto it = s.allocations.upper_bound(p);
+        if (it == s.allocations.begin() || p >= std::prev(it)->first + std::prev(it)->second.length) {
+            throw std::runtime_error("sceKernelMapDirectMemory: physical " + hex(p) + " is not allocated");
+        }
+        --it;
+        p = it->first + it->second.length;
+    }
+    if (phys % kHostGranule != 0) {
+        throw std::runtime_error("sceKernelMapDirectMemory: physical offset " + hex(phys) +
+                                 " is not 64 KiB aligned (host view granularity)");
+    }
+
+    const uint64_t len = align_up(length, kHostGranule);  // the host view covers whole granules
+    uint64_t at = reinterpret_cast<uint64_t>(*address);
+    if (flags & kMapFlagFixed) {
+        if (at % kHostGranule != 0) {
+            throw std::runtime_error("sceKernelMapDirectMemory: fixed address " + hex(at) + " is not 64 KiB aligned");
+        }
+        uint64_t next = 0;
+        if (overlaps_mapping(s, at, len, &next)) {
+            if (flags & kMapFlagNoOverwrite) return sce(kENOMEM);
+            throw std::runtime_error("sceKernelMapDirectMemory: replacing an existing mapping at " + hex(at) +
+                                     " is not supported yet");
+        }
+    } else {
+        at = find_free(s, len, align);
+        if (at == 0) return sce(kENOMEM);
+    }
+    if (pool(s).map(phys, len, at) == nullptr) {
+        if (flags & kMapFlagFixed) return sce(kENOMEM);
+        throw std::runtime_error("sceKernelMapDirectMemory: host refused a free range at " + hex(at));
+    }
+    try {
+        host_set_protect(at, len, protection, false);
+    } catch (...) {
+        PhysicalPool::unmap(at, len);
+        throw;
+    }
+    record(s, at, len, Kind::Direct, phys, protection);
+    *address = reinterpret_cast<void*>(at);
+    return PS4_OK;
+}
+
+int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length) {
+    if (start < 0 || length == 0 || start % static_cast<int64_t>(kPage) != 0 || length % kPage != 0) {
+        return sce(kEINVAL);
+    }
+    const uint64_t begin = static_cast<uint64_t>(start), end = begin + length;
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    // Only whole allocations: splitting one is not modelled yet.
+    std::vector<uint64_t> doomed;
+    for (auto it = s.allocations.lower_bound(begin); it != s.allocations.end() && it->first < end; ++it) {
+        if (it->first + it->second.length > end) {
+            throw std::runtime_error("sceKernelReleaseDirectMemory: releasing part of the allocation at " +
+                                     hex(it->first) + " is not supported yet");
+        }
+        doomed.push_back(it->first);
+    }
+    if (auto it = s.allocations.lower_bound(begin); it != s.allocations.begin()) {
+        auto prev = std::prev(it);
+        if (prev->first + prev->second.length > begin) {
+            throw std::runtime_error("sceKernelReleaseDirectMemory: releasing part of the allocation at " +
+                                     hex(prev->first) + " is not supported yet");
+        }
+    }
+    if (doomed.empty()) {
+        throw std::runtime_error("sceKernelReleaseDirectMemory: nothing is allocated at " + hex(begin));
+    }
+    // Released memory is unmapped too.
+    for (auto it = s.mappings.begin(); it != s.mappings.end();) {
+        const Mapping& m = it->second;
+        const bool hit = m.kind == Kind::Direct && m.phys < end && m.phys + m.length > begin;
+        if (!hit) {
+            ++it;
+            continue;
+        }
+        if (m.phys < begin || m.phys + m.length > end) {
+            throw std::runtime_error("sceKernelReleaseDirectMemory: a mapping at " + hex(it->first) +
+                                     " covers memory outside the released range");
+        }
+        auto victim = it++;
+        unmap_whole(s, victim);
+    }
+    for (uint64_t off : doomed) s.allocations.erase(off);
+    return PS4_OK;
+}
+
+// ---- Flexible memory --------------------------------------------------------------------
+
+int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection, int32_t flags,
+                                        const char* /*name*/) {
+    if (address == nullptr || length == 0 || length % kPage != 0 || (flags & ~kKnownMapFlags) != 0) {
+        return sce(kEINVAL);
+    }
+    const uint64_t len = align_up(length, kHostGranule);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    uint64_t at = reinterpret_cast<uint64_t>(*address);
+    if (flags & kMapFlagFixed) {
+        uint64_t next = 0;
+        if (at % kHostGranule != 0 || overlaps_mapping(s, at, len, &next)) {
+            if (flags & kMapFlagNoOverwrite) return sce(kENOMEM);
+            throw std::runtime_error("sceKernelMapNamedFlexibleMemory: fixed mapping at " + hex(at) +
+                                     " is not supported (unaligned or replacing)");
+        }
+    } else {
+        at = find_free(s, len, kHostGranule);
+        if (at == 0) return sce(kENOMEM);
+    }
+    if (host_map_private(len, at) == nullptr) return sce(kENOMEM);
+    try {
+        host_set_protect(at, len, protection, true);
+    } catch (...) {
+        host_unmap_private(at, len);
+        throw;
+    }
+    record(s, at, len, Kind::Flexible, 0, protection);
+    *address = reinterpret_cast<void*>(at);
+    return PS4_OK;
+}
+
+int32_t sceKernelMunmap(void* address, size_t length) {
+    const uint64_t at = reinterpret_cast<uint64_t>(address);
+    if (length == 0 || at % kPage != 0) return sce(kEINVAL);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    auto it = s.mappings.find(at);
+    if (it == s.mappings.end()) {
+        if (mapping_at(s, at) == s.mappings.end()) return PS4_OK;  // POSIX: nothing mapped there
+        throw std::runtime_error("sceKernelMunmap: unmapping part of the mapping at " + hex(mapping_at(s, at)->first) +
+                                 " is not supported yet");
+    }
+    if (align_up(length, kHostGranule) != it->second.length) {
+        throw std::runtime_error("sceKernelMunmap: unmapping " + hex(length) + " of the " + hex(it->second.length) +
+                                 "-byte mapping at " + hex(at) + " is not supported yet");
+    }
+    unmap_whole(s, it);
+    return PS4_OK;
+}
+
+// ---- Protection -------------------------------------------------------------------------
+
+int32_t sceKernelMprotect(const void* address, size_t length, int32_t protection) {
+    const uint64_t begin = reinterpret_cast<uint64_t>(address);
+    if (begin % kPage != 0 || length == 0) return sce(kEINVAL);
+    const uint64_t end = begin + align_up(length, kPage);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    // The range must be covered by mappings without holes.
+    for (uint64_t p = begin; p < end;) {
+        auto it = mapping_at(s, p);
+        if (it == s.mappings.end()) return sce(kENOMEM);
+        p = it->first + it->second.length;
+    }
+    for (uint64_t p = begin; p < end;) {
+        auto it = mapping_at(s, p);
+        Mapping& m = it->second;
+        const uint64_t stop = std::min(end, it->first + m.length);
+        host_set_protect(p, stop - p, protection, m.kind == Kind::Flexible);
+        // Split the protection ranges at p and stop, then overwrite [p, stop).
+        for (uint64_t cut : {p, stop}) {
+            auto r = m.prot.upper_bound(cut);
+            if (r == m.prot.begin()) continue;
+            --r;
+            if (r->first < cut && cut < r->second.first) {
+                m.prot[cut] = {r->second.first, r->second.second};
+                r->second.first = cut;
+            }
+        }
+        for (auto r = m.prot.lower_bound(p); r != m.prot.end() && r->first < stop;) r = m.prot.erase(r);
+        m.prot[p] = {stop, protection};
+        p = stop;
+    }
+    return PS4_OK;
+}
+
+int32_t sceKernelQueryMemoryProtection(void* address, void** start, void** end, int32_t* protection) {
+    const uint64_t at = reinterpret_cast<uint64_t>(address);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    auto it = mapping_at(s, at);
+    if (it == s.mappings.end()) {
+        throw std::runtime_error("sceKernelQueryMemoryProtection: " + hex(at) +
+                                 " is not in a mapping made through libkernel (not modelled yet)");
+    }
+    auto r = std::prev(it->second.prot.upper_bound(at));
+    if (start != nullptr) *start = reinterpret_cast<void*>(r->first);
+    if (end != nullptr) *end = reinterpret_cast<void*>(r->second.first - 1);  // last byte
+    if (protection != nullptr) *protection = r->second.second;
+    return PS4_OK;
+}
+
+}  // namespace ps4::libkernel
+
+// ---- Guest entry points -------------------------------------------------------------------
+namespace k = ps4::libkernel;
+
+extern "C" {
+
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetDirectMemorySize(void) {
+    return ps4::guest_call<&k::sceKernelGetDirectMemorySize>("sceKernelGetDirectMemorySize");
+}
+PS4_REGISTER_NID("pO96TwzOm5E", "sceKernelGetDirectMemorySize", sceKernelGetDirectMemorySize);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelAllocateDirectMemory(int64_t search_start, int64_t search_end, size_t length,
+                                                           size_t alignment, int32_t memory_type,
+                                                           int64_t* phys_addr_out) {
+    return ps4::guest_call<&k::sceKernelAllocateDirectMemory>("sceKernelAllocateDirectMemory", search_start,
+                                                              search_end, length, alignment, memory_type,
+                                                              phys_addr_out);
+}
+PS4_REGISTER_NID("rTXw65xmLIA", "sceKernelAllocateDirectMemory", sceKernelAllocateDirectMemory);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelMapDirectMemory(void** address, size_t length, int32_t protection,
+                                                      int32_t flags, int64_t direct_memory_start, size_t alignment) {
+    return ps4::guest_call<&k::sceKernelMapDirectMemory>("sceKernelMapDirectMemory", address, length, protection,
+                                                         flags, direct_memory_start, alignment);
+}
+PS4_REGISTER_NID("L-Q3LEjIbgA", "sceKernelMapDirectMemory", sceKernelMapDirectMemory);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelReleaseDirectMemory(int64_t start, size_t length) {
+    return ps4::guest_call<&k::sceKernelReleaseDirectMemory>("sceKernelReleaseDirectMemory", start, length);
+}
+PS4_REGISTER_NID("MBuItvba6z8", "sceKernelReleaseDirectMemory", sceKernelReleaseDirectMemory);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection,
+                                                             int32_t flags, const char* name) {
+    return ps4::guest_call<&k::sceKernelMapNamedFlexibleMemory>("sceKernelMapNamedFlexibleMemory", address, length,
+                                                                protection, flags, name);
+}
+PS4_REGISTER_NID("mL8NDH86iQI", "sceKernelMapNamedFlexibleMemory", sceKernelMapNamedFlexibleMemory);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelMunmap(void* address, size_t length) {
+    return ps4::guest_call<&k::sceKernelMunmap>("sceKernelMunmap", address, length);
+}
+PS4_REGISTER_NID("cQke9UuBQOk", "sceKernelMunmap", sceKernelMunmap);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelMprotect(const void* address, size_t length, int32_t protection) {
+    return ps4::guest_call<&k::sceKernelMprotect>("sceKernelMprotect", address, length, protection);
+}
+PS4_REGISTER_NID("vSMAm3cxYTY", "sceKernelMprotect", sceKernelMprotect);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelQueryMemoryProtection(void* address, void** start, void** end,
+                                                            int32_t* protection) {
+    return ps4::guest_call<&k::sceKernelQueryMemoryProtection>("sceKernelQueryMemoryProtection", address, start, end,
+                                                               protection);
+}
+PS4_REGISTER_NID("WFcfL2lzido", "sceKernelQueryMemoryProtection", sceKernelQueryMemoryProtection);
+
+}  // extern "C"

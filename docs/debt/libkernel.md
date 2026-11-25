@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 22/415 -->
+<!-- progress: 30/415 -->
 
 - [ ] `__error` `9BcDykPmo1I`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
@@ -179,7 +179,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelAddTimerEvent` `57ZK+ODEXWY`
 - [ ] `sceKernelAddUserEvent` `4R6-OvI2cEA`
 - [ ] `sceKernelAddWriteEvent` `R-tyYMpYaxY`
-- [ ] `sceKernelAllocateDirectMemory` `rTXw65xmLIA`
+- [x] `sceKernelAllocateDirectMemory` `rTXw65xmLIA`
 - [ ] `sceKernelBatchMap` `2SKEx6bSq-4`
 - [ ] `sceKernelCancelEventFlag` `PZku4ZrXJqg`
 - [ ] `sceKernelCancelSema` `4DM06U2BNEY`
@@ -210,7 +210,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelFutimes` `NLq2b1jOaN0`
 - [ ] `sceKernelGetCurrentCpu` `g0VTBxfJyu0`
 - [ ] `sceKernelGetdents` `j2AIqSqJP0w`
-- [ ] `sceKernelGetDirectMemorySize` `pO96TwzOm5E`
+- [x] `sceKernelGetDirectMemorySize` `pO96TwzOm5E`
 - [ ] `sceKernelGetDirectMemoryType` `BC+OG5m9+bw`
 - [ ] `sceKernelGetdirentries` `taRWhTJFTgE`
 - [ ] `sceKernelGetEventData` `kwGyyjohI50`
@@ -229,19 +229,19 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelIsStack` `yDBwVAolDgg`
 - [ ] `sceKernelLoadStartModule` `wzvqT4UqKX8`
 - [ ] `sceKernelLseek` `oib76F-12fk`
-- [ ] `sceKernelMapDirectMemory` `L-Q3LEjIbgA`
+- [x] `sceKernelMapDirectMemory` `L-Q3LEjIbgA`
 - [ ] `sceKernelMapFlexibleMemory` `IWIBBdTHit4`
 - [ ] `sceKernelMapNamedDirectMemory` `NcaWUxfMNIQ`
-- [ ] `sceKernelMapNamedFlexibleMemory` `mL8NDH86iQI`
+- [x] `sceKernelMapNamedFlexibleMemory` `mL8NDH86iQI`
 - [ ] `sceKernelMkdir` `1-LFLmRFxxM`
 - [ ] `sceKernelMlock` `3k6kx-zOOSQ`
 - [ ] `sceKernelMlockall` `EfqmKkirJF0`
 - [ ] `sceKernelMmap` `PGhQHd-dzv8`
-- [ ] `sceKernelMprotect` `vSMAm3cxYTY`
+- [x] `sceKernelMprotect` `vSMAm3cxYTY`
 - [ ] `sceKernelMsync` `DkNebxmJyVI`
 - [ ] `sceKernelMunlock` `xQIIfJ860sk`
 - [ ] `sceKernelMunlockall` `lvD71jP2Mnk`
-- [ ] `sceKernelMunmap` `cQke9UuBQOk`
+- [x] `sceKernelMunmap` `cQke9UuBQOk`
 - [ ] `sceKernelNanosleep` `QvsZxomvUHs`
 - [ ] `sceKernelOpen` `1G3lF1Gg1k8`
 - [ ] `sceKernelPollEventFlag` `9lvj5DjHZiA`
@@ -250,11 +250,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelPreadv` `yTj62I7kw4s`
 - [ ] `sceKernelPwrite` `nKWi-N2HBV4`
 - [ ] `sceKernelPwritev` `mBd4AfLP+u8`
-- [ ] `sceKernelQueryMemoryProtection` `WFcfL2lzido`
+- [x] `sceKernelQueryMemoryProtection` `WFcfL2lzido`
 - [ ] `sceKernelRead` `Cg4srZ6TKbU`
 - [ ] `sceKernelReadTsc` `-2IRUCO--PM`
 - [ ] `sceKernelReadv` `QqxBetgJH+g`
-- [ ] `sceKernelReleaseDirectMemory` `MBuItvba6z8`
+- [x] `sceKernelReleaseDirectMemory` `MBuItvba6z8`
 - [ ] `sceKernelReleaseFlexibleMemory` `teiItL2boFw`
 - [ ] `sceKernelRename` `52NcYU9+lEo`
 - [ ] `sceKernelReportUnpatchedFunctionCall` `M0z6Dr6TNnM`

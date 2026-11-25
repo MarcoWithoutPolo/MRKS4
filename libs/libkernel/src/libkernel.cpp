@@ -30,12 +30,8 @@ uint64_t sceKernelGetProcessTime() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
 }
 
-int32_t sceKernelAllocateDirectMemory(int64_t, int64_t, size_t, size_t, int32_t, int64_t*) {
-    PS4_UNIMPLEMENTED("libkernel", "sceKernelAllocateDirectMemory", "rTXw65xmLIA");
-}
-
-int32_t sceKernelMapDirectMemory(void**, size_t, int32_t, int32_t, int64_t, size_t) {
-    PS4_UNIMPLEMENTED("libkernel", "sceKernelMapDirectMemory", "L-Q3LEjIbgA");
+int32_t sceKernelReportUnpatchedFunctionCall() {
+    PS4_UNIMPLEMENTED("libkernel", "sceKernelReportUnpatchedFunctionCall", "M0z6Dr6TNnM");
 }
 
 uint64_t sceKernelGetTscFrequency() {
@@ -91,22 +87,10 @@ PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTime(void) {
 }
 PS4_REGISTER_NID("4J2sUJmuHZQ", "sceKernelGetProcessTime", sceKernelGetProcessTime);
 
-PS4_API int32_t PS4_SYSV_ABI sceKernelAllocateDirectMemory(int64_t search_start, int64_t search_end,
-                                                           size_t length, size_t alignment,
-                                                           int32_t memory_type, int64_t* phys_addr_out) {
-    return ps4::guest_call<&ps4::libkernel::sceKernelAllocateDirectMemory>(
-        "sceKernelAllocateDirectMemory", search_start, search_end, length, alignment, memory_type,
-        phys_addr_out);
+PS4_API int32_t PS4_SYSV_ABI sceKernelReportUnpatchedFunctionCall(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelReportUnpatchedFunctionCall>("sceKernelReportUnpatchedFunctionCall");
 }
-PS4_REGISTER_STUB("rTXw65xmLIA", "sceKernelAllocateDirectMemory", sceKernelAllocateDirectMemory);
-
-PS4_API int32_t PS4_SYSV_ABI sceKernelMapDirectMemory(void** address, size_t length, int32_t protection,
-                                                      int32_t flags, int64_t direct_memory_start,
-                                                      size_t alignment) {
-    return ps4::guest_call<&ps4::libkernel::sceKernelMapDirectMemory>(
-        "sceKernelMapDirectMemory", address, length, protection, flags, direct_memory_start, alignment);
-}
-PS4_REGISTER_STUB("L-Q3LEjIbgA", "sceKernelMapDirectMemory", sceKernelMapDirectMemory);
+PS4_REGISTER_STUB("M0z6Dr6TNnM", "sceKernelReportUnpatchedFunctionCall", sceKernelReportUnpatchedFunctionCall);
 
 PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelGetTscFrequency>("sceKernelGetTscFrequency");

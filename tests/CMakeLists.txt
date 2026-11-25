@@ -57,7 +57,7 @@ if(WIN32)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
   add_test(NAME e2e_stubbed_import_aborts
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=stub -DEXPECT_EXIT=nonzero
-      "-DEXPECT=FATAL: sceKernelAllocateDirectMemory: UNIMPLEMENTED: libkernel::sceKernelAllocateDirectMemory \\(rTXw65xmLIA\\)"
+      "-DEXPECT=FATAL: sceKernelReportUnpatchedFunctionCall: UNIMPLEMENTED: libkernel::sceKernelReportUnpatchedFunctionCall \\(M0z6Dr6TNnM\\)"
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
   add_test(NAME e2e_bundled_module_runs
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=module -DEXPECT_EXIT=42

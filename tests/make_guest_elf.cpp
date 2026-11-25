@@ -15,7 +15,7 @@
 //   8. generic fs: forms: fs:[rcx], read-modify-write fs:[disp32],
 //      fs:[rcx + rdx*4]                                                  (exit 8)
 // then calls the cleanup function (as atexit would) and returns 42. Variant "unresolved" then calls a NID of a module we have no library
-// for; variant "stub" calls sceKernelAllocateDirectMemory (a PS4_UNIMPLEMENTED stub).
+// for; variant "stub" calls sceKernelReportUnpatchedFunctionCall (a PS4_UNIMPLEMENTED stub).
 // Both must abort loudly. Variant "module" also writes a bundled module (PRX) libSceTestMod
 // whose DT_INIT stores 7 and whose exported function returns its own TLS value (0x30, read
 // through libkernel's __tls_get_addr) + 7; the guest checks it gets 0x37            (exit 9)
@@ -222,7 +222,7 @@ std::vector<std::uint8_t> build(const std::string& variant) {
     const auto s_trophy = str(variant == "module" ? "libSceTestMod" : "libSceNpTrophy");
     const auto s_time = str("4J2sUJmuHZQ#B#B");  // sceKernelGetProcessTime, libkernel
     // "AAAAAAAAAAA" is a made-up NID in a module we have no native library for.
-    const auto s_other = str(variant == "stub"     ? "rTXw65xmLIA#B#B"   // sceKernelAllocateDirectMemory
+    const auto s_other = str(variant == "stub"     ? "M0z6Dr6TNnM#B#B"   // sceKernelReportUnpatchedFunctionCall
                              : variant == "module" ? "TestModFunc#C#C"   // exported by libSceTestMod
                                                    : "AAAAAAAAAAA#C#C");
     const auto s_tls = str("guest_tls_var");

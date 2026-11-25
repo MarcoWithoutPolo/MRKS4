@@ -18,6 +18,7 @@ inline constexpr int32_t kEDEADLK = 11;
 inline constexpr int32_t kENOMEM = 12;
 inline constexpr int32_t kEBUSY = 16;
 inline constexpr int32_t kEINVAL = 22;
+inline constexpr int32_t kEAGAIN = 35;
 /// sce* functions return kSceKernelErrorBase | errno (SCE_KERNEL_ERROR_E*).
 inline constexpr uint32_t kSceKernelErrorBase = 0x80020000u;
 
@@ -60,11 +61,44 @@ PS4_API int32_t sceKernelUsleep(uint32_t microseconds);
 /// Microseconds elapsed since the process (library) started. Monotonic.
 PS4_API uint64_t sceKernelGetProcessTime();
 
+// ---- Memory (src/memory.cpp) ----
+/// Size of the direct-memory pool (SCE_KERNEL_MAIN_DMEM_SIZE).
+inline constexpr uint64_t kDirectMemorySize = 0x180000000ull;
+// Protection bits (SCE_KERNEL_PROT_*): CPU = FreeBSD VM_PROT_*, GPU in the high nibble.
+inline constexpr int32_t kProtCpuRead = 0x01;
+inline constexpr int32_t kProtCpuWrite = 0x02;
+inline constexpr int32_t kProtCpuExec = 0x04;
+inline constexpr int32_t kProtGpuRead = 0x10;
+inline constexpr int32_t kProtGpuWrite = 0x20;
+// Map flags (FreeBSD MAP_* plus SCE_KERNEL_MAP_NO_OVERWRITE / NO_COALESCE).
+inline constexpr int32_t kMapFlagShared = 0x0001;
+inline constexpr int32_t kMapFlagFixed = 0x0010;
+inline constexpr int32_t kMapFlagNoOverwrite = 0x0080;
+inline constexpr int32_t kMapFlagNoCoalesce = 0x400000;
+
+PS4_API uint64_t sceKernelGetDirectMemorySize();
+/// First-fit allocation of `length` bytes of direct memory inside [search_start, search_end)
+/// aligned to `alignment` (0 = page). EINVAL for bad arguments, EAGAIN when nothing fits.
 PS4_API int32_t sceKernelAllocateDirectMemory(int64_t search_start, int64_t search_end, size_t length,
                                               size_t alignment, int32_t memory_type,
                                               int64_t* phys_addr_out);
+/// Maps allocated direct memory; *address is a hint, or the exact address with kMapFlagFixed.
+/// Mapping one physical range twice aliases the same bytes.
 PS4_API int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protection,
                                          int32_t flags, int64_t direct_memory_start, size_t alignment);
+/// Frees whole allocations in [start, start+length) and unmaps their mappings.
+PS4_API int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length);
+/// Private anonymous memory (the C library's heap). The name is advisory.
+PS4_API int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection,
+                                                int32_t flags, const char* name);
+/// Unmaps a whole mapping made by the functions above (nothing mapped there: success).
+PS4_API int32_t sceKernelMunmap(void* address, size_t length);
+PS4_API int32_t sceKernelMprotect(const void* address, size_t length, int32_t protection);
+/// Protection range containing `address`: *start = first byte, *end = last byte.
+PS4_API int32_t sceKernelQueryMemoryProtection(void* address, void** start, void** end, int32_t* protection);
+
+/// A loud stub kept as the example of PS4_UNIMPLEMENTED (tests rely on it).
+PS4_API int32_t sceKernelReportUnpatchedFunctionCall();
 
 /// The executable's process-parameter block (its PT_SCE_PROCPARAM segment, as loaded), which
 /// the C library reads its settings from. nullptr if the executable has none.
@@ -98,6 +132,7 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelAllocateDirectMemory(int64_t search_start,
 PS4_API int32_t PS4_SYSV_ABI sceKernelMapDirectMemory(void** address, size_t length, int32_t protection,
                                                       int32_t flags, int64_t direct_memory_start,
                                                       size_t alignment);
+PS4_API int32_t PS4_SYSV_ABI sceKernelReportUnpatchedFunctionCall(void);
 
 PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void);
 PS4_API void* PS4_SYSV_ABI sceKernelGetProcParam(void);
