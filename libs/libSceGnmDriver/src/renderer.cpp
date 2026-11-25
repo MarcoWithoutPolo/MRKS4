@@ -18,6 +18,7 @@
 #endif
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +29,7 @@
 #include <tuple>
 
 #include "ps4/gcn_tiling.h"
+#include "frame_dump.hpp"
 #include "gpu.hpp"
 #include "pm4.hpp"
 #include "render_state.hpp"
@@ -51,6 +53,8 @@ struct Target {
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0;
     bool depth = false;
+    bool stencil = false;  // a depth target with stencil (D32_SFLOAT_S8_UINT)
+    VkImageView stencil_view = VK_NULL_HANDLE;  // its stencil, sampled (as uint)
     bool storage = false;  // made for IMAGE_STORE (usable as a storage image)
     // A copy for draws that sample the target while writing it, taken when the target changed.
     VkImage snap = VK_NULL_HANDLE;
@@ -212,6 +216,20 @@ VkFormat depth_format(uint32_t z_format) {
 }
 
 
+// PS4RL_TRACE_WRITERS=<hex address>: each distinct program writing the image at that address
+// (as a draw's target or a compute shader's IMAGE_STORE), said once.
+void trace_writer(uint64_t address, const char* how, uint64_t a, uint64_t b) {
+    static const uint64_t watched = [] {
+        const char* v = std::getenv("PS4RL_TRACE_WRITERS");
+        return v != nullptr ? std::strtoull(v, nullptr, 16) : 0ull;
+    }();
+    if (watched == 0 || address != watched) return;
+    static auto& seen = *new std::set<std::pair<uint64_t, uint64_t>>();
+    if (!seen.insert({a, b}).second) return;
+    std::fprintf(stderr, "[ps4] GPU: 0x%llx written by %s %016llx %016llx\n", static_cast<unsigned long long>(address), how,
+                 static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
+}
+
 // PS4RL_TRACE_TEXTURES=<n>: the first n image bindings and render targets, for diagnosis.
 bool trace_textures() {
     static long budget = [] {
@@ -302,6 +320,7 @@ struct Renderer::Impl {
     std::map<std::vector<uint32_t>, VkRenderPass> passes_by_key;
     std::map<std::vector<uint64_t>, VkFramebuffer> framebuffers;  // views + size -> framebuffer
     std::map<uint64_t, Target> depth_targets;
+    std::map<uint64_t, uint64_t> stencil_of;  // stencil base -> its depth target's address
     bool in_draw = false;      // a draw is allocating: the ring must not flush under it
     std::recursive_mutex lock; // queues on several threads share the renderer
     bool dirty = false;        // work recorded or submitted since the last finish()
@@ -638,6 +657,7 @@ struct Renderer::Impl {
     }
 
     void retire_target(Target& t) {
+        if (t.stencil_view != VK_NULL_HANDLE) retired.push_back({epoch, VK_NULL_HANDLE, t.stencil_view, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE});
         for (const auto& [format, view] : t.alias_views) retired.push_back({epoch, VK_NULL_HANDLE, view, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE});
         retire(t.image, t.view, t.memory, t.bytes, t.array_view);
         if (t.snap != VK_NULL_HANDLE) retire(t.snap, t.snap_view, t.snap_memory, t.snap_bytes);
@@ -1233,8 +1253,9 @@ struct Renderer::Impl {
             a.samples = VK_SAMPLE_COUNT_1_BIT;
             a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
             a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            const bool st = at.depth == VK_FORMAT_D32_SFLOAT_S8_UINT;
+            a.stencilLoadOp = st ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            a.stencilStoreOp = st ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
             a.initialLayout = a.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
             depth_ref.attachment = static_cast<uint32_t>(atts.size());
             atts.push_back(a);
@@ -1259,7 +1280,10 @@ struct Renderer::Impl {
         std::vector<uint64_t> key{w, h};
         std::vector<VkImageView> views;
         for (const Target* t : images) {
-            views.push_back(t->view);
+            // Keyed by the target's own view (retiring it drops the framebuffer); a stencil
+            // target attaches its depth-and-stencil view.
+            const auto both = t->stencil ? t->alias_views.find(VK_FORMAT_D32_SFLOAT_S8_UINT) : t->alias_views.end();
+            views.push_back(both != t->alias_views.end() ? both->second : t->view);
             key.push_back(reinterpret_cast<uint64_t>(t->view));
         }
         const auto it = framebuffers.find(key);
@@ -1324,6 +1348,8 @@ struct Renderer::Impl {
         t.width = w;
         t.height = h;
         t.depth = true;
+        t.stencil = format == VK_FORMAT_D32_SFLOAT_S8_UINT;
+        const VkImageAspectFlags aspects = VK_IMAGE_ASPECT_DEPTH_BIT | (t.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
         VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ici.imageType = VK_IMAGE_TYPE_2D;
         ici.format = format;
@@ -1353,6 +1379,15 @@ struct Renderer::Impl {
         vci.format = format;
         vci.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
         vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &t.view), "vkCreateImageView");
+        if (t.stencil) {
+            vci.subresourceRange = {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+            vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &t.stencil_view), "vkCreateImageView");
+            // Attached with both aspects (a combined format's attachment view needs them).
+            vci.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+            VkImageView both;
+            vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &both), "vkCreateImageView");
+            t.alias_views.emplace(VK_FORMAT_D32_SFLOAT_S8_UINT, both);
+        }
         end_pass();
         VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -1360,7 +1395,7 @@ struct Renderer::Impl {
         ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         ib.image = t.image;
-        ib.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        ib.subresourceRange = {aspects, 0, 1, 0, 1};
         d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
         depth_targets[address] = t;
         return depth_targets[address];
@@ -1421,6 +1456,42 @@ struct Renderer::Impl {
         vk::check(d.vkCreateShaderModule(d.device, &ci, nullptr, &m), "vkCreateShaderModule");
         modules.emplace(t, m);
         return m;
+    }
+
+    // One face's stencil state from DB_STENCIL_CONTROL's three ops (shifted down) and the
+    // function (CompareFrag: VkCompareOp's order). StencilOp: 0 keep, 1 zero, 2 ones,
+    // 3 replace with the test value, 4 with the op value, 5 add-clamp, 6 sub-clamp, 7 invert,
+    // 8 add-wrap, 9 sub-wrap, 10-15 logic ops. Vulkan has one reference and steps of 1: ones
+    // and the logic ops are approximated (said once), the op value is taken as the reference
+    // when an op replaces with it. Reference and masks are dynamic (set per draw).
+    VkStencilOpState stencil_face(uint32_t ops, uint32_t func, uint32_t refmask) {
+        auto op = [&](uint32_t v) {
+            switch (v & 0xFu) {
+                case 0: return VK_STENCIL_OP_KEEP;
+                case 1: return VK_STENCIL_OP_ZERO;
+                case 3:
+                case 4: return VK_STENCIL_OP_REPLACE;
+                case 5: return VK_STENCIL_OP_INCREMENT_AND_CLAMP;
+                case 6: return VK_STENCIL_OP_DECREMENT_AND_CLAMP;
+                case 7: return VK_STENCIL_OP_INVERT;
+                case 8: return VK_STENCIL_OP_INCREMENT_AND_WRAP;
+                case 9: return VK_STENCIL_OP_DECREMENT_AND_WRAP;
+                default:
+                    if (reasons.size() < 64 && reasons.insert("stencil op " + std::to_string(v & 0xFu)).second) {
+                        std::fprintf(stderr, "[ps4] GPU: stencil op %u is approximated (kept / replaced)\n", v & 0xFu);
+                    }
+                    return (v & 0xFu) == 2 ? VK_STENCIL_OP_REPLACE : VK_STENCIL_OP_KEEP;
+            }
+        };
+        VkStencilOpState f{};
+        f.failOp = op(ops);
+        f.passOp = op(ops >> 4);
+        f.depthFailOp = op(ops >> 8);
+        f.compareOp = static_cast<VkCompareOp>(func & 7u);
+        f.compareMask = (refmask >> 8) & 0xFFu;  // dynamic: these are placeholders
+        f.writeMask = (refmask >> 16) & 0xFFu;
+        f.reference = refmask & 0xFFu;
+        return f;
     }
 
     // k.state: [0] topology, [1..10] attachments key, then per colour slot blend and write mask,
@@ -1488,10 +1559,18 @@ struct Renderer::Impl {
             dss.depthTestEnable = (s.depth_control & 2u) != 0;
             dss.depthWriteEnable = (s.depth_control & 6u) == 6u;
             dss.depthCompareOp = static_cast<VkCompareOp>((s.depth_control >> 4) & 7u);
+            if (at.depth == VK_FORMAT_D32_SFLOAT_S8_UINT && (s.depth_control & 1u) != 0) {
+                dss.stencilTestEnable = VK_TRUE;
+                const bool back = (s.depth_control & 0x80u) != 0;  // BACKFACE_ENABLE
+                dss.front = stencil_face(s.stencil_control, (s.depth_control >> 8) & 7u, s.stencil_ref);
+                dss.back = back ? stencil_face(s.stencil_control >> 12, (s.depth_control >> 20) & 7u, s.stencil_ref_bf) : dss.front;
+            }
         }
-        const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
+        const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+                                      VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
+                                      VK_DYNAMIC_STATE_STENCIL_WRITE_MASK};
         VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-        ds.dynamicStateCount = 3;
+        ds.dynamicStateCount = 6;
         ds.pDynamicStates = dyn;
         VkGraphicsPipelineCreateInfo pci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         pci.stageCount = k.ps != nullptr ? 2 : 1;
@@ -1579,6 +1658,7 @@ struct Renderer::Impl {
                 case gcn::ShaderBinding::Kind::StorageImage: {
                     uint32_t tw[8] = {};
                     for (std::size_t k = 0; k < b.descriptor.size() && k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
+                    trace_writer((tw[0] | (static_cast<uint64_t>(tw[1] & 0xFFu) << 32)) << 8, "compute (cs hash, 0)", st.program, 0);
                     images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component), VK_IMAGE_LAYOUT_GENERAL};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                     w.pImageInfo = &images[i];
@@ -1603,7 +1683,14 @@ struct Renderer::Impl {
                     const uint32_t w2 = source_value(st, b.descriptor[2]), w3 = source_value(st, b.descriptor[3]);
                     const uint32_t tile = (w3 >> 20) & 0x1Fu;
                     const bool written = std::find(drawing_to.begin(), drawing_to.end(), base) != drawing_to.end();
-                    const auto dt = depth_targets.find(base);
+                    auto dt = depth_targets.find(base);
+                    bool stencil_read = false;
+                    if (dt == depth_targets.end()) {  // a depth buffer's stencil, sampled
+                        if (const auto so = stencil_of.find(base); so != stencil_of.end()) {
+                            dt = depth_targets.find(so->second);
+                            stencil_read = dt != depth_targets.end();
+                        }
+                    }
                     std::string why;  // when a stand-in is bound
                     if (rt != targets.end() && !written) {
                         view = target_view(rt->second, b.view, b.component, b.compare);
@@ -1611,6 +1698,15 @@ struct Renderer::Impl {
                             why = "render target (format " + std::to_string(rt->second.format) + ") seen as view " +
                                   std::to_string(static_cast<int>(b.view)) + ", component " + std::to_string(static_cast<int>(b.component)) +
                                   (b.compare ? ", compare" : "");
+                        }
+                    } else if (stencil_read && !written) {
+                        // Stencil reads as uint; a float view of it is not possible.
+                        if (dt->second.stencil_view != VK_NULL_HANDLE && b.view == gcn::ImageView::D2 &&
+                            b.component == gcn::ImageComponent::Uint) {
+                            view = dt->second.stencil_view;
+                        } else {
+                            why = "stencil sampled as view " + std::to_string(static_cast<int>(b.view)) + ", component " +
+                                  std::to_string(static_cast<int>(b.component));
                         }
                     } else if (dt != depth_targets.end() && !written) {
                         view = target_view(dt->second, b.view, b.component, b.compare);  // shadow maps
@@ -1673,6 +1769,22 @@ struct Renderer::Impl {
     }
 
     void draw(const std::vector<uint32_t>& regs, const PreparedDraw& p, const DrawCall& call) {
+        // PS4RL_SKIP_PROGRAMS=<hash>[,<hash>...]: draws running one of these programs (vertex or
+        // pixel, the hashes of PS4RL_DUMP_SHADERS) are left out, to find which pass misdraws.
+        static const std::set<uint64_t> skipped = [] {
+            std::set<uint64_t> out;
+            if (const char* v = std::getenv("PS4RL_SKIP_PROGRAMS")) {
+                for (const char* at = v; *at != '\0';) {
+                    char* end = nullptr;
+                    const uint64_t h = std::strtoull(at, &end, 16);
+                    if (end == at) break;
+                    out.insert(h);
+                    at = *end == ',' ? end + 1 : end;
+                }
+            }
+            return out;
+        }();
+        if (!skipped.empty() && (skipped.count(p.vs.program) != 0 || skipped.count(p.ps.program) != 0)) return;
         const RenderState s = decode_render_state(regs);
         // Colour targets the draw writes: a CB_TARGET_MASK nibble, a format and an address.
         Attachments at;
@@ -1688,18 +1800,23 @@ struct Renderer::Impl {
                 drawing_to.push_back(s.targets[i].address);
             }
         }
-        // Depth: used when tested, written or cleared, and the depth buffer has a format.
+        // Depth and stencil: used when tested, written or cleared, and the buffer has a format.
+        // A depth buffer with stencil (DB_STENCIL_INFO) is D32_SFLOAT_S8_UINT; its stencil
+        // address is remembered, so the stencil can be sampled.
         const bool depth_clear = (s.render_control & 1u) != 0;
-        const bool depth_used = s.z_format != 0 && ((s.depth_control & 6u) != 0 || depth_clear);
+        const bool has_stencil = s.stencil_format != 0 && s.stencil_write != 0;
+        const bool stencil_on = has_stencil && (s.depth_control & 1u) != 0;
+        const bool stencil_clear = has_stencil && (s.render_control & 2u) != 0;
+        const bool depth_used = s.z_format != 0 && ((s.depth_control & 6u) != 0 || depth_clear || stencil_on || stencil_clear);
         if (depth_used) {
-            at.depth = depth_format(s.z_format);
+            at.depth = has_stencil ? VK_FORMAT_D32_SFLOAT_S8_UINT : depth_format(s.z_format);
             // Tested but not written, depth may be sampled in the same draw (read only).
             if ((s.depth_control & 6u) == 6u || depth_clear) drawing_to.push_back(s.z_write);
-        }
-        if ((s.depth_control & 1u) != 0 || (s.render_control & 2u) != 0) {
-            static bool said = false;  // stencil is ignored for now: say so once
-            if (!said) std::fprintf(stderr, "[ps4] GPU: stencil is not rendered yet (draws ignore it)\n");
-            said = true;
+            if (has_stencil) {
+                stencil_of[s.stencil_write] = s.z_write;
+                stencil_of[s.stencil_read] = s.z_write;
+                if ((stencil_on && ((s.stencil_ref >> 16) & 0xFFu) != 0) || stencil_clear) drawing_to.push_back(s.stencil_write);
+            }
         }
         if (at.count == 0 && at.depth == VK_FORMAT_UNDEFINED) throw std::runtime_error("draws that write no target are not rendered yet");
         // Quad lists have no Vulkan topology: each quad (0 1 2 3) becomes triangles 0 1 2, 0 2 3.
@@ -1714,6 +1831,11 @@ struct Renderer::Impl {
             key.state.push_back(s.targets[i].number);
         }
         key.state.push_back(at.depth != VK_FORMAT_UNDEFINED ? (s.depth_control & 0x76u) : 0);
+        if (at.depth == VK_FORMAT_D32_SFLOAT_S8_UINT) {  // stencil enable, functions, ops
+            key.state.push_back(s.depth_control & 0x700781u);
+            key.state.push_back(s.stencil_control & 0xFFFFFFu);
+            key.state.push_back(((s.stencil_ref >> 24) == (s.stencil_ref & 0xFFu)) ? 0u : 1u);
+        }
         // Room for this draw's uploads and sets: flush now, never in the middle of the draw.
         if (ring_used > kRingBytes / 2 || sets_used + 2 > kMaxSets) flush();
         begin();
@@ -1772,6 +1894,7 @@ struct Renderer::Impl {
             if (at.colour[i] == VK_FORMAT_UNDEFINED) continue;
             Target& t = target(s.targets[i]);
             ++t.version;  // written by this draw
+            trace_writer(s.targets[i].address, "draw (vs, ps)", p.vs.program, p.ps.program);
             images.push_back(&t);
             w = std::min(w, t.width);
             h = std::min(h, t.height);
@@ -1812,11 +1935,12 @@ struct Renderer::Impl {
         }
         if (v.width <= 0.0f) throw std::runtime_error("viewport with no width");
         const VkRect2D scissor{{0, 0}, {w, h}};
-        if (depth_clear && at.depth != VK_FORMAT_UNDEFINED) {
-            // DB_RENDER_CONTROL.DEPTH_CLEAR_ENABLE: the draw writes DB_DEPTH_CLEAR to depth.
+        if ((depth_clear || stencil_clear) && at.depth != VK_FORMAT_UNDEFINED) {
+            // DB_RENDER_CONTROL.DEPTH_CLEAR_ENABLE / STENCIL_CLEAR_ENABLE: the draw writes
+            // DB_DEPTH_CLEAR / DB_STENCIL_CLEAR.
             VkClearAttachment ca{};
-            ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-            ca.clearValue.depthStencil = {std::clamp(s.depth_clear, 0.0f, 1.0f), 0};
+            ca.aspectMask = (depth_clear ? VK_IMAGE_ASPECT_DEPTH_BIT : 0u) | (stencil_clear ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
+            ca.clearValue.depthStencil = {std::clamp(s.depth_clear, 0.0f, 1.0f), s.stencil_clear};
             VkClearRect cr{scissor, 0, 1};
             d.vkCmdClearAttachments(cmd, 1, &ca, 1, &cr);
             if (at.count == 0) {
@@ -1829,6 +1953,16 @@ struct Renderer::Impl {
                                   p.ps.translation != nullptr ? 2 : 1, sets, 0, nullptr);
         d.vkCmdSetViewport(cmd, 0, 1, &v);
         d.vkCmdSetScissor(cmd, 0, 1, &scissor);
+        // Stencil reference (the op value when an op replaces with it) and masks, per face.
+        for (int face = 0; face < 2; ++face) {
+            const uint32_t rm = face == 0 || (s.depth_control & 0x80u) == 0 ? s.stencil_ref : s.stencil_ref_bf;
+            const uint32_t ops = face == 0 ? s.stencil_control : s.stencil_control >> 12;
+            const bool op_value = ((ops & 0xFu) == 4) || (((ops >> 4) & 0xFu) == 4) || (((ops >> 8) & 0xFu) == 4);
+            const VkStencilFaceFlags f = face == 0 ? VK_STENCIL_FACE_FRONT_BIT : VK_STENCIL_FACE_BACK_BIT;
+            d.vkCmdSetStencilReference(cmd, f, op_value ? (rm >> 24) & 0xFFu : rm & 0xFFu);
+            d.vkCmdSetStencilCompareMask(cmd, f, (rm >> 8) & 0xFFu);
+            d.vkCmdSetStencilWriteMask(cmd, f, (rm >> 16) & 0xFFu);
+        }
         Slot& sl = slots[current];
         const bool timed = profiling && sl.profiled.size() < kProfiledDraws;
         if (timed) d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2));
@@ -1843,6 +1977,111 @@ struct Renderer::Impl {
             sl.profiled.emplace_back(p.vs.program, p.ps.program);
         }
         ++stats.drawn;
+    }
+
+    // PS4RL_DUMP_TARGETS: every colour and depth target as a PNG in `dir`, named by address and
+    // Vulkan format. Floats are scaled by the image's largest magnitude; depth by its range.
+    void dump_targets(const std::string& dir) {
+        auto half = [](uint16_t h) {
+            const uint32_t sign = (h >> 15) & 1u, exp = (h >> 10) & 0x1Fu, man = h & 0x3FFu;
+            float v = exp == 0 ? std::ldexp(static_cast<float>(man), -24)
+                    : exp == 31 ? (man ? NAN : INFINITY)
+                                : std::ldexp(static_cast<float>(man | 0x400u), static_cast<int>(exp) - 25);
+            return sign ? -v : v;
+        };
+        int written = 0;
+        for (auto* map : {&targets, &depth_targets}) {
+            for (auto& [address, t] : *map) {
+                uint32_t bytes = 0, channels = 0;
+                bool floats = false, halves = false;
+                switch (t.format) {
+                    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_R8G8B8A8_SNORM:
+                    case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_A2B10G10R10_UNORM_PACK32: bytes = 4; channels = 4; break;
+                    case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_UINT: bytes = 1; channels = 1; break;
+                    case VK_FORMAT_R8G8_UNORM: bytes = 2; channels = 2; break;
+                    case VK_FORMAT_R16_SFLOAT: bytes = 2; channels = 1; halves = true; break;
+                    case VK_FORMAT_R16G16_SFLOAT: bytes = 4; channels = 2; halves = true; break;
+                    case VK_FORMAT_R16G16B16A16_SFLOAT: bytes = 8; channels = 4; halves = true; break;
+                    case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_D32_SFLOAT_S8_UINT: bytes = 4; channels = 1; floats = true; break;
+                    case VK_FORMAT_R32G32_SFLOAT: bytes = 8; channels = 2; floats = true; break;
+                    case VK_FORMAT_R32G32B32A32_SFLOAT: bytes = 16; channels = 4; floats = true; break;
+                    default: continue;
+                }
+                const VkDeviceSize size = VkDeviceSize{t.width} * t.height * bytes;
+                if (size > readback_size) make_readback(size);
+                begin();
+                end_pass();
+                barrier();
+                VkBufferImageCopy copy{};
+                copy.bufferRowLength = t.width;
+                copy.imageSubresource = {static_cast<VkImageAspectFlags>(t.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 0, 1};
+                copy.imageExtent = {t.width, t.height, 1};
+                d.vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, readback, 1, &copy);
+                finish();
+                if (!readback_coherent) {
+                    VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+                    range.memory = readback_memory;
+                    range.size = VK_WHOLE_SIZE;
+                    d.vkInvalidateMappedMemoryRanges(d.device, 1, &range);
+                }
+                const uint8_t* src = readback_ptr;
+                const std::size_t n = std::size_t{t.width} * t.height;
+                std::vector<float> v(n * channels);
+                for (std::size_t i = 0; i < n; ++i) {
+                    const uint8_t* p = src + i * bytes;
+                    for (uint32_t c = 0; c < channels; ++c) {
+                        float x;
+                        if (halves) {
+                            uint16_t h;
+                            std::memcpy(&h, p + 2 * c, 2);
+                            x = half(h);
+                        } else if (floats) {
+                            std::memcpy(&x, p + 4 * c, 4);
+                        } else if (t.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
+                            uint32_t w;
+                            std::memcpy(&w, p, 4);
+                            x = c < 3 ? static_cast<float>((w >> (10 * c)) & 0x3FFu) / 1023.0f : static_cast<float>(w >> 30) / 3.0f;
+                        } else {
+                            x = static_cast<float>(p[c]) / 255.0f;
+                        }
+                        v[i * channels + c] = x;
+                    }
+                }
+                float lo = 0.0f, hi = 1.0f;
+                if (floats || halves) {
+                    lo = t.depth ? INFINITY : 0.0f;
+                    hi = t.depth ? -INFINITY : 0.0f;
+                    for (float x : v) {
+                        if (!std::isfinite(x)) continue;
+                        if (t.depth) {
+                            lo = std::min(lo, x);
+                            hi = std::max(hi, x);
+                        } else {
+                            hi = std::max(hi, std::fabs(x));
+                        }
+                    }
+                    if (!(hi > lo)) hi = lo + 1.0f;
+                }
+                std::vector<uint32_t> rgba(n);
+                for (std::size_t i = 0; i < n; ++i) {
+                    uint32_t px[4] = {0, 0, 0, 255};
+                    for (uint32_t c = 0; c < channels && c < 4; ++c) {
+                        float x = v[i * channels + c];
+                        x = std::isfinite(x) ? (x - lo) / (hi - lo) : 1.0f;  // NaN / inf show white
+                        px[c] = static_cast<uint32_t>(std::clamp(x, 0.0f, 1.0f) * 255.0f + 0.5f);
+                    }
+                    if (channels == 1) px[1] = px[2] = px[0];
+                    if (channels == 4 && !t.depth) px[3] = 255;
+                    rgba[i] = px[0] | (px[1] << 8) | (px[2] << 16) | (px[3] << 24);
+                }
+                char name[96];
+                std::snprintf(name, sizeof name, "%s_%llx_f%d_%ux%u.png", t.depth ? "depth" : "target",
+                              static_cast<unsigned long long>(address), static_cast<int>(t.format), t.width, t.height);
+                write_png(dir + "/" + name, rgba, t.width, t.height);
+                ++written;
+            }
+        }
+        std::fprintf(stderr, "[ps4] GPU: %d render targets written to %s\n", written, dir.c_str());
     }
 
     void make_readback(VkDeviceSize size) {
@@ -1991,6 +2230,8 @@ std::atomic<Renderer*> g_existing{nullptr};
 
 Renderer* Renderer::existing() { return g_existing.load(std::memory_order_acquire); }
 
+uint32_t host_subgroup_size() { return Renderer::existing() != nullptr ? vk::device().subgroup_size : 64; }
+
 Renderer* Renderer::get() {
     static Renderer* renderer = []() -> Renderer* {
         const char* headless = std::getenv("PS4RL_HEADLESS");
@@ -2039,6 +2280,15 @@ void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_
         if (impl_->dispatch_reasons.size() < 64 && impl_->dispatch_reasons.insert(e.what()).second) {
             std::fprintf(stderr, "[ps4] GPU: dispatch not run: %s\n", e.what());
         }
+    }
+}
+
+void Renderer::dump_targets(const std::string& dir) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    try {
+        impl_->dump_targets(dir);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[ps4] GPU: render target dump failed: %s\n", e.what());
     }
 }
 

@@ -75,6 +75,9 @@ namespace ps4::gnm::vk {
     X(vkCmdBindIndexBuffer)           \
     X(vkCmdSetViewport)               \
     X(vkCmdSetScissor)                \
+    X(vkCmdSetStencilReference)       \
+    X(vkCmdSetStencilCompareMask)     \
+    X(vkCmdSetStencilWriteMask)       \
     X(vkCmdDraw)                      \
     X(vkCmdDrawIndexed)               \
     X(vkCmdPipelineBarrier)           \
@@ -109,6 +112,7 @@ struct Device {
     bool bc_textures = false;  // textureCompressionBC enabled
     bool independent_blend = false;  // independentBlend enabled
     bool anisotropy = false;         // samplerAnisotropy enabled
+    uint32_t subgroup_size = 64;
     /// VK_EXT_external_memory_host: guest memory is imported, so the GPU reads and writes it
     /// in place (null when the device lacks the extension).
     PFN_vkGetMemoryHostPointerPropertiesEXT vkGetMemoryHostPointerPropertiesEXT = nullptr;

@@ -96,6 +96,12 @@ struct TranslateOptions {
     /// TIDIG_COMP_CNT [12:11], LDS_SIZE [23:15] in 128-dword units) and COMPUTE_NUM_THREAD_X/Y/Z.
     uint32_t compute_rsrc2 = 0;
     uint32_t threads[3] = {64, 1, 1};
+    /// The host GPU's subgroup size. A compute group of at most 64 threads is one GCN wave,
+    /// whose code relies on its 64 lanes running in step (LDS shared without barriers, masks
+    /// over 64 lanes); on a GPU with smaller subgroups such groups are translated with the
+    /// wave emulated: lanes are the group's invocations, masks and lane reads go through
+    /// workgroup memory, and every LDS access is followed by a barrier.
+    uint32_t subgroup_size = 64;
 };
 
 /// A binding of a translated shader (in TranslateOptions::descriptor_set).

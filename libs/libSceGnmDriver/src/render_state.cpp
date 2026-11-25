@@ -43,6 +43,12 @@ RenderState decode_render_state(const std::vector<uint32_t>& regs) {
     s.render_control = regs[reg::kDbRenderControl];
     std::memcpy(&s.depth_clear, &regs[reg::kDbDepthClear], 4);
     s.stencil_format = regs[reg::kDbStencilInfo] & 1u;
+    s.stencil_read = static_cast<uint64_t>(regs[reg::kDbStencilReadBase]) << 8;
+    s.stencil_write = static_cast<uint64_t>(regs[reg::kDbStencilWriteBase]) << 8;
+    s.stencil_control = regs[reg::kDbStencilControl];
+    s.stencil_ref = regs[reg::kDbStencilRefMask];
+    s.stencil_ref_bf = regs[reg::kDbStencilRefMaskBf];
+    s.stencil_clear = regs[reg::kDbStencilClear] & 0xFFu;
     return s;
 }
 

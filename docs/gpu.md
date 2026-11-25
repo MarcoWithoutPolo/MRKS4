@@ -187,6 +187,24 @@ First version:
   (the GPU does not write it). A draw sampling a target it writes reads a copy taken before
   it (when the target changed since); depth that is tested but not written is sampled in place.
   Stand-in bindings are counted by reason and address in the stats (`stand-in image`).
+- **Stencil**: a depth buffer with stencil (DB_STENCIL_INFO) is D32_SFLOAT_S8_UINT. The stencil
+  test, its three ops per face (DB_STENCIL_CONTROL), reference and masks (DB_STENCILREFMASK(_BF),
+  dynamic state) and stencil clears are applied; StencilOp's ONES and logic ops are approximated
+  (said once). The stencil address maps to its depth image, so a sampled stencil reads through
+  a stencil-aspect view (as uint).
+- **Wave size**: GCN waves are 64 lanes. A compute group of at most 64 threads is one wave, and
+  its code shares LDS without barriers and takes masks over 64 lanes; on a GPU with smaller
+  subgroups (32 here) such groups run with the wave emulated (TranslateOptions::subgroup_size):
+  lanes are LocalInvocationIndex, ballots and lane reads go through workgroup memory with
+  barriers, and every LDS access is followed by a barrier. All lanes then take the same
+  branches, so those barriers are uniform.
+- **NaN rules**: GCN's float min / max ignore a NaN operand, its clamp turns NaN into 0 and its
+  float-to-integer conversions give 0 for NaN and saturate; the translation uses NMin / NMax /
+  NClamp and explicit checks, since titles rely on max(x, 0) to clean NaNs.
+- **Diagnostics**: `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
+  `PS4RL_DUMP_TARGETS_AT` (900); `PS4RL_TRACE_WRITERS=<hex address>` names each program that
+  writes that image; `PS4RL_SKIP_PROGRAMS=<hash,...>` leaves out draws running those programs.
+  Together they find the pass that misdraws.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_GPU_PROFILE=1` adds the most expensive (vertex, pixel) program pairs to
   the stats, named by the programs' hashes as in `PS4RL_DUMP_SHADERS`.

@@ -164,6 +164,14 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
                            // A8R8G8B8 is stored B G R A; A8B8G8R8 R G B A.
                            attr.pixel_format != libSceVideoOut::kPixelFormatA8B8G8R8Srgb, rgba)) {
             gnm::maybe_dump_frame(rgba, attr.width, attr.height);
+            // PS4RL_DUMP_TARGETS=<dir>: every render target at flip PS4RL_DUMP_TARGETS_AT (900).
+            static const char* targets_dir = std::getenv("PS4RL_DUMP_TARGETS");
+            static const long targets_at = [] {
+                const char* v = std::getenv("PS4RL_DUMP_TARGETS_AT");
+                return v != nullptr ? std::strtol(v, nullptr, 10) : 900L;
+            }();
+            static long flips = 0;
+            if (targets_dir != nullptr && *targets_dir != '\0' && ++flips == targets_at) r->dump_targets(targets_dir);
             libSceVideoOut::complete_flip(handle, slot, flip_arg, rgba.data(), attr.width, attr.height);
         } else {
             if (r != nullptr) r->flush();

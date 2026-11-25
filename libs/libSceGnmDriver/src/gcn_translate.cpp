@@ -130,8 +130,43 @@ private:
     uint32_t load_reg(uint32_t code, const char* name) { return m_.op(spv::OpLoad, u32_, {reg_var(sgprs_, code, name)}); }
     uint32_t active() { return lane_bit(load_reg(op::kExecLo, "exec_lo"), load_reg(op::kExecHi, "exec_hi")); }
     std::pair<uint32_t, uint32_t> ballot(uint32_t cond) {
+        if (wave_emu_) {
+            // Over the emulated 64-lane wave: every lane ORs its bit into a shared pair.
+            workgroup_barrier();
+            m_.op_void(spv::OpStore, {wave_word(u(64)), u(0)});
+            m_.op_void(spv::OpStore, {wave_word(u(65)), u(0)});
+            workgroup_barrier();
+            const uint32_t l = lane();
+            const uint32_t bit = select(cond, m_.op(spv::OpShiftLeftLogical, u32_, {u(1), m_.op(spv::OpBitwiseAnd, u32_, {l, u(31)})}), u(0), u32_);
+            const uint32_t word = wave_word(m_.op(spv::OpIAdd, u32_, {u(64), m_.op(spv::OpShiftRightLogical, u32_, {l, u(5)})}));
+            m_.op(spv::OpAtomicOr, u32_, {word, u(spv::ScopeWorkgroup), u(0), bit});
+            workgroup_barrier();
+            const uint32_t lo = m_.op(spv::OpLoad, u32_, {wave_word(u(64))}), hi = m_.op(spv::OpLoad, u32_, {wave_word(u(65))});
+            workgroup_barrier();
+            return {lo, hi};
+        }
         const uint32_t b = m_.op(spv::OpGroupNonUniformBallot, v4u_, {u(spv::ScopeSubgroup), cond});
         return {m_.op(spv::OpCompositeExtract, u32_, {b, 0}), m_.op(spv::OpCompositeExtract, u32_, {b, 1})};
+    }
+    // `value` of lane `src` (0..63).
+    uint32_t shuffle(uint32_t value, uint32_t src) {
+        if (wave_emu_) {
+            workgroup_barrier();
+            m_.op_void(spv::OpStore, {wave_word(m_.op(spv::OpBitwiseAnd, u32_, {lane(), u(63)})), value});
+            workgroup_barrier();
+            const uint32_t r = m_.op(spv::OpLoad, u32_, {wave_word(m_.op(spv::OpBitwiseAnd, u32_, {src, u(63)}))});
+            workgroup_barrier();
+            return r;
+        }
+        return m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), value, src});
+    }
+    void workgroup_barrier() {
+        m_.op_void(spv::OpControlBarrier, {u(spv::ScopeWorkgroup), u(spv::ScopeWorkgroup),
+                                           u(spv::MemorySemanticsAcquireReleaseMask | spv::MemorySemanticsWorkgroupMemoryMask |
+                                             spv::MemorySemanticsUniformMemoryMask)});
+    }
+    uint32_t wave_word(uint32_t index) {
+        return m_.op(spv::OpAccessChain, m_.type_pointer(spv::StorageClassWorkgroup, u32_), {wave_shared_, index});
     }
     uint32_t nonzero(std::pair<uint32_t, uint32_t> v) {
         return m_.op(spv::OpINotEqual, bool_, {m_.op(spv::OpBitwiseOr, u32_, {v.first, v.second}), u(0)});
@@ -172,7 +207,7 @@ private:
         if (in.omod == 1) value = m_.op(spv::OpFMul, f32_, {value, f(2.0f)});
         if (in.omod == 2) value = m_.op(spv::OpFMul, f32_, {value, f(4.0f)});
         if (in.omod == 3) value = m_.op(spv::OpFMul, f32_, {value, f(0.5f)});
-        if (in.clamp) value = ext(GLSLstd450FClamp, f32_, {value, f(0.0f), f(1.0f)});
+        if (in.clamp) value = ext(GLSLstd450NClamp, f32_, {value, f(0.0f), f(1.0f)});
         write_vgpr(in.dst, to_u(value));
     }
     void dst_u(const Instruction& in, uint32_t value) {
@@ -233,7 +268,9 @@ private:
     std::vector<uint32_t> slot_values_;                      // table words for opt_.draw
     bool in_fetch_ = false;
     bool dynamic_ = false;   // real lane masks (see lane_bit)
-    uint32_t lane_var_ = 0;  // SubgroupLocalInvocationId
+    uint32_t lane_var_ = 0;  // SubgroupLocalInvocationId (LocalInvocationIndex when the wave is emulated)
+    bool wave_emu_ = false;  // see TranslateOptions::subgroup_size
+    uint32_t wave_shared_ = 0;  // Workgroup uint[66]: a value per lane, and a ballot's two words
     // 64-bit register pairs (by their even first code) known to hold "every lane": EXEC at
     // entry, and copies of it. EXEC may only ever be set from such a pair.
     std::set<uint32_t> full_{op::kExecLo};
@@ -861,7 +898,7 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
                                       select(m_.op(spv::OpINotEqual, bool_, {hi, u(0)}),
                                              m_.op(spv::OpIAdd, u32_, {ext(GLSLstd450FindILsb, u32_, {hi}), u(32)}), u(0), u32_),
                                       u32_);
-        const uint32_t v = m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), U(0), first});
+        const uint32_t v = shuffle(U(0), first);
         write_sgpr(in, in.dst, v);
         return;
     }
@@ -898,10 +935,12 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
     if (name == "V_FMA_F32") return dst_f(in, ext(GLSLstd450Fma, f32_, {F(0), F(1), F(2)}));
     if (name == "V_MADMK_F32") return dst_f(in, fop(spv::OpFAdd, fop(spv::OpFMul, F(0), to_f(u(in.literal))), F(1)));
     if (name == "V_MADAK_F32") return dst_f(in, fop(spv::OpFAdd, fop(spv::OpFMul, F(0), F(1)), to_f(u(in.literal))));
-    if (name == "V_MIN_F32") return dst_f(in, ext(GLSLstd450FMin, f32_, {F(0), F(1)}));
-    if (name == "V_MAX_F32") return dst_f(in, ext(GLSLstd450FMax, f32_, {F(0), F(1)}));
-    if (name == "V_MIN3_F32") return dst_f(in, ext(GLSLstd450FMin, f32_, {ext(GLSLstd450FMin, f32_, {F(0), F(1)}), F(2)}));
-    if (name == "V_MAX3_F32") return dst_f(in, ext(GLSLstd450FMax, f32_, {ext(GLSLstd450FMax, f32_, {F(0), F(1)}), F(2)}));
+    // GPU min / max ignore a NaN operand (IEEE minNum / maxNum): titles clean NaNs with
+    // max(x, 0); GLSL's FMin / FMax leave that undefined, so N(Min|Max|Clamp) are used.
+    if (name == "V_MIN_F32") return dst_f(in, ext(GLSLstd450NMin, f32_, {F(0), F(1)}));
+    if (name == "V_MAX_F32") return dst_f(in, ext(GLSLstd450NMax, f32_, {F(0), F(1)}));
+    if (name == "V_MIN3_F32") return dst_f(in, ext(GLSLstd450NMin, f32_, {ext(GLSLstd450NMin, f32_, {F(0), F(1)}), F(2)}));
+    if (name == "V_MAX3_F32") return dst_f(in, ext(GLSLstd450NMax, f32_, {ext(GLSLstd450NMax, f32_, {F(0), F(1)}), F(2)}));
     {
         // Integer MIN3 / MAX3 / MED3.
         const bool sgn = name == "V_MIN3_I32" || name == "V_MAX3_I32" || name == "V_MED3_I32";
@@ -954,8 +993,8 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
     }
     if (name == "V_MED3_F32") {
         const uint32_t a = F(0), b = F(1), c = F(2);
-        const uint32_t lo = ext(GLSLstd450FMin, f32_, {a, b}), hi = ext(GLSLstd450FMax, f32_, {a, b});
-        return dst_f(in, ext(GLSLstd450FMax, f32_, {lo, ext(GLSLstd450FMin, f32_, {hi, c})}));
+        const uint32_t lo = ext(GLSLstd450NMin, f32_, {a, b}), hi = ext(GLSLstd450NMax, f32_, {a, b});
+        return dst_f(in, ext(GLSLstd450NMax, f32_, {lo, ext(GLSLstd450NMin, f32_, {hi, c})}));
     }
     if (name == "V_RCP_F32" || name == "V_RCP_IFLAG_F32") return dst_f(in, fop(spv::OpFDiv, f(1.0f), F(0)));
     if (name == "V_CUBEID_F32" || name == "V_CUBESC_F32" || name == "V_CUBETC_F32" || name == "V_CUBEMA_F32") {
@@ -997,14 +1036,20 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
     // Conversions.
     if (name == "V_CVT_F32_I32") return dst_f(in, m_.op(spv::OpConvertSToF, f32_, {to_i(U(0))}));
     if (name == "V_CVT_F32_U32") return dst_f(in, m_.op(spv::OpConvertUToF, f32_, {U(0)}));
-    if (name == "V_CVT_I32_F32") return dst_u(in, to_u(m_.op(spv::OpConvertFToS, i32_, {F(0)})));
+    // Float to integer as on the GPU: NaN gives 0, values out of range the nearest limit (in
+    // SPIR-V both are undefined).
+    auto to_int = [&](uint32_t x) {
+        const uint32_t c = ext(GLSLstd450NClamp, f32_, {x, f(-2147483648.0f), f(2147483520.0f)});
+        return select(m_.op(spv::OpIsNan, bool_, {x}), u(0), to_u(m_.op(spv::OpConvertFToS, i32_, {c})), u32_);
+    };
+    if (name == "V_CVT_I32_F32") return dst_u(in, to_int(ext(GLSLstd450Trunc, f32_, {F(0)})));
     if (name == "V_CVT_U32_F32") {
-        return dst_u(in, m_.op(spv::OpConvertFToU, u32_, {ext(GLSLstd450FMax, f32_, {F(0), f(0.0f)})}));
+        const uint32_t x = F(0);
+        const uint32_t c = ext(GLSLstd450NClamp, f32_, {x, f(0.0f), f(4294967040.0f)});
+        return dst_u(in, select(m_.op(spv::OpIsNan, bool_, {x}), u(0), m_.op(spv::OpConvertFToU, u32_, {c}), u32_));
     }
-    if (name == "V_CVT_FLR_I32_F32") return dst_u(in, to_u(m_.op(spv::OpConvertFToS, i32_, {ext(GLSLstd450Floor, f32_, {F(0)})})));
-    if (name == "V_CVT_RPI_I32_F32") {
-        return dst_u(in, to_u(m_.op(spv::OpConvertFToS, i32_, {ext(GLSLstd450Floor, f32_, {fop(spv::OpFAdd, F(0), f(0.5f))})})));
-    }
+    if (name == "V_CVT_FLR_I32_F32") return dst_u(in, to_int(ext(GLSLstd450Floor, f32_, {F(0)})));
+    if (name == "V_CVT_RPI_I32_F32") return dst_u(in, to_int(ext(GLSLstd450Floor, f32_, {fop(spv::OpFAdd, F(0), f(0.5f))})));
     for (unsigned b = 0; b < 4; ++b) {
         if (name == "V_CVT_F32_UBYTE" + std::to_string(b)) {
             const uint32_t byte = m_.op(spv::OpBitFieldUExtract, u32_, {U(0), u(8 * b), u(8)});
@@ -1026,7 +1071,7 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
                                                         m_.op(spv::OpShiftLeftLogical, u32_, {U(1), u(16)})}));
     }
     if (name == "V_CVT_PK_U8_F32") {  // byte S1[1:0] of S2 = u8(S0), rounded and clamped
-        const uint32_t byte = m_.op(spv::OpConvertFToU, u32_, {ext(GLSLstd450FClamp, f32_, {ext(GLSLstd450RoundEven, f32_, {F(0)}), f(0.0f), f(255.0f)})});
+        const uint32_t byte = m_.op(spv::OpConvertFToU, u32_, {ext(GLSLstd450NClamp, f32_, {ext(GLSLstd450RoundEven, f32_, {F(0)}), f(0.0f), f(255.0f)})});
         const uint32_t shift = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {U(1), u(3)}), u(3)});
         const uint32_t cleared = m_.op(spv::OpBitwiseAnd, u32_, {U(2), m_.op(spv::OpNot, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {u(0xFF), shift})})});
         return dst_u(in, m_.op(spv::OpBitwiseOr, u32_, {cleared, m_.op(spv::OpShiftLeftLogical, u32_, {byte, shift})}));
@@ -1072,7 +1117,7 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
     };
     if (name == "V_READLANE_B32") {  // to an SGPR: S0 in the selected lane
         if (!dynamic_) not_translated(in, "lane reads need lane masks");
-        const uint32_t v = m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), U(0), lane_select()});
+        const uint32_t v = shuffle(U(0), lane_select());
         write_sgpr(in, in.dst, v);
         return;
     }
@@ -1176,7 +1221,7 @@ uint32_t Translator::convert_component(const Instruction& in, uint32_t word, uin
     const float max_u = static_cast<float>((1u << bits) - 1), max_s = static_cast<float>((1u << (bits - 1)) - 1);
     switch (nfmt) {
         case 0: return to_u(m_.op(spv::OpFDiv, f32_, {m_.op(spv::OpConvertUToF, f32_, {raw}), f(max_u)}));
-        case 1: return to_u(ext(GLSLstd450FMax, f32_, {m_.op(spv::OpFDiv, f32_, {m_.op(spv::OpConvertSToF, f32_, {sraw}), f(max_s)}), f(-1.0f)}));
+        case 1: return to_u(ext(GLSLstd450NMax, f32_, {m_.op(spv::OpFDiv, f32_, {m_.op(spv::OpConvertSToF, f32_, {sraw}), f(max_s)}), f(-1.0f)}));
         case 2: return to_u(m_.op(spv::OpConvertUToF, f32_, {raw}));
         case 3: return to_u(m_.op(spv::OpConvertSToF, f32_, {sraw}));
         case 4: return raw;
@@ -1713,7 +1758,7 @@ void Translator::append(const Instruction& in, bool consume) {
     m_.op_void(spv::OpStore, {result, m_.op(consume ? spv::OpAtomicISub : spv::OpAtomicIAdd, u32_, {ptr, scope, u(0), count})});
     m_.op_void(spv::OpBranch, {merge});
     m_.block(merge);
-    const uint32_t old = m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), m_.op(spv::OpLoad, u32_, {result}), first});
+    const uint32_t old = shuffle(m_.op(spv::OpLoad, u32_, {result}), first);
     write_vgpr(in.dst, old);
 }
 
@@ -1750,7 +1795,7 @@ void Translator::lds(const Instruction& in, const std::string& name) {
             const uint32_t low = m_.op(spv::OpBitwiseXor, u32_, {m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {l, u(and_mask)}), u(or_mask)}), u(xor_mask)});
             src = m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {l, u(~31u)}), m_.op(spv::OpBitwiseAnd, u32_, {low, u(31)})});
         }
-        const uint32_t v = m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), m_.op(spv::OpLoad, u32_, {vgpr_var(in.vaddr)}), src});
+        const uint32_t v = shuffle(m_.op(spv::OpLoad, u32_, {vgpr_var(in.vaddr)}), src);
         return write_vgpr(in.dst, v);  // (the value comes in the ADDR field)
     }
     if (in.flags & kFlagGds) not_translated(in, "GDS");
@@ -1916,9 +1961,7 @@ bool Translator::step(const Instruction& in) {
             if (name == "S_BARRIER") {
                 // All waves of the workgroup, with LDS and buffer writes before it visible.
                 if (opt_.kind != ShaderKind::Compute) not_translated(in, "a barrier outside a compute shader");
-                m_.op_void(spv::OpControlBarrier, {u(spv::ScopeWorkgroup), u(spv::ScopeWorkgroup),
-                                                   u(spv::MemorySemanticsAcquireReleaseMask | spv::MemorySemanticsWorkgroupMemoryMask |
-                                                     spv::MemorySemanticsUniformMemoryMask)});
+                workgroup_barrier();
                 return false;
             }
             if (name.rfind("S_CBRANCH", 0) == 0 || name == "S_BRANCH") not_translated(in, "a branch inside the fetch shader");
@@ -1962,7 +2005,10 @@ bool Translator::step(const Instruction& in) {
             if (name == "BUFFER_WBINVL1" || name == "BUFFER_WBINVL1_VOL") return false;
             buffer_load(in, name);
             return false;
-        case Format::DS: lds(in, name); return false;
+        case Format::DS:
+            lds(in, name);
+            if (wave_emu_) workgroup_barrier();  // the wave's lanes see each other's LDS accesses in order
+            return false;
         case Format::MIMG: image(in, name); return false;
         case Format::EXP: export_(in); return false;
         default: not_translated(in);
@@ -2124,12 +2170,27 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     if (opt_.fetch_program != nullptr) {
         for (const Instruction& in : *opt_.fetch_program) dynamic_ = dynamic_ || needs_lanes(in);
     }
+    if (opt_.kind == ShaderKind::Compute && opt_.subgroup_size < 64 &&
+        opt_.threads[0] * opt_.threads[1] * opt_.threads[2] <= 64) {
+        bool lds_used = false;
+        for (const Instruction& in : program) lds_used = lds_used || in.format == Format::DS;
+        wave_emu_ = dynamic_ || lds_used;
+        if (wave_emu_) {
+            wave_shared_ = m_.variable(m_.type_pointer(spv::StorageClassWorkgroup, m_.type_array(u32_, 66)), spv::StorageClassWorkgroup);
+            m_.name(wave_shared_, "wave");
+        }
+    }
+    if (wave_emu_ && !dynamic_) {  // lanes are needed for the LDS ordering only
+        lane_var_ = m_.variable(m_.type_pointer(spv::StorageClassInput, u32_), spv::StorageClassInput);
+        m_.decorate(lane_var_, spv::DecorationBuiltIn, {spv::BuiltInLocalInvocationIndex});
+        interface_.push_back(lane_var_);
+    }
     if (dynamic_) {
         m_.capability(spv::CapabilityGroupNonUniform);
         m_.capability(spv::CapabilityGroupNonUniformBallot);
         m_.capability(spv::CapabilityGroupNonUniformShuffle);
         lane_var_ = m_.variable(m_.type_pointer(spv::StorageClassInput, u32_), spv::StorageClassInput);
-        m_.decorate(lane_var_, spv::DecorationBuiltIn, {spv::BuiltInSubgroupLocalInvocationId});
+        m_.decorate(lane_var_, spv::DecorationBuiltIn, {wave_emu_ ? spv::BuiltInLocalInvocationIndex : spv::BuiltInSubgroupLocalInvocationId});
         if (opt_.kind == ShaderKind::Pixel) m_.decorate(lane_var_, spv::DecorationFlat);
         m_.name(lane_var_, "lane");
         interface_.push_back(lane_var_);

@@ -160,6 +160,7 @@ std::unique_ptr<Device> create() {
             d->vkGetDeviceProcAddr(d->device, "vkGetMemoryHostPointerPropertiesEXT"));
         d->import_alignment = host.minImportedHostPointerAlignment;
     }
+    d->subgroup_size = sub.subgroupSize;
     std::fprintf(stderr, "[ps4] GPU: rendering with %s (subgroup size %u)\n", d->name.c_str(), sub.subgroupSize);
     return d;
 }

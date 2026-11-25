@@ -5,6 +5,7 @@
 // (16 each); SPI_PS_INPUT_CNTL_0..31 0xA191.. (OFFSET [5:0], FLAT_SHADE bit 10).
 
 #include "draw_shaders.hpp"
+#include "renderer.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -130,6 +131,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     options.user_sgprs = std::min<uint32_t>(user_sgprs, 16);
     options.descriptor_set = vs || cs ? 0 : 1;  // a pipeline gives each graphics stage its own set
     if (cs) {
+        options.subgroup_size = host_subgroup_size();
         // COMPUTE_PGM_RSRC2 and NUM_THREAD_FULL [15:0] of COMPUTE_NUM_THREAD_X/Y/Z.
         options.compute_rsrc2 = regs[kRsrc2Cs];
         for (uint32_t c = 0; c < 3; ++c) options.threads[c] = std::max<uint32_t>(regs[kNumThreadXCs + c] & 0xFFFFu, 1);

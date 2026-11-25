@@ -441,6 +441,18 @@ TEST_CASE(compute_shaders_translate) {
     CHECK(gds);
     CHECK(buffer);
     check_valid(t, "cs_lds_store_append");
+    // On a GPU with 32-lane subgroups a 64-thread group is one emulated wave: lanes are the
+    // group's invocations, masks go through workgroup memory, LDS accesses are fenced.
+    o.subgroup_size = 32;
+    const auto emu = gcn::translate(gcn::decode_program(w.data(), w.size()), o);
+    check_valid(emu, "cs_wave_emulated");
+    CHECK(emu.spirv.size() > t.spirv.size());
+    o.threads[0] = 256;  // several waves: no emulation
+    const auto multi = gcn::translate(gcn::decode_program(w.data(), w.size()), o);
+    CHECK_EQ(multi.spirv.size(), t.spirv.size());  // only LocalSize's literal differs
+    check_valid(multi, "cs_multi_wave");
+    o.threads[0] = 64;
+    o.subgroup_size = 64;
     // IMAGE_STORE of v[2:5] at (v0, v1): a storage image binding.
     std::vector<uint32_t> store = {(0x3Cu << 26) | (8u << 18) | (0xFu << 8), (2u << 8) | 0u, kEndpgm};
     o.compute_rsrc2 = 1u << 7;

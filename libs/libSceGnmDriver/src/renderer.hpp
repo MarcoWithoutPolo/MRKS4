@@ -50,6 +50,9 @@ struct ProgramTime {
     uint64_t draws = 0;
 };
 
+/// The rendering GPU's subgroup size (64 when there is no renderer).
+uint32_t host_subgroup_size();
+
 class Renderer {
 public:
     /// The process's renderer, or null when rendering is off: PS4RL_HEADLESS or PS4RL_NO_RENDER
@@ -67,6 +70,8 @@ public:
     void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect);
     /// Submits what was recorded and waits for it.
     void flush();
+    /// Writes every render and depth target as a PNG into `dir` (PS4RL_DUMP_TARGETS).
+    void dump_targets(const std::string& dir);
     /// Waits until every recorded draw and dispatch has run on the GPU (nothing to do when none
     /// is pending). Guest memory the GPU uses in place is then the CPU's again.
     void sync(const char* why);

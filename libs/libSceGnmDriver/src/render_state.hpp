@@ -12,6 +12,8 @@ namespace ps4::gnm {
 
 namespace reg {
 inline constexpr uint32_t kDbStencilClear = 0xA00A, kDbDepthClear = 0xA00B, kDbStencilInfo = 0xA011;
+inline constexpr uint32_t kDbStencilReadBase = 0xA013, kDbStencilWriteBase = 0xA015;
+inline constexpr uint32_t kDbStencilControl = 0xA10B, kDbStencilRefMask = 0xA10C, kDbStencilRefMaskBf = 0xA10D;
 inline constexpr uint32_t kDbRenderControl = 0xA000, kDbDepthView = 0xA002, kDbZInfo = 0xA010, kDbZReadBase = 0xA012,
                           kDbZWriteBase = 0xA014, kDbDepthSize = 0xA016;
 inline constexpr uint32_t kPaScScreenScissorTl = 0xA00C, kPaScScreenScissorBr = 0xA00D;
@@ -66,6 +68,13 @@ struct RenderState {
     uint32_t render_control = 0;  // DB_RENDER_CONTROL: DEPTH_CLEAR_ENABLE bit 0, STENCIL_CLEAR_ENABLE bit 1
     float depth_clear = 1.0f;     // DB_DEPTH_CLEAR
     uint32_t stencil_format = 0;  // DB_STENCIL_INFO FORMAT bit 0
+    // Stencil: bases << 8; DB_STENCIL_CONTROL (fail, z-pass, z-fail ops [3:0] [7:4] [11:8],
+    // back faces [15:12] [19:16] [23:20]; StencilOp); DB_STENCILREFMASK(_BF): test value
+    // [7:0], mask [15:8], write mask [23:16], op value [31:24]. DB_DEPTH_CONTROL holds the
+    // enable (bit 0), back-face enable (bit 7) and functions [10:8] / [22:20].
+    uint64_t stencil_read = 0, stencil_write = 0;
+    uint32_t stencil_control = 0, stencil_ref = 0, stencil_ref_bf = 0;
+    uint32_t stencil_clear = 0;  // DB_STENCIL_CLEAR [7:0]
 };
 
 RenderState decode_render_state(const std::vector<uint32_t>& regs);
