@@ -5,21 +5,25 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 95/415 -->
+<!-- progress: 109/426 -->
 
-- [ ] `__error` `9BcDykPmo1I`
+- [x] `__error` `9BcDykPmo1I`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
 - [ ] `__pthread_cleanup_push_imp` `1xvtUVx1-Sg`
 - [ ] `__stack_chk_fail` `Ou3iL1abvng`
 - [x] `__stack_chk_guard` `f7uOxY9mM1U`
 - [x] `__tls_get_addr` `vNe1w4diLCs`
+- [ ] `_exit` `6Z83sYWFlA8`
+- [x] `_read` `DRuBt2pvICk`
 - [x] `_sceKernelRtldSetApplicationHeapAPI` `p5EcQeEeJAE`
+- [ ] `_sigprocmask` `6xVpy0Fdq+I`
+- [x] `_write` `FxVZqBAA7ks`
 - [ ] `accept` `3e+4Iv7IJ8U`
 - [ ] `bind` `KuOmgKoqCdY`
 - [ ] `chflags` `ixrw0h2tWuI`
 - [ ] `chmod` `z0dtnPxYgtg`
-- [ ] `clock_getres` `smIj7eqzZE8`
-- [ ] `clock_gettime` `lLMT9vJAck0`
+- [x] `clock_getres` `smIj7eqzZE8`
+- [x] `clock_gettime` `lLMT9vJAck0`
 - [ ] `close` `bY-PO6JhzhQ`
 - [ ] `connect` `XVL8So3QJUk`
 - [ ] `creat` `5AMS0IntU8I`
@@ -40,9 +44,10 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `getpagesize` `k+AXqu2-eBc`
 - [ ] `getpeername` `TXFFFiNldU8`
 - [ ] `getpid` `HoLVWNanBBc`
+- [ ] `getrusage` `hHlZQUnlxSM`
 - [ ] `getsockname` `RenI1lL1WFk`
 - [ ] `getsockopt` `6O8EwYOgH9Y`
-- [ ] `gettimeofday` `n88vx3C5nW8`
+- [x] `gettimeofday` `n88vx3C5nW8`
 - [ ] `htonl` `K1S8oc61xiM`
 - [ ] `htons` `jogUIsOV3-U`
 - [ ] `inet_ntop` `5jRCs2axtr4`
@@ -61,7 +66,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `munlock` `OG4RsDwLguo`
 - [ ] `munlockall` `NpLBpgVV7PU`
 - [ ] `munmap` `UqDGjXA5yUM`
-- [ ] `nanosleep` `yS8U2TGCe1A`
+- [x] `nanosleep` `yS8U2TGCe1A`
 - [ ] `ntohl` `jct5WjixLgk`
 - [ ] `ntohs` `oLFi+HuZ7hY`
 - [ ] `open` `wuCroIGjt2g`
@@ -186,8 +191,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelChmod` `fgIsQ10xYVA`
 - [ ] `sceKernelClearEventFlag` `7uhBFWRAS60`
 - [ ] `sceKernelClearGameDirectMemory` `EgJqC+9VmvM`
-- [ ] `sceKernelClockGetres` `wRYVA5Zolso`
-- [ ] `sceKernelClockGettime` `QBi7HCK03hw`
+- [x] `sceKernelClockGetres` `wRYVA5Zolso`
+- [x] `sceKernelClockGettime` `QBi7HCK03hw`
 - [x] `sceKernelClose` `UK2Tl2DWUns`
 - [ ] `sceKernelCreateEqueue` `D0OdFMjp46I`
 - [ ] `sceKernelCreateEventFlag` `BpFoboUJoZU`
@@ -220,12 +225,15 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelGetEventId` `mJ7aghmgvfc`
 - [ ] `sceKernelGetEventUserData` `vz+pg2zdopI`
 - [ ] `sceKernelGetModuleInfo` `kUpgrXIrz7Q`
+- [ ] `sceKernelGetModuleInfoForUnwind` `RpQJJVKTiFM`
+- [ ] `sceKernelGetModuleInfoFromAddr` `f7KBOafysXo`
 - [ ] `sceKernelGetModuleList` `IuxnUuXk6Bg`
 - [x] `sceKernelGetProcessTime` `4J2sUJmuHZQ`
 - [x] `sceKernelGetProcParam` `959qrazPIrg`
 - [ ] `sceKernelGetPrtAperture` `L0v2Go5jOuM`
-- [ ] `sceKernelGettimeofday` `ejekcaNQNq0`
+- [x] `sceKernelGettimeofday` `ejekcaNQNq0`
 - [x] `sceKernelGetTscFrequency` `1j3S3n-tTW4`
+- [ ] `sceKernelInternalMemoryGetModuleSegmentInfo` `-YTW+qXc3CQ`
 - [ ] `sceKernelIsStack` `yDBwVAolDgg`
 - [ ] `sceKernelLoadStartModule` `wzvqT4UqKX8`
 - [x] `sceKernelLseek` `oib76F-12fk`
@@ -242,7 +250,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelMunlock` `xQIIfJ860sk`
 - [ ] `sceKernelMunlockall` `lvD71jP2Mnk`
 - [x] `sceKernelMunmap` `cQke9UuBQOk`
-- [ ] `sceKernelNanosleep` `QvsZxomvUHs`
+- [x] `sceKernelNanosleep` `QvsZxomvUHs`
 - [x] `sceKernelOpen` `1G3lF1Gg1k8`
 - [ ] `sceKernelPollEventFlag` `9lvj5DjHZiA`
 - [ ] `sceKernelPollSema` `12wOHk8ywb0`
@@ -252,7 +260,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelPwritev` `mBd4AfLP+u8`
 - [x] `sceKernelQueryMemoryProtection` `WFcfL2lzido`
 - [x] `sceKernelRead` `Cg4srZ6TKbU`
-- [ ] `sceKernelReadTsc` `-2IRUCO--PM`
+- [x] `sceKernelReadTsc` `-2IRUCO--PM`
 - [ ] `sceKernelReadv` `QqxBetgJH+g`
 - [x] `sceKernelReleaseDirectMemory` `MBuItvba6z8`
 - [ ] `sceKernelReleaseFlexibleMemory` `teiItL2boFw`
@@ -267,7 +275,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelSetPrtAperture` `BohYr-F7-is`
 - [ ] `sceKernelSetVirtualRangeName` `DGMG3JshrZU`
 - [ ] `sceKernelSignalSema` `4czppHBiriw`
-- [ ] `sceKernelSleep` `-ZR+hG7aDHw`
+- [x] `sceKernelSleep` `-ZR+hG7aDHw`
 - [x] `sceKernelStat` `eV9wAD2riIA`
 - [ ] `sceKernelStopUnloadModule` `QKd0qM58Qes`
 - [ ] `sceKernelSync` `uvT2iYBBnkY`
@@ -412,6 +420,9 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `setcontext` `2VRU7xiqLO8`
 - [ ] `setsockopt` `fFxGkxF2bVo`
 - [ ] `shutdown` `TUuiYS2kE8s`
+- [ ] `signal` `VADc3MNQ3cM`
+- [ ] `sigprocmask` `aPcyptbOiZs`
+- [ ] `sigreturn` `mo0bFmWppIw`
 - [ ] `sleep` `0wu33hunNdE`
 - [ ] `socket` `TU-d9PfIHPM`
 - [ ] `stat` `E6ao34wPw+U`
@@ -419,6 +430,6 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sync` `Y2OqwJQ3lr8`
 - [ ] `truncate` `ayrtszI7GBg`
 - [ ] `unlink` `VAzswvTOCzI`
-- [ ] `usleep` `QcteRwbsnV0`
+- [x] `usleep` `QcteRwbsnV0`
 - [ ] `write` `FN4gaPmuFV8`
 - [ ] `writev` `Z2aKdxzS4KE`

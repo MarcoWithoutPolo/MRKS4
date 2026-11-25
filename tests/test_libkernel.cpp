@@ -107,8 +107,8 @@ TEST_CASE(unimplemented_functions_fail_loudly) {
 TEST_CASE(nid_table_lists_implemented_and_stubbed_functions) {
     std::size_t count = 0;
     CHECK(ps4_libkernel_nid_table(&count) != nullptr);
-    // libkernel + libScePosix NIDs in dynlib.xml (414) + docs/nids_extra.csv (1)
-    CHECK_EQ(count, std::size_t{415});
+    // libkernel + libScePosix NIDs in dynlib.xml (414) + libkernel lines in docs/nids_extra.csv (12)
+    CHECK_EQ(count, std::size_t{426});
     const ps4::NidEntry* table = ps4_libkernel_nid_table(nullptr);
     std::set<std::string> nids;
     for (std::size_t i = 0; i < count; ++i) {
@@ -806,6 +806,78 @@ TEST_CASE(sceKernelGetdirentries_returns_freebsd_dirents) {
                           "sceKernelPwrite", "sceKernelLseek", "sceKernelFsync", "sceKernelFtruncate", "sceKernelFstat",
                           "sceKernelGetdirentries", "sceKernelStat", "sceKernelMkdir", "sceKernelRmdir",
                           "sceKernelUnlink", "sceKernelRename", "sceKernelTruncate"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
+TEST_CASE(_write_and__read_set_errno_and_reach_the_std_streams) {
+    TempTree tree;
+    CHECK_EQ(kernel::posix_write(1, "[test] _write to stdout\n", 24), int64_t{24});  // _write
+    CHECK_EQ(kernel::sceKernelWrite(2, "", 0), int64_t{0});
+    *kernel::errno_location() = 0;  // __error
+    char buf[4];
+    CHECK_EQ(kernel::posix_read(77, buf, 4), int64_t{-1});  // _read on a bad descriptor
+    CHECK_EQ(*kernel::errno_location(), 9);                  // EBADF
+    const int32_t fd = kernel::sceKernelOpen("/app0/a.txt", kernel::kOpenReadOnly, 0);
+    CHECK_EQ(kernel::posix_read(fd, buf, 4), int64_t{4});
+    CHECK_EQ(std::string(buf, 4), std::string("hell"));
+    CHECK_EQ(kernel::posix_write(fd, "x", 1), int64_t{-1});  // opened read-only
+    CHECK(*kernel::errno_location() != 0);
+    CHECK_EQ(kernel::sceKernelClose(fd), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelRead(0, buf, 1), "standard input");
+    int32_t other_thread_errno = -1;
+    std::thread([&] { other_thread_errno = *kernel::errno_location(); }).join();
+    CHECK_EQ(other_thread_errno, 0);  // errno is per thread
+    for (const char* n : {"__error", "_read", "_write"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
+TEST_CASE(clock_gettime_gettimeofday_and_sleeping) {
+    kernel::KernelTimespec a{}, b{};
+    CHECK_EQ(kernel::sceKernelClockGettime(kernel::kClockMonotonic, &a), PS4_OK);  // sceKernelClockGettime
+    const kernel::KernelTimespec twenty_ms{0, 20000000};
+    CHECK_EQ(kernel::sceKernelNanosleep(&twenty_ms, nullptr), PS4_OK);
+    CHECK_EQ(kernel::clock_gettime(kernel::kClockUptime, &b), 0);  // clock_gettime: same steady clock
+    const double dt = static_cast<double>(b.tv_sec - a.tv_sec) + static_cast<double>(b.tv_nsec - a.tv_nsec) * 1e-9;
+    CHECK(dt >= 0.019 && dt < 1.0);
+    CHECK(a.tv_nsec >= 0 && a.tv_nsec < 1000000000);
+
+    kernel::KernelTimespec rt{};
+    CHECK_EQ(kernel::clock_gettime(kernel::kClockRealtime, &rt), 0);
+    CHECK(rt.tv_sec > 1700000000);  // after Nov 2023: really wall-clock time
+    kernel::KernelTimeval tv{};
+    kernel::KernelTimezone tz{5, 5};
+    CHECK_EQ(kernel::gettimeofday(&tv, &tz), 0);  // gettimeofday
+    CHECK(tv.tv_sec >= rt.tv_sec && tv.tv_usec >= 0 && tv.tv_usec < 1000000);
+    CHECK_EQ(tz.tz_minuteswest, 0);
+    CHECK_EQ(kernel::sceKernelGettimeofday(&tv), PS4_OK);  // sceKernelGettimeofday
+    kernel::KernelTimespec sec{};
+    CHECK_EQ(kernel::sceKernelClockGettime(kernel::kClockSecond, &sec), PS4_OK);
+    CHECK_EQ(sec.tv_nsec, int64_t{0});
+
+    kernel::KernelTimespec res{};
+    CHECK_EQ(kernel::clock_getres(kernel::kClockMonotonic, &res), 0);  // clock_getres
+    CHECK(res.tv_sec == 0 && res.tv_nsec > 0);
+    CHECK_EQ(kernel::sceKernelClockGetres(kernel::kClockSecond, &res), PS4_OK);  // sceKernelClockGetres
+    CHECK_EQ(res.tv_sec, int64_t{1});
+
+    *kernel::errno_location() = 0;
+    CHECK_EQ(kernel::clock_gettime(99, &a), -1);
+    CHECK_EQ(*kernel::errno_location(), kernel::kEINVAL);
+    CHECK_EQ(kernel::sceKernelClockGettime(99, &a), static_cast<int32_t>(kernel::kSceKernelErrorBase | 22));
+    CHECK_THROWS_WITH(kernel::clock_gettime(kernel::kClockThreadCputime, &a), "CPU time");
+    const kernel::KernelTimespec bad_nsec{0, 2000000000};
+    CHECK_EQ(kernel::nanosleep(&bad_nsec, nullptr), -1);  // nanosleep
+    CHECK_EQ(kernel::usleep(1000), 0);  // usleep
+    CHECK_EQ(kernel::sceKernelSleep(0), PS4_OK);  // sceKernelSleep
+    const std::uint64_t t0 = kernel::sceKernelReadTsc();  // sceKernelReadTsc
+    CHECK(kernel::sceKernelReadTsc() > t0);
+    for (const char* n : {"clock_gettime", "sceKernelClockGettime", "clock_getres", "sceKernelClockGetres",
+                          "gettimeofday", "sceKernelGettimeofday", "nanosleep", "sceKernelNanosleep", "usleep",
+                          "sceKernelSleep", "sceKernelReadTsc"}) {
         const ps4::NidEntry* e = find_entry(n);
         CHECK(e != nullptr && e->implemented);
     }

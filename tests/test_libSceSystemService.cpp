@@ -1,0 +1,49 @@
+// Tests for libSceSystemService (AGENTS.md §4): native API ps4::libSceSystemService::*.
+
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "ps4/libSceSystemService.h"
+#include "test_framework.hpp"
+
+namespace ss = ps4::libSceSystemService;
+
+TEST_CASE(sceSystemServiceParamGetInt_reports_the_console_profile) {
+    int32_t v = -1;
+    CHECK_EQ(ss::sceSystemServiceParamGetInt(ss::kParamLang, &v), PS4_OK);
+    CHECK_EQ(v, 1);  // English (US)
+    CHECK_EQ(ss::sceSystemServiceParamGetInt(ss::kParamDateFormat, &v), PS4_OK);
+    CHECK_EQ(v, 2);  // MM/DD/YYYY
+    CHECK_EQ(ss::sceSystemServiceParamGetInt(ss::kParamTimeFormat, &v), PS4_OK);
+    CHECK_EQ(v, 0);  // 12-hour
+    CHECK_EQ(ss::sceSystemServiceParamGetInt(ss::kParamGameParentalLevel, &v), PS4_OK);
+    CHECK_EQ(v, 0);  // off
+    CHECK_EQ(ss::sceSystemServiceParamGetInt(ss::kParamEnterButtonAssign, &v), PS4_OK);
+    CHECK_EQ(v, 1);  // cross
+    CHECK_THROWS_WITH(ss::sceSystemServiceParamGetInt(ss::kParamTimeZone, &v), "not modelled yet");
+    CHECK_THROWS_WITH(ss::sceSystemServiceParamGetInt(ss::kParamSystemName, &v), "not an integer setting");
+    CHECK_THROWS_WITH(ss::sceSystemServiceParamGetInt(ss::kParamLang, nullptr), "null value");
+}
+
+TEST_CASE(sceSystemServiceParamGetString_returns_the_system_name) {
+    char buf[16] = {};
+    CHECK_EQ(ss::sceSystemServiceParamGetString(ss::kParamSystemName, buf, sizeof buf), PS4_OK);
+    CHECK_EQ(std::string(buf), std::string("PS4"));
+    char tiny[3] = {};
+    CHECK_THROWS_WITH(ss::sceSystemServiceParamGetString(ss::kParamSystemName, tiny, sizeof tiny), "too small");
+    CHECK_THROWS_WITH(ss::sceSystemServiceParamGetString(ss::kParamLang, buf, sizeof buf), "not a string setting");
+
+    std::size_t count = 0;
+    const ps4::NidEntry* table = ps4_libSceSystemService_nid_table(&count);
+    int implemented = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (table[i].implemented && (std::strcmp(table[i].nid, "fZo48un7LK4") == 0 ||
+                                     std::strcmp(table[i].nid, "SsC-m-S9JTA") == 0)) {
+            ++implemented;
+        }
+    }
+    CHECK_EQ(implemented, 2);
+}
+
+int main() { return tf::run_all(); }

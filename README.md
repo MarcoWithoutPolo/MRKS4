@@ -40,7 +40,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | Library | Implemented NIDs | Progress |
 |---|---:|---|
 | [libc](docs/debt/libc.md) | 8 / 2092 | `█░░░░░░░░░░░░░░░░░░░` 0.4% |
-| [libkernel](docs/debt/libkernel.md) | 95 / 415 | `█████░░░░░░░░░░░░░░░` 22.9% |
+| [libkernel](docs/debt/libkernel.md) | 109 / 426 | `█████░░░░░░░░░░░░░░░` 25.6% |
 | [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 1 / 14 | `█░░░░░░░░░░░░░░░░░░░` 7.1% |
 | [libSceAudioOut](docs/debt/libSceAudioOut.md) | 0 / 8 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 0 / 41 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
@@ -48,8 +48,9 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libScePad](docs/debt/libScePad.md) | 0 / 13 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
+| [libSceSystemService](docs/debt/libSceSystemService.md) | 2 / 12 | `███░░░░░░░░░░░░░░░░░` 16.7% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 0 / 35 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **All libraries** | **117 / 2636** | `█░░░░░░░░░░░░░░░░░░░` 4.4% |
+| **All libraries** | **133 / 2659** | `█░░░░░░░░░░░░░░░░░░░` 5.0% |
 <!-- library-progress:end -->
 
 ## Build

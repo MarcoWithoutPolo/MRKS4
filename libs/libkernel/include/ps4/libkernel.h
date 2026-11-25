@@ -27,6 +27,7 @@ inline constexpr int32_t kEINVAL = 22;
 inline constexpr int32_t kEAGAIN = 35;
 inline constexpr int32_t kESRCH = 3;
 inline constexpr int32_t kETIMEDOUT = 60;
+inline constexpr int32_t kEFAULT = 14;
 /// sce* functions return kSceKernelErrorBase | errno (SCE_KERNEL_ERROR_E*).
 inline constexpr uint32_t kSceKernelErrorBase = 0x80020000u;
 
@@ -270,6 +271,53 @@ PS4_API int32_t sceKernelRmdir(const char* path);
 PS4_API int32_t sceKernelUnlink(const char* path);
 PS4_API int32_t sceKernelRename(const char* from, const char* to);
 PS4_API int32_t sceKernelTruncate(const char* path, int64_t length);
+/// __error(): the calling thread's errno (set by the POSIX-named functions).
+PS4_API int32_t* errno_location();
+/// _read / _write: as sceKernelRead / Write, but -1 + errno on failure. Descriptors 1 and 2
+/// write to the host's stdout / stderr.
+PS4_API int64_t posix_read(int32_t fd, void* buf, uint64_t n);
+PS4_API int64_t posix_write(int32_t fd, const void* buf, uint64_t n);
+
+// ---- Time (src/time.cpp) ----
+// FreeBSD clock IDs.
+inline constexpr int32_t kClockRealtime = 0;
+inline constexpr int32_t kClockVirtual = 1;
+inline constexpr int32_t kClockProf = 2;
+inline constexpr int32_t kClockMonotonic = 4;
+inline constexpr int32_t kClockUptime = 5;
+inline constexpr int32_t kClockUptimePrecise = 7;
+inline constexpr int32_t kClockUptimeFast = 8;
+inline constexpr int32_t kClockRealtimePrecise = 9;
+inline constexpr int32_t kClockRealtimeFast = 10;
+inline constexpr int32_t kClockMonotonicPrecise = 11;
+inline constexpr int32_t kClockMonotonicFast = 12;
+inline constexpr int32_t kClockSecond = 13;
+inline constexpr int32_t kClockThreadCputime = 14;
+inline constexpr int32_t kClockProctime = 15;
+
+struct KernelTimeval {
+    int64_t tv_sec;
+    int64_t tv_usec;
+};
+struct KernelTimezone {
+    int32_t tz_minuteswest;
+    int32_t tz_dsttime;
+};
+
+/// Wall-clock IDs: host real time; monotonic/uptime IDs: host steady clock. CPU-time clocks
+/// throw (not modelled); unknown IDs: EINVAL.
+PS4_API int32_t clock_gettime(int32_t clock_id, KernelTimespec* ts);
+PS4_API int32_t sceKernelClockGettime(int32_t clock_id, KernelTimespec* ts);
+PS4_API int32_t clock_getres(int32_t clock_id, KernelTimespec* res);
+PS4_API int32_t sceKernelClockGetres(int32_t clock_id, KernelTimespec* res);
+PS4_API int32_t gettimeofday(KernelTimeval* tv, KernelTimezone* tz);
+PS4_API int32_t sceKernelGettimeofday(KernelTimeval* tv);
+PS4_API int32_t nanosleep(const KernelTimespec* req, KernelTimespec* rem);
+PS4_API int32_t sceKernelNanosleep(const KernelTimespec* req, KernelTimespec* rem);
+PS4_API int32_t usleep(uint32_t microseconds);
+PS4_API int32_t sceKernelSleep(uint32_t seconds);
+/// The time-stamp counter (see sceKernelGetTscFrequency).
+PS4_API uint64_t sceKernelReadTsc();
 
 // ---- Memory (src/memory.cpp) ----
 /// Size of the direct-memory pool (SCE_KERNEL_MAIN_DMEM_SIZE).

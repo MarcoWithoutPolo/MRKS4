@@ -1,0 +1,65 @@
+// libSceSystemService: hand-written functions. Generated stubs live in
+// libSceSystemService_stubs.gen.cpp.
+
+#include "ps4/libSceSystemService.h"
+
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+// ---- Native implementations -------------------------------------------------
+namespace ps4::libSceSystemService {
+
+int32_t sceSystemServiceParamGetInt(int32_t param_id, int32_t* value) {
+    if (value == nullptr) throw std::invalid_argument("sceSystemServiceParamGetInt: null value");
+    switch (param_id) {
+        case kParamLang: *value = kLangEnglishUs; return PS4_OK;
+        case kParamDateFormat: *value = kDateFormatMmDdYyyy; return PS4_OK;
+        case kParamTimeFormat: *value = kTimeFormat12Hour; return PS4_OK;
+        case kParamGameParentalLevel: *value = kParentalOff; return PS4_OK;
+        case kParamEnterButtonAssign: *value = kEnterButtonCross; return PS4_OK;
+        case kParamTimeZone:
+        case kParamSummertime:
+            throw std::runtime_error("sceSystemServiceParamGetInt: parameter " + std::to_string(param_id) +
+                                     " (time zone / summer time) is not modelled yet");
+        default:
+            throw std::runtime_error("sceSystemServiceParamGetInt: parameter " + std::to_string(param_id) +
+                                     " is not an integer setting we model");
+    }
+}
+
+int32_t sceSystemServiceParamGetString(int32_t param_id, char* buf, size_t size) {
+    if (buf == nullptr) throw std::invalid_argument("sceSystemServiceParamGetString: null buffer");
+    if (param_id != kParamSystemName) {
+        throw std::runtime_error("sceSystemServiceParamGetString: parameter " + std::to_string(param_id) +
+                                 " is not a string setting we model");
+    }
+    const std::size_t n = std::strlen(kSystemName);
+    if (size < n + 1) {
+        throw std::runtime_error("sceSystemServiceParamGetString: buffer of " + std::to_string(size) +
+                                 " bytes is too small for the system name");
+    }
+    std::memcpy(buf, kSystemName, n + 1);
+    return PS4_OK;
+}
+
+}  // namespace ps4::libSceSystemService
+
+// ---- Guest entry points -------------------------------------------------------
+namespace ss = ps4::libSceSystemService;
+
+extern "C" {
+
+PS4_API int32_t PS4_SYSV_ABI sceSystemServiceParamGetInt(int32_t param_id, int32_t* value) {
+    return ps4::guest_call<&ss::sceSystemServiceParamGetInt>("sceSystemServiceParamGetInt", param_id, value);
+}
+PS4_REGISTER_NID("fZo48un7LK4", "sceSystemServiceParamGetInt", sceSystemServiceParamGetInt);
+
+PS4_API int32_t PS4_SYSV_ABI sceSystemServiceParamGetString(int32_t param_id, char* buf, size_t size) {
+    return ps4::guest_call<&ss::sceSystemServiceParamGetString>("sceSystemServiceParamGetString", param_id, buf, size);
+}
+PS4_REGISTER_NID("SsC-m-S9JTA", "sceSystemServiceParamGetString", sceSystemServiceParamGetString);
+
+}  // extern "C"
+
+PS4_DEFINE_NID_TABLE(libSceSystemService)

@@ -6,6 +6,10 @@
 // running .exe). "." and ".." are resolved inside the guest path, so no guest path reaches
 // outside its mount. Paths under a mount we do not model fail loudly.
 //
+// Descriptors 1 and 2 are the host's stdout and stderr (titles log through them); reading
+// descriptor 0 is not modelled. POSIX-named functions (_read, _write) return -1 and set the
+// calling thread's errno, which guest code reads through __error().
+//
 // Binary layouts are the FreeBSD 9 ones the PS4 uses: struct stat (120 bytes) and struct
 // dirent {u32 fileno, u16 reclen, u8 type, u8 namlen, name}. Open flags and errno values are
 // FreeBSD's. sce functions return a negative 0x80020000 | errno on failure.
@@ -13,6 +17,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -221,6 +226,22 @@ void fill_stat(const fs::path& p, bool read_only, KernelStat* st, std::error_cod
 
 }  // namespace
 
+// ---- errno -----------------------------------------------------------------------------------------
+namespace {
+thread_local int32_t t_errno = 0;
+
+/// POSIX result from an sce result: -1 with errno set, or the value itself.
+int64_t posix_result(int64_t sce_result) {
+    if (sce_result >= 0) return sce_result;
+    t_errno = static_cast<int32_t>(static_cast<uint32_t>(sce_result) & 0xFFFFu);
+    return -1;
+}
+
+bool is_std_stream(int32_t fd) { return fd == 1 || fd == 2; }
+}  // namespace
+
+int32_t* errno_location() { return &t_errno; }
+
 // ---- mount table (native API) --------------------------------------------------------------------
 void mount(const std::string& guest_root, const fs::path& host, bool read_only) {
     if (guest_root.size() < 2 || guest_root[0] != '/' || guest_root.find('/', 1) != std::string::npos) {
@@ -293,6 +314,7 @@ int32_t sceKernelClose(int32_t fd) {
 }
 
 int64_t sceKernelRead(int32_t fd, void* buf, uint64_t n) {
+    if (fd == 0) throw std::runtime_error("reading standard input (descriptor 0) is not modelled");
     const auto f = file_for(fd);
     if (f == nullptr) return sce(kEBADF);
     if (f->is_dir) return sce(kEISDIR);
@@ -302,6 +324,13 @@ int64_t sceKernelRead(int32_t fd, void* buf, uint64_t n) {
 }
 
 int64_t sceKernelWrite(int32_t fd, const void* buf, uint64_t n) {
+    if (is_std_stream(fd)) {
+        if (n != 0 && buf == nullptr) return sce(kEINVAL);
+        std::FILE* out = fd == 1 ? stdout : stderr;
+        const std::size_t written = std::fwrite(buf, 1, static_cast<std::size_t>(n), out);
+        std::fflush(out);
+        return static_cast<int64_t>(written);
+    }
     const auto f = file_for(fd);
     if (f == nullptr) return sce(kEBADF);
     if (f->is_dir) return sce(kEISDIR);
@@ -467,12 +496,28 @@ int32_t sceKernelTruncate(const char* path, int64_t length) {
     return ec ? static_cast<int32_t>(sce(freebsd_errno(ec))) : PS4_OK;
 }
 
+int64_t posix_read(int32_t fd, void* buf, uint64_t n) { return posix_result(sceKernelRead(fd, buf, n)); }
+int64_t posix_write(int32_t fd, const void* buf, uint64_t n) { return posix_result(sceKernelWrite(fd, buf, n)); }
+
 }  // namespace ps4::libkernel
 
 // ---- Guest entry points -------------------------------------------------------------------------
 namespace k = ps4::libkernel;
 
 extern "C" {
+
+PS4_API int32_t* PS4_SYSV_ABI ps4___error(void) { return ps4::guest_call<&k::errno_location>("__error"); }
+PS4_REGISTER_NID("9BcDykPmo1I", "__error", ps4___error);
+
+PS4_API int64_t PS4_SYSV_ABI ps4__read(int32_t fd, void* buf, uint64_t n) {
+    return ps4::guest_call<&k::posix_read>("_read", fd, buf, n);
+}
+PS4_REGISTER_NID("DRuBt2pvICk", "_read", ps4__read);
+
+PS4_API int64_t PS4_SYSV_ABI ps4__write(int32_t fd, const void* buf, uint64_t n) {
+    return ps4::guest_call<&k::posix_write>("_write", fd, buf, n);
+}
+PS4_REGISTER_NID("FxVZqBAA7ks", "_write", ps4__write);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelOpen(const char* path, int32_t flags, uint16_t mode) {
     return ps4::guest_call<&k::sceKernelOpen>("sceKernelOpen", path, flags, mode);
