@@ -20,6 +20,7 @@ import gen_stubs  # noqa: E402
 import nid as nid_tool  # noqa: E402
 import self_to_elf  # noqa: E402
 import title_progress  # noqa: E402
+import atrac9_tables  # noqa: E402
 
 HANDWRITTEN = textwrap.dedent(
     """\
@@ -438,6 +439,18 @@ class TitleProgressTest(unittest.TestCase):
             self.assertEqual(title_progress.main(["render", "--root", str(root)]), 0)
             current, fresh = title_progress.readme_texts(root)
             self.assertEqual(current, fresh)  # rendered in place: no longer stale
+
+class Atrac9TablesTest(unittest.TestCase):
+    def test_generated_tables_match_the_spec(self):
+        # libs/libSceAjm/src/atrac9_tables.gen.cpp must be regenerated whenever the spec changes.
+        self.assertEqual(atrac9_tables.main(["--check"]), 0)
+
+    def test_every_codebook_is_parsed(self):
+        t = atrac9_tables.parse(atrac9_tables.SPEC.read_text(encoding="utf-8"))
+        self.assertEqual(len(t["books"]), 52)
+        self.assertEqual(len(t["T3_coarse"]), 16)
+        self.assertEqual([len(r) for r in t["T4"]], [32, 32, 16, 8, 8])
+
 
 if __name__ == "__main__":
     unittest.main()
