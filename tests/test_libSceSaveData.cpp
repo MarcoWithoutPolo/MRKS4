@@ -25,7 +25,7 @@ TEST_CASE(sceSaveDataInitialize3_and_sceSaveDataTerminate) {
     const ps4::NidEntry* table = ps4_libSceSaveData_nid_table(&count);
     int implemented = 0;
     for (std::size_t i = 0; i < count; ++i) implemented += table[i].implemented ? 1 : 0;
-    CHECK_EQ(implemented, 6);  // Initialize3, Terminate, DirNameSearch, Mount2, Umount, Delete
+    CHECK_EQ(implemented, 7);  // Initialize3, Terminate, DirNameSearch, Mount2, Umount, Delete, SaveIcon
 }
 
 TEST_CASE(sceSaveDataDirNameSearch_lists_save_directories) {
@@ -125,6 +125,15 @@ TEST_CASE(sceSaveDataMount2_sceSaveDataUmount_sceSaveDataDelete) {
     CHECK_EQ(kernel::sceKernelClose(fd), PS4_OK);
     CHECK(fs::exists(root / "1" / "SAVEDATA00" / "game.sav"));
     CHECK_THROWS_WITH(sd::sceSaveDataMount2(&m, &res), "already mounted");
+    char png[8] = {'\x89', 'P', 'N', 'G', '\r', '\n', '\x1a', '\n'};
+    sd::Icon icon{};
+    icon.buf = png;
+    icon.buf_size = sizeof png;
+    icon.data_size = sizeof png;
+    CHECK_EQ(sd::sceSaveDataSaveIcon(&res.mount_point, &icon), PS4_OK);  // sceSaveDataSaveIcon
+    CHECK_EQ(fs::file_size(sd::icon_path(root / "1" / "SAVEDATA00")), sizeof png);
+    icon.data_size = sizeof png + 1;
+    CHECK_THROWS_WITH(sd::sceSaveDataSaveIcon(&res.mount_point, &icon), "9 bytes in a 8-byte buffer");
     CHECK_THROWS_WITH(sd::sceSaveDataDelete(nullptr), "null argument");
 
     // A second save mounts at the next point; read-only mounts refuse writes.
@@ -139,7 +148,10 @@ TEST_CASE(sceSaveDataMount2_sceSaveDataUmount_sceSaveDataDelete) {
     CHECK_EQ(std::string(res.mount_point.data), std::string("/savedata1"));
     CHECK_EQ(sd::mounted_count(), 2);
     CHECK(kernel::sceKernelOpen("/savedata1/x", kernel::kOpenCreate | kernel::kOpenReadWrite, 0666) < 0);  // EROFS
+    icon.data_size = sizeof png;
+    CHECK_THROWS_WITH(sd::sceSaveDataSaveIcon(&res.mount_point, &icon), "read-only");
     CHECK_EQ(sd::sceSaveDataUmount(&res.mount_point), PS4_OK);  // sceSaveDataUmount
+    CHECK_THROWS_WITH(sd::sceSaveDataSaveIcon(&res.mount_point, &icon), "not mounted");
 
     sd::MountPoint first{};
     std::strcpy(first.data, "/savedata0");

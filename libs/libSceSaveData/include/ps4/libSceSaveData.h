@@ -128,6 +128,22 @@ PS4_API int32_t sceSaveDataMount2(const Mount2* mount, MountResult* result);
 PS4_API int32_t sceSaveDataUmount(const MountPoint* mount_point);
 /// Deletes a save directory of this title. A missing or mounted save throws (code not known).
 PS4_API int32_t sceSaveDataDelete(const Delete* del);
+/// SceSaveDataIcon (56 bytes): a PNG of 228x128 pixels.
+struct Icon {
+    void* buf;
+    size_t buf_size;
+    size_t data_size;
+    uint8_t reserved[32];
+};
+static_assert(sizeof(Icon) == 56);
+inline constexpr size_t kIconFileMaxSize = 116736;  // SCE_SAVE_DATA_ICON_FILE_MAXSIZE
+
+/// Writes the icon's PNG bytes to the mounted save's sce_sys/icon0.png. The image is not
+/// decoded. Unknown or read-only mount points throw (error codes not modelled).
+PS4_API int32_t sceSaveDataSaveIcon(const MountPoint* mount_point, const Icon* icon);
+/// Where a save directory keeps its icon.
+PS4_API std::filesystem::path icon_path(const std::filesystem::path& save_dir);
+
 /// Mount points in use (tests).
 PS4_API int mounted_count();
 
