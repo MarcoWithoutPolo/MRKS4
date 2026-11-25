@@ -19,18 +19,9 @@ PS4_REGISTER_STUB("JO4yuTuMoKI", "sceNetCtlGetNatInfo", sceNetCtlGetNatInfo);
 namespace { int64_t impl_sceNetCtlGetResult() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlGetResult", "0cBgduPRR+M"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlGetResult() { return ::ps4::guest_call<&impl_sceNetCtlGetResult>("sceNetCtlGetResult"); }
 PS4_REGISTER_STUB("0cBgduPRR+M", "sceNetCtlGetResult", sceNetCtlGetResult);
-namespace { int64_t impl_sceNetCtlGetState() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlGetState", "uBPlr0lbuiI"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlGetState() { return ::ps4::guest_call<&impl_sceNetCtlGetState>("sceNetCtlGetState"); }
-PS4_REGISTER_STUB("uBPlr0lbuiI", "sceNetCtlGetState", sceNetCtlGetState);
-namespace { int64_t impl_sceNetCtlInit() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlInit", "gky0+oaNM4k"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlInit() { return ::ps4::guest_call<&impl_sceNetCtlInit>("sceNetCtlInit"); }
-PS4_REGISTER_STUB("gky0+oaNM4k", "sceNetCtlInit", sceNetCtlInit);
 namespace { int64_t impl_sceNetCtlRegisterCallback() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlRegisterCallback", "UJ+Z7Q+4ck0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlRegisterCallback() { return ::ps4::guest_call<&impl_sceNetCtlRegisterCallback>("sceNetCtlRegisterCallback"); }
 PS4_REGISTER_STUB("UJ+Z7Q+4ck0", "sceNetCtlRegisterCallback", sceNetCtlRegisterCallback);
-namespace { int64_t impl_sceNetCtlTerm() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlTerm", "Z4wwCFiBELQ"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlTerm() { return ::ps4::guest_call<&impl_sceNetCtlTerm>("sceNetCtlTerm"); }
-PS4_REGISTER_STUB("Z4wwCFiBELQ", "sceNetCtlTerm", sceNetCtlTerm);
 namespace { int64_t impl_sceNetCtlUnregisterCallback() { PS4_UNIMPLEMENTED("libSceNetCtl", "sceNetCtlUnregisterCallback", "Rqm2OnZMCz0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetCtlUnregisterCallback() { return ::ps4::guest_call<&impl_sceNetCtlUnregisterCallback>("sceNetCtlUnregisterCallback"); }
 PS4_REGISTER_STUB("Rqm2OnZMCz0", "sceNetCtlUnregisterCallback", sceNetCtlUnregisterCallback);

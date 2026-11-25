@@ -5,15 +5,15 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 1/10 -->
+<!-- progress: 4/10 -->
 
 - [ ] `sceNetCtlCheckCallback` `iQw3iQPhvUQ`
 - [ ] `sceNetCtlGetIfStat` `teuK4QnJTGg`
 - [x] `sceNetCtlGetInfo` `obuxdTiwkF8`
 - [ ] `sceNetCtlGetNatInfo` `JO4yuTuMoKI`
 - [ ] `sceNetCtlGetResult` `0cBgduPRR+M`
-- [ ] `sceNetCtlGetState` `uBPlr0lbuiI`
-- [ ] `sceNetCtlInit` `gky0+oaNM4k`
+- [x] `sceNetCtlGetState` `uBPlr0lbuiI`
+- [x] `sceNetCtlInit` `gky0+oaNM4k`
 - [ ] `sceNetCtlRegisterCallback` `UJ+Z7Q+4ck0`
-- [ ] `sceNetCtlTerm` `Z4wwCFiBELQ`
+- [x] `sceNetCtlTerm` `Z4wwCFiBELQ`
 - [ ] `sceNetCtlUnregisterCallback` `Rqm2OnZMCz0`

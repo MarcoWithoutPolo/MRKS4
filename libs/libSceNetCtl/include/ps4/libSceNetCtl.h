@@ -34,6 +34,17 @@ static_assert(sizeof(NetCtlInfo) == 256);
 
 /// Fills `info` for `code` (the union is zeroed first). Throws for IDs not modelled.
 PS4_API int32_t sceNetCtlGetInfo(int32_t code, NetCtlInfo* info);
+/// Starts / stops the network-control library. Init while running and Term while stopped
+/// throw (their error codes are not in our references). GetInfo does not depend on it: titles
+/// query it before Init during start-up.
+PS4_API int32_t sceNetCtlInit();
+/// SCE_NET_CTL_STATE_*: titles test for kStateIpObtained (3) to decide they are online.
+inline constexpr int32_t kStateDisconnected = 0;
+inline constexpr int32_t kStateIpObtained = 3;
+/// Connection state: always kStateDisconnected (the adapter a title sees is not connected).
+/// Throws for a NULL output.
+PS4_API int32_t sceNetCtlGetState(int32_t* state);
+PS4_API int32_t sceNetCtlTerm();
 
 }  // namespace ps4::libSceNetCtl
 

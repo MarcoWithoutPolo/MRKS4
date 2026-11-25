@@ -34,4 +34,18 @@ TEST_CASE(sceNetCtlGetInfo_describes_a_disconnected_adapter) {
     CHECK(found);
 }
 
+TEST_CASE(sceNetCtlInit_and_sceNetCtlTerm) {
+    CHECK_EQ(ps4::libSceNetCtl::sceNetCtlInit(), PS4_OK);  // sceNetCtlInit
+    CHECK_THROWS_WITH(ps4::libSceNetCtl::sceNetCtlInit(), "already running");
+    CHECK_EQ(ps4::libSceNetCtl::sceNetCtlTerm(), PS4_OK);  // sceNetCtlTerm
+    CHECK_THROWS_WITH(ps4::libSceNetCtl::sceNetCtlTerm(), "not running");
+}
+
+TEST_CASE(sceNetCtlGetState_reports_disconnected) {
+    int32_t state = 99;
+    CHECK_EQ(ps4::libSceNetCtl::sceNetCtlGetState(&state), PS4_OK);  // sceNetCtlGetState
+    CHECK_EQ(state, 0);
+    CHECK_THROWS_WITH(ps4::libSceNetCtl::sceNetCtlGetState(nullptr), "null state");
+}
+
 int main() { return tf::run_all(); }
