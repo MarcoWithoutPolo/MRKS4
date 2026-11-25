@@ -162,7 +162,7 @@
         13
       ],
       "libSceVideodec": [
-        3,
+        6,
         6
       ],
       "libkernel": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceVideodec::sceVideodecReset"
+    "stopped_at": "libSceSystemService::sceSystemServiceHideSplashScreen"
   }
 }

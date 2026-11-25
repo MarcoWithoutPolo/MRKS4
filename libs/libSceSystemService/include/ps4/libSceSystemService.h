@@ -64,6 +64,11 @@ struct SystemServiceStatus {
 /// count is 0 and every flag is false. Throws for a NULL output.
 PS4_API int32_t sceSystemServiceGetStatus(SystemServiceStatus* status);
 
+/// Ends the boot splash screen the system shows until the title is ready. The window shows
+/// no splash (it opens black), so this records that the title asked; splash_hidden() reports it.
+PS4_API int32_t sceSystemServiceHideSplashScreen();
+PS4_API bool splash_hidden();
+
 }  // namespace ps4::libSceSystemService
 
 PS4_DECLARE_NID_TABLE(libSceSystemService);

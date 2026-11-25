@@ -5,13 +5,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 4/12 -->
+<!-- progress: 5/12 -->
 
 - [ ] `sceSystemServiceDisableMusicPlayer` `x1UB9bwDSOw`
 - [x] `sceSystemServiceGetDisplaySafeAreaInfo` `1n37q1Bvc5Y`
 - [ ] `sceSystemServiceGetGpuLoadEmulationMode` `4imyVMxX5-8`
 - [x] `sceSystemServiceGetStatus` `rPo6tV8D9bM`
-- [ ] `sceSystemServiceHideSplashScreen` `Vo5V8KAwCmk`
+- [x] `sceSystemServiceHideSplashScreen` `Vo5V8KAwCmk`
 - [ ] `sceSystemServiceLoadExec` `JoBqSQt1yyA`
 - [x] `sceSystemServiceParamGetInt` `fZo48un7LK4`
 - [x] `sceSystemServiceParamGetString` `SsC-m-S9JTA`

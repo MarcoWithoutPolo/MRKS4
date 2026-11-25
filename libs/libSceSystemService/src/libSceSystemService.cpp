@@ -3,6 +3,7 @@
 
 #include "ps4/libSceSystemService.h"
 
+#include <atomic>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -49,6 +50,17 @@ int32_t sceSystemServiceGetDisplaySafeAreaInfo(DisplaySafeAreaInfo* info) {
     return PS4_OK;
 }
 
+namespace {
+std::atomic<bool> g_splash_hidden{false};
+}  // namespace
+
+int32_t sceSystemServiceHideSplashScreen() {
+    g_splash_hidden = true;
+    return PS4_OK;
+}
+
+bool splash_hidden() { return g_splash_hidden; }
+
 int32_t sceSystemServiceGetStatus(SystemServiceStatus* status) {
     if (status == nullptr) throw std::invalid_argument("sceSystemServiceGetStatus: null status");
     status->event_count = 0;
@@ -87,6 +99,11 @@ PS4_API int32_t PS4_SYSV_ABI sceSystemServiceGetStatus(ss::SystemServiceStatus* 
     return ps4::guest_call<&ss::sceSystemServiceGetStatus>("sceSystemServiceGetStatus", status);
 }
 PS4_REGISTER_NID("rPo6tV8D9bM", "sceSystemServiceGetStatus", sceSystemServiceGetStatus);
+
+PS4_API int32_t PS4_SYSV_ABI sceSystemServiceHideSplashScreen(void) {
+    return ps4::guest_call<&ss::sceSystemServiceHideSplashScreen>("sceSystemServiceHideSplashScreen");
+}
+PS4_REGISTER_NID("Vo5V8KAwCmk", "sceSystemServiceHideSplashScreen", sceSystemServiceHideSplashScreen);
 
 }  // extern "C"
 

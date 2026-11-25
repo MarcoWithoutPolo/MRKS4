@@ -65,4 +65,10 @@ TEST_CASE(sceSystemServiceGetStatus_reports_no_events) {
     CHECK_THROWS_WITH(ss::sceSystemServiceGetStatus(nullptr), "null status");
 }
 
+TEST_CASE(sceSystemServiceHideSplashScreen_is_recorded) {
+    CHECK(!ss::splash_hidden());
+    CHECK_EQ(ss::sceSystemServiceHideSplashScreen(), PS4_OK);  // sceSystemServiceHideSplashScreen
+    CHECK(ss::splash_hidden());
+}
+
 int main() { return tf::run_all(); }
