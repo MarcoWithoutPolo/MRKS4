@@ -13,10 +13,12 @@
 .EXAMPLE
   powershell -File tools/run_title.ps1 -Title games/ExtractedGame
   powershell -File tools/run_title.ps1 -Title games/ExtractedGame -NoBuild -TimeoutSeconds 60
+  powershell -File tools/run_title.ps1 -Title games/ExtractedGame -Release   # optimized build in build-release/
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Title,
     [switch]$NoBuild,
+    [switch]$Release,
     [int]$TimeoutSeconds = 60,
     [string]$MinGwBin = "C:\msys64\ucrt64\bin"
 )
@@ -45,14 +47,19 @@ foreach ($s in $selfs) {
 $eboot = Join-Path $titleDir "eboot.elf"
 
 # ---- 2. Build -------------------------------------------------------------------------------
+$buildDir = if ($Release) { "build-release" } else { "build" }
 if (-not $NoBuild) {
-    $b = cmake --build build 2>&1 | ForEach-Object { "$_" }
+    if (-not (Test-Path (Join-Path $root "$buildDir\CMakeCache.txt"))) {
+        $type = if ($Release) { "Release" } else { "Debug" }
+        cmake -B $buildDir -G Ninja "-DCMAKE_BUILD_TYPE=$type" | Out-Null
+    }
+    $b = cmake --build $buildDir 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { "BUILD FAILED"; $b | Select-String "error" | Select-Object -First 15; exit 1 }
 }
 
 # ---- 3. Relink ------------------------------------------------------------------------------
-$exe = Join-Path $root "build\bin\game.exe"
-$r = & (Join-Path $root "build\bin\ps4-relinker.exe") $eboot -o $exe --app0 $uroot @modules 2>&1 | ForEach-Object { "$_" }
+$exe = Join-Path $root "$buildDir\bin\game.exe"
+$r = & (Join-Path $root "$buildDir\bin\ps4-relinker.exe") $eboot -o $exe --app0 $uroot @modules 2>&1 | ForEach-Object { "$_" }
 if ($LASTEXITCODE -ne 0) { "RELINK FAILED"; $r | Select-Object -Last 15; exit 1 }
 $r | Where-Object { $_ -match '^patch sites|^PE:|bound statically|imported function\(s\)|have no native' }
 
@@ -74,7 +81,7 @@ $stop = Get-Content $err | Select-String -Pattern 'UNIMPLEMENTED: (\S+)' | Selec
 $stoppedAt = if ($stop) { $stop.Matches[0].Groups[1].Value } elseif ($timedOut) { "timeout after $TimeoutSeconds s" } elseif ($p.ExitCode -ne 0) { "exit 0x{0:X8}" -f $p.ExitCode } else { "" }
 $progressModules = @()
 for ($i = 0; $i -lt $modules.Count; $i += 2) { $progressModules += @("--module", $modules[$i + 1]) }
-python tools/title_progress.py measure --relinker (Join-Path $root "build\bin\ps4-relinker.exe") --elf $eboot @progressModules --stopped-at "$stoppedAt"
+python tools/title_progress.py measure --relinker (Join-Path $root "$buildDir\bin\ps4-relinker.exe") --elf $eboot @progressModules --stopped-at "$stoppedAt"
 if ($LASTEXITCODE -ne 0) { "title_progress.py failed (README progress not updated)" }
 if ($timedOut -or $p.ExitCode -ne 0) { exit 2 }
 exit 0

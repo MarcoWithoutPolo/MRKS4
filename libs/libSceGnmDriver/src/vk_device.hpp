@@ -48,6 +48,7 @@ namespace ps4::gnm::vk {
     X(vkBindBufferMemory)             \
     X(vkAllocateMemory)               \
     X(vkMapMemory)                    \
+    X(vkInvalidateMappedMemoryRanges) \
     X(vkCreateRenderPass)             \
     X(vkCreateFramebuffer)            \
     X(vkCreateShaderModule)           \

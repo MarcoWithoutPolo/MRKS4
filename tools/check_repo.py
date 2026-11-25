@@ -31,7 +31,7 @@ FORBIDDEN_EXT = {
     ".exe", ".dll", ".so", ".dylib", ".obj", ".o", ".pdb", ".pkg", ".self", ".bin", ".elf",
     ".prx", ".sprx", ".sfo", ".gp4", ".rif", ".key",
 }
-FORBIDDEN_DIRS = {"dumps", "games", "keys", "firmware", "reference", "build", "out", "generated"}
+FORBIDDEN_DIRS = {"dumps", "games", "keys", "firmware", "reference", "build", "build-release", "out", "generated"}
 WALK_SKIP_DIRS = FORBIDDEN_DIRS | {".git", ".cache", ".vscode", ".idea", ".claude", "__pycache__",
                                    "CMakeFiles", ".opencode"}
 BINARY_MAGICS = {

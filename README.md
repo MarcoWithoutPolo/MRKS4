@@ -51,7 +51,7 @@ runs after every run. `tools/check_repo.py` fails when this section is out of da
 | Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | **Overall** | **100** | | `██████████████░░░░░░` 69.0% |
 
-Last run (2026-11-26): stops at `title screen (Continue) on screen; waits for input`.
+Last run (2026-11-26): stops at `timeout after 60 s`.
 
 Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
 

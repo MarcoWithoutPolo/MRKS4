@@ -176,8 +176,16 @@ First version:
 Test title: the intro movie (H.264 decoded by Media Foundation, converted from NV12 by the
 title's own pixel shader, translated here) and then the title screen ("Continue", with the
 title's own BC textures, 1D-untiled) render and are presented at 1920×1080 with no
-validation-layer errors. Each submission is still waited on and each flip read back on the CPU:
-2–5 frames a second in a debug build.
+validation-layer errors.
+
+**Performance.** Three submissions are in flight: each frame slot has its own command buffer,
+fence, upload ring (128 MiB) and descriptor pool, and is waited for only when it comes round
+again. The displayed target is read back into host-cached memory (reading the write-combined
+upload ring was ~66 ms a frame). Title screen, Release build (`tools/run_title.ps1 -Release`,
+built in build-release/): 26–27 frames a second, was 10 (synchronous) and 3.8 (debug build). The
+`PS4RL_STATS` line now also reports the renderer's recording, GPU-wait and read-back times.
+Next: present from the renderer's own device instead of reading frames back, import guest memory
+(VK_EXT_external_memory_host) instead of copying buffers, and cache descriptor sets.
 
 ## Stages
 

@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-26",
-    "stopped_at": "title screen (Continue) on screen; waits for input"
+    "stopped_at": "timeout after 60 s"
   }
 }

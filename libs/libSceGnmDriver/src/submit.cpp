@@ -63,6 +63,15 @@ void report_stats(const gnm::CommandProcessor& cp) {
                  prepared == 0 ? 0.0 : 100.0 * static_cast<double>(sh.draws_ready) / static_cast<double>(prepared),
                  static_cast<unsigned long long>(sh.translations), static_cast<unsigned long long>(sh.failures),
                  prepared == 0 ? 0.0 : static_cast<double>(sh.nanoseconds) / 1000.0 / static_cast<double>(prepared));
+    if (auto* r = gnm::Renderer::get()) {
+        static gnm::RendererStats last_r;
+        const gnm::RendererStats rs = r->stats();
+        std::fprintf(stderr, "[ps4]   renderer: %llu drawn (+%llu), record %.0f ms, GPU wait %.0f ms, read-back %.0f ms in %.1f s\n",
+                     static_cast<unsigned long long>(rs.drawn), static_cast<unsigned long long>(rs.drawn - last_r.drawn),
+                     (rs.record_ns - last_r.record_ns) / 1e6, (rs.wait_ns - last_r.wait_ns) / 1e6,
+                     (rs.readback_ns - last_r.readback_ns) / 1e6, seconds);
+        last_r = rs;
+    }
     for (const auto& [reason, draws] : sh.top_blockers) {
         std::fprintf(stderr, "[ps4]   blocks %llu draws: %s\n", static_cast<unsigned long long>(draws), reason.c_str());
     }

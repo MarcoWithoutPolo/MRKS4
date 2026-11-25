@@ -8,6 +8,7 @@
 #include "renderer.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -24,7 +25,8 @@
 namespace ps4::gnm {
 namespace {
 
-constexpr VkDeviceSize kRingBytes = 256ull << 20;
+constexpr VkDeviceSize kRingBytes = 128ull << 20;  // per frame slot
+constexpr uint32_t kSlots = 3;                       // submissions in flight
 constexpr VkDeviceSize kRingAlign = 256;
 constexpr VkDeviceSize kMaxBufferBytes = 64ull << 20;
 constexpr uint32_t kMaxSets = 16384;
@@ -190,9 +192,28 @@ uint32_t source_value(const PreparedStage& st, const gcn::DwordSource& s) {
 struct Renderer::Impl {
     vk::Device& d;
     VkCommandPool pool = VK_NULL_HANDLE;
+    // Submissions in flight: each slot has its own command buffer, fence, upload ring and
+    // descriptor pool; a slot is waited for only when it comes round again (or for read-back).
+    struct Slot {
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+        VkBuffer ring = VK_NULL_HANDLE;
+        uint8_t* ring_ptr = nullptr;
+        VkDescriptorPool descriptors = VK_NULL_HANDLE;
+        bool pending = false;
+    };
+    Slot slots[kSlots];
+    uint32_t current = 0;
+    // The current slot's objects.
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     bool recording = false;
+    // Read-back: host-cached memory, which the CPU reads quickly.
+    VkBuffer readback = VK_NULL_HANDLE;
+    VkDeviceMemory readback_memory = VK_NULL_HANDLE;
+    uint8_t* readback_ptr = nullptr;
+    VkDeviceSize readback_size = 0;
+    bool readback_coherent = true;
     // Upload ring: host-visible, coherent; reset at every flush.
     VkBuffer ring = VK_NULL_HANDLE;
     uint8_t* ring_ptr = nullptr;
@@ -350,15 +371,42 @@ struct Renderer::Impl {
         si.commandBufferCount = 1;
         si.pCommandBuffers = &cmd;
         vk::check(d.vkQueueSubmit(d.queue, 1, &si, fence), "vkQueueSubmit");
-        vk::check(d.vkWaitForFences(d.device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
-        vk::check(d.vkResetFences(d.device, 1, &fence), "vkResetFences");
-        vk::check(d.vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
-        vk::check(d.vkResetDescriptorPool(d.device, descriptors, 0), "vkResetDescriptorPool");
+        slots[current].pending = true;
+        use_slot((current + 1) % kSlots);
         recording = false;
         ring_used = 0;
         ++epoch;
         sets_used = 0;
         copies.clear();
+    }
+
+    void wait_slot(Slot& sl) {
+        if (!sl.pending) return;
+        const auto t0 = std::chrono::steady_clock::now();
+        vk::check(d.vkWaitForFences(d.device, 1, &sl.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        stats.wait_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        vk::check(d.vkResetFences(d.device, 1, &sl.fence), "vkResetFences");
+        sl.pending = false;
+    }
+
+    // Makes slot `i` current, once its previous submission finished.
+    void use_slot(uint32_t i) {
+        Slot& sl = slots[i];
+        wait_slot(sl);
+        vk::check(d.vkResetCommandBuffer(sl.cmd, 0), "vkResetCommandBuffer");
+        vk::check(d.vkResetDescriptorPool(d.device, sl.descriptors, 0), "vkResetDescriptorPool");
+        current = i;
+        cmd = sl.cmd;
+        fence = sl.fence;
+        ring = sl.ring;
+        ring_ptr = sl.ring_ptr;
+        descriptors = sl.descriptors;
+    }
+
+    // Submits what was recorded and waits for every submission.
+    void finish() {
+        flush();
+        for (Slot& sl : slots) wait_slot(sl);
     }
 
     // Space in the upload ring; flushes first when the ring is full.
@@ -999,26 +1047,69 @@ struct Renderer::Impl {
         ++stats.drawn;
     }
 
+    void make_readback(VkDeviceSize size) {
+        if (readback != VK_NULL_HANDLE) {  // grown: the old buffer is left (rare)
+            readback = VK_NULL_HANDLE;
+        }
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = size;
+        bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        vk::check(d.vkCreateBuffer(d.device, &bci, nullptr, &readback), "vkCreateBuffer");
+        VkMemoryRequirements req;
+        d.vkGetBufferMemoryRequirements(d.device, readback, &req);
+        uint32_t type = 0;
+        const VkMemoryPropertyFlags visible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, cached = VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                                    coherent = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        try {
+            type = d.memory_type(req.memoryTypeBits, visible | cached | coherent);
+            readback_coherent = true;
+        } catch (const std::exception&) {
+            try {
+                type = d.memory_type(req.memoryTypeBits, visible | cached);
+                readback_coherent = false;
+            } catch (const std::exception&) {
+                type = d.memory_type(req.memoryTypeBits, visible | coherent);
+                readback_coherent = true;
+            }
+        }
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = type;
+        vk::check(d.vkAllocateMemory(d.device, &mai, nullptr, &readback_memory), "vkAllocateMemory");
+        vk::check(d.vkBindBufferMemory(d.device, readback, readback_memory, 0), "vkBindBufferMemory");
+        void* mapped = nullptr;
+        vk::check(d.vkMapMemory(d.device, readback_memory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory");
+        readback_ptr = static_cast<uint8_t*>(mapped);
+        readback_size = size;
+    }
+
     bool read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba) {
         const auto it = targets.find(address);
         if (it == targets.end()) return false;
         const Target& t = it->second;
         const uint32_t w = std::min(width, t.width), h = std::min(height, t.height);
+        const VkDeviceSize bytes = VkDeviceSize{t.width} * h * 4;
+        if (bytes > readback_size) make_readback(bytes);
         begin();
         end_pass();
         barrier();
-        const VkDeviceSize at = alloc(VkDeviceSize{t.width} * h * 4);
+        const VkDeviceSize at = 0;
         VkBufferImageCopy copy{};
         copy.bufferOffset = at;
         copy.bufferRowLength = t.width;
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {w, h, 1};
-        d.vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, ring, 1, &copy);
-        // Keep the bytes: flush resets the ring offset but not its contents.
-        flush();
+        d.vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, readback, 1, &copy);
+        finish();
+        if (!readback_coherent) {
+            VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+            range.memory = readback_memory;
+            range.size = VK_WHOLE_SIZE;
+            vk::check(d.vkInvalidateMappedMemoryRanges(d.device, 1, &range), "vkInvalidateMappedMemoryRanges");
+        }
         rgba.assign(std::size_t{width} * height, 0xFF000000u);
         for (uint32_t y = 0; y < h; ++y) {
-            const auto* src = reinterpret_cast<const uint32_t*>(ring_ptr + at) + std::size_t{y} * t.width;
+            const auto* src = reinterpret_cast<const uint32_t*>(readback_ptr + at) + std::size_t{y} * t.width;
             uint32_t* dst = rgba.data() + std::size_t{y} * width;
             for (uint32_t x = 0; x < w; ++x) {
                 const uint32_t p = src[x];
@@ -1034,28 +1125,31 @@ struct Renderer::Impl {
         pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         pci.queueFamilyIndex = d.queue_family;
         vk::check(d.vkCreateCommandPool(d.device, &pci, nullptr, &pool), "vkCreateCommandPool");
-        VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        cai.commandPool = pool;
-        cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        cai.commandBufferCount = 1;
-        vk::check(d.vkAllocateCommandBuffers(d.device, &cai, &cmd), "vkAllocateCommandBuffers");
-        VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        vk::check(d.vkCreateFence(d.device, &fci, nullptr, &fence), "vkCreateFence");
-        void* mapped = nullptr;
-        make_buffer(kRingBytes,
-                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &ring, &mapped);
-        ring_ptr = static_cast<uint8_t*>(mapped);
-        const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxSets},
-                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * 8},
-                                              {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxSets * 8},
-                                              {VK_DESCRIPTOR_TYPE_SAMPLER, kMaxSets * 8}};
-        VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dpi.maxSets = kMaxSets;
-        dpi.poolSizeCount = 4;
-        dpi.pPoolSizes = sizes;
-        vk::check(d.vkCreateDescriptorPool(d.device, &dpi, nullptr, &descriptors), "vkCreateDescriptorPool");
+        for (Slot& sl : slots) {
+            VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            cai.commandPool = pool;
+            cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            cai.commandBufferCount = 1;
+            vk::check(d.vkAllocateCommandBuffers(d.device, &cai, &sl.cmd), "vkAllocateCommandBuffers");
+            VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            vk::check(d.vkCreateFence(d.device, &fci, nullptr, &sl.fence), "vkCreateFence");
+            void* mapped = nullptr;
+            make_buffer(kRingBytes,
+                        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &sl.ring, &mapped);
+            sl.ring_ptr = static_cast<uint8_t*>(mapped);
+            const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxSets},
+                                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * 8},
+                                                  {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxSets * 8},
+                                                  {VK_DESCRIPTOR_TYPE_SAMPLER, kMaxSets * 8}};
+            VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            dpi.maxSets = kMaxSets;
+            dpi.poolSizeCount = 4;
+            dpi.pPoolSizes = sizes;
+            vk::check(d.vkCreateDescriptorPool(d.device, &dpi, nullptr, &sl.descriptors), "vkCreateDescriptorPool");
+        }
+        use_slot(0);
         VkDescriptorSetLayoutCreateInfo eci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         vk::check(d.vkCreateDescriptorSetLayout(d.device, &eci, nullptr, &empty_layout), "vkCreateDescriptorSetLayout");
         VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -1095,6 +1189,12 @@ Renderer* Renderer::get() {
 }
 
 void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepared, const DrawCall& call) {
+    const auto t0 = std::chrono::steady_clock::now();
+    struct Timer {
+        std::chrono::steady_clock::time_point t0;
+        uint64_t& sum;
+        ~Timer() { sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
+    } timer{t0, impl_->stats.record_ns};
     try {
         impl_->draw(regs, prepared, call);
     } catch (const std::exception& e) {
@@ -1108,6 +1208,12 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
 void Renderer::flush() { impl_->flush(); }
 
 bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba) {
+    const auto t0 = std::chrono::steady_clock::now();
+    struct Timer {
+        std::chrono::steady_clock::time_point t0;
+        uint64_t& sum;
+        ~Timer() { sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
+    } timer{t0, impl_->stats.readback_ns};
     try {
         return impl_->read_target(address, width, height, bgra, rgba);
     } catch (const std::exception& e) {

@@ -29,6 +29,9 @@ struct RendererStats {
     uint64_t drawn = 0;
     uint64_t skipped = 0;
     uint64_t placeholder_textures = 0;
+    uint64_t record_ns = 0;    // time recording draws (CPU)
+    uint64_t wait_ns = 0;      // time waiting for submitted work (GPU)
+    uint64_t readback_ns = 0;  // time reading the displayed target back
 };
 
 class Renderer {
