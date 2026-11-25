@@ -144,6 +144,32 @@ PS4_API int32_t sceSaveDataSaveIcon(const MountPoint* mount_point, const Icon* i
 /// Where a save directory keeps its icon.
 PS4_API std::filesystem::path icon_path(const std::filesystem::path& save_dir);
 
+// SCE_SAVE_DATA_PARAM_TYPE_*.
+inline constexpr uint32_t kParamTypeAll = 0, kParamTypeTitle = 1, kParamTypeSubTitle = 2, kParamTypeDetail = 3,
+                          kParamTypeUserParam = 4;
+
+#pragma pack(push, 1)
+/// SceSaveDataParam (1328 bytes, packed). Strings are NUL-terminated UTF-8.
+struct Param {
+    char title[128];
+    char sub_title[128];
+    char detail[1024];
+    uint32_t user_param;
+    uint32_t padding0;
+    int64_t mtime;  // filled in when read back
+    uint8_t reserved[32];
+};
+#pragma pack(pop)
+static_assert(sizeof(Param) == 1328);
+
+/// Sets one parameter (`type` 1-4: a string or the u32 user parameter) or all of them (0: a
+/// Param) of a mounted save. They are kept in the save's sce_sys/param.bin as a Param (our
+/// own format; the console's layout is not in our references). Unknown or read-only mount
+/// points throw (error codes not modelled).
+PS4_API int32_t sceSaveDataSetParam(const MountPoint* mount_point, uint32_t type, const void* buffer, size_t size);
+/// Where a save directory keeps its parameters.
+PS4_API std::filesystem::path param_path(const std::filesystem::path& save_dir);
+
 /// Mount points in use (tests).
 PS4_API int mounted_count();
 

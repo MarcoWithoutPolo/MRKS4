@@ -134,7 +134,7 @@
         10
       ],
       "libSceSaveData": [
-        6,
+        7,
         8
       ],
       "libSceSaveDataDialog": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libSceSaveData::sceSaveDataSaveIcon"
+    "stopped_at": "libSceSaveData::sceSaveDataSetParam"
   }
 }

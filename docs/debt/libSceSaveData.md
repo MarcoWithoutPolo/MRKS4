@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 7/13 -->
+<!-- progress: 8/13 -->
 
 - [x] `sceSaveDataDelete` `S1GkePI17zQ`
 - [x] `sceSaveDataDirNameSearch` `dyIhnXq-0SM`
@@ -17,6 +17,6 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceSaveDataMount` `32HQAQdwM2o`
 - [x] `sceSaveDataMount2` `0z45PIH+SNI`
 - [x] `sceSaveDataSaveIcon` `c88Yy54Mx0w`
-- [ ] `sceSaveDataSetParam` `85zul--eGXs`
+- [x] `sceSaveDataSetParam` `85zul--eGXs`
 - [x] `sceSaveDataTerminate` `yKDy8S5yLA0`
 - [x] `sceSaveDataUmount` `BMR4F-Uek3E`

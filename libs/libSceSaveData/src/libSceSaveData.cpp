@@ -178,6 +178,15 @@ std::map<int, Mounted>::iterator find_mount(const char* fn, const std::string& p
     throw std::runtime_error(std::string(fn) + ": '" + point + "' is not mounted (error code not modelled)");
 }
 
+// The host folder of a mount point that may be written.
+std::filesystem::path writable_mount(const char* fn, const MountPoint* mount_point) {
+    const std::string point = point_name(fn, mount_point);
+    const std::lock_guard<std::mutex> guard(g_mounts_lock);
+    const auto it = find_mount(fn, point);
+    if (it->second.read_only) throw std::runtime_error(std::string(fn) + ": save mounted read-only (error code not modelled)");
+    return it->second.host;
+}
+
 }  // namespace
 
 int32_t sceSaveDataMount2(const Mount2* mount, MountResult* result) {
@@ -240,16 +249,7 @@ int32_t sceSaveDataSaveIcon(const MountPoint* mount_point, const Icon* icon) {
         throw std::invalid_argument("sceSaveDataSaveIcon: icon of " + std::to_string(icon->data_size) + " bytes in a " +
                                     std::to_string(icon->buf_size) + "-byte buffer");
     }
-    std::filesystem::path host;
-    {
-        const std::lock_guard<std::mutex> guard(g_mounts_lock);
-        const auto it = find_mount("sceSaveDataSaveIcon", point_name("sceSaveDataSaveIcon", mount_point));
-        if (it->second.read_only) {
-            throw std::runtime_error("sceSaveDataSaveIcon: save mounted read-only (error code not modelled)");
-        }
-        host = it->second.host;
-    }
-    const auto path = icon_path(host);
+    const auto path = icon_path(writable_mount("sceSaveDataSaveIcon", mount_point));
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -259,6 +259,60 @@ int32_t sceSaveDataSaveIcon(const MountPoint* mount_point, const Icon* icon) {
 }
 
 std::filesystem::path icon_path(const std::filesystem::path& save_dir) { return save_dir / "sce_sys" / "icon0.png"; }
+
+std::filesystem::path param_path(const std::filesystem::path& save_dir) { return save_dir / "sce_sys" / "param.bin"; }
+
+int32_t sceSaveDataSetParam(const MountPoint* mount_point, uint32_t type, const void* buffer, size_t size) {
+    if (mount_point == nullptr || buffer == nullptr) throw std::invalid_argument("sceSaveDataSetParam: null argument");
+    const std::filesystem::path host = writable_mount("sceSaveDataSetParam", mount_point);
+    const auto path = param_path(host);
+    Param param{};
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (in) in.read(reinterpret_cast<char*>(&param), sizeof param);
+    }
+    const auto set_string = [&](char* field, size_t room) {
+        const auto* s = static_cast<const char*>(buffer);
+        const void* end = std::memchr(s, '\0', std::min(size, room));
+        if (end == nullptr) {
+            throw std::invalid_argument("sceSaveDataSetParam: string of type " + std::to_string(type) +
+                                        " is not terminated within " + std::to_string(std::min(size, room)) + " bytes");
+        }
+        std::memset(field, 0, room);
+        std::memcpy(field, s, static_cast<size_t>(static_cast<const char*>(end) - s));
+    };
+    switch (type) {
+    case kParamTypeAll: {
+        if (size < sizeof(Param)) throw std::invalid_argument("sceSaveDataSetParam: buffer smaller than SceSaveDataParam");
+        const auto* p = static_cast<const Param*>(buffer);
+        if (std::memchr(p->title, '\0', sizeof p->title) == nullptr ||
+            std::memchr(p->sub_title, '\0', sizeof p->sub_title) == nullptr ||
+            std::memchr(p->detail, '\0', sizeof p->detail) == nullptr) {
+            throw std::invalid_argument("sceSaveDataSetParam: a string of the parameters is not terminated");
+        }
+        std::memcpy(param.title, p->title, sizeof param.title);
+        std::memcpy(param.sub_title, p->sub_title, sizeof param.sub_title);
+        std::memcpy(param.detail, p->detail, sizeof param.detail);
+        param.user_param = p->user_param;
+        break;
+    }
+    case kParamTypeTitle: set_string(param.title, sizeof param.title); break;
+    case kParamTypeSubTitle: set_string(param.sub_title, sizeof param.sub_title); break;
+    case kParamTypeDetail: set_string(param.detail, sizeof param.detail); break;
+    case kParamTypeUserParam:
+        if (size < sizeof(uint32_t)) throw std::invalid_argument("sceSaveDataSetParam: user parameter needs 4 bytes");
+        std::memcpy(&param.user_param, buffer, sizeof(uint32_t));
+        break;
+    default: throw std::invalid_argument("sceSaveDataSetParam: parameter type " + std::to_string(type));
+    }
+    param.mtime = 0;
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(&param), sizeof param);
+    if (ec || !out) throw std::runtime_error("sceSaveDataSetParam: cannot write " + path.string());
+    return PS4_OK;
+}
 
 int32_t sceSaveDataDelete(const Delete* del) {
     if (del == nullptr) throw std::invalid_argument("sceSaveDataDelete: null argument");
@@ -327,6 +381,12 @@ PS4_API int32_t PS4_SYSV_ABI sceSaveDataSaveIcon(const sd::MountPoint* mount_poi
     return ps4::guest_call<&sd::sceSaveDataSaveIcon>("sceSaveDataSaveIcon", mount_point, icon);
 }
 PS4_REGISTER_NID("c88Yy54Mx0w", "sceSaveDataSaveIcon", sceSaveDataSaveIcon);
+
+PS4_API int32_t PS4_SYSV_ABI sceSaveDataSetParam(const sd::MountPoint* mount_point, uint32_t type, const void* buffer,
+                                                 size_t size) {
+    return ps4::guest_call<&sd::sceSaveDataSetParam>("sceSaveDataSetParam", mount_point, type, buffer, size);
+}
+PS4_REGISTER_NID("85zul--eGXs", "sceSaveDataSetParam", sceSaveDataSetParam);
 
 }  // extern "C"
 

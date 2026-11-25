@@ -25,7 +25,7 @@ TEST_CASE(sceSaveDataInitialize3_and_sceSaveDataTerminate) {
     const ps4::NidEntry* table = ps4_libSceSaveData_nid_table(&count);
     int implemented = 0;
     for (std::size_t i = 0; i < count; ++i) implemented += table[i].implemented ? 1 : 0;
-    CHECK_EQ(implemented, 7);  // Initialize3, Terminate, DirNameSearch, Mount2, Umount, Delete, SaveIcon
+    CHECK_EQ(implemented, 8);  // Initialize3, Terminate, DirNameSearch, Mount2, Umount, Delete, SaveIcon, SetParam
 }
 
 TEST_CASE(sceSaveDataDirNameSearch_lists_save_directories) {
@@ -134,6 +134,27 @@ TEST_CASE(sceSaveDataMount2_sceSaveDataUmount_sceSaveDataDelete) {
     CHECK_EQ(fs::file_size(sd::icon_path(root / "1" / "SAVEDATA00")), sizeof png);
     icon.data_size = sizeof png + 1;
     CHECK_THROWS_WITH(sd::sceSaveDataSaveIcon(&res.mount_point, &icon), "9 bytes in a 8-byte buffer");
+    sd::Param param{};
+    std::strcpy(param.title, "Chapter 1");
+    std::strcpy(param.detail, "Day 3");
+    param.user_param = 7;
+    CHECK_EQ(sd::sceSaveDataSetParam(&res.mount_point, sd::kParamTypeAll, &param, sizeof param), PS4_OK);  // sceSaveDataSetParam
+    const char sub_title[] = "Autosave";
+    CHECK_EQ(sd::sceSaveDataSetParam(&res.mount_point, sd::kParamTypeSubTitle, sub_title, sizeof sub_title), PS4_OK);
+    const uint32_t user_param = 9;
+    CHECK_EQ(sd::sceSaveDataSetParam(&res.mount_point, sd::kParamTypeUserParam, &user_param, sizeof user_param), PS4_OK);
+    {
+        sd::Param stored{};
+        std::ifstream in(sd::param_path(root / "1" / "SAVEDATA00"), std::ios::binary);
+        in.read(reinterpret_cast<char*>(&stored), sizeof stored);
+        CHECK(static_cast<bool>(in));
+        CHECK_EQ(std::string(stored.title), std::string("Chapter 1"));
+        CHECK_EQ(std::string(stored.sub_title), std::string("Autosave"));
+        CHECK_EQ(std::string(stored.detail), std::string("Day 3"));
+        CHECK_EQ(stored.user_param, 9u);
+    }
+    CHECK_THROWS_WITH(sd::sceSaveDataSetParam(&res.mount_point, 5, &user_param, sizeof user_param), "parameter type 5");
+    CHECK_THROWS_WITH(sd::sceSaveDataSetParam(&res.mount_point, sd::kParamTypeTitle, "abc", 3), "not terminated");
     CHECK_THROWS_WITH(sd::sceSaveDataDelete(nullptr), "null argument");
 
     // A second save mounts at the next point; read-only mounts refuse writes.
@@ -150,6 +171,7 @@ TEST_CASE(sceSaveDataMount2_sceSaveDataUmount_sceSaveDataDelete) {
     CHECK(kernel::sceKernelOpen("/savedata1/x", kernel::kOpenCreate | kernel::kOpenReadWrite, 0666) < 0);  // EROFS
     icon.data_size = sizeof png;
     CHECK_THROWS_WITH(sd::sceSaveDataSaveIcon(&res.mount_point, &icon), "read-only");
+    CHECK_THROWS_WITH(sd::sceSaveDataSetParam(&res.mount_point, sd::kParamTypeUserParam, &user_param, 4), "read-only");
     CHECK_EQ(sd::sceSaveDataUmount(&res.mount_point), PS4_OK);  // sceSaveDataUmount
     CHECK_THROWS_WITH(sd::sceSaveDataSaveIcon(&res.mount_point, &icon), "not mounted");
 
