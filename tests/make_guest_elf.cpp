@@ -1,6 +1,6 @@
 // Writes a small, fully synthetic PS4 ELF (no console code or data) for end-to-end tests:
 //
-//   make_guest_elf <out.elf> ok|unresolved|stub
+//   make_guest_elf <out.elf> ok|unresolved|stub|self   (self: "ok" wrapped in a SELF container)
 //
 // The guest entry point (System V, called by libkernel's ps4_start) checks, in order:
 //   1. rdi points at GuestParams with argc == 1                          (exit 1)
@@ -23,6 +23,8 @@
 #include <map>
 #include <string>
 #include <vector>
+
+#include "synthetic_self.hpp"
 
 namespace {
 
@@ -307,15 +309,15 @@ std::vector<std::uint8_t> build(const std::string& variant) {
 
 int main(int argc, char** argv) {
     if (argc != 3) {
-        std::fprintf(stderr, "usage: make_guest_elf <out.elf> ok|unresolved|stub\n");
+        std::fprintf(stderr, "usage: make_guest_elf <out.elf> ok|unresolved|stub|self\n");
         return 1;
     }
     const std::string variant = argv[2];
-    if (variant != "ok" && variant != "unresolved" && variant != "stub") {
+    if (variant != "ok" && variant != "unresolved" && variant != "stub" && variant != "self") {
         std::fprintf(stderr, "unknown variant '%s'\n", argv[2]);
         return 1;
     }
-    const auto bytes = build(variant);
+    const auto bytes = variant == "self" ? synth_self::wrap(build("ok")) : build(variant);
     std::ofstream out(argv[1], std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     return out ? 0 : 1;

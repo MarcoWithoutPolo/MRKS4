@@ -98,6 +98,7 @@ unset(CMAKE_POLICY_VERSION_MINIMUM)
 # ---------------------------------------------------------------------------
 add_library(relinker_core STATIC
   relinker/elf_parser.cpp
+  relinker/self_file.cpp
   relinker/patcher.cpp
   relinker/pe_emitter.cpp
   relinker/nid_resolver.cpp)
