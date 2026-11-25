@@ -27,6 +27,7 @@ ps4rl_add_test(test_libSceSystemService libSceSystemService)
 ps4rl_add_test(test_libSceNpManager libSceNpManager)
 ps4rl_add_test(test_libSceUserService libSceUserService)
 ps4rl_add_test(test_libSceCommonDialog libSceCommonDialog)
+ps4rl_add_test(test_libSceNetCtl libSceNetCtl)
 ps4rl_add_test(test_lib_stubs libSceVideoOut libSceGnmDriver libSceAudioOut libScePad)
 
 # Guest boundary death test: the process must abort with the FATAL/UNIMPLEMENTED line.
