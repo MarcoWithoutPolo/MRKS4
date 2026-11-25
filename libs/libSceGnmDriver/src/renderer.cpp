@@ -51,6 +51,7 @@ struct Target {
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0;
     bool depth = false;
+    bool storage = false;  // made for IMAGE_STORE (usable as a storage image)
 };
 
 // Attachments of a draw: up to 8 colour targets (VK_FORMAT_UNDEFINED where unused) and a depth
@@ -448,6 +449,71 @@ struct Renderer::Impl {
         d.vkCmdCopyBufferToImage(cmd, ring, t.image, VK_IMAGE_LAYOUT_GENERAL, slices, copies.data());
         t.epoch = epoch;
         return t.view;
+    }
+
+    // An image a shader writes (IMAGE_STORE): GPU-resident like render targets, keyed by the T#
+    // base address in the same map, so later draws sample what was written. 2D only so far;
+    // otherwise (or when the format cannot be stored to) a 1x1 stand-in takes the writes.
+    VkImageView storage_view(const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp) {
+        const uint64_t base = (w[0] | (static_cast<uint64_t>(w[1] & 0xFFu) << 32)) << 8;
+        const uint32_t width = (w[2] & 0x3FFFu) + 1, height = ((w[2] >> 14) & 0x3FFFu) + 1;
+        try {
+            if (vt != gcn::ImageView::D2) throw std::runtime_error("stores to non-2D images are not rendered yet");
+            const TexFormat tf = texture_format((w[1] >> 20) & 0x3Fu, (w[1] >> 26) & 0xFu);
+            if (tf.block != 1) throw std::runtime_error("stores to compressed images");
+            VkFormatProperties fp;
+            d.vkGetPhysicalDeviceFormatProperties(d.gpu, tf.format, &fp);
+            if ((fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) == 0) {
+                throw std::runtime_error("format " + std::to_string(tf.format) + " cannot be a storage image");
+            }
+            if (component_of(tf.format) != comp) throw std::runtime_error("storage image component type differs from its format");
+            auto it = targets.find(base);
+            if (it != targets.end() && it->second.format == tf.format && it->second.width == width && it->second.height == height &&
+                it->second.storage) {
+                return it->second.view;
+            }
+            if (it != targets.end()) {
+                retire(it->second.image, it->second.view, it->second.memory, it->second.bytes, it->second.array_view);
+                targets.erase(it);
+            }
+            Target t;
+            t.format = tf.format;
+            t.width = width;
+            t.height = height;
+            t.storage = true;
+            VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            t.image = make_image(t.format, width, height, usage, &t.view, &t.memory, &t.bytes);
+            end_pass();
+            to_general(t.image, VkClearColorValue{{0, 0, 0, 0}});
+            barrier();
+            targets[base] = t;
+            return targets[base].view;
+        } catch (const std::exception& e) {
+            if (reasons.size() < 64 && reasons.insert(e.what()).second) {
+                std::fprintf(stderr, "[ps4] GPU: image store goes to a stand-in: %s\n", e.what());
+            }
+            return storage_placeholder(vt, comp);
+        }
+    }
+
+    VkImageView storage_placeholder(gcn::ImageView vt, gcn::ImageComponent comp) {
+        const uint32_t key = 0x10000u | static_cast<uint32_t>(vt) | (static_cast<uint32_t>(comp) << 4);
+        const auto it = placeholders.find(key);
+        if (it != placeholders.end()) return it->second;
+        const VkFormat format = comp == gcn::ImageComponent::Uint   ? VK_FORMAT_R32G32B32A32_UINT
+                                : comp == gcn::ImageComponent::Sint ? VK_FORMAT_R32G32B32A32_SINT
+                                                                    : VK_FORMAT_R32G32B32A32_SFLOAT;
+        const uint32_t layers = vt == gcn::ImageView::Cube || vt == gcn::ImageView::CubeArray ? 6 : 1;
+        VkImageView view;
+        const VkImage image = make_image_ex(format, 1, 1, 1, layers, vt, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                            VK_IMAGE_ASPECT_COLOR_BIT, &view);
+        end_pass();
+        to_general(image, nullptr);
+        barrier();
+        placeholders.emplace(key, view);
+        return view;
     }
 
     // The component type a view of `f` reads as.
@@ -1129,9 +1195,13 @@ struct Renderer::Impl {
         t.format = format;
         t.width = c.pitch;
         t.height = c.height;
+        // Storage too when the format allows: compute shaders may write the target (IMAGE_STORE).
+        VkFormatProperties fp;
+        d.vkGetPhysicalDeviceFormatProperties(d.gpu, format, &fp);
+        t.storage = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
         t.image = make_image(format, t.width, t.height,
-                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                 VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                 VK_IMAGE_USAGE_SAMPLED_BIT | (t.storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0u),
                              &t.view, &t.memory, &t.bytes);
         end_pass();
         to_general(t.image, VkClearColorValue{{0, 0, 0, 0}});
@@ -1215,6 +1285,7 @@ struct Renderer::Impl {
                 case gcn::ShaderBinding::Kind::Buffer:
                 case gcn::ShaderBinding::Kind::Gds: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
                 case gcn::ShaderBinding::Kind::Image: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; break;
+                case gcn::ShaderBinding::Kind::StorageImage: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; break;
                 case gcn::ShaderBinding::Kind::Sampler: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; break;
             }
             bindings.push_back(lb);
@@ -1406,6 +1477,14 @@ struct Renderer::Impl {
                     }
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                     w.pBufferInfo = &buffers[i];
+                    break;
+                }
+                case gcn::ShaderBinding::Kind::StorageImage: {
+                    uint32_t tw[8] = {};
+                    for (std::size_t k = 0; k < b.descriptor.size() && k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
+                    images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component), VK_IMAGE_LAYOUT_GENERAL};
+                    w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+                    w.pImageInfo = &images[i];
                     break;
                 }
                 case gcn::ShaderBinding::Kind::Gds: {
@@ -1750,10 +1829,11 @@ struct Renderer::Impl {
             const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxSets},
                                                   {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * 8},
                                                   {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxSets * 8},
-                                                  {VK_DESCRIPTOR_TYPE_SAMPLER, kMaxSets * 8}};
+                                                  {VK_DESCRIPTOR_TYPE_SAMPLER, kMaxSets * 8},
+                                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kMaxSets * 2}};
             VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
             dpi.maxSets = kMaxSets;
-            dpi.poolSizeCount = 4;
+            dpi.poolSizeCount = 5;
             dpi.pPoolSizes = sizes;
             vk::check(d.vkCreateDescriptorPool(d.device, &dpi, nullptr, &sl.descriptors), "vkCreateDescriptorPool");
             if (profiling) {

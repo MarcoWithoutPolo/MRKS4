@@ -72,7 +72,7 @@ bool is_64bit(Format f) {
 }
 
 // VOP3 opcodes in the "b" layout (a scalar destination instead of ABS / CLAMP).
-bool is_vop3b(uint16_t op) { return (op >= 293 && op <= 298) || op == 365 || op == 366; }
+bool is_vop3b(uint16_t op) { return (op >= 293 && op <= 298) || op == 365 || op == 366 || op == 374 || op == 375; }
 
 std::string lower(const char* s) {
     std::string r(s);

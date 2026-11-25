@@ -432,6 +432,23 @@ TEST_CASE(compute_shaders_translate) {
     CHECK(gds);
     CHECK(buffer);
     check_valid(t, "cs_lds_store_append");
+    // IMAGE_STORE of v[2:5] at (v0, v1): a storage image binding.
+    std::vector<uint32_t> store = {(0x3Cu << 26) | (8u << 18) | (0xFu << 8), (2u << 8) | 0u, kEndpgm};
+    o.compute_rsrc2 = 1u << 7;
+    const auto st = gcn::translate(gcn::decode_program(store.data(), store.size()), o);
+    CHECK(st.writes_memory);
+    CHECK(st.bindings.back().kind == gcn::ShaderBinding::Kind::StorageImage);
+    check_valid(st, "cs_image_store");
+    // Integer ops of compute shaders: V_READLANE_B32 (lane in s4), V_MIN3_U32, V_MUL_HI_U32,
+    // V_MAD_U64_U32 (VOP3b: v[6:7] = v0 * v1 + v[2:3], carry to s[8:9]).
+    std::vector<uint32_t> ints = {vop2(1, 10, 256 + 0, 4)};
+    append(ints, vop3(339, 3, 256 + 0, 256 + 1, 256 + 2));
+    append(ints, vop3(362, 4, 256 + 0, 256 + 1, 0));
+    ints.push_back((0x34u << 26) | (374u << 17) | (8u << 8) | 6u);
+    ints.push_back((256u + 0) | ((256u + 1) << 9) | ((256u + 2) << 18));
+    ints.push_back(kEndpgm);
+    check_valid(gcn::translate(gcn::decode_program(ints.data(), ints.size()), o), "cs_integer_ops");
+    o.compute_rsrc2 = (1u << 7) | (1u << 15);
     // Without LDS (LDS_SIZE 0) the LDS access is refused.
     o.compute_rsrc2 = 1u << 7;
     CHECK_THROWS_WITH(gcn::translate(gcn::decode_program(w.data(), w.size()), o), "LDS access without LDS");

@@ -107,7 +107,8 @@ enum class ImageView : uint8_t { D1, D2, D3, Cube, D1Array, D2Array, CubeArray }
 enum class ImageComponent : uint8_t { Float, Uint, Sint };
 
 struct ShaderBinding {
-    enum class Kind : uint8_t { Constants, Buffer, Image, Sampler, Gds };  // Gds: the global data share
+    // Gds: the global data share; StorageImage: an image the shader writes (IMAGE_STORE).
+    enum class Kind : uint8_t { Constants, Buffer, Image, Sampler, Gds, StorageImage };
     Kind kind;
     uint32_t binding;
     uint32_t sgpr;                         // first SGPR of the descriptor where it was used

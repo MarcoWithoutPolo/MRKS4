@@ -141,6 +141,7 @@ std::unique_ptr<Device> create() {
     enabled.robustBufferAccess = supported.robustBufferAccess;
     enabled.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
     enabled.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
+    enabled.shaderStorageImageWriteWithoutFormat = supported.shaderStorageImageWriteWithoutFormat;  // IMAGE_STORE
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pEnabledFeatures = &enabled;
     dci.queueCreateInfoCount = 1;

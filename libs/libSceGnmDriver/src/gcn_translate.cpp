@@ -902,6 +902,56 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
     if (name == "V_MAX_F32") return dst_f(in, ext(GLSLstd450FMax, f32_, {F(0), F(1)}));
     if (name == "V_MIN3_F32") return dst_f(in, ext(GLSLstd450FMin, f32_, {ext(GLSLstd450FMin, f32_, {F(0), F(1)}), F(2)}));
     if (name == "V_MAX3_F32") return dst_f(in, ext(GLSLstd450FMax, f32_, {ext(GLSLstd450FMax, f32_, {F(0), F(1)}), F(2)}));
+    {
+        // Integer MIN3 / MAX3 / MED3.
+        const bool sgn = name == "V_MIN3_I32" || name == "V_MAX3_I32" || name == "V_MED3_I32";
+        const GLSLstd450 mn = sgn ? GLSLstd450SMin : GLSLstd450UMin, mx = sgn ? GLSLstd450SMax : GLSLstd450UMax;
+        auto op2 = [&](GLSLstd450 e, uint32_t a, uint32_t b) {
+            return sgn ? to_u(ext(e, i32_, {to_i(a), to_i(b)})) : ext(e, u32_, {a, b});
+        };
+        if (name == "V_MIN3_I32" || name == "V_MIN3_U32") return dst_u(in, op2(mn, op2(mn, U(0), U(1)), U(2)));
+        if (name == "V_MAX3_I32" || name == "V_MAX3_U32") return dst_u(in, op2(mx, op2(mx, U(0), U(1)), U(2)));
+        if (name == "V_MED3_I32" || name == "V_MED3_U32") {
+            const uint32_t a = U(0), b = U(1), c = U(2);
+            return dst_u(in, op2(mx, op2(mn, a, b), op2(mn, op2(mx, a, b), c)));
+        }
+    }
+    if (name == "V_MUL_I32_I24" || name == "V_MUL_HI_I32_I24") {  // signed 24-bit factors, low or high 32 bits
+        const uint32_t a = m_.op(spv::OpBitFieldSExtract, i32_, {to_i(U(0)), u(0), u(24)});
+        const uint32_t b = m_.op(spv::OpBitFieldSExtract, i32_, {to_i(U(1)), u(0), u(24)});
+        const uint32_t st = m_.type_struct({i32_, i32_});
+        const uint32_t r = m_.op(spv::OpSMulExtended, st, {a, b});
+        return dst_u(in, to_u(m_.op(spv::OpCompositeExtract, i32_, {r, name == "V_MUL_I32_I24" ? 0u : 1u})));
+    }
+    if (name == "V_MAD_U64_U32" || name == "V_MAD_I64_I32") {
+        // {D+1, D} = S0 * S1 (32 x 32 -> 64) + {S2+1, S2}; the carry out goes to SDST.
+        const bool sgn = name == "V_MAD_I64_I32";
+        const uint32_t st = sgn ? m_.type_struct({i32_, i32_}) : m_.type_struct({u32_, u32_});
+        const uint32_t prod = sgn ? m_.op(spv::OpSMulExtended, st, {to_i(U(0)), to_i(U(1))}) : m_.op(spv::OpUMulExtended, st, {U(0), U(1)});
+        const uint32_t et = sgn ? i32_ : u32_;
+        uint32_t lo = m_.op(spv::OpCompositeExtract, et, {prod, 0}), hi = m_.op(spv::OpCompositeExtract, et, {prod, 1});
+        if (sgn) {
+            lo = to_u(lo);
+            hi = to_u(hi);
+        }
+        uint32_t c_lo, c_hi;
+        if (in.src[2] >= op::kVgprFirst) {
+            c_lo = m_.op(spv::OpLoad, u32_, {vgpr_var(in.src[2] - op::kVgprFirst)});
+            c_hi = m_.op(spv::OpLoad, u32_, {vgpr_var(in.src[2] - op::kVgprFirst + 1)});
+        } else {
+            const auto p = read_pair(in, in.src[2]);
+            c_lo = p.first;
+            c_hi = p.second;
+        }
+        const uint32_t cst = m_.type_struct({u32_, u32_});
+        const uint32_t s1 = m_.op(spv::OpIAddCarry, cst, {lo, c_lo});
+        const uint32_t r_lo = m_.op(spv::OpCompositeExtract, u32_, {s1, 0});
+        const uint32_t r_hi = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpIAdd, u32_, {hi, c_hi}), m_.op(spv::OpCompositeExtract, u32_, {s1, 1})});
+        if (in.sdst == op::kVccLo || (in.sdst < op::kSgprLast && in.sdst % 2 == 0)) write_pair(in, in.sdst, {u(0), u(0)});  // carry out of 64 bits: not modelled (0)
+        write_vgpr(in.dst, r_lo);
+        write_vgpr(in.dst + 1u, r_hi);
+        return;
+    }
     if (name == "V_MED3_F32") {
         const uint32_t a = F(0), b = F(1), c = F(2);
         const uint32_t lo = ext(GLSLstd450FMin, f32_, {a, b}), hi = ext(GLSLstd450FMax, f32_, {a, b});
@@ -997,6 +1047,14 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
     if (name == "V_MIN_U32") return dst_u(in, ext(GLSLstd450UMin, u32_, {U(0), U(1)}));
     if (name == "V_MAX_U32") return dst_u(in, ext(GLSLstd450UMax, u32_, {U(0), U(1)}));
     if (name == "V_MUL_LO_U32" || name == "V_MUL_LO_I32") return dst_u(in, uop(spv::OpIMul, U(0), U(1)));
+    if (name == "V_MUL_HI_U32") {  // high 32 bits of the 64-bit product
+        const uint32_t r = m_.op(spv::OpUMulExtended, m_.type_struct({u32_, u32_}), {U(0), U(1)});
+        return dst_u(in, m_.op(spv::OpCompositeExtract, u32_, {r, 1}));
+    }
+    if (name == "V_MUL_HI_I32") {
+        const uint32_t r = m_.op(spv::OpSMulExtended, m_.type_struct({i32_, i32_}), {to_i(U(0)), to_i(U(1))});
+        return dst_u(in, to_u(m_.op(spv::OpCompositeExtract, i32_, {r, 1})));
+    }
     if (name == "V_MUL_U32_U24") {
         const uint32_t mask = u(0xFFFFFF);
         return dst_u(in, uop(spv::OpIMul, uop(spv::OpBitwiseAnd, U(0), mask), uop(spv::OpBitwiseAnd, U(1), mask)));
@@ -1006,9 +1064,21 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         const uint32_t b = m_.op(spv::OpBitFieldSExtract, i32_, {to_i(U(1)), u(0), u(24)});
         return dst_u(in, m_.op(spv::OpIAdd, u32_, {to_u(m_.op(spv::OpIMul, i32_, {a, b})), U(2)}));
     }
+    // V_READLANE / V_WRITELANE: the lane select is an SGPR or constant (in the VOP2 form, the
+    // VSRC1 field holds it, which the decoder reads as a VGPR number).
+    auto lane_select = [&] {
+        const uint32_t code = in.format == Format::VOP2 ? in.src[1] - op::kVgprFirst : in.src[1];
+        return m_.op(spv::OpBitwiseAnd, u32_, {read(in, code), u(63)});
+    };
+    if (name == "V_READLANE_B32") {  // to an SGPR: S0 in the selected lane
+        if (!dynamic_) not_translated(in, "lane reads need lane masks");
+        const uint32_t v = m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), U(0), lane_select()});
+        write_sgpr(in, in.dst, v);
+        return;
+    }
     if (name == "V_WRITELANE_B32") {  // VDST in lane S1 = S0 (a scalar)
         if (!dynamic_) not_translated(in, "lane writes need lane masks");
-        const uint32_t here = m_.op(spv::OpIEqual, bool_, {lane(), m_.op(spv::OpBitwiseAnd, u32_, {U(1), u(63)})});
+        const uint32_t here = m_.op(spv::OpIEqual, bool_, {lane(), lane_select()});
         m_.op_void(spv::OpStore, {vgpr_var(in.dst), select(here, U(0), m_.op(spv::OpLoad, u32_, {vgpr_var(in.dst)}), u32_)});
         return;
     }
@@ -1186,7 +1256,8 @@ void Translator::image(const Instruction& in, const std::string& name) {
     // IMAGE_<op>[_C][_D|_CD][_B][_L|_LZ][_CL][_O]: depth compare, gradients, bias, explicit
     // LOD or level 0, LOD clamp, texel offsets.
     std::string base;
-    for (const char* b : {"IMAGE_SAMPLE", "IMAGE_GATHER4", "IMAGE_LOAD_MIP", "IMAGE_LOAD", "IMAGE_GET_RESINFO"}) {
+    for (const char* b : {"IMAGE_SAMPLE", "IMAGE_GATHER4", "IMAGE_LOAD_MIP", "IMAGE_LOAD", "IMAGE_GET_RESINFO",
+                          "IMAGE_STORE_MIP", "IMAGE_STORE"}) {
         if (name.rfind(b, 0) == 0) {
             base = b;
             break;
@@ -1228,13 +1299,56 @@ void Translator::image(const Instruction& in, const std::string& name) {
             default: not_translated(in, "image type " + std::to_string(w3 >> 28));
         }
         dst_sel = w3 & 0xFFFu;
-        if (!sampling) {
+        if (!sampling) {  // loads and stores: the T# number format picks the component type
             const uint32_t nfmt = (specialize(in, words[1], 0x3C000000u) >> 26) & 0xFu;
             comp = nfmt == 4 ? ImageComponent::Uint : nfmt == 5 ? ImageComponent::Sint : ImageComponent::Float;
         }
     }
     const ImageDim id = image_dim(view);
     const uint32_t ctype = comp == ImageComponent::Uint ? u32_ : comp == ImageComponent::Sint ? i32_ : f32_;
+    if (base == "IMAGE_STORE" || base == "IMAGE_STORE_MIP") {
+        // VDATA's dmask components (in order, the rest 0) to the texel at the integer
+        // coordinates (and slice) in VADDR, for active lanes. Level 0 only.
+        if (view == ImageView::Cube || view == ImageView::CubeArray) not_translated(in, "stores to cube images");
+        m_.capability(spv::CapabilityStorageImageWriteWithoutFormat);
+        if (id.dim == spv::Dim1D) m_.capability(spv::CapabilityImage1D);
+        const uint32_t type = m_.type_image(ctype, id.dim, 0, id.arrayed, 0, 2, spv::ImageFormatUnknown);
+        const auto words = descriptor(in, in.srsrc, (in.flags & kFlagR128) ? 4 : 8, "image descriptor");
+        auto key = key_of(words);
+        key.push_back(0x10000000u | (static_cast<uint32_t>(view) << 16) | (static_cast<uint32_t>(comp) << 8));
+        uint32_t var;
+        if (const auto it = images_.find(key); it != images_.end()) {
+            var = it->second;
+        } else {
+            var = m_.variable(m_.type_pointer(spv::StorageClassUniformConstant, type), spv::StorageClassUniformConstant);
+            const uint32_t binding = next_binding_++;
+            m_.decorate(var, spv::DecorationDescriptorSet, {opt_.descriptor_set});
+            m_.decorate(var, spv::DecorationBinding, {binding});
+            m_.decorate(var, spv::DecorationNonReadable);
+            m_.name(var, "storage_s" + std::to_string(in.srsrc));
+            out_.bindings.push_back({ShaderBinding::Kind::StorageImage, binding, in.srsrc, words, view, comp});
+            images_.emplace(key, var);
+        }
+        out_.writes_memory = true;
+        unsigned a = in.vaddr;
+        std::vector<uint32_t> coord;
+        for (unsigned i = 0; i < id.coords; ++i) coord.push_back(to_i(m_.op(spv::OpLoad, u32_, {vgpr_var(a++)})));
+        uint32_t texel[4];
+        unsigned next = in.vdata;
+        for (unsigned c = 0; c < 4; ++c) {
+            if ((in.dmask >> c) & 1u) {
+                const uint32_t bits = m_.op(spv::OpLoad, u32_, {vgpr_var(next++)});
+                texel[c] = comp == ImageComponent::Float ? to_f(bits) : comp == ImageComponent::Sint ? to_i(bits) : bits;
+            } else {
+                texel[c] = comp == ImageComponent::Float ? f(0.0f) : comp == ImageComponent::Sint ? m_.constant_i32(0) : u(0);
+            }
+        }
+        if_active([&] {
+            const uint32_t image_value = m_.op(spv::OpLoad, type, {var});
+            m_.op_void(spv::OpImageWrite, {image_value, vec(i32_, coord), vec(ctype, {texel[0], texel[1], texel[2], texel[3]})});
+        });
+        return;
+    }
     uint32_t image_type = 0;
     const uint32_t var = image_var(in, in.srsrc, view, comp, compare, &image_type);
     const uint32_t image_value = m_.op(spv::OpLoad, image_type, {var});
@@ -1455,6 +1569,35 @@ void Translator::buffer_store(const Instruction& in, const std::string& name, ui
         return;
     } else {
         not_translated(in);
+    }
+    if (dfmt == 2 || dfmt == 5 || dfmt == 12) {
+        // 16-bit components (16, 16_16, 16_16_16_16): uint / sint keep the low 16 bits, float
+        // converts to half. Pairs fill dwords; a single 16-bit store keeps the other half.
+        if (nfmt != 4 && nfmt != 5 && nfmt != 7) not_translated(in, "typed store of format " + std::to_string(dfmt) + "/" + std::to_string(nfmt));
+        const unsigned comps = dfmt == 2 ? 1 : dfmt == 5 ? 2 : 4;
+        count = std::min(count, comps);
+        auto half = [&](unsigned i) {
+            if (i >= count) return u(0);
+            if (nfmt == 7) {
+                const uint32_t pair = m_.op(spv::OpCompositeConstruct, v2f_, {to_f(vdata(i)), f(0.0f)});
+                return ext(GLSLstd450PackHalf2x16, u32_, {pair});
+            }
+            return m_.op(spv::OpBitwiseAnd, u32_, {vdata(i), u(0xFFFFu)});
+        };
+        if_active([&] {
+            if (comps == 1) {
+                const uint32_t shift = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {address, u(3)}), u(3)});
+                const uint32_t ptr = buffer_pointer(buffer, address);
+                m_.op(spv::OpAtomicAnd, u32_, {ptr, u(spv::ScopeDevice), u(0), m_.op(spv::OpNot, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {u(0xFFFFu), shift})})});
+                m_.op(spv::OpAtomicOr, u32_, {ptr, u(spv::ScopeDevice), u(0), m_.op(spv::OpShiftLeftLogical, u32_, {half(0), shift})});
+                return;
+            }
+            for (unsigned k = 0; k < comps / 2; ++k) {
+                const uint32_t word = m_.op(spv::OpBitwiseOr, u32_, {half(2 * k), m_.op(spv::OpShiftLeftLogical, u32_, {half(2 * k + 1), u(16)})});
+                m_.op_void(spv::OpStore, {buffer_pointer(buffer, m_.op(spv::OpIAdd, u32_, {address, u(4 * k)})), word});
+            }
+        });
+        return;
     }
     if (dfmt != 0) {
         // Typed stores: 32-bit components (formats 32, 32_32, 32_32_32, 32_32_32_32) as raw
@@ -1926,8 +2069,9 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     // Programs that store to memory get writable storage buffers.
     for (const Instruction& in : program) {
         const std::string n = in.name;
-        if ((in.format == Format::MUBUF || in.format == Format::MTBUF) &&
-            (n.find("_STORE_") != std::string::npos || n.find("_ATOMIC_") != std::string::npos)) {
+        if (((in.format == Format::MUBUF || in.format == Format::MTBUF) &&
+             (n.find("_STORE_") != std::string::npos || n.find("_ATOMIC_") != std::string::npos)) ||
+            (in.format == Format::MIMG && n.rfind("IMAGE_STORE", 0) == 0)) {
             out_.writes_memory = true;
         }
     }

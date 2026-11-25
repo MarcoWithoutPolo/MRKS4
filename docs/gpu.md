@@ -197,7 +197,10 @@ First version:
   control barrier, buffer stores and atomics to storage-buffer writes (active lanes only), and
   DS_APPEND / DS_CONSUME on the GDS to one atomic per subgroup. GCN waves are 64 lanes; this
   GPU's subgroups may be 32, so a wave's lane masks cover half of it (correct for the
-  per-subgroup patterns seen so far). Not yet: IMAGE_STORE (GPU-resident storage images).
+  per-subgroup patterns seen so far). IMAGE_STORE writes a GPU-resident image kept with the
+  render targets (keyed by the T# base, 2D so far), so later draws sample what compute wrote;
+  render targets are storage images too where the format allows. Not yet: table loads through
+  pointers the shader computes, 64-bit floats.
 - **Occlusion queries**: EVENT_WRITE ZPASS_DONE / PIXEL_PIPE_STAT_DUMP write 8 depth blocks'
   counts (bit 63 set), each larger than the last: pixels are not counted, so queried objects
   count as visible and are drawn.
