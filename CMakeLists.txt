@@ -79,6 +79,17 @@ FetchContent_Declare(vulkan_headers
   GIT_SHALLOW    TRUE)
 FetchContent_MakeAvailable(vulkan_headers)
 
+# Khronos SPIRV-Headers (MIT-style Khronos licence): spirv.h enums for the shader translator
+# (libs/libSceGnmDriver). Headers only; the tag matches the Vulkan-Headers release above.
+# Offline builds: -DFETCHCONTENT_SOURCE_DIR_SPIRV_HEADERS=<path to a SPIRV-Headers checkout>
+FetchContent_Declare(spirv_headers
+  GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Headers.git
+  GIT_TAG        vulkan-sdk-1.4.328.0
+  GIT_SHALLOW    TRUE)
+set(SPIRV_HEADERS_SKIP_EXAMPLES ON CACHE BOOL "" FORCE)
+set(SPIRV_HEADERS_SKIP_INSTALL ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(spirv_headers)
+
 add_subdirectory(libs)
 
 # Local check: decode a title's ATRAC9 streams to .wav (tools/at9_wav.cpp).
