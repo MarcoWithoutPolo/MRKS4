@@ -445,6 +445,20 @@ TEST_CASE(sceGnmDrawIndirect_writes_an_indirect_draw) {
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
+TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
+    gd::set_gpu_errors_fatal(false);
+    static uint32_t cmd[16];
+    const uint16_t* indices = reinterpret_cast<const uint16_t*>(cmd + 12);  // the title's layout: after the packet
+    CHECK_EQ(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, gd::kDrawIndexModeSeen), PS4_OK);  // sceGnmDrawIndex
+    CHECK_EQ(cmd[0], type3(0x27, 5));
+    CHECK_EQ(cmd[1], 6u);
+    CHECK_EQ(cmd[2], lo(indices));
+    CHECK_EQ(cmd[4], 6u);
+    CHECK_EQ(cmd[6], type3(kNop, 3));
+    CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, 1), "mode 1");
+    CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone
