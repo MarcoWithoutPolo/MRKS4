@@ -33,6 +33,7 @@ ps4rl_add_test(test_libSceSaveData libSceSaveData)
 ps4rl_add_test(test_libSceNpTrophy libSceNpTrophy libkernel)
 ps4rl_add_test(test_libSceGnmDriver libSceGnmDriver)
 ps4rl_add_test(test_libScePad libScePad)
+ps4rl_add_test(test_libSceNet libSceNet)
 ps4rl_add_test(test_libSceVideoOut libSceVideoOut)
 ps4rl_add_test(test_lib_stubs libSceVideoOut libSceGnmDriver libSceAudioOut libScePad)
 
