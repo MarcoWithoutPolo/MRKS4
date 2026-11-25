@@ -61,11 +61,11 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
 }
 
 TEST_CASE(audio_out_stubs_fail_loudly) {
-    CHECK_THROWS_WITH(ps4::libSceAudioOut::sceAudioOutOutput(0, nullptr),
-                      "UNIMPLEMENTED: libSceAudioOut::sceAudioOutOutput");
     std::size_t n = 0;
     const auto* t = ps4_libSceAudioOut_nid_table(&n);
-    check_all_stubs(t, n, 8, "sceAudioOutOutput", "QOQtbeDqsT4", {"sceAudioOutInit"});
+    check_all_stubs(t, n, 8, "sceAudioOutOutput", "QOQtbeDqsT4",
+                    {"sceAudioOutInit", "sceAudioOutOpen", "sceAudioOutSetVolume", "sceAudioOutOutput",
+                     "sceAudioOutOutputs", "sceAudioOutClose"});
 }
 
 TEST_CASE(pad_stubs_fail_loudly) {
