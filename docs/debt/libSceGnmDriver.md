@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 9/95 -->
+<!-- progress: 10/95 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -22,7 +22,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmDispatchIndirectOnMec` `wED4ZXCFJT0`
 - [x] `sceGnmDispatchInitDefaultHardwareState` `nF6bFRUBRAU`
 - [ ] `sceGnmDrawIndex` `HlTPoZ-oY7Y`
-- [ ] `sceGnmDrawIndexAuto` `GGsn7jMTxw4`
+- [x] `sceGnmDrawIndexAuto` `GGsn7jMTxw4`
 - [ ] `sceGnmDrawIndexIndirect` `ED9-Fjr8Ta4`
 - [ ] `sceGnmDrawIndexIndirectCountMulti` `thbPcG7E7qk`
 - [ ] `sceGnmDrawIndexIndirectMulti` `5q95ravnueg`

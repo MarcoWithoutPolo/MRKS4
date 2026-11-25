@@ -46,9 +46,6 @@ PS4_REGISTER_STUB("wED4ZXCFJT0", "sceGnmDispatchIndirectOnMec", sceGnmDispatchIn
 namespace { int64_t impl_sceGnmDrawIndex() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmDrawIndex", "HlTPoZ-oY7Y"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmDrawIndex() { return ::ps4::guest_call<&impl_sceGnmDrawIndex>("sceGnmDrawIndex"); }
 PS4_REGISTER_STUB("HlTPoZ-oY7Y", "sceGnmDrawIndex", sceGnmDrawIndex);
-namespace { int64_t impl_sceGnmDrawIndexAuto() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmDrawIndexAuto", "GGsn7jMTxw4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmDrawIndexAuto() { return ::ps4::guest_call<&impl_sceGnmDrawIndexAuto>("sceGnmDrawIndexAuto"); }
-PS4_REGISTER_STUB("GGsn7jMTxw4", "sceGnmDrawIndexAuto", sceGnmDrawIndexAuto);
 namespace { int64_t impl_sceGnmDrawIndexIndirect() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmDrawIndexIndirect", "ED9-Fjr8Ta4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmDrawIndexIndirect() { return ::ps4::guest_call<&impl_sceGnmDrawIndexIndirect>("sceGnmDrawIndexIndirect"); }
 PS4_REGISTER_STUB("ED9-Fjr8Ta4", "sceGnmDrawIndexIndirect", sceGnmDrawIndexIndirect);

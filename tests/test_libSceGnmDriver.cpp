@@ -86,9 +86,9 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     CHECK_EQ(out[2], 33u);
 
     // Packets the driver does not model yet fail loudly instead of being skipped.
-    ring.put({type3(0x2D, 2), 3, 2});  // DRAW_INDEX_AUTO
+    ring.put({type3(0x27, 5), 3, 0, 0, 3, 0});  // DRAW_INDEX_2: not modelled yet
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
-    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "opcode 0x2d");
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "opcode 0x27");
     ring.put({type3(kWriteData, 4), 3u << 8, 0, 0, 1});  // WRITE_DATA to GDS
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     CHECK_THROWS_WITH(gd::wait_gpu_idle(), "destination 3");
@@ -213,6 +213,27 @@ TEST_CASE(sceGnmSetPsShader350_writes_register_packets) {
     CHECK_EQ(cmd[25], 0xFu);
     CHECK_EQ(cmd[26], type3(kNop, 13));  // padding to the 40 dwords the title reserves
     CHECK_THROWS_WITH(gd::sceGnmSetPsShader350(cmd, 40, nullptr), "disabling");
+}
+
+TEST_CASE(sceGnmDrawIndexAuto_writes_a_draw_the_queue_counts) {
+    gd::set_gpu_errors_fatal(false);
+    uint32_t cmd[7];
+    CHECK_EQ(gd::sceGnmDrawIndexAuto(cmd, 7, 3, 0), PS4_OK);  // sceGnmDrawIndexAuto
+    CHECK_EQ(cmd[0], type3(0x2D, 2));
+    CHECK_EQ(cmd[1], 3u);  // index count
+    CHECK_EQ(cmd[2], 2u);  // auto index
+    CHECK_EQ(cmd[3], type3(kNop, 3));
+    CHECK_EQ(gd::sceGnmDrawIndexAuto(cmd, 7, 6, 1), PS4_OK);
+    CHECK_EQ(cmd[0], type3(0x2D, 2) | 1u);  // predicated
+    CHECK_THROWS_WITH(gd::sceGnmDrawIndexAuto(cmd, 7, 3, 1u << 29), "draw flags");
+    // The command processor accepts it (G1: counted, not rendered).
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(5, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : cmd) ring.put({d});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
 TEST_CASE(sceGnmSubmitDone_is_counted) {

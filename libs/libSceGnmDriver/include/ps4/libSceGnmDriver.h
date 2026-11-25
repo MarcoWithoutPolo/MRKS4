@@ -59,6 +59,12 @@ static_assert(sizeof(PsStageRegisters) == 48);
 /// 0. A NULL stage (pixel shader disabled) throws: not modelled yet.
 PS4_API int32_t sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs);
 
+/// Draw flags: bit 0 predicates the draw (PM4 PREDICATE). Titles also set bits 29..31; their
+/// meaning is not known yet, so they throw.
+inline constexpr uint32_t kDrawFlagPredicate = 1;
+/// Writes a DRAW_INDEX_AUTO packet (3 dwords, then a NOP; titles reserve 7) and returns 0.
+PS4_API int32_t sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count, uint32_t flags);
+
 // ---- Asynchronous compute queues (src/compute_queue.cpp) ----
 inline constexpr uint32_t kComputePipes = 7;   // compute pipes a title may map
 inline constexpr uint32_t kQueuesPerPipe = 8;

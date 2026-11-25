@@ -21,6 +21,7 @@ inline constexpr uint32_t kType2Filler = 0x80000000u;
 
 // IT opcodes (type-3 packets).
 inline constexpr uint32_t kNop = 0x10;
+inline constexpr uint32_t kDrawIndexAuto = 0x2D;
 inline constexpr uint32_t kIndirectBufferConst = 0x33;
 inline constexpr uint32_t kWriteData = 0x37;
 inline constexpr uint32_t kWaitRegMem = 0x3C;
@@ -34,6 +35,9 @@ inline constexpr uint32_t kSetConfigReg = 0x68;
 inline constexpr uint32_t kSetContextReg = 0x69;
 inline constexpr uint32_t kSetShReg = 0x76;
 inline constexpr uint32_t kSetUconfigReg = 0x79;
+
+// DRAW_INDEX_AUTO body: index count, then the draw initiator (SOURCE_SELECT 2: auto index).
+inline constexpr uint32_t kDrawInitiatorAutoIndex = 2;
 
 // Register spaces: SET_*_REG offsets are relative to these dword register indexes.
 inline constexpr uint32_t kConfigRegBase = 0x2000;

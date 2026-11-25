@@ -214,6 +214,15 @@ void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
     }
 }
 
+void CommandProcessor::note_skipped(const char* kind, const std::string& first) {
+    // Stage G1 (docs/gpu.md): draws and dispatches are not rendered yet. Said once per
+    // queue and kind, so a run's log shows the GPU work that is being dropped.
+    if ((std::string(kind) == "draw" ? draws_skipped_ : dispatches_skipped_) == 0) {
+        std::fprintf(stderr, "[ps4] GPU %s: %ss are not rendered yet (stage G1); first: %s\n", name_.c_str(), kind,
+                     first.c_str());
+    }
+}
+
 void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int depth) {
     switch (op) {
         case pm4::kNop:
@@ -269,6 +278,12 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             return;
         }
         case pm4::kDmaData: dma_data(body, n); return;
+        case pm4::kDrawIndexAuto: {
+            if (n < 2) fail("DRAW_INDEX_AUTO with " + std::to_string(n) + " body dwords");
+            note_skipped("draw", "DRAW_INDEX_AUTO of " + std::to_string(body[0]) + " indices");
+            ++draws_skipped_;
+            return;
+        }
         case pm4::kAcquireMem: return;  // cache invalidation: memory is coherent here
         case pm4::kSetConfigReg: set_regs(pm4::kConfigRegBase, body, n, "SET_CONFIG_REG"); return;
         case pm4::kSetContextReg: set_regs(pm4::kContextRegBase, body, n, "SET_CONTEXT_REG"); return;

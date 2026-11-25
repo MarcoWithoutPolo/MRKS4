@@ -37,6 +37,11 @@ public:
         cmd_[used_++] = first - base;
         for (uint32_t v : values) cmd_[used_++] = v;
     }
+    void packet(uint32_t op, std::initializer_list<uint32_t> body, bool predicate = false) {
+        need(1 + static_cast<uint32_t>(body.size()));
+        cmd_[used_++] = ps4::gnm::pm4::make_type3(op, static_cast<uint32_t>(body.size())) | (predicate ? 1u : 0u);
+        for (uint32_t v : body) cmd_[used_++] = v;
+    }
     void sh(uint32_t first, std::initializer_list<uint32_t> values) {
         set_regs(ps4::gnm::pm4::kSetShReg, ps4::gnm::pm4::kShRegBase, first, values);
     }
@@ -101,6 +106,17 @@ int32_t sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStageRe
     return PS4_OK;
 }
 
+int32_t sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count, uint32_t flags) {
+    namespace pm4 = gnm::pm4;
+    if ((flags & ~kDrawFlagPredicate) != 0) {
+        throw std::runtime_error("sceGnmDrawIndexAuto: draw flags " + std::to_string(flags) + " are not modelled yet");
+    }
+    PacketWriter w("sceGnmDrawIndexAuto", cmd, num_dwords);
+    w.packet(pm4::kDrawIndexAuto, {index_count, pm4::kDrawInitiatorAutoIndex}, (flags & kDrawFlagPredicate) != 0);
+    w.finish();
+    return PS4_OK;
+}
+
 uint32_t sceGnmDispatchInitDefaultHardwareState(uint32_t* cmd, uint32_t num_dwords) {
     return write_driver_packet("sceGnmDispatchInitDefaultHardwareState", cmd, num_dwords,
                                gnm::pm4::DriverCommand::ResetComputeState);
@@ -152,5 +168,11 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dw
     return ps4::guest_call<&gd::sceGnmSetPsShader350>("sceGnmSetPsShader350", cmd, num_dwords, regs);
 }
 PS4_REGISTER_NID("5uFKckiJYRM", "sceGnmSetPsShader350", sceGnmSetPsShader350);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count,
+                                                 uint32_t flags) {
+    return ps4::guest_call<&gd::sceGnmDrawIndexAuto>("sceGnmDrawIndexAuto", cmd, num_dwords, index_count, flags);
+}
+PS4_REGISTER_NID("GGsn7jMTxw4", "sceGnmDrawIndexAuto", sceGnmDrawIndexAuto);
 
 }  // extern "C"
