@@ -22,3 +22,5 @@ libSceNpManager,rbknaUjpqWo,sceNpGetAccountIdA
 libkernel,WslcK1FQcGI,sceKernelIsNeoMode
 libSceDiscMap,lbQKqsERhtE,sceDiscMapIsRequestOnHDD
 libSceDiscMap,fJgP+wqifno,
+libSceSaveData,TywrFKCoLGY,sceSaveDataInitialize3
+libSceSaveData,0z45PIH+SNI,sceSaveDataMount2
