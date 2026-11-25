@@ -19,3 +19,4 @@ libSceNpManager,JT+t00a3TxA,sceNpGetAccountCountryA
 libSceNpManager,oPO9U42YpgI,sceNpGetGamePresenceStatusA
 libSceNpManager,qQJfO8HAiaY,sceNpRegisterStateCallbackA
 libSceNpManager,rbknaUjpqWo,sceNpGetAccountIdA
+libkernel,WslcK1FQcGI,sceKernelIsNeoMode

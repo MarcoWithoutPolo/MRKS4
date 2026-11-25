@@ -369,6 +369,12 @@ PS4_API void* sceKernelGetProcParam();
 PS4_API int32_t rtld_set_application_heap_api(const void* const* api);
 PS4_API const void* const* application_heap_api();
 
+/// The console a relinked title runs as: a base PS4, not a PS4 Pro ("Neo"). Every PS4 title
+/// supports the base console, so it is the compatible choice.
+inline constexpr bool kNeoMode = false;
+/// 1 in PS4 Pro mode, 0 on a base PS4 (see kNeoMode).
+PS4_API int32_t sceKernelIsNeoMode();
+
 /// Ticks per second of the time-stamp counter the guest reads with `rdtsc`. Guest code runs
 /// natively, so this is the host CPU's TSC rate, calibrated once against the steady clock.
 PS4_API uint64_t sceKernelGetTscFrequency();
@@ -394,6 +400,7 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelReportUnpatchedFunctionCall(void);
 
 PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void);
 PS4_API void* PS4_SYSV_ABI sceKernelGetProcParam(void);
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void);
 PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void* const* api);
 
 /// __stack_chk_guard: the canary that -fstack-protector code compares on function exit.

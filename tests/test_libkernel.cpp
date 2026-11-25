@@ -74,6 +74,13 @@ TEST_CASE(sceKernelGetTscFrequency_matches_rdtsc_against_wall_time) {
     CHECK(tsc > wall * 0.9 && tsc < wall * 1.1);
 }
 
+TEST_CASE(sceKernelIsNeoMode_reports_a_base_ps4) {
+    CHECK_EQ(kernel::sceKernelIsNeoMode(), 0);
+    const ps4::NidEntry* e = find_entry("sceKernelIsNeoMode");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("WslcK1FQcGI"));
+}
+
 TEST_CASE(sceKernelUsleep_sleeps_at_least_requested_time) {
     const auto start = std::chrono::steady_clock::now();
     CHECK_EQ(kernel::sceKernelUsleep(2000), PS4_OK);
@@ -107,8 +114,8 @@ TEST_CASE(unimplemented_functions_fail_loudly) {
 TEST_CASE(nid_table_lists_implemented_and_stubbed_functions) {
     std::size_t count = 0;
     CHECK(ps4_libkernel_nid_table(&count) != nullptr);
-    // libkernel + libScePosix NIDs in dynlib.xml (414) + libkernel lines in docs/nids_extra.csv (12)
-    CHECK_EQ(count, std::size_t{426});
+    // libkernel + libScePosix NIDs in dynlib.xml (414) + libkernel lines in docs/nids_extra.csv (13)
+    CHECK_EQ(count, std::size_t{427});
     const ps4::NidEntry* table = ps4_libkernel_nid_table(nullptr);
     std::set<std::string> nids;
     for (std::size_t i = 0; i < count; ++i) {

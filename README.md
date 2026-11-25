@@ -40,7 +40,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | Library | Implemented NIDs | Progress |
 |---|---:|---|
 | [libc](docs/debt/libc.md) | 8 / 2092 | `█░░░░░░░░░░░░░░░░░░░` 0.4% |
-| [libkernel](docs/debt/libkernel.md) | 109 / 426 | `█████░░░░░░░░░░░░░░░` 25.6% |
+| [libkernel](docs/debt/libkernel.md) | 110 / 427 | `█████░░░░░░░░░░░░░░░` 25.8% |
 | [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 1 / 14 | `█░░░░░░░░░░░░░░░░░░░` 7.1% |
 | [libSceAudioOut](docs/debt/libSceAudioOut.md) | 0 / 8 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceCommonDialog](docs/debt/libSceCommonDialog.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
@@ -53,7 +53,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 2 / 12 | `███░░░░░░░░░░░░░░░░░` 16.7% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 0 / 35 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| **All libraries** | **140 / 2707** | `█░░░░░░░░░░░░░░░░░░░` 5.2% |
+| **All libraries** | **141 / 2708** | `█░░░░░░░░░░░░░░░░░░░` 5.2% |
 <!-- library-progress:end -->
 
 ## Build

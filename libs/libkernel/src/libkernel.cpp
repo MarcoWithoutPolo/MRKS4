@@ -66,6 +66,8 @@ int32_t rtld_set_application_heap_api(const void* const* api) {
 
 const void* const* application_heap_api() { return g_app_heap_api.load(); }
 
+int32_t sceKernelIsNeoMode() { return kNeoMode ? 1 : 0; }
+
 uint64_t make_stack_guard() {
     std::random_device rd;
     const uint64_t v = (static_cast<uint64_t>(rd()) << 32) ^ rd();
@@ -102,6 +104,11 @@ PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void*
                                                                            api);
 }
 PS4_REGISTER_NID("p5EcQeEeJAE", "_sceKernelRtldSetApplicationHeapAPI", ps4__sceKernelRtldSetApplicationHeapAPI);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelIsNeoMode>("sceKernelIsNeoMode");
+}
+PS4_REGISTER_NID("WslcK1FQcGI", "sceKernelIsNeoMode", sceKernelIsNeoMode);
 
 // ---- Data exports ----------------------------------------------------------------
 PS4_API uint64_t ps4___stack_chk_guard = ps4::libkernel::make_stack_guard();

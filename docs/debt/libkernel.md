@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 109/426 -->
+<!-- progress: 110/427 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
@@ -234,6 +234,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelGettimeofday` `ejekcaNQNq0`
 - [x] `sceKernelGetTscFrequency` `1j3S3n-tTW4`
 - [ ] `sceKernelInternalMemoryGetModuleSegmentInfo` `-YTW+qXc3CQ`
+- [x] `sceKernelIsNeoMode` `WslcK1FQcGI`
 - [ ] `sceKernelIsStack` `yDBwVAolDgg`
 - [ ] `sceKernelLoadStartModule` `wzvqT4UqKX8`
 - [x] `sceKernelLseek` `oib76F-12fk`
