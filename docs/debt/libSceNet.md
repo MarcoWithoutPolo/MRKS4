@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 2/63 -->
+<!-- progress: 4/63 -->
 
 - [ ] `sceNetAccept` `PIWqhn9oSxc`
 - [ ] `sceNetBandwidthControlGetPolicy` `PDkapOwggRw`
@@ -41,8 +41,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNetNtohl` `pQGpHYopAIY`
 - [ ] `sceNetNtohll` `tOrRi-v3AOM`
 - [ ] `sceNetNtohs` `Rbvt+5Y2iEw`
-- [ ] `sceNetPoolCreate` `dgJBaeJnGpo`
-- [ ] `sceNetPoolDestroy` `K7RlrTkI-mw`
+- [x] `sceNetPoolCreate` `dgJBaeJnGpo`
+- [x] `sceNetPoolDestroy` `K7RlrTkI-mw`
 - [ ] `sceNetRecv` `9wO9XrMsNhc`
 - [ ] `sceNetRecvfrom` `304ooNZxWDY`
 - [ ] `sceNetRecvmsg` `wvuUDv0jrMI`

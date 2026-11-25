@@ -3,10 +3,16 @@
 #include "ps4/libSceNet.h"
 
 #include <atomic>
+#include <map>
+#include <mutex>
 #include <stdexcept>
+#include <string>
 
 namespace {
 std::atomic<bool> g_initialized{false};
+std::mutex g_lock;
+std::map<int32_t, std::string> g_pools;  // id -> name
+int32_t g_next_pool = 1;
 }  // namespace
 
 // ---- Native implementations -------------------------------------------------
@@ -19,6 +25,24 @@ int32_t sceNetInit() {
 
 int32_t sceNetTerm() {
     if (!g_initialized.exchange(false)) throw std::runtime_error("sceNetTerm: the network library is not running");
+    return PS4_OK;
+}
+
+int32_t sceNetPoolCreate(const char* name, int32_t size, int32_t flags) {
+    if (name == nullptr) throw std::invalid_argument("sceNetPoolCreate: null name");
+    if (size <= 0) throw std::invalid_argument("sceNetPoolCreate: pool size " + std::to_string(size));
+    if (flags != 0) throw std::runtime_error("sceNetPoolCreate: flags " + std::to_string(flags) + " are not modelled yet");
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const int32_t id = g_next_pool++;
+    g_pools.emplace(id, name);
+    return id;
+}
+
+int32_t sceNetPoolDestroy(int32_t pool) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (g_pools.erase(pool) == 0) {
+        throw std::invalid_argument("sceNetPoolDestroy: pool " + std::to_string(pool) + " does not exist");
+    }
     return PS4_OK;
 }
 
@@ -38,6 +62,16 @@ PS4_API int32_t PS4_SYSV_ABI sceNetTerm(void) {
     return ps4::guest_call<&ps4::libSceNet::sceNetTerm>("sceNetTerm");
 }
 PS4_REGISTER_NID("cTGkc6-TBlI", "sceNetTerm", sceNetTerm);
+
+PS4_API int32_t PS4_SYSV_ABI sceNetPoolCreate(const char* name, int32_t size, int32_t flags) {
+    return ps4::guest_call<&ps4::libSceNet::sceNetPoolCreate>("sceNetPoolCreate", name, size, flags);
+}
+PS4_REGISTER_NID("dgJBaeJnGpo", "sceNetPoolCreate", sceNetPoolCreate);
+
+PS4_API int32_t PS4_SYSV_ABI sceNetPoolDestroy(int32_t pool) {
+    return ps4::guest_call<&ps4::libSceNet::sceNetPoolDestroy>("sceNetPoolDestroy", pool);
+}
+PS4_REGISTER_NID("K7RlrTkI-mw", "sceNetPoolDestroy", sceNetPoolDestroy);
 
 }  // extern "C"
 
