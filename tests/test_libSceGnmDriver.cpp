@@ -275,6 +275,19 @@ TEST_CASE(sceGnmInsertWaitFlipDone_waits_on_the_flip_label) {
     CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);
 }
 
+TEST_CASE(update_shader_functions_write_the_same_registers_as_set) {
+    uint32_t set[40], update[40];
+    const gd::VsStageRegisters vs{0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7};
+    CHECK_EQ(gd::sceGnmSetVsShader(set, 29, &vs, 0), PS4_OK);
+    CHECK_EQ(gd::sceGnmUpdateVsShader(update, 29, &vs, 0), PS4_OK);  // sceGnmUpdateVsShader
+    for (int i = 0; i < 29; ++i) CHECK_EQ(update[i], set[i]);
+    gd::PsStageRegisters ps{};
+    ps.spi_shader_pgm_lo = 9;
+    CHECK_EQ(gd::sceGnmSetPsShader350(set, 40, &ps), PS4_OK);
+    CHECK_EQ(gd::sceGnmUpdatePsShader350(update, 40, &ps), PS4_OK);  // sceGnmUpdatePsShader350
+    for (int i = 0; i < 40; ++i) CHECK_EQ(update[i], set[i]);
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone

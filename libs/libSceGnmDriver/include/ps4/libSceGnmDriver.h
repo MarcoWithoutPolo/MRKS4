@@ -65,6 +65,13 @@ inline constexpr uint32_t kDrawFlagPredicate = 1;
 /// Writes a DRAW_INDEX_AUTO packet (3 dwords, then a NOP; titles reserve 7) and returns 0.
 PS4_API int32_t sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count, uint32_t flags);
 
+/// Shader changes between draws (titles reserve the same 29 / 40 dwords). The console may
+/// skip unchanged state on this path; writing every stage register, as the Set* functions do,
+/// leaves the command processor in the same register state.
+PS4_API int32_t sceGnmUpdateVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs,
+                                     uint32_t modifier);
+PS4_API int32_t sceGnmUpdatePsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs);
+
 /// Makes the GPU wait until no flip to display buffer `display_buffer_index` of the VideoOut
 /// port is pending, so it is safe to render into: one WAIT_REG_MEM on the buffer's
 /// flip-pending label (libSceVideoOut::flip_pending_label), 7 dwords. Returns 0. A port or

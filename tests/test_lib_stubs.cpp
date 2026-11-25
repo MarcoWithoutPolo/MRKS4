@@ -59,7 +59,8 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
                     {"sceGnmSubmitDone", "sceGnmMapComputeQueue", "sceGnmDingDong", "sceGnmUnmapComputeQueue",
                      "sceGnmDispatchInitDefaultHardwareState", "sceGnmDrawInitDefaultHardwareState350",
                      "sceGnmDrawInitToDefaultContextState400", "sceGnmSetVsShader", "sceGnmSetPsShader350",
-                     "sceGnmDrawIndexAuto", "sceGnmInsertWaitFlipDone"});
+                     "sceGnmDrawIndexAuto", "sceGnmInsertWaitFlipDone",
+                     "sceGnmUpdateVsShader", "sceGnmUpdatePsShader350"});
 }
 
 TEST_CASE(audio_out_stubs_fail_loudly) {

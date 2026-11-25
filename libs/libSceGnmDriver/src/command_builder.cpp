@@ -121,6 +121,14 @@ int32_t sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_c
     return PS4_OK;
 }
 
+int32_t sceGnmUpdateVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier) {
+    return sceGnmSetVsShader(cmd, num_dwords, regs, modifier);
+}
+
+int32_t sceGnmUpdatePsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs) {
+    return sceGnmSetPsShader350(cmd, num_dwords, regs);
+}
+
 int32_t sceGnmInsertWaitFlipDone(uint32_t* cmd, uint32_t num_dwords, int32_t video_out_handle,
                                  uint32_t display_buffer_index) {
     namespace pm4 = gnm::pm4;
@@ -203,5 +211,17 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmInsertWaitFlipDone(uint32_t* cmd, uint32_t nu
                                                           video_out_handle, display_buffer_index);
 }
 PS4_REGISTER_NID("1qXLHIpROPE", "sceGnmInsertWaitFlipDone", sceGnmInsertWaitFlipDone);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmUpdateVsShader(uint32_t* cmd, uint32_t num_dwords, const gd::VsStageRegisters* regs,
+                                                  uint32_t modifier) {
+    return ps4::guest_call<&gd::sceGnmUpdateVsShader>("sceGnmUpdateVsShader", cmd, num_dwords, regs, modifier);
+}
+PS4_REGISTER_NID("V31V01UiScY", "sceGnmUpdateVsShader", sceGnmUpdateVsShader);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmUpdatePsShader350(uint32_t* cmd, uint32_t num_dwords,
+                                                     const gd::PsStageRegisters* regs) {
+    return ps4::guest_call<&gd::sceGnmUpdatePsShader350>("sceGnmUpdatePsShader350", cmd, num_dwords, regs);
+}
+PS4_REGISTER_NID("mLVL7N7BVBg", "sceGnmUpdatePsShader350", sceGnmUpdatePsShader350);
 
 }  // extern "C"
