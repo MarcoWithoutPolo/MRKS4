@@ -126,11 +126,15 @@ bool is_initialized() { return g_initialized; }
 int32_t sceAudioOutOpen(int32_t user_id, int32_t type, int32_t index, uint32_t length, uint32_t frequency,
                         uint32_t param) {
     if (!g_initialized) return kErrorNotInit;
-    if (type != kPortTypeMain && type != kPortTypeBgm) {
+    if (type != kPortTypeMain && type != kPortTypeBgm && type != kPortTypePadSpeaker) {
         throw std::runtime_error("sceAudioOutOpen: port type " + std::to_string(type) + " is not modelled yet");
     }
-    if (user_id != kUserIdSystem && user_id != libSceUserService::kUserId) {
-        throw std::invalid_argument("sceAudioOutOpen: user " + std::to_string(user_id) + " is not logged in");
+    const bool user_ok = type == kPortTypePadSpeaker
+                             ? user_id == libSceUserService::kUserId  // a controller belongs to a user
+                             : user_id == kUserIdSystem || user_id == libSceUserService::kUserId;
+    if (!user_ok) {
+        throw std::invalid_argument("sceAudioOutOpen: user " + std::to_string(user_id) + " cannot open port type " +
+                                    std::to_string(type));
     }
     if (index != 0) throw std::runtime_error("sceAudioOutOpen: port index " + std::to_string(index) + " is not modelled yet");
     if (length < 256 || length > 2048 || length % 256 != 0) return kErrorInvalidSize;

@@ -39,8 +39,14 @@ TEST_CASE(sceAudioOutOpen_validates_its_arguments) {
     CHECK_EQ(ao::sceAudioOutOpen(ao::kUserIdSystem, ao::kPortTypeMain, 0, 1024, 44100, ao::kFormatFloat8ch),
              ao::kErrorInvalidSampleFreq);
     CHECK_EQ(ao::sceAudioOutOpen(ao::kUserIdSystem, ao::kPortTypeMain, 0, 1024, 48000, 9), ao::kErrorInvalidFormat);
-    CHECK_THROWS_WITH(ao::sceAudioOutOpen(ao::kUserIdSystem, 4, 0, 1024, 48000, ao::kFormatFloat8ch), "not modelled");
-    CHECK_THROWS_WITH(ao::sceAudioOutOpen(7, ao::kPortTypeMain, 0, 1024, 48000, ao::kFormatFloat8ch), "not logged in");
+    CHECK_THROWS_WITH(ao::sceAudioOutOpen(ao::kUserIdSystem, 2, 0, 1024, 48000, ao::kFormatFloat8ch), "not modelled");
+    CHECK_THROWS_WITH(ao::sceAudioOutOpen(7, ao::kPortTypeMain, 0, 1024, 48000, ao::kFormatFloat8ch), "cannot open");
+    CHECK_THROWS_WITH(ao::sceAudioOutOpen(ao::kUserIdSystem, ao::kPortTypePadSpeaker, 0, 1024, 48000,
+                                          ao::kFormatS16Mono),
+                      "cannot open");  // the controller speaker belongs to a user
+    const int32_t pad = ao::sceAudioOutOpen(1, ao::kPortTypePadSpeaker, 0, 1024, 48000, ao::kFormatFloat8ch);
+    CHECK(pad > 0);  // mixed into the main output
+    CHECK_EQ(ao::sceAudioOutClose(pad), PS4_OK);
     CHECK_EQ(ao::sceAudioOutClose(12345), ao::kErrorInvalidPort);
 }
 
