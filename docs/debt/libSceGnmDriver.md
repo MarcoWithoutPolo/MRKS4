@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 7/95 -->
+<!-- progress: 8/95 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -84,7 +84,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmSetSpiEnableSqCountersForUnitInstance` `lN7Gk-p9u78`
 - [ ] `sceGnmSetupMipStatsReport` `+xuDhxlWRPg`
 - [ ] `sceGnmSetVgtControl` `cFCp0NX8wf0`
-- [ ] `sceGnmSetVsShader` `gAhCn6UiU4Y`
+- [x] `sceGnmSetVsShader` `gAhCn6UiU4Y`
 - [ ] `sceGnmSetWaveLimitMultipliers` `XiyzNZ9J4nQ`
 - [ ] `sceGnmSubmitAndFlipCommandBuffers` `xbxNatawohc`
 - [ ] `sceGnmSubmitAndFlipCommandBuffersForWorkload` `Ga6r7H6Y0RI`

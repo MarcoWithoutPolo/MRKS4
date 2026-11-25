@@ -3,6 +3,7 @@
 // Each returns the number of dwords written; titles advance their write pointer by it.
 
 #include <stdexcept>
+#include <initializer_list>
 #include <string>
 
 #include "pm4.hpp"
@@ -23,9 +24,66 @@ uint32_t write_driver_packet(const char* fn, uint32_t* cmd, uint32_t num_dwords,
     return pm4::kDriverPacketDwords;
 }
 
+/// Appends PM4 packets to a title command buffer of a fixed size, then pads it with one NOP.
+class PacketWriter {
+public:
+    PacketWriter(const char* fn, uint32_t* cmd, uint32_t size) : fn_(fn), cmd_(cmd), size_(size) {
+        if (cmd == nullptr) throw std::invalid_argument(std::string(fn) + ": null command buffer");
+    }
+    void set_regs(uint32_t op, uint32_t base, uint32_t first, std::initializer_list<uint32_t> values) {
+        namespace pm4 = ps4::gnm::pm4;
+        need(2 + static_cast<uint32_t>(values.size()));
+        cmd_[used_++] = pm4::make_type3(op, 1 + static_cast<uint32_t>(values.size()));
+        cmd_[used_++] = first - base;
+        for (uint32_t v : values) cmd_[used_++] = v;
+    }
+    void sh(uint32_t first, std::initializer_list<uint32_t> values) {
+        set_regs(ps4::gnm::pm4::kSetShReg, ps4::gnm::pm4::kShRegBase, first, values);
+    }
+    void context(uint32_t first, std::initializer_list<uint32_t> values) {
+        set_regs(ps4::gnm::pm4::kSetContextReg, ps4::gnm::pm4::kContextRegBase, first, values);
+    }
+    /// Pads the rest of the buffer with a NOP (at least 2 dwords left, or none).
+    void finish() {
+        namespace pm4 = ps4::gnm::pm4;
+        const uint32_t left = size_ - used_;
+        if (left == 1) throw std::invalid_argument(std::string(fn_) + ": 1 dword left over, cannot pad with a NOP");
+        if (left >= 2) {
+            cmd_[used_] = pm4::make_type3(pm4::kNop, left - 1);
+            for (uint32_t k = 1; k < left; ++k) cmd_[used_ + k] = 0;
+        }
+        used_ = size_;
+    }
+
+private:
+    void need(uint32_t dwords) const {
+        if (used_ + dwords > size_) {
+            throw std::invalid_argument(std::string(fn_) + ": " + std::to_string(size_) + " dwords of space are too few");
+        }
+    }
+    const char* fn_;
+    uint32_t* cmd_;
+    uint32_t size_;
+    uint32_t used_ = 0;
+};
+
 }  // namespace
 
 namespace ps4::libSceGnmDriver {
+
+int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier) {
+    namespace pm4 = gnm::pm4;
+    if (regs == nullptr) throw std::invalid_argument("sceGnmSetVsShader: null registers");
+    if (modifier != 0) throw std::runtime_error("sceGnmSetVsShader: shader modifiers are not modelled yet");
+    PacketWriter w("sceGnmSetVsShader", cmd, num_dwords);
+    w.sh(pm4::kSpiShaderPgmLoVs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, regs->spi_shader_pgm_rsrc1,
+                                  regs->spi_shader_pgm_rsrc2});
+    w.context(pm4::kSpiVsOutConfig, {regs->spi_vs_out_config});
+    w.context(pm4::kSpiShaderPosFormat, {regs->spi_shader_pos_format});
+    w.context(pm4::kPaClVsOutCntl, {regs->pa_cl_vs_out_cntl});
+    w.finish();
+    return PS4_OK;
+}
 
 uint32_t sceGnmDispatchInitDefaultHardwareState(uint32_t* cmd, uint32_t num_dwords) {
     return write_driver_packet("sceGnmDispatchInitDefaultHardwareState", cmd, num_dwords,
@@ -66,5 +124,11 @@ PS4_API uint32_t PS4_SYSV_ABI sceGnmDrawInitToDefaultContextState400(uint32_t* c
                                                                         cmd, num_dwords);
 }
 PS4_REGISTER_NID("im2ZuItabu4", "sceGnmDrawInitToDefaultContextState400", sceGnmDrawInitToDefaultContextState400);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const gd::VsStageRegisters* regs,
+                                               uint32_t modifier) {
+    return ps4::guest_call<&gd::sceGnmSetVsShader>("sceGnmSetVsShader", cmd, num_dwords, regs, modifier);
+}
+PS4_REGISTER_NID("gAhCn6UiU4Y", "sceGnmSetVsShader", sceGnmSetVsShader);
 
 }  // extern "C"

@@ -79,6 +79,12 @@ enum class DriverCommand : uint32_t {
     ResetContextState = 3,   // context registers to their defaults
 };
 
+// Shader-stage registers (dword register indexes, AMD GCN register reference).
+inline constexpr uint32_t kSpiShaderPgmLoVs = 0x2C48;  // + HI_VS, RSRC1_VS, RSRC2_VS follow
+inline constexpr uint32_t kSpiVsOutConfig = 0xA1B1;
+inline constexpr uint32_t kSpiShaderPosFormat = 0xA1C3;
+inline constexpr uint32_t kPaClVsOutCntl = 0xA207;
+
 // Register ranges the driver commands reset (dword register indexes, inclusive begin, exclusive end).
 inline constexpr uint32_t kComputeShRegBegin = 0x2E00, kComputeShRegEnd = 0x2E80;
 inline constexpr uint32_t kGraphicsShRegBegin = 0x2C00, kGraphicsShRegEnd = 0x2E00;

@@ -94,7 +94,7 @@
         4
       ],
       "libSceGnmDriver": [
-        7,
+        8,
         85
       ],
       "libSceHttp": [
@@ -126,7 +126,7 @@
         7
       ],
       "libScePad": [
-        5,
+        6,
         7
       ],
       "libScePlayGo": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libScePad::scePadGetControllerInformation"
+    "stopped_at": "libSceGnmDriver::sceGnmSetPsShader350"
   }
 }

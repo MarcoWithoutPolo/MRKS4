@@ -168,6 +168,30 @@ TEST_CASE(dma_data_fills_and_copies_memory_and_gds) {
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
+TEST_CASE(sceGnmSetVsShader_writes_register_packets) {
+    gd::set_gpu_errors_fatal(false);
+    uint32_t cmd[29];
+    const gd::VsStageRegisters vs{0x1234, 0x5, 0xAA, 0xBB, 0x10, 0x4, 0x0};
+    CHECK_EQ(gd::sceGnmSetVsShader(cmd, 29, &vs, 0), PS4_OK);  // sceGnmSetVsShader
+    CHECK_EQ(cmd[0], type3(kSetShReg, 5));
+    CHECK_EQ(cmd[1], 0x48u);  // SPI_SHADER_PGM_LO_VS
+    CHECK_EQ(cmd[2], 0x1234u);
+    CHECK_EQ(cmd[5], 0xBBu);
+    CHECK_EQ(cmd[6], type3(0x69, 2));  // SET_CONTEXT_REG
+    CHECK_EQ(cmd[7], 0x1B1u);          // SPI_VS_OUT_CONFIG
+    CHECK_EQ(cmd[15], type3(kNop, 13));  // padding to the 29 dwords the title reserves
+    // The queue accepts the whole block.
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(4, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : cmd) ring.put({d});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+    CHECK_THROWS_WITH(gd::sceGnmSetVsShader(cmd, 29, &vs, 1), "modifiers");
+    CHECK_THROWS_WITH(gd::sceGnmSetVsShader(cmd, 14, &vs, 0), "too few");
+    CHECK_THROWS_WITH(gd::sceGnmSetVsShader(cmd, 16, &vs, 0), "cannot pad");
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone

@@ -223,9 +223,6 @@ PS4_REGISTER_STUB("+xuDhxlWRPg", "sceGnmSetupMipStatsReport", sceGnmSetupMipStat
 namespace { int64_t impl_sceGnmSetVgtControl() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSetVgtControl", "cFCp0NX8wf0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmSetVgtControl() { return ::ps4::guest_call<&impl_sceGnmSetVgtControl>("sceGnmSetVgtControl"); }
 PS4_REGISTER_STUB("cFCp0NX8wf0", "sceGnmSetVgtControl", sceGnmSetVgtControl);
-namespace { int64_t impl_sceGnmSetVsShader() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSetVsShader", "gAhCn6UiU4Y"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmSetVsShader() { return ::ps4::guest_call<&impl_sceGnmSetVsShader>("sceGnmSetVsShader"); }
-PS4_REGISTER_STUB("gAhCn6UiU4Y", "sceGnmSetVsShader", sceGnmSetVsShader);
 namespace { int64_t impl_sceGnmSetWaveLimitMultipliers() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmSetWaveLimitMultipliers", "XiyzNZ9J4nQ"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmSetWaveLimitMultipliers() { return ::ps4::guest_call<&impl_sceGnmSetWaveLimitMultipliers>("sceGnmSetWaveLimitMultipliers"); }
 PS4_REGISTER_STUB("XiyzNZ9J4nQ", "sceGnmSetWaveLimitMultipliers", sceGnmSetWaveLimitMultipliers);

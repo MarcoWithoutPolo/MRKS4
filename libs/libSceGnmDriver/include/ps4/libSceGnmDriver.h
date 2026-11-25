@@ -31,6 +31,19 @@ PS4_API uint32_t sceGnmDrawInitDefaultHardwareState350(uint32_t* cmd, uint32_t n
 /// Resets the context registers. As above.
 PS4_API uint32_t sceGnmDrawInitToDefaultContextState400(uint32_t* cmd, uint32_t num_dwords);
 
+/// The vertex-shader stage registers a title passes (as its shader binary's header stores
+/// them): program address (>> 8, split low/high), resource words, output configuration,
+/// position export format and clip-distance output control.
+struct VsStageRegisters {
+    uint32_t spi_shader_pgm_lo, spi_shader_pgm_hi, spi_shader_pgm_rsrc1, spi_shader_pgm_rsrc2;
+    uint32_t spi_vs_out_config, spi_shader_pos_format, pa_cl_vs_out_cntl;
+};
+static_assert(sizeof(VsStageRegisters) == 28);
+/// Writes the VS registers as SET_SH_REG / SET_CONTEXT_REG packets into exactly `num_dwords`
+/// dwords (15 used, the rest a NOP; titles reserve 29) and returns 0. Shader modifiers
+/// (non-zero) throw: not modelled yet. Too little space throws.
+PS4_API int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier);
+
 // ---- Asynchronous compute queues (src/compute_queue.cpp) ----
 inline constexpr uint32_t kComputePipes = 7;   // compute pipes a title may map
 inline constexpr uint32_t kQueuesPerPipe = 8;
