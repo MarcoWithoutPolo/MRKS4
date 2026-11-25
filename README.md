@@ -116,9 +116,9 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 4 / 12 | `███████░░░░░░░░░░░░░` 33.3% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
-| [libSceVideodec](docs/debt/libSceVideodec.md) | 3 / 6 | `██████████░░░░░░░░░░` 50.0% |
+| [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 35 | `██████░░░░░░░░░░░░░░` 31.4% |
-| **All libraries** | **242 / 2985** | `██░░░░░░░░░░░░░░░░░░` 8.1% |
+| **All libraries** | **245 / 2985** | `██░░░░░░░░░░░░░░░░░░` 8.2% |
 <!-- library-progress:end -->
 
 ## Build

@@ -5,11 +5,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 3/6 -->
+<!-- progress: 6/6 -->
 
 - [x] `sceVideodecCreateDecoder` `qkgRiwHyheU`
-- [ ] `sceVideodecDecode` `q0W5GJMovMs`
+- [x] `sceVideodecDecode` `q0W5GJMovMs`
 - [x] `sceVideodecDeleteDecoder` `U0kpGF1cl90`
-- [ ] `sceVideodecFlush` `jeigLlKdp5I`
+- [x] `sceVideodecFlush` `jeigLlKdp5I`
 - [x] `sceVideodecQueryResourceInfo` `leCAscipfFY`
-- [ ] `sceVideodecReset` `f8AgDv-1X8A`
+- [x] `sceVideodecReset` `f8AgDv-1X8A`

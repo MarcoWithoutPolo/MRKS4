@@ -57,8 +57,13 @@ void ok(HRESULT hr, const char* what) {
     if (FAILED(hr)) throw std::runtime_error(std::string("test encoder: ") + what);
 }
 
-/// Encodes kFrames synthetic frames with Windows' H.264 encoder: one Annex B unit per output.
+/// Presentation time of each encoded unit (the encoder may reorder frames: B-frames).
+std::vector<int64_t> g_unit_times;
+
+/// Encodes kFrames synthetic frames with Windows' H.264 encoder: one Annex B unit per output,
+/// in decode order; their presentation times go to g_unit_times.
 std::vector<std::vector<uint8_t>> encode_stream() {
+    g_unit_times.clear();
     ok(CoInitializeEx(nullptr, COINIT_MULTITHREADED) == RPC_E_CHANGED_MODE ? S_OK : S_OK, "CoInitializeEx");
     ok(MFStartup(MF_VERSION, MFSTARTUP_LITE), "MFStartup");
     IMFTransform* enc = nullptr;
@@ -107,6 +112,9 @@ std::vector<std::vector<uint8_t>> encode_stream() {
                 b->Lock(&p, nullptr, &len);
                 units.emplace_back(p, p + len);
                 b->Unlock();
+                LONGLONG t = 0;
+                s->GetSampleTime(&t);
+                g_unit_times.push_back(t);
             }
             b->Release();
             s->Release();
@@ -196,6 +204,74 @@ TEST_CASE(media_foundation_backend_decodes_h264) {
         }
         CHECK(error / (kW * kH) < 6.0);  // lossy, but the picture is the one encoded
     }
+}
+#endif
+
+#if defined(_WIN32)
+TEST_CASE(decode_and_flush_through_the_title_api) {
+    const auto units = encode_stream();
+    const vd::ConfigInfo config = title_config();
+    vd::ResourceInfo res{};
+    res.this_size = sizeof res;
+    CHECK_EQ(vd::sceVideodecQueryResourceInfo(&config, &res), PS4_OK);
+    std::vector<uint8_t> cpu(res.cpu_memory_size), gpu(res.cpu_gpu_memory_size);
+    res.cpu_memory = cpu.data();
+    res.cpu_gpu_memory = gpu.data();
+    vd::Ctrl ctrl{};
+    ctrl.this_size = sizeof ctrl;
+    CHECK_EQ(vd::sceVideodecCreateDecoder(&config, &res, &ctrl), PS4_OK);
+    CHECK_EQ(vd::sceVideodecReset(&ctrl), PS4_OK);  // sceVideodecReset: what the title does next
+
+    std::vector<uint8_t> pixels(res.max_frame_buffer_size);
+    vd::FrameBuffer fb{sizeof(vd::FrameBuffer), pixels.data(), pixels.size()};
+    vd::PictureInfo pic{};
+    pic.this_size = sizeof pic;
+    std::vector<uint64_t> shown;
+    for (size_t i = 0; i < units.size(); ++i) {
+        const auto pts = static_cast<uint64_t>(g_unit_times[i]);  // 100 ns units, 333333 per frame
+        vd::InputData in{sizeof(vd::InputData), units[i].data(), units[i].size(), pts, pts, 0xA000u + pts / 333333u};
+        CHECK_EQ(vd::sceVideodecDecode(&ctrl, &in, &fb, &pic), PS4_OK);  // sceVideodecDecode
+        if (pic.is_valid) shown.push_back(pic.pts);
+    }
+    for (;;) {
+        CHECK_EQ(vd::sceVideodecFlush(&ctrl, &fb, &pic), PS4_OK);  // sceVideodecFlush
+        if (!pic.is_valid) break;
+        shown.push_back(pic.pts);
+        CHECK_EQ(pic.frame_width, static_cast<uint32_t>(kW));
+        CHECK(pic.frame_pitch >= pic.frame_width);
+        CHECK_EQ(pic.attached_data, 0xA000u + pic.pts / 333333u);
+    }
+    CHECK_EQ(static_cast<int>(shown.size()), kFrames);  // every picture, in presentation order
+    for (size_t i = 1; i < shown.size(); ++i) {
+        CHECK_EQ(shown[i] / 333333u, shown[0] / 333333u + i);  // consecutive, in display order
+    }
+    const std::vector<uint8_t> want = frame_pixels(kFrames - 1);  // the last picture is in the buffer
+    double error = 0;
+    for (int x = 0; x < kW; ++x) error += std::abs(int{pixels[static_cast<size_t>(10 * pic.frame_pitch + x)]} * 0 +
+                                                   int{pixels[static_cast<size_t>(x)]} - int{want[static_cast<size_t>(x)]});
+    CHECK(error / kW < 8.0);
+    vd::FrameBuffer small{sizeof(vd::FrameBuffer), pixels.data(), 16};
+    vd::InputData again{sizeof(vd::InputData), units[0].data(), units[0].size(), 0, 0, 0};
+    CHECK_EQ(vd::sceVideodecReset(&ctrl), PS4_OK);
+    bool threw = false;
+    for (size_t i = 0; i < units.size() && !threw; ++i) {
+        again.au_data = units[i].data();
+        again.au_size = units[i].size();
+        try {
+            vd::sceVideodecDecode(&ctrl, &again, &small, &pic);
+        } catch (const std::exception& e) {
+            threw = std::string(e.what()).find("frame buffer has 16") != std::string::npos;
+        }
+    }
+    if (!threw) {
+        try {
+            vd::sceVideodecFlush(&ctrl, &small, &pic);  // the pictures held back come out here
+        } catch (const std::exception& e) {
+            threw = std::string(e.what()).find("frame buffer has 16") != std::string::npos;
+        }
+    }
+    CHECK(threw);  // a picture that does not fit fails loudly
+    CHECK_EQ(vd::sceVideodecDeleteDecoder(&ctrl), PS4_OK);
 }
 #endif
 

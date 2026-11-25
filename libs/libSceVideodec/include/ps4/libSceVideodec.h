@@ -52,6 +52,40 @@ struct Ctrl {
 };
 static_assert(sizeof(Ctrl) == 24);
 
+/// SceVideodecInputData (48 bytes): one access unit (Annex B).
+struct InputData {
+    uint64_t this_size;
+    const void* au_data;
+    uint64_t au_size;
+    uint64_t pts;
+    uint64_t dts;
+    uint64_t attached_data;
+};
+static_assert(sizeof(InputData) == 48);
+
+/// SceVideodecFrameBuffer (24 bytes): where a decoded picture goes.
+struct FrameBuffer {
+    uint64_t this_size;
+    void* data;
+    uint64_t size;
+};
+static_assert(sizeof(FrameBuffer) == 24);
+
+/// SceVideodecPictureInfo (112 bytes; the codec-specific tail is left zero).
+struct PictureInfo {
+    uint64_t this_size;
+    uint32_t is_valid;
+    uint32_t codec_type;
+    uint32_t frame_width;
+    uint32_t frame_pitch;
+    uint32_t frame_height;
+    uint32_t is_error_pic;
+    uint64_t pts;
+    uint64_t attached_data;
+    uint8_t codec_specific[64];
+};
+static_assert(sizeof(PictureInfo) == 112);
+
 /// Sizes the memory for `config`: small working areas (the host backend manages its own
 /// memory) and the NV12 frame size of the maximum resolution. Throws for wrong structure
 /// sizes, codecs other than H.264 and non-positive dimensions.
@@ -62,6 +96,16 @@ PS4_API int32_t sceVideodecQueryResourceInfo(const ConfigInfo* config, ResourceI
 PS4_API int32_t sceVideodecCreateDecoder(const ConfigInfo* config, const ResourceInfo* resource, Ctrl* ctrl);
 /// Destroys a decoder. Throws for an unknown handle.
 PS4_API int32_t sceVideodecDeleteDecoder(Ctrl* ctrl);
+/// Drops every picture held back (a seek) and restarts the stream.
+PS4_API int32_t sceVideodecReset(Ctrl* ctrl);
+/// Feeds one access unit. If a picture is ready, writes it to `frame` as linear NV12 (a luma
+/// plane of frame_height rows of frame_pitch bytes, then the interleaved chroma) and fills
+/// `picture` (is_valid 1, size, PTS and attached data of the access unit it came from);
+/// otherwise picture->is_valid is 0. At most one picture per call; the rest wait in order.
+/// Throws for unknown handles, wrong structure sizes and a frame buffer that is too small.
+PS4_API int32_t sceVideodecDecode(Ctrl* ctrl, const InputData* input, FrameBuffer* frame, PictureInfo* picture);
+/// End of stream: returns the pictures still held back one per call, then is_valid 0.
+PS4_API int32_t sceVideodecFlush(Ctrl* ctrl, FrameBuffer* frame, PictureInfo* picture);
 /// The backend a decoder runs on (for tests and diagnostics); "" for an unknown handle.
 PS4_API std::string decoder_backend(uint64_t handle);
 
