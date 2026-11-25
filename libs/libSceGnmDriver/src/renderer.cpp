@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "ps4/gcn_tiling.h"
 #include "render_state.hpp"
 #include "vk_device.hpp"
 
@@ -112,6 +113,29 @@ bool trace_textures() {
     return budget > 0 && budget-- > 0;
 }
 
+// PS4RL_DUMP_TEXTURES=<dir>: the raw memory of the first 64 distinct non-linear textures, as
+// tex_<base>_<w>x<h>_f<data format>_t<tiling index>_p<pitch>.bin (twice the linear size, for
+// padding), to study the PS4's tiling configuration offline.
+void dump_texture(uint64_t base, uint32_t w1, uint32_t w2, uint32_t w3, uint32_t w4) {
+    static const char* dir = std::getenv("PS4RL_DUMP_TEXTURES");
+    if (dir == nullptr || *dir == '\0') return;
+    static auto& done = *new std::set<uint64_t>();
+    if (done.size() >= 64 || !done.insert(base).second) return;
+    const uint32_t width = (w2 & 0x3FFFu) + 1, height = ((w2 >> 14) & 0x3FFFu) + 1, pitch = ((w4 >> 13) & 0x3FFFu) + 1;
+    const uint32_t dfmt = (w1 >> 20) & 0x3Fu, tile = (w3 >> 20) & 0x1Fu;
+    uint64_t bytes = uint64_t{std::max(pitch, width)} * height * 16 * 2;  // up to 16-byte elements
+    bytes = std::min<uint64_t>(bytes, 64ull << 20);
+    while (bytes > 4096 && !guest_readable(base, bytes)) bytes /= 2;
+    if (!guest_readable(base, bytes)) return;
+    char name[160];
+    std::snprintf(name, sizeof name, "%s/tex_%llx_%ux%u_f%u_t%u_p%u.bin", dir, static_cast<unsigned long long>(base), width,
+                  height, dfmt, tile, pitch);
+    if (FILE* f = std::fopen(name, "wb")) {
+        std::fwrite(reinterpret_cast<const void*>(static_cast<uintptr_t>(base)), 1, bytes, f);
+        std::fclose(f);
+    }
+}
+
 uint32_t source_value(const PreparedStage& st, const gcn::DwordSource& s) {
     return s.kind == gcn::DwordSource::Kind::UserData ? st.draw.user_data[s.index & 15] : st.words.at(s.index);
 }
@@ -145,46 +169,106 @@ struct Renderer::Impl {
     bool in_draw = false;      // a draw is allocating: the ring must not flush under it
     RendererStats stats;
     std::set<std::string> reasons;
-    // Textures uploaded from guest memory, re-read once per submission (video frames change).
+    // Textures from guest memory. Linear ones (video frames) are re-read once per submission;
+    // tiled ones are untiled once and kept (titles load them and leave them alone).
     struct Texture {
         VkImage image = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
         uint64_t epoch = ~0ull;
     };
-    std::map<std::tuple<uint64_t, uint32_t, uint32_t, uint32_t, uint32_t>, Texture> textures;  // base, w, h, format, pitch
+    std::map<std::tuple<uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, Texture> textures;  // base, w, h, format, pitch, tile
     uint64_t epoch = 0;  // submissions flushed
 
-    // A linear T# (tiling index 8) as a sampled image: rows of `pitch` texels from guest memory.
-    // Formats: 8, 8_8, 8_8_8_8 UNORM (data format 1, 3, 10).
-    VkImageView linear_texture(uint64_t base, uint32_t width, uint32_t height, uint32_t pitch, uint32_t dfmt, uint32_t nfmt) {
+    struct TexFormat {
         VkFormat format;
-        uint32_t bpp;
+        uint32_t element_bytes;  // per element: a texel, or a 4x4 block
+        uint32_t block;          // 1, or 4 for block-compressed formats
+    };
+
+    // T# data format [57:52] and number format [61:58] (ISA table 8.13) as a Vulkan format.
+    TexFormat texture_format(uint32_t dfmt, uint32_t nfmt) const {
+        const bool srgb = nfmt == 9, snorm = nfmt == 1, flt = nfmt == 7, uint_ = nfmt == 4, sint = nfmt == 5;
+        auto pick = [&](VkFormat un, VkFormat sn, VkFormat fl, VkFormat ui, VkFormat si, VkFormat sr) {
+            const VkFormat f = srgb ? sr : snorm ? sn : flt ? fl : uint_ ? ui : sint ? si : nfmt == 0 ? un : VK_FORMAT_UNDEFINED;
+            if (f == VK_FORMAT_UNDEFINED) {
+                throw std::runtime_error("texture format " + std::to_string(dfmt) + "/" + std::to_string(nfmt) + " is not rendered yet");
+            }
+            return f;
+        };
+        const VkFormat none = VK_FORMAT_UNDEFINED;
         switch (dfmt) {
-            case 1: format = VK_FORMAT_R8_UNORM, bpp = 1; break;
-            case 3: format = VK_FORMAT_R8G8_UNORM, bpp = 2; break;
-            case 10: format = VK_FORMAT_R8G8B8A8_UNORM, bpp = 4; break;
-            default: throw std::runtime_error("texture data format " + std::to_string(dfmt) + " is not rendered yet");
+            case 1: return {pick(VK_FORMAT_R8_UNORM, VK_FORMAT_R8_SNORM, none, VK_FORMAT_R8_UINT, VK_FORMAT_R8_SINT, VK_FORMAT_R8_SRGB), 1, 1};
+            case 2: return {pick(VK_FORMAT_R16_UNORM, VK_FORMAT_R16_SNORM, VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_UINT, VK_FORMAT_R16_SINT, none), 2, 1};
+            case 3: return {pick(VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_SNORM, none, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8G8_SRGB), 2, 1};
+            case 4: return {pick(none, none, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT, none), 4, 1};
+            case 5: return {pick(VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT, none), 4, 1};
+            case 10: return {pick(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, none, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_SRGB), 4, 1};
+            case 11: return {pick(none, none, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT, none), 8, 1};
+            case 12: return {pick(VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT, none), 8, 1};
+            case 14: return {pick(none, none, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_R32G32B32A32_SINT, none), 16, 1};
+            default: break;
         }
-        if (nfmt != 0) throw std::runtime_error("texture number format " + std::to_string(nfmt) + " is not rendered yet");
+        if (dfmt >= 35 && dfmt <= 39) {
+            if (!d.bc_textures) throw std::runtime_error("the GPU has no BC texture support");
+            switch (dfmt) {
+                case 35: return {pick(VK_FORMAT_BC1_RGBA_UNORM_BLOCK, none, none, none, none, VK_FORMAT_BC1_RGBA_SRGB_BLOCK), 8, 4};
+                case 36: return {pick(VK_FORMAT_BC2_UNORM_BLOCK, none, none, none, none, VK_FORMAT_BC2_SRGB_BLOCK), 16, 4};
+                case 37: return {pick(VK_FORMAT_BC3_UNORM_BLOCK, none, none, none, none, VK_FORMAT_BC3_SRGB_BLOCK), 16, 4};
+                case 38: return {pick(VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC4_SNORM_BLOCK, none, none, none, none), 8, 4};
+                default: return {pick(VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC5_SNORM_BLOCK, none, none, none, none), 16, 4};
+            }
+        }
+        throw std::runtime_error("texture data format " + std::to_string(dfmt) + " is not rendered yet");
+    }
+
+    // A 2D texture (level 0) from guest memory. Tiling index 8 is linear (rows of `pitch`
+    // texels); 13 is 1D thin (docs/gpu/tiling.md section 9.1, untiled on the CPU). These are
+    // the usual GFX7 table meanings (the spec's section 12), to be confirmed on screen.
+    VkImageView texture(uint64_t base, uint32_t width, uint32_t height, uint32_t pitch, uint32_t dfmt, uint32_t nfmt,
+                        uint32_t tile) {
+        if (tile != 8 && tile != 13) throw std::runtime_error("texture tiling index " + std::to_string(tile) + " is not rendered yet");
+        const TexFormat tf = texture_format(dfmt, nfmt);
         if (pitch < width) throw std::runtime_error("texture pitch below its width");
-        auto& t = textures[{base, width, height, static_cast<uint32_t>(format), pitch}];
+        auto& t = textures[{base, width, height, static_cast<uint32_t>(tf.format), pitch, tile}];
         if (t.image == VK_NULL_HANDLE) {
-            t.image = make_image(format, width, height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &t.view);
+            t.image = make_image(tf.format, width, height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &t.view);
             end_pass();
             to_general(t.image, VkClearColorValue{{0, 0, 0, 0}});
         }
-        if (t.epoch != epoch) {
-            const VkDeviceSize at = upload_guest(base, uint64_t{pitch} * height * bpp);
-            end_pass();  // copies run outside render passes
-            barrier();
-            VkBufferImageCopy copy{};
-            copy.bufferOffset = at;
-            copy.bufferRowLength = pitch;
-            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.imageExtent = {width, height, 1};
-            d.vkCmdCopyBufferToImage(cmd, ring, t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
-            t.epoch = epoch;
+        const bool linear = tile == 8;
+        if (t.epoch == epoch || (!linear && t.epoch != ~0ull)) return t.view;
+        // Elements: texels, or 4x4 blocks.
+        const uint32_t ew = (width + tf.block - 1) / tf.block, eh = (height + tf.block - 1) / tf.block;
+        const uint32_t ep = (pitch + tf.block - 1) / tf.block;
+        VkDeviceSize at;
+        uint32_t row_elements;
+        if (linear) {
+            at = upload_guest(base, uint64_t{ep} * eh * tf.element_bytes);
+            row_elements = ep;
+        } else {
+            gcn::tiling::Params p;
+            p.array_mode = 2;  // 1D_TILED_THIN1
+            p.micro = gcn::tiling::Micro::Thin;
+            p.element_bytes = tf.element_bytes;
+            p.pitch = (ep + 7) & ~7u;
+            p.height = (eh + 7) & ~7u;
+            const uint64_t bytes = gcn::tiling::surface_bytes(p);
+            if (!guest_readable(base, bytes)) throw std::runtime_error("texture memory is not readable");
+            std::vector<uint8_t> rows;
+            gcn::tiling::detile(p, reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base)), bytes, ew, eh, rows);
+            at = alloc(rows.size());
+            std::memcpy(ring_ptr + at, rows.data(), rows.size());
+            row_elements = ew;
         }
+        end_pass();  // copies run outside render passes
+        barrier();
+        VkBufferImageCopy copy{};
+        copy.bufferOffset = at;
+        copy.bufferRowLength = row_elements * tf.block;  // in texels
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {width, height, 1};
+        d.vkCmdCopyBufferToImage(cmd, ring, t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+        t.epoch = epoch;
         return t.view;
     }
 
@@ -563,14 +647,15 @@ struct Renderer::Impl {
                     const uint32_t tile = (w3 >> 20) & 0x1Fu, type = w3 >> 28;
                     if (rt != targets.end() && rt->first != drawing_to) {
                         view = rt->second.view;
-                    } else if (tile == 8 && type == 9 && b.descriptor.size() >= 8) {
+                    } else if ((tile == 8 || tile == 13) && type == 9 && b.descriptor.size() >= 8) {
                         // T#: width [77:64] + 1, height [91:78] + 1, pitch [154:141] + 1, data
                         // format [57:52], number format [61:58].
                         const uint32_t w4 = source_value(st, b.descriptor[4]);
-                        view = linear_texture(base, (w2 & 0x3FFFu) + 1, ((w2 >> 14) & 0x3FFFu) + 1, ((w4 >> 13) & 0x3FFFu) + 1,
-                                              (w1 >> 20) & 0x3Fu, (w1 >> 26) & 0xFu);
+                        view = texture(base, (w2 & 0x3FFFu) + 1, ((w2 >> 14) & 0x3FFFu) + 1, ((w4 >> 13) & 0x3FFFu) + 1,
+                                       (w1 >> 20) & 0x3Fu, (w1 >> 26) & 0xFu, tile);
                     } else {
                         ++stats.placeholder_textures;
+                        dump_texture(base, w1, w2, w3, b.descriptor.size() >= 8 ? source_value(st, b.descriptor[4]) : 0);
                     }
                     if (trace_textures()) {
                         // T#: width [77:64] + 1, height [91:78] + 1, data format [57:52], tiling

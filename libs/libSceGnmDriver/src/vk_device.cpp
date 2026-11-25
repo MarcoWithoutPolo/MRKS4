@@ -111,7 +111,13 @@ std::unique_ptr<Device> create() {
     qci.queueFamilyIndex = d->queue_family;
     qci.queueCount = 1;
     qci.pQueuePriorities = &priority;
+    // Block-compressed textures (BC1-BC5) are what titles mostly sample.
+    VkPhysicalDeviceFeatures supported{}, enabled{};
+    d->vkGetPhysicalDeviceFeatures(d->gpu, &supported);
+    enabled.textureCompressionBC = supported.textureCompressionBC;
+    d->bc_textures = supported.textureCompressionBC == VK_TRUE;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    dci.pEnabledFeatures = &enabled;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
     check(d->vkCreateDevice(d->gpu, &dci, nullptr, &d->device), "vkCreateDevice");

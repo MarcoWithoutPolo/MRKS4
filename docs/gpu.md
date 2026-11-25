@@ -144,8 +144,18 @@ First version:
   ring per submission (de-duplicated) until guest memory is imported directly
   (VK_EXT_external_memory_host); index data likewise. Images: a T# whose base is a render target
   drawn here samples that image (render to texture); a linear T# (tiling index 8, e.g. video
-  frames our decoder writes) is uploaded row by row by its pitch; other images bind a magenta
-  placeholder until untiling (docs/gpu/tiling.md) and the PS4 tile-mode table are in place.
+  frames our decoder writes) is uploaded row by row by its pitch, once per submission; a 1D-thin
+  T# (tiling index 13) is untiled on the CPU with `include/ps4/gcn_tiling.h` (written from
+  docs/gpu/tiling.md only) and kept. Formats: 8, 16, 8_8, 32, 16_16, 8_8_8_8, 32_32,
+  16_16_16_16, 32_32_32_32 and BC1-BC5 (data formats 35-39, ISA table 8.13), with the number
+  formats that exist for them. Other images bind a magenta placeholder.
+- **PS4 tile indices.** Index 8 is linear aligned and 13 is 1D thin with the thin micro tile
+  order, as in AMD's usual GFX7 table (spec section 12). Shown by the test title's data: its
+  video frames (written linearly by our decoder) carry index 8, and a 1024x1024 BC1 texture
+  with index 13 decodes to a clean image with the spec's 1D address function and to stripes
+  when read linearly. 2D indices (10, 14) need the PS4's pipe and bank configuration, still
+  open (spec 15.9). `PS4RL_DUMP_TEXTURES=<dir>` writes the raw memory of placeholder textures
+  for such studies.
 - **Presenting**: a flip reads back the render target at the display buffer's address and hands
   the RGBA pixels to the VideoOut presenter (black when nothing was drawn there).
   `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 as PNG.

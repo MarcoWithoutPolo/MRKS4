@@ -21,6 +21,7 @@ namespace ps4::gnm::vk {
     X(vkGetPhysicalDeviceQueueFamilyProperties)   \
     X(vkGetPhysicalDeviceMemoryProperties)        \
     X(vkGetPhysicalDeviceFormatProperties)        \
+    X(vkGetPhysicalDeviceFeatures)                \
     X(vkEnumerateDeviceExtensionProperties)       \
     X(vkCreateDevice)                             \
     X(vkGetDeviceProcAddr)
@@ -89,6 +90,7 @@ struct Device {
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceMemoryProperties memory{};
     std::string name;
+    bool bc_textures = false;  // textureCompressionBC enabled
 
     /// A memory type index with `flags` among `bits`; throws when none fits.
     uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags flags) const;
