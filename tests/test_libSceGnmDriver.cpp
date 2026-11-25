@@ -197,6 +197,24 @@ TEST_CASE(sceGnmSetVsShader_writes_register_packets) {
     CHECK_THROWS_WITH(gd::sceGnmSetVsShader(cmd, 16, &vs, 0), "cannot pad");
 }
 
+TEST_CASE(sceGnmSetPsShader350_writes_register_packets) {
+    uint32_t cmd[40];
+    gd::PsStageRegisters ps{};
+    ps.spi_shader_pgm_lo = 0x777;
+    ps.spi_shader_col_format = 0x4;
+    ps.cb_shader_mask = 0xF;
+    CHECK_EQ(gd::sceGnmSetPsShader350(cmd, 40, &ps), PS4_OK);  // sceGnmSetPsShader350
+    CHECK_EQ(cmd[0], type3(kSetShReg, 5));
+    CHECK_EQ(cmd[1], 0x08u);  // SPI_SHADER_PGM_LO_PS
+    CHECK_EQ(cmd[2], 0x777u);
+    CHECK_EQ(cmd[7], 0x1C4u);  // SPI_SHADER_Z_FORMAT, then COL_FORMAT
+    CHECK_EQ(cmd[9], 0x4u);
+    CHECK_EQ(cmd[24], 0x08Fu);  // CB_SHADER_MASK
+    CHECK_EQ(cmd[25], 0xFu);
+    CHECK_EQ(cmd[26], type3(kNop, 13));  // padding to the 40 dwords the title reserves
+    CHECK_THROWS_WITH(gd::sceGnmSetPsShader350(cmd, 40, nullptr), "disabling");
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone

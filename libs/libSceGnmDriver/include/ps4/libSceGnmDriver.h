@@ -44,6 +44,21 @@ static_assert(sizeof(VsStageRegisters) == 28);
 /// (non-zero) throw: not modelled yet. Too little space throws.
 PS4_API int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier);
 
+/// The pixel-shader stage registers, in the order of the SDK's PS stage structure (to be
+/// checked against real shader headers in the rendering stage): program address low/high,
+/// resource words, depth / colour export formats, input enable / address, input control,
+/// barycentric control, depth-shader control, colour-output mask.
+struct PsStageRegisters {
+    uint32_t spi_shader_pgm_lo, spi_shader_pgm_hi, spi_shader_pgm_rsrc1, spi_shader_pgm_rsrc2;
+    uint32_t spi_shader_z_format, spi_shader_col_format;
+    uint32_t spi_ps_input_ena, spi_ps_input_addr, spi_ps_in_control, spi_baryc_cntl;
+    uint32_t db_shader_control, cb_shader_mask;
+};
+static_assert(sizeof(PsStageRegisters) == 48);
+/// Writes the PS registers (26 dwords of packets, then a NOP; titles reserve 40) and returns
+/// 0. A NULL stage (pixel shader disabled) throws: not modelled yet.
+PS4_API int32_t sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs);
+
 // ---- Asynchronous compute queues (src/compute_queue.cpp) ----
 inline constexpr uint32_t kComputePipes = 7;   // compute pipes a title may map
 inline constexpr uint32_t kQueuesPerPipe = 8;

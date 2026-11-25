@@ -85,6 +85,22 @@ int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegis
     return PS4_OK;
 }
 
+int32_t sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs) {
+    namespace pm4 = gnm::pm4;
+    if (regs == nullptr) throw std::runtime_error("sceGnmSetPsShader350: disabling the pixel shader is not modelled yet");
+    PacketWriter w("sceGnmSetPsShader350", cmd, num_dwords);
+    w.sh(pm4::kSpiShaderPgmLoPs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, regs->spi_shader_pgm_rsrc1,
+                                  regs->spi_shader_pgm_rsrc2});
+    w.context(pm4::kSpiShaderZFormat, {regs->spi_shader_z_format, regs->spi_shader_col_format});
+    w.context(pm4::kSpiPsInputEna, {regs->spi_ps_input_ena, regs->spi_ps_input_addr});
+    w.context(pm4::kSpiPsInControl, {regs->spi_ps_in_control});
+    w.context(pm4::kSpiBarycCntl, {regs->spi_baryc_cntl});
+    w.context(pm4::kDbShaderControl, {regs->db_shader_control});
+    w.context(pm4::kCbShaderMask, {regs->cb_shader_mask});
+    w.finish();
+    return PS4_OK;
+}
+
 uint32_t sceGnmDispatchInitDefaultHardwareState(uint32_t* cmd, uint32_t num_dwords) {
     return write_driver_packet("sceGnmDispatchInitDefaultHardwareState", cmd, num_dwords,
                                gnm::pm4::DriverCommand::ResetComputeState);
@@ -130,5 +146,11 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dword
     return ps4::guest_call<&gd::sceGnmSetVsShader>("sceGnmSetVsShader", cmd, num_dwords, regs, modifier);
 }
 PS4_REGISTER_NID("gAhCn6UiU4Y", "sceGnmSetVsShader", sceGnmSetVsShader);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dwords,
+                                                  const gd::PsStageRegisters* regs) {
+    return ps4::guest_call<&gd::sceGnmSetPsShader350>("sceGnmSetPsShader350", cmd, num_dwords, regs);
+}
+PS4_REGISTER_NID("5uFKckiJYRM", "sceGnmSetPsShader350", sceGnmSetPsShader350);
 
 }  // extern "C"

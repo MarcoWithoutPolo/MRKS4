@@ -89,6 +89,13 @@ inline constexpr uint32_t kSpiShaderPgmLoVs = 0x2C48;  // + HI_VS, RSRC1_VS, RSR
 inline constexpr uint32_t kSpiVsOutConfig = 0xA1B1;
 inline constexpr uint32_t kSpiShaderPosFormat = 0xA1C3;
 inline constexpr uint32_t kPaClVsOutCntl = 0xA207;
+inline constexpr uint32_t kSpiShaderPgmLoPs = 0x2C08;  // + HI_PS, RSRC1_PS, RSRC2_PS follow
+inline constexpr uint32_t kSpiShaderZFormat = 0xA1C4;  // + SPI_SHADER_COL_FORMAT
+inline constexpr uint32_t kSpiPsInputEna = 0xA1B3;     // + SPI_PS_INPUT_ADDR
+inline constexpr uint32_t kSpiPsInControl = 0xA1B6;
+inline constexpr uint32_t kSpiBarycCntl = 0xA1B8;
+inline constexpr uint32_t kDbShaderControl = 0xA203;
+inline constexpr uint32_t kCbShaderMask = 0xA08F;
 
 // Register ranges the driver commands reset (dword register indexes, inclusive begin, exclusive end).
 inline constexpr uint32_t kComputeShRegBegin = 0x2E00, kComputeShRegEnd = 0x2E80;
