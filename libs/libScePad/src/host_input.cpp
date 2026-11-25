@@ -41,17 +41,31 @@ struct XState {
     BYTE left_trigger, right_trigger;
     SHORT lx, ly, rx, ry;
 };
+struct XVibration {
+    WORD left_motor, right_motor;
+};
 using XInputGetStateFn = DWORD(WINAPI*)(DWORD, XState*);
+using XInputSetStateFn = DWORD(WINAPI*)(DWORD, XVibration*);
+
+HMODULE xinput_dll() {
+    static HMODULE m = [] {
+        for (const wchar_t* dll : {L"xinput1_4.dll", L"xinput9_1_0.dll"}) {
+            if (HMODULE h = LoadLibraryW(dll)) return h;
+        }
+        return static_cast<HMODULE>(nullptr);
+    }();
+    return m;
+}
 
 XInputGetStateFn xinput() {
-    static XInputGetStateFn fn = [] {
-        for (const wchar_t* dll : {L"xinput1_4.dll", L"xinput9_1_0.dll"}) {
-            if (HMODULE m = LoadLibraryW(dll)) {
-                return reinterpret_cast<XInputGetStateFn>(reinterpret_cast<void*>(GetProcAddress(m, "XInputGetState")));
-            }
-        }
-        return static_cast<XInputGetStateFn>(nullptr);
-    }();
+    static XInputGetStateFn fn = xinput_dll() == nullptr ? nullptr
+        : reinterpret_cast<XInputGetStateFn>(reinterpret_cast<void*>(GetProcAddress(xinput_dll(), "XInputGetState")));
+    return fn;
+}
+
+XInputSetStateFn xinput_set() {
+    static XInputSetStateFn fn = xinput_dll() == nullptr ? nullptr
+        : reinterpret_cast<XInputSetStateFn>(reinterpret_cast<void*>(GetProcAddress(xinput_dll(), "XInputSetState")));
     return fn;
 }
 
@@ -121,6 +135,19 @@ HostPad from_xinput(uint16_t b, uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, 
     p.rx = axis(rx, false);
     p.ry = axis(ry, true);
     return p;
+}
+
+void set_host_vibration(uint8_t large, uint8_t small) {
+    if (headless()) return;
+#if defined(_WIN32)
+    if (XInputSetStateFn set = xinput_set()) {
+        XVibration v{static_cast<WORD>(large * 257), static_cast<WORD>(small * 257)};
+        set(0, &v);  // fails harmlessly when no controller is connected
+    }
+#else
+    (void)large;
+    (void)small;
+#endif
 }
 
 HostPad read_host_pad() {

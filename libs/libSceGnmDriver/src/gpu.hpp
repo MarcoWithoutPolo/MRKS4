@@ -34,6 +34,8 @@ public:
     /// Register file value (dword register index, e.g. 0xA000 + n for context registers).
     uint32_t reg(uint32_t index) const { return regs_.at(index); }
     uint64_t draws_skipped() const { return draws_skipped_; }
+    /// Index size of indexed draws: 0 = 16-bit, 1 = 32-bit (INDEX_TYPE).
+    uint32_t index_type() const { return index_type_; }
     uint64_t dispatches_skipped() const { return dispatches_skipped_; }
 
 private:
@@ -52,6 +54,7 @@ private:
     uint32_t interrupt_source_;
     std::vector<uint32_t> regs_;
     uint64_t draws_skipped_ = 0;
+    uint32_t index_type_ = 0;
     uint64_t dispatches_skipped_ = 0;
     uint32_t current_op_ = 0;
 };

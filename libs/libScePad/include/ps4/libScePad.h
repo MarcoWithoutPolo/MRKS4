@@ -91,6 +91,16 @@ static_assert(sizeof(ControllerInformation) == 28);
 /// to 0..128), a locally connected standard pad. kErrorInvalidHandle; NULL throws.
 PS4_API int32_t scePadGetControllerInformation(int32_t handle, ControllerInformation* info);
 
+/// ScePadVibrationParam: large (low-frequency) and small (high-frequency) motor, 0..255.
+struct VibrationParam {
+    uint8_t large_motor, small_motor;
+};
+/// Sets the rumble: an XInput controller's left / right motors get the large / small values;
+/// without a controller nothing moves. The values are kept with the port (pad_vibration).
+/// kErrorInvalidHandle; NULL throws.
+PS4_API int32_t scePadSetVibration(int32_t handle, const VibrationParam* param);
+PS4_API VibrationParam pad_vibration(int32_t handle);
+
 /// The controller state now: the first XInput controller, else the keyboard (while a window
 /// of the process has focus); idle with PS4RL_HEADLESS=1. The pad is always connected (the
 /// keyboard stands in for it); there are no motion sensors (identity orientation, no

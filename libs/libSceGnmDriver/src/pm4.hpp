@@ -21,6 +21,7 @@ inline constexpr uint32_t kType2Filler = 0x80000000u;
 
 // IT opcodes (type-3 packets).
 inline constexpr uint32_t kNop = 0x10;
+inline constexpr uint32_t kIndexType = 0x2A;  // body: 0 = 16-bit, 1 = 32-bit indices
 inline constexpr uint32_t kDrawIndexAuto = 0x2D;
 inline constexpr uint32_t kIndirectBufferConst = 0x33;
 inline constexpr uint32_t kWriteData = 0x37;

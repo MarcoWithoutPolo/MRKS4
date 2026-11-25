@@ -18,6 +18,7 @@ std::mutex g_lock;
 bool g_initialized = false;
 bool g_open = false;
 ps4::libScePad::PadColor g_light_bar{};
+ps4::libScePad::VibrationParam g_vibration{};
 
 }  // namespace
 
@@ -50,7 +51,25 @@ int32_t scePadClose(int32_t handle) {
     if (handle != kMainPadHandle || !g_open) return kErrorInvalidHandle;
     g_open = false;
     g_light_bar = {};
+    g_vibration = {};
+    padinput::set_host_vibration(0, 0);  // a closed port stops rumbling
     return PS4_OK;
+}
+
+int32_t scePadSetVibration(int32_t handle, const VibrationParam* param) {
+    if (param == nullptr) throw std::invalid_argument("scePadSetVibration: null param");
+    {
+        const std::lock_guard<std::mutex> guard(g_lock);
+        if (handle != kMainPadHandle || !g_open) return kErrorInvalidHandle;
+        g_vibration = *param;
+    }
+    padinput::set_host_vibration(param->large_motor, param->small_motor);
+    return PS4_OK;
+}
+
+VibrationParam pad_vibration(int32_t handle) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    return handle == kMainPadHandle && g_open ? g_vibration : VibrationParam{};
 }
 
 int32_t scePadSetLightBar(int32_t handle, const PadColor* color) {
@@ -148,6 +167,11 @@ PS4_API int32_t PS4_SYSV_ABI scePadGetControllerInformation(int32_t handle,
                                                                             info);
 }
 PS4_REGISTER_NID("gjP9-KQzoUk", "scePadGetControllerInformation", scePadGetControllerInformation);
+
+PS4_API int32_t PS4_SYSV_ABI scePadSetVibration(int32_t handle, const ps4::libScePad::VibrationParam* param) {
+    return ps4::guest_call<&ps4::libScePad::scePadSetVibration>("scePadSetVibration", handle, param);
+}
+PS4_REGISTER_NID("yFVnOdGxvZY", "scePadSetVibration", scePadSetVibration);
 
 }  // extern "C"
 

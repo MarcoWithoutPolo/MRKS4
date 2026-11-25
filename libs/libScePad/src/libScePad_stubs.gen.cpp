@@ -25,6 +25,3 @@ PS4_REGISTER_STUB("clVvL4ZDntw", "scePadSetMotionSensorState", scePadSetMotionSe
 namespace { int64_t impl_scePadSetTiltCorrectionState() { PS4_UNIMPLEMENTED("libScePad", "scePadSetTiltCorrectionState", "vDLMoJLde8I"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePadSetTiltCorrectionState() { return ::ps4::guest_call<&impl_scePadSetTiltCorrectionState>("scePadSetTiltCorrectionState"); }
 PS4_REGISTER_STUB("vDLMoJLde8I", "scePadSetTiltCorrectionState", scePadSetTiltCorrectionState);
-namespace { int64_t impl_scePadSetVibration() { PS4_UNIMPLEMENTED("libScePad", "scePadSetVibration", "yFVnOdGxvZY"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePadSetVibration() { return ::ps4::guest_call<&impl_scePadSetVibration>("scePadSetVibration"); }
-PS4_REGISTER_STUB("yFVnOdGxvZY", "scePadSetVibration", scePadSetVibration);

@@ -86,6 +86,20 @@ TEST_CASE(scePadGetControllerInformation_describes_a_local_dualshock) {
     CHECK_EQ(pad::scePadClose(h), PS4_OK);
 }
 
+TEST_CASE(scePadSetVibration_is_kept_with_the_port) {
+    set_headless(true);
+    CHECK_EQ(pad::scePadInit(), PS4_OK);
+    const int32_t h = pad::scePadOpen(1, pad::kPortTypeStandard, 0, nullptr);
+    const pad::VibrationParam v{200, 40};
+    CHECK_EQ(pad::scePadSetVibration(h, &v), PS4_OK);  // scePadSetVibration
+    CHECK_EQ(int{pad::pad_vibration(h).large_motor}, 200);
+    CHECK_EQ(int{pad::pad_vibration(h).small_motor}, 40);
+    CHECK_EQ(pad::scePadSetVibration(h + 1, &v), pad::kErrorInvalidHandle);
+    CHECK_THROWS_WITH(pad::scePadSetVibration(h, nullptr), "null param");
+    CHECK_EQ(pad::scePadClose(h), PS4_OK);
+    CHECK_EQ(int{pad::pad_vibration(h).large_motor}, 0);
+}
+
 TEST_CASE(xinput_maps_onto_the_dualshock_layout) {
     // A + LB + Start + D-pad up, left trigger half way, left stick full right and up.
     const pad::HostPadState s = pad::map_xinput_state(0x1000 | 0x0100 | 0x0010 | 0x0001, 128, 10, 32767, 32767, 0, -32768);

@@ -126,7 +126,7 @@
         7
       ],
       "libScePad": [
-        6,
+        7,
         7
       ],
       "libScePlayGo": [
@@ -171,6 +171,6 @@
       ]
     },
     "date": "2026-11-25",
-    "stopped_at": "libScePad::scePadSetVibration"
+    "stopped_at": "exit 0xC0000409"
   }
 }

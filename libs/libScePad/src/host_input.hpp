@@ -21,6 +21,10 @@ using HostPad = ps4::libScePad::HostPadState;
 /// The current state of the first XInput controller, else of the keyboard.
 HostPad read_host_pad();
 
+/// Sets the first XInput controller's rumble: large (low-frequency) and small (high-frequency)
+/// motor, 0..255. No effect without a controller or headless.
+void set_host_vibration(uint8_t large, uint8_t small);
+
 /// Maps an XInput state to a pad (exposed for tests): wButtons, triggers 0..255,
 /// thumbs -32768..32767 with y growing upwards.
 HostPad from_xinput(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger, int16_t lx, int16_t ly, int16_t rx,
