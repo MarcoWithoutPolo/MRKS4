@@ -53,7 +53,8 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
                       "UNIMPLEMENTED: libSceGnmDriver::sceGnmSubmitDone");
     std::size_t n = 0;
     const auto* t = ps4_libSceGnmDriver_nid_table(&n);
-    check_all_stubs(t, n, 41, "sceGnmSubmitDone", "yvZ73uQUqrk");
+    // 41 NIDs from the reference database plus 54 named in docs/nids_extra.csv (confirmed with tools/nid.py).
+    check_all_stubs(t, n, 95, "sceGnmSubmitDone", "yvZ73uQUqrk");
 }
 
 TEST_CASE(audio_out_stubs_fail_loudly) {
