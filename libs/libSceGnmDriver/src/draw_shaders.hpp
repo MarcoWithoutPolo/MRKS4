@@ -19,6 +19,7 @@ struct PreparedStage {
     const gcn::Translation* translation = nullptr;
     gcn::DrawValues draw;
     std::vector<uint32_t> words;
+    uint64_t program = 0;  // the program's content hash (shader dumps name it)
 };
 
 struct PreparedDraw {

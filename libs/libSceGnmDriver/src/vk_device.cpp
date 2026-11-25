@@ -119,6 +119,10 @@ std::unique_ptr<Device> create() {
     // Each render target has its own CB_BLENDn_CONTROL.
     enabled.independentBlend = supported.independentBlend;
     d->independent_blend = supported.independentBlend == VK_TRUE;
+    // S# MAX_ANISO_RATIO; cube arrays for array cube views.
+    enabled.samplerAnisotropy = supported.samplerAnisotropy;
+    d->anisotropy = supported.samplerAnisotropy == VK_TRUE;
+    enabled.imageCubeArray = supported.imageCubeArray;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pEnabledFeatures = &enabled;
     dci.queueCreateInfoCount = 1;

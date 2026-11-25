@@ -38,6 +38,14 @@ struct RendererStats {
     uint64_t reloaded_textures = 0; // tiled textures read again because their memory changed
 };
 
+/// PS4RL_GPU_PROFILE=1: GPU time per (vertex, pixel) program pair, named by the programs'
+/// content hashes (as in PS4RL_DUMP_SHADERS), most expensive first.
+struct ProgramTime {
+    uint64_t vs = 0, ps = 0;
+    double ms = 0;
+    uint64_t draws = 0;
+};
+
 class Renderer {
 public:
     /// The process's renderer, or null when rendering is off: PS4RL_HEADLESS or PS4RL_NO_RENDER
@@ -53,6 +61,8 @@ public:
     /// when nothing was drawn there. `bgra`: the buffer's memory order is B G R A.
     bool read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba);
     RendererStats stats() const;
+    /// The most expensive program pairs since the last call (empty unless PS4RL_GPU_PROFILE).
+    std::vector<ProgramTime> take_profile(std::size_t count);
 
     struct Impl;
     ~Renderer();

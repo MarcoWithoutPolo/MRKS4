@@ -73,6 +73,11 @@ void report_stats(const gnm::CommandProcessor& cp) {
         std::fprintf(stderr, "[ps4]   renderer memory: %llu images, %.0f MiB; textures evicted %llu, reloaded %llu\n",
                      static_cast<unsigned long long>(rs.images), rs.image_bytes / 1048576.0,
                      static_cast<unsigned long long>(rs.evicted_textures), static_cast<unsigned long long>(rs.reloaded_textures));
+        for (const gnm::ProgramTime& p : r->take_profile(6)) {
+            std::fprintf(stderr, "[ps4]   GPU time %.1f ms in %llu draws: vs_%016llx ps_%016llx\n", p.ms,
+                         static_cast<unsigned long long>(p.draws), static_cast<unsigned long long>(p.vs),
+                         static_cast<unsigned long long>(p.ps));
+        }
         last_r = rs;
     }
     for (const auto& [reason, draws] : sh.top_blockers) {

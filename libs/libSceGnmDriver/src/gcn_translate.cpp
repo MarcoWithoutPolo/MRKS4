@@ -1,4 +1,4 @@
-// GCN -> SPIR-V shader translation (see include/ps4/gcn_translate.h and docs/gpu.md).
+﻿// GCN -> SPIR-V shader translation (see include/ps4/gcn_translate.h and docs/gpu.md).
 //
 // Instruction semantics are those of AMD's Sea Islands ISA (chapter 13 descriptions); the
 // buffer address rule and descriptor fields are from its section 8 (V#: base [47:0], stride
@@ -186,8 +186,10 @@ private:
     uint32_t specialize(const Instruction& in, const DwordSource& source, uint32_t mask);
     uint32_t buffer_var(const Instruction& in, uint32_t sgpr);
     uint32_t load_dword(uint32_t buffer, uint32_t byte_offset);
-    uint32_t image_var(const Instruction& in, uint32_t sgpr);
-    uint32_t sampler_var(const Instruction& in, uint32_t sgpr);
+    uint32_t image_var(const Instruction& in, uint32_t sgpr, ImageView view, ImageComponent comp, bool depth,
+                       uint32_t* type);
+    uint32_t sampler_var(const Instruction& in, uint32_t sgpr, bool compare);
+    uint32_t vec(uint32_t component, const std::vector<uint32_t>& parts);
 
     // ---- instructions ----
     void scalar(const Instruction& in);
@@ -214,7 +216,7 @@ private:
     std::map<uint32_t, uint32_t> sgprs_, vgprs_;
     std::map<std::vector<uint32_t>, uint32_t> buffers_, images_, samplers_;  // descriptor sources -> variable
     std::map<uint32_t, uint32_t> inputs_, params_, colours_;
-    uint32_t position_ = 0, vertex_index_ = 0;
+    uint32_t position_ = 0, vertex_index_ = 0, frag_depth_ = 0;
     uint32_t runtime_array_ = 0;
     uint32_t next_binding_ = 1;
     std::optional<DwordSource> sources_[op::kSgprLast + 1];  // where each SGPR's value comes from
@@ -256,6 +258,25 @@ uint32_t Translator::specialize(const Instruction& in, const DwordSource& source
 }
 
 namespace {
+struct ImageDim {
+    spv::Dim dim;
+    uint32_t arrayed;
+    unsigned coords;  // address VGPRs of the body (coordinates, slice or face), without LOD
+    unsigned spatial; // coordinates that offsets and gradients apply to
+};
+ImageDim image_dim(ImageView v) {
+    switch (v) {
+        case ImageView::D1: return {spv::Dim1D, 0, 1, 1};
+        case ImageView::D2: return {spv::Dim2D, 0, 2, 2};
+        case ImageView::D3: return {spv::Dim3D, 0, 3, 3};
+        case ImageView::Cube: return {spv::DimCube, 0, 3, 2};
+        case ImageView::D1Array: return {spv::Dim1D, 1, 2, 1};
+        case ImageView::D2Array: return {spv::Dim2D, 1, 3, 2};
+        case ImageView::CubeArray: return {spv::DimCube, 1, 3, 2};
+    }
+    return {spv::Dim2D, 0, 2, 2};
+}
+
 std::vector<uint32_t> key_of(const std::vector<DwordSource>& words) {
     std::vector<uint32_t> key;
     for (const DwordSource& w : words) key.push_back((static_cast<uint32_t>(w.kind) << 24) | w.index);
@@ -291,24 +312,34 @@ uint32_t Translator::load_dword(uint32_t buffer, uint32_t byte_offset) {
     return m_.op(spv::OpLoad, u32_, {m_.op(spv::OpAccessChain, ptr, {buffer, u(0), index})});
 }
 
-uint32_t Translator::image_var(const Instruction& in, uint32_t sgpr) {
+uint32_t Translator::image_var(const Instruction& in, uint32_t sgpr, ImageView view, ImageComponent comp, bool depth,
+                               uint32_t* type_out) {
     const auto words = descriptor(in, sgpr, (in.flags & kFlagR128) ? 4 : 8, "image descriptor");
-    const auto it = images_.find(key_of(words));
+    const ImageDim id = image_dim(view);
+    const uint32_t ctype = comp == ImageComponent::Uint ? u32_ : comp == ImageComponent::Sint ? i32_ : f32_;
+    const uint32_t type = m_.type_image(ctype, id.dim, depth ? 1 : 0, id.arrayed, 0, 1, spv::ImageFormatUnknown);
+    *type_out = type;
+    if (id.dim == spv::Dim1D) m_.capability(spv::CapabilitySampled1D);
+    if (view == ImageView::CubeArray) m_.capability(spv::CapabilitySampledCubeArray);
+    auto key = key_of(words);  // one variable per descriptor and view
+    key.push_back((static_cast<uint32_t>(view) << 16) | (static_cast<uint32_t>(comp) << 8) | (depth ? 1u : 0u));
+    const auto it = images_.find(key);
     if (it != images_.end()) return it->second;
-    const uint32_t type = m_.type_image(f32_, spv::Dim2D, 0, 0, 0, 1, spv::ImageFormatUnknown);
     const uint32_t var = m_.variable(m_.type_pointer(spv::StorageClassUniformConstant, type), spv::StorageClassUniformConstant);
     const uint32_t binding = next_binding_++;
     m_.decorate(var, spv::DecorationDescriptorSet, {opt_.descriptor_set});
     m_.decorate(var, spv::DecorationBinding, {binding});
     m_.name(var, "image_s" + std::to_string(sgpr));
-    out_.bindings.push_back({ShaderBinding::Kind::Image, binding, sgpr, words});
-    images_.emplace(key_of(words), var);
+    out_.bindings.push_back({ShaderBinding::Kind::Image, binding, sgpr, words, view, comp, depth});
+    images_.emplace(key, var);
     return var;
 }
 
-uint32_t Translator::sampler_var(const Instruction& in, uint32_t sgpr) {
+uint32_t Translator::sampler_var(const Instruction& in, uint32_t sgpr, bool compare) {
     const auto words = descriptor(in, sgpr, 4, "sampler descriptor");
-    const auto it = samplers_.find(key_of(words));
+    auto key = key_of(words);  // a comparing sampler is its own binding
+    key.push_back(compare ? 1u : 0u);
+    const auto it = samplers_.find(key);
     if (it != samplers_.end()) return it->second;
     const uint32_t type = m_.type_sampler();
     const uint32_t var = m_.variable(m_.type_pointer(spv::StorageClassUniformConstant, type), spv::StorageClassUniformConstant);
@@ -316,8 +347,8 @@ uint32_t Translator::sampler_var(const Instruction& in, uint32_t sgpr) {
     m_.decorate(var, spv::DecorationDescriptorSet, {opt_.descriptor_set});
     m_.decorate(var, spv::DecorationBinding, {binding});
     m_.name(var, "sampler_s" + std::to_string(sgpr));
-    out_.bindings.push_back({ShaderBinding::Kind::Sampler, binding, sgpr, words});
-    samplers_.emplace(key_of(words), var);
+    out_.bindings.push_back({ShaderBinding::Kind::Sampler, binding, sgpr, words, ImageView::D2, ImageComponent::Float, compare});
+    samplers_.emplace(key, var);
     return var;
 }
 
@@ -823,7 +854,31 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         const uint32_t lo = ext(GLSLstd450FMin, f32_, {a, b}), hi = ext(GLSLstd450FMax, f32_, {a, b});
         return dst_f(in, ext(GLSLstd450FMax, f32_, {lo, ext(GLSLstd450FMin, f32_, {hi, c})}));
     }
-    if (name == "V_RCP_F32") return dst_f(in, fop(spv::OpFDiv, f(1.0f), F(0)));
+    if (name == "V_RCP_F32" || name == "V_RCP_IFLAG_F32") return dst_f(in, fop(spv::OpFDiv, f(1.0f), F(0)));
+    if (name == "V_CUBEID_F32" || name == "V_CUBESC_F32" || name == "V_CUBETC_F32" || name == "V_CUBEMA_F32") {
+        // Cube face of the direction (x, y, z): the major axis is z when |z| >= |x| and |y|,
+        // else y when |y| >= |x|, else x. ID: face 0..5 (+X -X +Y -Y +Z -Z); MA: 2 * major;
+        // SC / TC: the face's s and t before division (ISA, V_CUBE*).
+        const uint32_t x = F(0), y = F(1), z = F(2);
+        const uint32_t ax = ext(GLSLstd450FAbs, f32_, {x}), ay = ext(GLSLstd450FAbs, f32_, {y}), az = ext(GLSLstd450FAbs, f32_, {z});
+        const uint32_t zmaj = m_.op(spv::OpLogicalAnd, bool_, {m_.op(spv::OpFOrdGreaterThanEqual, bool_, {az, ax}),
+                                                              m_.op(spv::OpFOrdGreaterThanEqual, bool_, {az, ay})});
+        const uint32_t ymaj = m_.op(spv::OpFOrdGreaterThanEqual, bool_, {ay, ax});
+        auto neg = [&](uint32_t v) { return m_.op(spv::OpFOrdLessThan, bool_, {v, f(0.0f)}); };
+        auto minus = [&](uint32_t v) { return m_.op(spv::OpFNegate, f32_, {v}); };
+        uint32_t r;
+        if (name == "V_CUBEID_F32") {
+            r = select(zmaj, select(neg(z), f(5.0f), f(4.0f), f32_),
+                       select(ymaj, select(neg(y), f(3.0f), f(2.0f), f32_), select(neg(x), f(1.0f), f(0.0f), f32_), f32_), f32_);
+        } else if (name == "V_CUBEMA_F32") {
+            r = fop(spv::OpFMul, f(2.0f), select(zmaj, z, select(ymaj, y, x, f32_), f32_));
+        } else if (name == "V_CUBESC_F32") {
+            r = select(zmaj, select(neg(z), minus(x), x, f32_), select(ymaj, x, select(neg(x), z, minus(z), f32_), f32_), f32_);
+        } else {
+            r = select(zmaj, minus(y), select(ymaj, select(neg(y), minus(z), z, f32_), minus(y), f32_), f32_);
+        }
+        return dst_f(in, r);
+    }
     if (name == "V_RSQ_F32") return dst_f(in, ext(GLSLstd450InverseSqrt, f32_, {F(0)}));
     if (name == "V_SQRT_F32") return dst_f(in, ext(GLSLstd450Sqrt, f32_, {F(0)}));
     if (name == "V_EXP_F32") return dst_f(in, ext(GLSLstd450Exp2, f32_, {F(0)}));
@@ -1049,35 +1104,227 @@ void Translator::buffer_load(const Instruction& in, const std::string& name) {
     }
 }
 
+uint32_t Translator::vec(uint32_t component, const std::vector<uint32_t>& parts) {
+    if (parts.size() == 1) return parts[0];
+    return m_.op(spv::OpCompositeConstruct, m_.type_vector(component, static_cast<uint32_t>(parts.size())), parts);
+}
+
 void Translator::image(const Instruction& in, const std::string& name) {
-    if (name != "IMAGE_SAMPLE" && name != "IMAGE_SAMPLE_LZ") not_translated(in);
-    if (in.flags & (kFlagDa | kFlagTfe | kFlagLwe | kFlagUnorm)) not_translated(in, "array, unnormalized or TFE sampling");
-    const uint32_t image_type = m_.type_image(f32_, spv::Dim2D, 0, 0, 0, 1, spv::ImageFormatUnknown);
-    const uint32_t img = m_.op(spv::OpLoad, image_type, {image_var(in, in.srsrc)});
-    const uint32_t smp = m_.op(spv::OpLoad, m_.type_sampler(), {sampler_var(in, in.ssamp)});
-    const uint32_t combined = m_.op(spv::OpSampledImage, m_.type_sampled_image(image_type), {img, smp});
-    const uint32_t coord = m_.op(spv::OpCompositeConstruct, v2f_,
-                                 {to_f(m_.op(spv::OpLoad, u32_, {vgpr_var(in.vaddr)})),
-                                  to_f(m_.op(spv::OpLoad, u32_, {vgpr_var(in.vaddr + 1u)}))});
-    uint32_t texel;
-    if (name == "IMAGE_SAMPLE" && opt_.kind == ShaderKind::Pixel) {
-        texel = m_.op(spv::OpImageSampleImplicitLod, v4f_, {combined, coord});
-    } else {  // no derivatives outside pixel shaders: level 0
-        texel = m_.op(spv::OpImageSampleExplicitLod, v4f_, {combined, coord, spv::ImageOperandsLodMask, f(0.0f)});
+    auto fop = [&](spv::Op o, uint32_t a, uint32_t b) { return m_.op(o, f32_, {a, b}); };
+    // IMAGE_<op>[_C][_D|_CD][_B][_L|_LZ][_CL][_O]: depth compare, gradients, bias, explicit
+    // LOD or level 0, LOD clamp, texel offsets.
+    std::string base;
+    for (const char* b : {"IMAGE_SAMPLE", "IMAGE_GATHER4", "IMAGE_LOAD_MIP", "IMAGE_LOAD", "IMAGE_GET_RESINFO"}) {
+        if (name.rfind(b, 0) == 0) {
+            base = b;
+            break;
+        }
     }
-    uint32_t raw[4];
-    for (unsigned c = 0; c < 4; ++c) raw[c] = to_u(m_.op(spv::OpCompositeExtract, f32_, {texel, c}));
+    if (base.empty()) not_translated(in);
+    const bool sampling = base == "IMAGE_SAMPLE" || base == "IMAGE_GATHER4";
+    std::set<std::string> mods;
+    for (std::size_t at = base.size(); at < name.size();) {
+        if (name[at] != '_') not_translated(in);
+        const std::size_t end = name.find('_', at + 1);
+        const std::string mod = name.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
+        static const std::set<std::string> known = {"C", "D", "CD", "B", "L", "LZ", "CL", "O"};
+        if (!sampling || known.count(mod) == 0) not_translated(in);
+        mods.insert(mod);
+        at = end == std::string::npos ? name.size() : end;
+    }
+    const bool compare = mods.count("C") != 0, derivs = mods.count("D") + mods.count("CD") != 0, bias = mods.count("B") != 0,
+               lod = mods.count("L") != 0, lz = mods.count("LZ") != 0, clamp = mods.count("CL") != 0,
+               offset = mods.count("O") != 0;
+    if (in.flags & (kFlagTfe | kFlagLwe)) not_translated(in, "TFE / LWE");
+    if (sampling && (in.flags & kFlagUnorm)) not_translated(in, "unnormalized coordinates");
+
+    // The view and channel selects come from the T# (word 3: dst_sel [11:0], type [31:28];
+    // word 1: number format [29:26]), fixed for the draw.
+    ImageView view = ImageView::D2;
+    ImageComponent comp = ImageComponent::Float;
     uint32_t dst_sel = 04 | (05 << 3) | (06 << 6) | (07 << 9);  // R, G, B, A
     if (opt_.draw != nullptr) {
-        // T# word 3: dst_sel [11:0], type [31:28] (9 = 2D).
         const auto words = descriptor(in, in.srsrc, (in.flags & kFlagR128) ? 4 : 8, "image descriptor");
         const uint32_t w3 = specialize(in, words[3], 0xF0000FFFu);
-        if ((w3 >> 28) != 9) not_translated(in, "image type " + std::to_string(w3 >> 28));
+        switch (w3 >> 28) {
+            case 8: view = ImageView::D1; break;
+            case 9: view = ImageView::D2; break;
+            case 10: view = ImageView::D3; break;
+            case 11: view = ImageView::Cube; break;  // faces addressed by V_CUBEID's face number
+            case 12: view = ImageView::D1Array; break;
+            case 13: view = ImageView::D2Array; break;
+            default: not_translated(in, "image type " + std::to_string(w3 >> 28));
+        }
         dst_sel = w3 & 0xFFFu;
+        if (!sampling) {
+            const uint32_t nfmt = (specialize(in, words[1], 0x3C000000u) >> 26) & 0xFu;
+            comp = nfmt == 4 ? ImageComponent::Uint : nfmt == 5 ? ImageComponent::Sint : ImageComponent::Float;
+        }
+    }
+    const ImageDim id = image_dim(view);
+    const uint32_t ctype = comp == ImageComponent::Uint ? u32_ : comp == ImageComponent::Sint ? i32_ : f32_;
+    uint32_t image_type = 0;
+    const uint32_t var = image_var(in, in.srsrc, view, comp, compare, &image_type);
+    const uint32_t image_value = m_.op(spv::OpLoad, image_type, {var});
+    unsigned a = in.vaddr;
+    auto next_u = [&] { return m_.op(spv::OpLoad, u32_, {vgpr_var(a++)}); };
+    auto next_f = [&] { return to_f(next_u()); };
+    auto to_bits = [&](uint32_t value) {
+        return comp == ImageComponent::Float ? to_u(value) : comp == ImageComponent::Sint ? m_.op(spv::OpBitcast, u32_, {value}) : value;
+    };
+    uint32_t raw[4];
+    bool float_like = comp == ImageComponent::Float;
+
+    if (base == "IMAGE_GET_RESINFO") {
+        // Width, height, depth or slices, and the number of levels, at the level in vaddr.
+        m_.capability(spv::CapabilityImageQuery);
+        const uint32_t level = to_i(next_u());
+        const unsigned n = id.coords - (view == ImageView::Cube || view == ImageView::CubeArray ? 1 : 0) + (view == ImageView::CubeArray ? 1 : 0);
+        const uint32_t size = m_.op(spv::OpImageQuerySizeLod, n == 1 ? i32_ : m_.type_vector(i32_, n), {image_value, level});
+        for (unsigned c = 0; c < 3; ++c) {
+            raw[c] = c < n ? m_.op(spv::OpBitcast, u32_, {n == 1 ? size : m_.op(spv::OpCompositeExtract, i32_, {size, c})}) : u(1);
+        }
+        if (view == ImageView::Cube) raw[2] = u(6);
+        raw[3] = m_.op(spv::OpBitcast, u32_, {m_.op(spv::OpImageQueryLevels, i32_, {image_value})});
+        unsigned out = 0;
+        for (unsigned c = 0; c < 4; ++c) {
+            if ((in.dmask >> c) & 1u) write_vgpr(in.vdata + out++, raw[c]);
+        }
+        return;
+    }
+
+    if (!sampling) {
+        // IMAGE_LOAD[_MIP]: integer texel coordinates (and slice), then the level.
+        if (view == ImageView::Cube || view == ImageView::CubeArray) not_translated(in, "loads from cube images");
+        // Out of range (a coordinate past the level's size or slices, or a level past the
+        // last) reads 0, as on the GPU; the fetch itself uses clamped values.
+        m_.capability(spv::CapabilityImageQuery);
+        std::vector<uint32_t> coord;
+        for (unsigned i = 0; i < id.coords; ++i) coord.push_back(next_u());
+        const uint32_t levels = m_.op(spv::OpBitcast, u32_, {m_.op(spv::OpImageQueryLevels, i32_, {image_value})});
+        const uint32_t level_u = base == "IMAGE_LOAD_MIP" ? next_u() : u(0);
+        uint32_t inside = m_.op(spv::OpULessThan, bool_, {level_u, levels});
+        const uint32_t level = to_i(ext(GLSLstd450UMin, u32_, {level_u, m_.op(spv::OpISub, u32_, {levels, u(1)})}));
+        const unsigned n = id.coords;
+        const uint32_t size = m_.op(spv::OpImageQuerySizeLod, n == 1 ? i32_ : m_.type_vector(i32_, n), {image_value, level});
+        std::vector<uint32_t> clamped;
+        for (unsigned i = 0; i < n; ++i) {
+            const uint32_t extent = m_.op(spv::OpBitcast, u32_, {n == 1 ? size : m_.op(spv::OpCompositeExtract, i32_, {size, i})});
+            inside = m_.op(spv::OpLogicalAnd, bool_, {inside, m_.op(spv::OpULessThan, bool_, {coord[i], extent})});
+            clamped.push_back(to_i(ext(GLSLstd450UMin, u32_, {coord[i], m_.op(spv::OpISub, u32_, {extent, u(1)})})));
+        }
+        const uint32_t texel = m_.op(spv::OpImageFetch, m_.type_vector(ctype, 4),
+                                     {image_value, vec(i32_, clamped), spv::ImageOperandsLodMask, level});
+        for (unsigned c = 0; c < 4; ++c) {
+            raw[c] = select(inside, to_bits(m_.op(spv::OpCompositeExtract, ctype, {texel, c})), u(0), u32_);
+        }
+    } else {
+        // Sampling and gathers: address VGPRs are offset, bias, compare value, gradients,
+        // coordinates, then LOD or clamp.
+        const uint32_t offsets = offset ? next_u() : 0;
+        const uint32_t bias_value = bias ? next_f() : 0;
+        const uint32_t dref = compare ? next_f() : 0;
+        std::vector<uint32_t> ddx, ddy;
+        if (derivs) {
+            if (view == ImageView::Cube || view == ImageView::CubeArray) not_translated(in, "gradients on cube images");
+            for (unsigned i = 0; i < id.spatial; ++i) ddx.push_back(next_f());
+            for (unsigned i = 0; i < id.spatial; ++i) ddy.push_back(next_f());
+        }
+        std::vector<uint32_t> c;
+        for (unsigned i = 0; i < id.coords; ++i) c.push_back(next_f());
+        const uint32_t lod_value = lod ? next_f() : 0;
+        if (clamp) next_f();  // the LOD clamp is not applied (levels beyond 0 are not uploaded yet)
+        if (offset) {
+            // 6-bit signed texel offsets at bits [5:0], [13:8], [21:16]: added as a fraction of
+            // the level-0 size.
+            if (view == ImageView::Cube || view == ImageView::CubeArray) not_translated(in, "offsets on cube images");
+            m_.capability(spv::CapabilityImageQuery);
+            const unsigned n = id.coords;
+            const uint32_t size = m_.op(spv::OpImageQuerySizeLod, n == 1 ? i32_ : m_.type_vector(i32_, n), {image_value, m_.constant_i32(0)});
+            for (unsigned i = 0; i < id.spatial; ++i) {
+                const uint32_t shifted = m_.op(spv::OpShiftLeftLogical, u32_, {offsets, u(26 - 8 * i)});
+                const uint32_t off = m_.op(spv::OpShiftRightArithmetic, i32_, {to_i(shifted), m_.constant_i32(26)});
+                const uint32_t extent = n == 1 ? size : m_.op(spv::OpCompositeExtract, i32_, {size, i});
+                const uint32_t frac = fop(spv::OpFDiv, m_.op(spv::OpConvertSToF, f32_, {off}), m_.op(spv::OpConvertSToF, f32_, {extent}));
+                c[i] = fop(spv::OpFAdd, c[i], frac);
+            }
+        }
+        if (view == ImageView::Cube || view == ImageView::CubeArray) {
+            // (s, t, face) from V_CUBESC / V_CUBETC / V_CUBEID, with s and t in [1, 2]
+            // (sc / |ma| + 1.5): back to a direction for the face.
+            const uint32_t uu = fop(spv::OpFMul, fop(spv::OpFSub, c[0], f(1.5f)), f(2.0f));
+            const uint32_t vv = fop(spv::OpFMul, fop(spv::OpFSub, c[1], f(1.5f)), f(2.0f));
+            const uint32_t layer = view == ImageView::CubeArray ? ext(GLSLstd450Floor, f32_, {fop(spv::OpFMul, c[2], f(0.125f))}) : 0;
+            const uint32_t face_f = view == ImageView::CubeArray ? fop(spv::OpFSub, c[2], fop(spv::OpFMul, layer, f(8.0f))) : c[2];
+            const uint32_t face = m_.op(spv::OpConvertFToU, u32_, {ext(GLSLstd450RoundEven, f32_, {face_f})});
+            const uint32_t nu = m_.op(spv::OpFNegate, f32_, {uu}), nv = m_.op(spv::OpFNegate, f32_, {vv});
+            auto pick = [&](const uint32_t (&v)[6]) {
+                uint32_t r = v[5];
+                for (int k = 4; k >= 0; --k) r = select(m_.op(spv::OpIEqual, bool_, {face, u(static_cast<uint32_t>(k))}), v[k], r, f32_);
+                return r;
+            };
+            // Faces +X -X +Y -Y +Z -Z: (1,-v,-u) (-1,-v,u) (u,1,v) (u,-1,-v) (u,-v,1) (-u,-v,-1).
+            const uint32_t one = f(1.0f), mone = f(-1.0f);
+            const uint32_t x = pick({one, mone, uu, uu, uu, nu});
+            const uint32_t y = pick({nv, nv, one, mone, nv, nv});
+            const uint32_t z = pick({nu, uu, vv, nv, one, mone});
+            c = {x, y, z};
+            if (view == ImageView::CubeArray) c.push_back(layer);
+        }
+        const uint32_t coord = vec(f32_, c);
+        const uint32_t smp = m_.op(spv::OpLoad, m_.type_sampler(), {sampler_var(in, in.ssamp, compare)});
+        const uint32_t combined = m_.op(spv::OpSampledImage, m_.type_sampled_image(image_type), {image_value, smp});
+        const bool pixel = opt_.kind == ShaderKind::Pixel;
+        if (base == "IMAGE_GATHER4") {
+            // One channel (dmask) of the four texels of the footprint, in the order (0,1),
+            // (1,1), (1,0), (0,0) - Vulkan's too. The T# channel select picks the source.
+            unsigned ch = 0;
+            while (ch < 4 && ((in.dmask >> ch) & 1u) == 0) ++ch;
+            if (ch == 4 || (in.dmask & ~(1u << ch)) != 0) not_translated(in, "gather with dmask " + std::to_string(in.dmask));
+            const uint32_t sel = (dst_sel >> (3 * ch)) & 7u;
+            uint32_t texels;
+            if (compare) {
+                texels = m_.op(spv::OpImageDrefGather, v4f_, {combined, coord, dref});
+            } else if (sel >= 4) {
+                texels = m_.op(spv::OpImageGather, v4f_, {combined, coord, u(sel - 4)});
+            } else {
+                const uint32_t k = f(sel == 1 ? 1.0f : 0.0f);
+                texels = m_.op(spv::OpCompositeConstruct, v4f_, {k, k, k, k});
+            }
+            for (unsigned i = 0; i < 4; ++i) write_vgpr(in.vdata + i, to_u(m_.op(spv::OpCompositeExtract, f32_, {texels, i})));
+            return;
+        }
+        // Image operands: gradients, an explicit level (outside pixel shaders always), or the
+        // implicit level with an optional bias.
+        std::vector<uint32_t> operands;
+        bool explicit_lod = true;
+        if (derivs) {
+            operands = {spv::ImageOperandsGradMask, vec(f32_, ddx), vec(f32_, ddy)};
+        } else if (lod) {
+            operands = {spv::ImageOperandsLodMask, lod_value};
+        } else if (lz || !pixel) {
+            operands = {spv::ImageOperandsLodMask, bias && !lz ? bias_value : f(0.0f)};
+        } else {
+            explicit_lod = false;
+            if (bias) operands = {spv::ImageOperandsBiasMask, bias_value};
+        }
+        if (compare) {
+            std::vector<uint32_t> args{combined, coord, dref};
+            args.insert(args.end(), operands.begin(), operands.end());
+            const uint32_t r = to_u(m_.op(explicit_lod ? spv::OpImageSampleDrefExplicitLod : spv::OpImageSampleDrefImplicitLod, f32_, args));
+            raw[0] = raw[1] = raw[2] = raw[3] = r;
+            dst_sel = 04 | (04 << 3) | (04 << 6) | (04 << 9);
+        } else {
+            std::vector<uint32_t> args{combined, coord};
+            args.insert(args.end(), operands.begin(), operands.end());
+            const uint32_t texel = m_.op(explicit_lod ? spv::OpImageSampleExplicitLod : spv::OpImageSampleImplicitLod, v4f_, args);
+            for (unsigned ch = 0; ch < 4; ++ch) raw[ch] = to_u(m_.op(spv::OpCompositeExtract, f32_, {texel, ch}));
+        }
+        float_like = true;
     }
     unsigned out = 0;
     for (unsigned c = 0; c < 4; ++c) {
-        if ((in.dmask >> c) & 1u) write_vgpr(in.vdata + out++, swizzle(raw, dst_sel, c, true));
+        if ((in.dmask >> c) & 1u) write_vgpr(in.vdata + out++, swizzle(raw, dst_sel, c, float_like));
     }
 }
 
@@ -1098,6 +1345,19 @@ void Translator::export_(const Instruction& in) {
         }
     } else {
         for (unsigned i = 0; i < 4; ++i) c[i] = (in.exp_en >> i) & 1u ? to_f(vg(in.exp_src[i])) : f(0.0f);
+    }
+    if (opt_.kind == ShaderKind::Pixel && target == 8) {
+        // MRTZ: R is the depth (G stencil and B the sample mask are not used yet).
+        if ((in.exp_en & 1u) == 0 || in.exp_compr) return;
+        if (frag_depth_ == 0) {
+            frag_depth_ = m_.variable(m_.type_pointer(spv::StorageClassOutput, f32_), spv::StorageClassOutput);
+            m_.decorate(frag_depth_, spv::DecorationBuiltIn, {spv::BuiltInFragDepth});
+            interface_.push_back(frag_depth_);
+        }
+        uint32_t depth = c[0];
+        if (dynamic_) depth = select(active(), depth, m_.op(spv::OpLoad, f32_, {frag_depth_}), f32_);
+        m_.op_void(spv::OpStore, {frag_depth_, depth});
+        return;
     }
     uint32_t value = m_.op(spv::OpCompositeConstruct, v4f_, {c[0], c[1], c[2], c[3]});
     uint32_t var = 0;
@@ -1217,6 +1477,14 @@ void Translator::emit_blocks(const std::vector<Instruction>& program) {
 
     const uint32_t pc = m_.local_variable(m_.type_pointer(spv::StorageClassFunction, u32_));
     m_.op_void(spv::OpStore, {pc, u(0)});
+    // Blocks run, capped: a program whose loop never ends here stops after kMaxBlocks instead
+    // of hanging the GPU (device lost). Loops can end only through data: the test title's
+    // tiled lighting walks a per-tile light list to its 0xFFFF end, and the lists are written
+    // by compute dispatches, which do not run yet. 8192 blocks is far above any real per-pixel
+    // loop seen so far (128 lights a tile).
+    constexpr uint32_t kMaxBlocks = 1u << 13;
+    const uint32_t runs = m_.local_variable(m_.type_pointer(spv::StorageClassFunction, u32_));
+    m_.op_void(spv::OpStore, {runs, u(0)});
     const uint32_t header = m_.id(), body = m_.id(), cont = m_.id(), merge = m_.id(), sw_merge = m_.id();
     std::vector<uint32_t> labels(starts.size());
     for (auto& l : labels) l = m_.id();
@@ -1275,7 +1543,10 @@ void Translator::emit_blocks(const std::vector<Instruction>& program) {
     m_.block(sw_merge);
     m_.op_void(spv::OpBranch, {cont});
     m_.block(cont);
-    const uint32_t done = m_.op(spv::OpIEqual, bool_, {m_.op(spv::OpLoad, u32_, {pc}), u(end)});
+    const uint32_t count = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpLoad, u32_, {runs}), u(1)});
+    m_.op_void(spv::OpStore, {runs, count});
+    const uint32_t done = m_.op(spv::OpLogicalOr, bool_, {m_.op(spv::OpIEqual, bool_, {m_.op(spv::OpLoad, u32_, {pc}), u(end)}),
+                                                         m_.op(spv::OpUGreaterThanEqual, bool_, {count, u(kMaxBlocks)})});
     m_.op_void(spv::OpBranchConditional, {done, merge, header});
     m_.block(merge);
 }
@@ -1376,6 +1647,7 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     } else {
         m_.entry_point(spv::ExecutionModelFragment, main, "main", interface_);
         m_.execution_mode(main, spv::ExecutionModeOriginUpperLeft);
+        if (frag_depth_ != 0) m_.execution_mode(main, spv::ExecutionModeDepthReplacing);
     }
     out_.spirv = m_.assemble();
     return std::move(out_);

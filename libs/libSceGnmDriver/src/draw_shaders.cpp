@@ -149,7 +149,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         std::vector<uint32_t> words;
         for (const auto& t : entries) {
             if (gcn::evaluate_loads(*t, draw, words, nullptr) && gcn::matches(*t, draw, words)) {
-                if (out != nullptr) *out = PreparedStage{t.get(), draw, std::move(words)};
+                if (out != nullptr) *out = PreparedStage{t.get(), draw, std::move(words), program.hash};
                 return true;
             }
         }
@@ -159,7 +159,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         if (out != nullptr) {
             std::vector<uint32_t> fresh;
             gcn::evaluate_loads(*entries.back(), draw, fresh, nullptr);
-            *out = PreparedStage{entries.back().get(), draw, std::move(fresh)};
+            *out = PreparedStage{entries.back().get(), draw, std::move(fresh), program.hash};
         }
         // PS4RL_DUMP_SPIRV=<dir>: every translation as <stage>_<address>_<n>.spv (check with spirv-val).
         if (const char* dir = std::getenv("PS4RL_DUMP_SPIRV"); dir != nullptr && *dir != '\0') {

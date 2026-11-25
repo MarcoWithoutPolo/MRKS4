@@ -262,8 +262,85 @@ TEST_CASE(image_descriptors_are_specialized) {
     CHECK_EQ(t.specializations.size(), 1u);
     CHECK_EQ(t.specializations[0].mask, 0xF0000FFFu);
     check_valid(t, "ps_swizzle");
-    draw.user_data[3] = 10u << 28;  // 3D
-    CHECK_THROWS_WITH(gcn::translate(program, o), "image type 10");
+    draw.user_data[3] = 14u << 28;  // 2D MSAA: not translated
+    CHECK_THROWS_WITH(gcn::translate(program, o), "image type 14");
+}
+
+namespace {
+bool has_opcode(const std::vector<uint32_t>& spirv, uint32_t opcode);  // below
+std::vector<uint32_t> mimg(uint32_t op, uint32_t dmask, uint32_t vdata, uint32_t vaddr) {
+    // T# in s[0:7], S# in s[8:11].
+    return {(0x3Cu << 26) | (op << 18) | (dmask << 8), (2u << 21) | (0u << 16) | (vdata << 8) | vaddr};
+}
+std::vector<uint32_t> vop3(uint32_t op, uint32_t vdst, uint32_t s0, uint32_t s1, uint32_t s2) {
+    return {(0x34u << 26) | (op << 17) | vdst, s0 | (s1 << 9) | (s2 << 18)};
+}
+// A pixel shader: v2, v3 = attribute 0 x, y; `body`; then v8..v11 exported to MRT 0.
+gcn::Translation image_shader(const std::vector<uint32_t>& body, uint32_t word1, uint32_t word3, const char* tag) {
+    std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 1, 0, 0), vintrp(0, 3, 0, 0, 1), vintrp(1, 3, 1, 0, 1)};
+    append(w, body);
+    append(w, exp(0, 0xF, false, true, {8, 9, 10, 11}));
+    w.push_back(kEndpgm);
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Pixel;
+    gcn::DrawValues draw;
+    draw.user_data[1] = word1;
+    draw.user_data[3] = word3;
+    o.draw = &draw;
+    auto t = gcn::translate(program, o);
+    check_valid(t, tag);
+    return t;
+}
+const gcn::ShaderBinding* find_binding(const gcn::Translation& t, gcn::ShaderBinding::Kind kind) {
+    for (const auto& b : t.bindings) {
+        if (b.kind == kind) return &b;
+    }
+    return nullptr;
+}
+constexpr uint32_t kRgba = 4u | (5u << 3) | (6u << 6) | (7u << 9);
+}  // namespace
+
+TEST_CASE(images_of_every_kind_translate) {
+    // Cube maps: V_CUBEID / SC / TC / MA of the direction (v2, v3, v3), then a sample at
+    // (sc, tc, face) on a cube T# (type 11).
+    std::vector<uint32_t> cube;
+    append(cube, vop3(325, 5, 256 + 2, 256 + 3, 256 + 3));  // v_cubesc_f32 v5
+    append(cube, vop3(326, 6, 256 + 2, 256 + 3, 256 + 3));  // v_cubetc_f32 v6
+    append(cube, vop3(324, 7, 256 + 2, 256 + 3, 256 + 3));  // v_cubeid_f32 v7
+    append(cube, vop3(327, 4, 256 + 2, 256 + 3, 256 + 3));  // v_cubema_f32 v4
+    append(cube, mimg(32, 0xF, 8, 5));                     // image_sample v[8:11], v[5:7]
+    const auto c = image_shader(cube, 0, (11u << 28) | kRgba, "ps_cube");
+    CHECK(find_binding(c, gcn::ShaderBinding::Kind::Image)->view == gcn::ImageView::Cube);
+
+    // Shadow maps: IMAGE_SAMPLE_C_LZ (compare value v2, coordinates v3, v4) on a 2D T#: a
+    // comparing sampler and a depth image.
+    const auto shadow = image_shader(mimg(47, 1, 8, 2), 0, (9u << 28) | kRgba, "ps_sample_c_lz");
+    CHECK(find_binding(shadow, gcn::ShaderBinding::Kind::Sampler)->compare);
+    CHECK(find_binding(shadow, gcn::ShaderBinding::Kind::Image)->compare);
+    CHECK(has_opcode(shadow.spirv, 90));  // OpImageSampleDrefExplicitLod
+
+    // IMAGE_LOAD_MIP of a uint texture (T# number format 4, word 1 [29:26]): a texel fetch.
+    const auto load = image_shader(mimg(1, 0xF, 8, 2), 4u << 26, (9u << 28) | kRgba, "ps_load_mip");
+    CHECK(find_binding(load, gcn::ShaderBinding::Kind::Image)->component == gcn::ImageComponent::Uint);
+    CHECK(has_opcode(load.spirv, 95));  // OpImageFetch
+
+    // IMAGE_GATHER4_LZ_O of the green channel, offsets in v2, coordinates v3, v4.
+    const auto gather = image_shader(mimg(87, 2, 8, 2), 0, (9u << 28) | kRgba, "ps_gather4_lz_o");
+    CHECK(has_opcode(gather.spirv, 96));  // OpImageGather
+
+    // 2D arrays, 3D and 1D images, and a size query.
+    image_shader(mimg(32, 0xF, 8, 2), 0, (13u << 28) | kRgba, "ps_2d_array");
+    image_shader(mimg(32, 0xF, 8, 2), 0, (10u << 28) | kRgba, "ps_3d");
+    image_shader(mimg(39, 0xF, 8, 2), 0, (8u << 28) | kRgba, "ps_1d");
+    image_shader(mimg(14, 0xF, 8, 2), 0, (9u << 28) | kRgba, "ps_get_resinfo");
+
+    // A depth export (MRTZ, target 8) next to the colour.
+    std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 0, 0, 0)};
+    append(w, exp(8, 1, false, false, {2}));
+    append(w, exp(0, 0xF, false, true, {2, 2, 2, 2}));
+    w.push_back(kEndpgm);
+    check_valid(translate_words(w, gcn::ShaderKind::Pixel), "ps_mrtz");
 }
 
 namespace {

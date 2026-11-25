@@ -18,8 +18,10 @@
 //
 // What is translated so far: straight-line programs (no branches; EXEC only copied, saved and
 // restored), the scalar and vector ALU instructions listed in docs/gpu.md, constant-buffer
-// loads (S_BUFFER_LOAD_*), typed and untyped buffer loads, IMAGE_SAMPLE on 2D images,
-// attribute interpolation and exports to position, parameters and colour targets. Anything
+// loads (S_BUFFER_LOAD_*), typed and untyped buffer loads, image sampling, gathers, loads and
+// size queries on 1D / 2D / 3D / cube images and arrays (with depth compare, bias, LOD,
+// gradients and offsets), attribute interpolation and exports to position, parameters, colour
+// targets and depth. Anything
 // else throws std::runtime_error naming the instruction, so a draw that needs it is skipped
 // loudly rather than drawn wrong.
 
@@ -89,12 +91,22 @@ struct TranslateOptions {
 };
 
 /// A binding of a translated shader (in TranslateOptions::descriptor_set).
+/// How a shader views an image (from the T# type: 8 1D, 9 2D, 10 3D, 11 cube, 12 1D array,
+/// 13 2D array).
+enum class ImageView : uint8_t { D1, D2, D3, Cube, D1Array, D2Array, CubeArray };
+/// The component type an image is read as (float for sampling and float formats; T# number
+/// formats 4 uint and 5 sint for loads).
+enum class ImageComponent : uint8_t { Float, Uint, Sint };
+
 struct ShaderBinding {
     enum class Kind : uint8_t { Constants, Buffer, Image, Sampler };
     Kind kind;
     uint32_t binding;
     uint32_t sgpr;                         // first SGPR of the descriptor where it was used
     std::vector<DwordSource> descriptor;   // its words (4 for V# and S#, 8 for T#)
+    ImageView view = ImageView::D2;        // images
+    ImageComponent component = ImageComponent::Float;  // images
+    bool compare = false;                  // samplers: depth compare (S# DEPTH_COMPARE_FUNC); images: depth
 };
 
 struct Translation {

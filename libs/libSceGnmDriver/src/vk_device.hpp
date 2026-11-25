@@ -75,9 +75,14 @@ namespace ps4::gnm::vk {
     X(vkCmdDrawIndexed)               \
     X(vkCmdPipelineBarrier)           \
     X(vkCmdClearColorImage)           \
+    X(vkCmdClearDepthStencilImage)    \
     X(vkCmdClearAttachments)          \
     X(vkCmdCopyImageToBuffer)         \
-    X(vkCmdCopyBufferToImage)
+    X(vkCmdCopyBufferToImage)         \
+    X(vkCreateQueryPool)              \
+    X(vkCmdResetQueryPool)            \
+    X(vkCmdWriteTimestamp)            \
+    X(vkGetQueryPoolResults)
 
 /// The loaded device. Every function pointer of the lists above is a member.
 struct Device {
@@ -98,6 +103,7 @@ struct Device {
     std::string name;
     bool bc_textures = false;  // textureCompressionBC enabled
     bool independent_blend = false;  // independentBlend enabled
+    bool anisotropy = false;         // samplerAnisotropy enabled
 
     /// A memory type index with `flags` among `bits`; throws when none fits.
     uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags flags) const;

@@ -8,6 +8,7 @@
 #include "renderer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -34,6 +35,7 @@ constexpr uint32_t kMaxSets = 16384;
 struct Target {
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
+    VkImageView array_view = VK_NULL_HANDLE;  // a one-slice 2D-array view, made when a shader asks
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkDeviceSize bytes = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
@@ -204,7 +206,12 @@ struct Renderer::Impl {
         VkDescriptorPool descriptors = VK_NULL_HANDLE;
         bool pending = false;
         uint64_t epoch = 0;  // the submission it carries
+        VkQueryPool queries = VK_NULL_HANDLE;                   // PS4RL_GPU_PROFILE
+        std::vector<std::pair<uint64_t, uint64_t>> profiled;    // (vs, ps) per timestamp pair
     };
+    bool profiling = false;
+    std::map<std::pair<uint64_t, uint64_t>, ProgramTime> profile;
+    static constexpr uint32_t kProfiledDraws = 8192;  // per submission
     Slot slots[kSlots];
     uint32_t current = 0;
     // The current slot's objects.
@@ -261,8 +268,11 @@ struct Renderer::Impl {
         VkImageView view;
         VkDeviceMemory memory;
         VkFramebuffer framebuffer;
+        VkImageView view2;
     };
     std::vector<Retired> retired;
+    std::map<uint32_t, VkImageView> placeholders;            // view kind, component, depth
+    std::map<std::array<uint32_t, 5>, VkSampler> samplers;   // S# fields, compare
     uint64_t finished = 0;          // submissions below this one have finished
     VkDeviceSize texture_budget = 0;  // device memory textures may hold
     uint32_t allocation_budget = 0;   // memory allocations images may hold
@@ -316,20 +326,37 @@ struct Renderer::Impl {
         throw std::runtime_error("texture data format " + std::to_string(dfmt) + " is not rendered yet");
     }
 
-    // A 2D texture (level 0) from guest memory. Tiling index 8 is linear (rows of `pitch`
-    // texels); 13 is 1D thin (docs/gpu/tiling.md section 9.1, untiled on the CPU). These are
-    // the usual GFX7 table meanings (the spec's section 12), to be confirmed on screen.
-    VkImageView texture(uint64_t base, uint32_t width, uint32_t height, uint32_t pitch, uint32_t dfmt, uint32_t nfmt,
-                        uint32_t tile) {
+    // A texture from guest memory: level 0 of each slice or face, slices one after another.
+    // Tiling index 8 is linear (rows of `pitch` elements); 13 is 1D thin (docs/gpu/tiling.md
+    // section 9.1, untiled on the CPU). `w` is the T#: width [77:64] + 1, height [91:78] + 1,
+    // depth [140:128] + 1 (3D depth, or array slices), pitch [154:141] + 1, data format
+    // [57:52], number format [61:58], tiling index [116:120].
+    VkImageView texture(uint64_t base, const uint32_t w[8], gcn::ImageView vt) {
+        const uint32_t width = (w[2] & 0x3FFFu) + 1, pitch = ((w[4] >> 13) & 0x3FFFu) + 1;
+        const uint32_t dfmt = (w[1] >> 20) & 0x3Fu, nfmt = (w[1] >> 26) & 0xFu, tile = (w[3] >> 20) & 0x1Fu;
+        const uint32_t depth_field = (w[4] & 0x1FFFu) + 1;
         if (tile != 8 && tile != 13) throw std::runtime_error("texture tiling index " + std::to_string(tile) + " is not rendered yet");
         const TexFormat tf = texture_format(dfmt, nfmt);
         if (pitch < width) throw std::runtime_error("texture pitch below its width");
-        auto& t = textures[{base, width, height, static_cast<uint32_t>(tf.format), pitch, tile}];
+        const bool one_d = vt == gcn::ImageView::D1 || vt == gcn::ImageView::D1Array;
+        const uint32_t height = one_d ? 1 : ((w[2] >> 14) & 0x3FFFu) + 1;
+        uint32_t layers = 1, depth = 1;
+        switch (vt) {
+            case gcn::ImageView::D3: depth = depth_field; break;
+            case gcn::ImageView::Cube: layers = 6; break;
+            case gcn::ImageView::D1Array:
+            case gcn::ImageView::D2Array: layers = depth_field; break;
+            default: break;
+        }
+        if (layers > 2048 || depth > 2048) throw std::runtime_error("texture with more than 2048 slices");
+        const uint32_t slices = std::max(layers, depth);
+        auto& t = textures[{base, width, height, static_cast<uint32_t>(tf.format), pitch,
+                            tile | (static_cast<uint32_t>(vt) << 8) | (slices << 12)}];
         t.used = epoch;  // (before evicting: the new entry stays)
         if (t.image == VK_NULL_HANDLE) {
             evict_textures();
-            t.image = make_image(tf.format, width, height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &t.view,
-                                 &t.memory, &t.bytes);
+            t.image = make_image_ex(tf.format, width, height, depth, layers, vt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                    VK_IMAGE_ASPECT_COLOR_BIT, &t.view, &t.memory, &t.bytes);
             end_pass();
             to_general(t.image, nullptr);  // the upload below fills it (compressed images cannot be cleared)
         }
@@ -349,9 +376,11 @@ struct Renderer::Impl {
         const uint32_t ew = (width + tf.block - 1) / tf.block, eh = (height + tf.block - 1) / tf.block;
         const uint32_t ep = (pitch + tf.block - 1) / tf.block;
         VkDeviceSize at;
+        uint64_t slice_bytes;  // in the ring
         uint32_t row_elements;
         if (linear) {
-            at = upload_guest(base, uint64_t{ep} * eh * tf.element_bytes);
+            slice_bytes = uint64_t{ep} * eh * tf.element_bytes;
+            at = upload_guest(base, slice_bytes * slices);
             row_elements = ep;
         } else {
             gcn::tiling::Params p;
@@ -360,26 +389,151 @@ struct Renderer::Impl {
             p.element_bytes = tf.element_bytes;
             p.pitch = (ep + 7) & ~7u;
             p.height = (eh + 7) & ~7u;
-            const uint64_t bytes = gcn::tiling::surface_bytes(p);
+            const uint64_t source_slice = gcn::tiling::surface_bytes(p);
+            const uint64_t bytes = source_slice * slices;
             if (!guest_readable(base, bytes)) throw std::runtime_error("texture memory is not readable");
             t.source_bytes = bytes;
             t.fingerprint = fingerprint(base, bytes);
+            slice_bytes = uint64_t{ew} * eh * tf.element_bytes;
+            at = alloc(slice_bytes * slices);
             std::vector<uint8_t> rows;
-            gcn::tiling::detile(p, reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base)), bytes, ew, eh, rows);
-            at = alloc(rows.size());
-            std::memcpy(ring_ptr + at, rows.data(), rows.size());
+            for (uint32_t i = 0; i < slices; ++i) {
+                gcn::tiling::detile(p, reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base + i * source_slice)), source_slice,
+                                    ew, eh, rows);
+                std::memcpy(ring_ptr + at + i * slice_bytes, rows.data(), std::min<std::size_t>(rows.size(), slice_bytes));
+            }
             row_elements = ew;
         }
         end_pass();  // copies run outside render passes
         barrier();
-        VkBufferImageCopy copy{};
-        copy.bufferOffset = at;
-        copy.bufferRowLength = row_elements * tf.block;  // in texels
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {width, height, 1};
-        d.vkCmdCopyBufferToImage(cmd, ring, t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+        std::vector<VkBufferImageCopy> copies(slices);
+        for (uint32_t i = 0; i < slices; ++i) {
+            VkBufferImageCopy& copy = copies[i];
+            copy = {};
+            copy.bufferOffset = at + i * slice_bytes;
+            copy.bufferRowLength = row_elements * tf.block;  // in texels
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, layers > 1 ? i : 0, 1};
+            copy.imageOffset = {0, 0, depth > 1 ? static_cast<int32_t>(i) : 0};
+            copy.imageExtent = {width, height, 1};
+        }
+        d.vkCmdCopyBufferToImage(cmd, ring, t.image, VK_IMAGE_LAYOUT_GENERAL, slices, copies.data());
         t.epoch = epoch;
         return t.view;
+    }
+
+    // The component type a view of `f` reads as.
+    static gcn::ImageComponent component_of(VkFormat f) {
+        switch (f) {
+            case VK_FORMAT_R8_UINT: case VK_FORMAT_R16_UINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R32_UINT:
+            case VK_FORMAT_R16G16_UINT: case VK_FORMAT_A2B10G10R10_UINT_PACK32: case VK_FORMAT_R8G8B8A8_UINT:
+            case VK_FORMAT_R32G32_UINT: case VK_FORMAT_R16G16B16A16_UINT: case VK_FORMAT_R32G32B32A32_UINT:
+                return gcn::ImageComponent::Uint;
+            case VK_FORMAT_R8_SINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R32_SINT:
+            case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_R32G32_SINT:
+            case VK_FORMAT_R16G16B16A16_SINT: case VK_FORMAT_R32G32B32A32_SINT:
+                return gcn::ImageComponent::Sint;
+            default: return gcn::ImageComponent::Float;
+        }
+    }
+
+    // A render or depth target seen through a shader's view, or null when it cannot be (another
+    // view kind or component type, or a depth compare on a colour target).
+    VkImageView target_view(Target& t, gcn::ImageView vt, gcn::ImageComponent comp, bool compare) {
+        if ((compare && !t.depth) || component_of(t.format) != comp) return VK_NULL_HANDLE;
+        if (vt == gcn::ImageView::D2) return t.view;
+        if (vt != gcn::ImageView::D2Array) return VK_NULL_HANDLE;
+        if (t.array_view == VK_NULL_HANDLE) {
+            VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = t.image;
+            vci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            vci.format = t.format;
+            vci.subresourceRange = {static_cast<VkImageAspectFlags>(t.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1};
+            vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &t.array_view), "vkCreateImageView");
+        }
+        return t.array_view;
+    }
+
+    // A 1x1 stand-in for images not rendered yet: magenta (float), a depth of 1 (compare), or
+    // the integer equivalents, in every view kind.
+    VkImageView placeholder_for(gcn::ImageView vt, gcn::ImageComponent comp, bool depth) {
+        const uint32_t key = static_cast<uint32_t>(vt) | (static_cast<uint32_t>(comp) << 4) | (depth ? 1u << 8 : 0u);
+        const auto it = placeholders.find(key);
+        if (it != placeholders.end()) return it->second;
+        const VkFormat format = depth ? VK_FORMAT_D32_SFLOAT
+                                      : comp == gcn::ImageComponent::Uint ? VK_FORMAT_R8G8B8A8_UINT
+                                      : comp == gcn::ImageComponent::Sint ? VK_FORMAT_R8G8B8A8_SINT : VK_FORMAT_R8G8B8A8_UNORM;
+        const uint32_t layers = vt == gcn::ImageView::Cube || vt == gcn::ImageView::CubeArray ? 6 : 1;
+        VkImageView view;
+        const VkImage image = make_image_ex(format, 1, 1, 1, layers, vt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                            depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, &view);
+        end_pass();
+        if (depth) {
+            VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            ib.image = image;
+            ib.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};
+            d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
+            const VkClearDepthStencilValue one{1.0f, 0};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};
+            d.vkCmdClearDepthStencilImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, &one, 1, &range);
+        } else {
+            VkClearColorValue magenta{};
+            if (comp == gcn::ImageComponent::Float) magenta = VkClearColorValue{{1.0f, 0.0f, 1.0f, 1.0f}};
+            to_general(image, magenta);
+        }
+        barrier();
+        placeholders.emplace(key, view);
+        return view;
+    }
+
+    // A sampler from an S#: word 0 CLAMP_X/Y/Z [2:0] [5:3] [8:6], MAX_ANISO_RATIO [11:9],
+    // DEPTH_COMPARE_FUNC [14:12]; word 1 MIN_LOD [11:0], MAX_LOD [23:12] (4.8 fixed point);
+    // word 2 LOD_BIAS [13:0] (signed 5.8), XY_MAG_FILTER [21:20], XY_MIN_FILTER [23:22],
+    // MIP_FILTER [27:26]; word 3 BORDER_COLOR_TYPE [31:30] (SQ_IMG_SAMP_WORD0..3).
+    VkSampler sampler_for(const uint32_t v[4], bool compare) {
+        const std::array<uint32_t, 5> key{v[0] & 0x7FFFu, v[1] & 0xFFFFFFu, v[2] & 0x0FF03FFFu, v[3] & 0xC0000000u, compare ? 1u : 0u};
+        const auto it = samplers.find(key);
+        if (it != samplers.end()) return it->second;
+        auto address = [](uint32_t clamp) {
+            switch (clamp) {
+                case 0: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+                case 1: return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+                case 6:
+                case 7: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+                default: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;  // last texel / half border
+            }
+        };
+        VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        sci.addressModeU = address(v[0] & 7u);
+        sci.addressModeV = address((v[0] >> 3) & 7u);
+        sci.addressModeW = address((v[0] >> 6) & 7u);
+        sci.magFilter = ((v[2] >> 20) & 3u) == 0 || ((v[2] >> 20) & 3u) == 2 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        sci.minFilter = ((v[2] >> 22) & 3u) == 0 || ((v[2] >> 22) & 3u) == 2 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        sci.mipmapMode = ((v[2] >> 26) & 3u) == 2 ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        const uint32_t aniso = (v[0] >> 9) & 7u;
+        if (aniso > 0 && d.anisotropy) {
+            sci.anisotropyEnable = VK_TRUE;
+            sci.maxAnisotropy = std::min(static_cast<float>(1u << std::min(aniso, 4u)), d.properties.limits.maxSamplerAnisotropy);
+        }
+        sci.compareEnable = compare ? VK_TRUE : VK_FALSE;
+        sci.compareOp = static_cast<VkCompareOp>((v[0] >> 12) & 7u);  // SQ_TEX_DEPTH_COMPARE: VkCompareOp's order
+        sci.minLod = static_cast<float>(v[1] & 0xFFFu) / 256.0f;
+        sci.maxLod = std::max(sci.minLod, static_cast<float>((v[1] >> 12) & 0xFFFu) / 256.0f);
+        const int32_t bias = static_cast<int32_t>((v[2] & 0x3FFFu) << 18) >> 18;
+        const float limit = d.properties.limits.maxSamplerLodBias;
+        sci.mipLodBias = std::clamp(static_cast<float>(bias) / 256.0f, -limit, limit);
+        switch (v[3] >> 30) {
+            case 1: sci.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK; break;
+            case 2: sci.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE; break;
+            default: sci.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK; break;  // 3: a border table, not read yet
+        }
+        VkSampler sampler_out;
+        vk::check(d.vkCreateSampler(d.device, &sci, nullptr, &sampler_out), "vkCreateSampler");
+        samplers.emplace(key, sampler_out);
+        return sampler_out;
     }
 
     // FNV-1a over 64 words spread evenly across [base, base + bytes) (readable memory).
@@ -418,12 +572,12 @@ struct Renderer::Impl {
     }
 
     // Destroys an image once the GPU is done with it, with the framebuffers that use its view.
-    void retire(VkImage image, VkImageView view, VkDeviceMemory memory, VkDeviceSize bytes) {
-        retired.push_back({epoch, image, view, memory, VK_NULL_HANDLE});
+    void retire(VkImage image, VkImageView view, VkDeviceMemory memory, VkDeviceSize bytes, VkImageView view2 = VK_NULL_HANDLE) {
+        retired.push_back({epoch, image, view, memory, VK_NULL_HANDLE, view2});
         for (auto it = framebuffers.begin(); it != framebuffers.end();) {
             if (std::find(it->first.begin() + 2, it->first.end(), reinterpret_cast<uint64_t>(view)) != it->first.end()) {
                 if (open_fb == it->second) end_pass();
-                retired.push_back({epoch, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, it->second});
+                retired.push_back({epoch, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, it->second, VK_NULL_HANDLE});
                 it = framebuffers.erase(it);
             } else {
                 ++it;
@@ -443,6 +597,7 @@ struct Renderer::Impl {
             }
             if (r.framebuffer != VK_NULL_HANDLE) d.vkDestroyFramebuffer(d.device, r.framebuffer, nullptr);
             if (r.view != VK_NULL_HANDLE) d.vkDestroyImageView(d.device, r.view, nullptr);
+            if (r.view2 != VK_NULL_HANDLE) d.vkDestroyImageView(d.device, r.view2, nullptr);
             if (r.image != VK_NULL_HANDLE) d.vkDestroyImage(d.device, r.image, nullptr);
             if (r.memory != VK_NULL_HANDLE) d.vkFreeMemory(d.device, r.memory, nullptr);
         }
@@ -457,6 +612,10 @@ struct Renderer::Impl {
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vk::check(d.vkBeginCommandBuffer(cmd, &bi), "vkBeginCommandBuffer");
         recording = true;
+        if (profiling) {
+            d.vkCmdResetQueryPool(cmd, slots[current].queries, 0, kProfiledDraws * 2);
+            slots[current].profiled.clear();
+        }
     }
 
     void end_pass() {
@@ -492,6 +651,21 @@ struct Renderer::Impl {
         vk::check(d.vkResetFences(d.device, 1, &sl.fence), "vkResetFences");
         sl.pending = false;
         finished = std::max(finished, sl.epoch + 1);
+        if (profiling && !sl.profiled.empty()) {
+            std::vector<uint64_t> stamps(sl.profiled.size() * 2);
+            if (d.vkGetQueryPoolResults(d.device, sl.queries, 0, static_cast<uint32_t>(stamps.size()), stamps.size() * 8,
+                                        stamps.data(), 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+                const double period = d.properties.limits.timestampPeriod;
+                for (std::size_t k = 0; k < sl.profiled.size(); ++k) {
+                    ProgramTime& p = profile[sl.profiled[k]];
+                    p.vs = sl.profiled[k].first;
+                    p.ps = sl.profiled[k].second;
+                    p.ms += static_cast<double>(stamps[2 * k + 1] - stamps[2 * k]) * period / 1e6;
+                    ++p.draws;
+                }
+            }
+            sl.profiled.clear();
+        }
         destroy_retired();
     }
 
@@ -558,12 +732,22 @@ struct Renderer::Impl {
 
     VkImage make_image(VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags usage, VkImageView* view,
                        VkDeviceMemory* memory_out = nullptr, VkDeviceSize* bytes_out = nullptr) {
+        return make_image_ex(format, w, h, 1, 1, gcn::ImageView::D2, usage, VK_IMAGE_ASPECT_COLOR_BIT, view, memory_out, bytes_out);
+    }
+
+    // An image of `layers` slices (or `depth` for 3D) with one level, and a view of kind `vt`.
+    VkImage make_image_ex(VkFormat format, uint32_t w, uint32_t h, uint32_t depth, uint32_t layers, gcn::ImageView vt,
+                          VkImageUsageFlags usage, VkImageAspectFlags aspect, VkImageView* view,
+                          VkDeviceMemory* memory_out = nullptr, VkDeviceSize* bytes_out = nullptr) {
+        const bool one_d = vt == gcn::ImageView::D1 || vt == gcn::ImageView::D1Array;
+        const bool cube = vt == gcn::ImageView::Cube || vt == gcn::ImageView::CubeArray;
         VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        ici.imageType = VK_IMAGE_TYPE_2D;
+        ici.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+        ici.imageType = one_d ? VK_IMAGE_TYPE_1D : vt == gcn::ImageView::D3 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
         ici.format = format;
-        ici.extent = {w, h, 1};
+        ici.extent = {w, h, depth};
         ici.mipLevels = 1;
-        ici.arrayLayers = 1;
+        ici.arrayLayers = layers;
         ici.samples = VK_SAMPLE_COUNT_1_BIT;
         ici.tiling = VK_IMAGE_TILING_OPTIMAL;
         ici.usage = usage;
@@ -585,11 +769,14 @@ struct Renderer::Impl {
         ++stats.images;
         if (memory_out != nullptr) *memory_out = mem;
         if (bytes_out != nullptr) *bytes_out = req.size;
+        static const VkImageViewType types[] = {VK_IMAGE_VIEW_TYPE_1D, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_3D,
+                                                VK_IMAGE_VIEW_TYPE_CUBE, VK_IMAGE_VIEW_TYPE_1D_ARRAY, VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+                                                VK_IMAGE_VIEW_TYPE_CUBE_ARRAY};
         VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vci.image = image;
-        vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vci.viewType = types[static_cast<uint32_t>(vt)];
         vci.format = format;
-        vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vci.subresourceRange = {aspect, 0, 1, 0, layers};
         vk::check(d.vkCreateImageView(d.device, &vci, nullptr, view), "vkCreateImageView");
         return image;
     }
@@ -614,11 +801,11 @@ struct Renderer::Impl {
         ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         ib.image = image;
-        ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};
         d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
                                nullptr, 1, &ib);
         if (clear == nullptr) return;
-        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};
         d.vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, clear, 1, &range);
     }
 
@@ -700,7 +887,7 @@ struct Renderer::Impl {
         }
         // A target changing shape at the same address replaces the old image.
         if (it != targets.end()) {
-            retire(it->second.image, it->second.view, it->second.memory, it->second.bytes);
+            retire(it->second.image, it->second.view, it->second.memory, it->second.bytes, it->second.array_view);
             targets.erase(it);
         }
         Target t;
@@ -727,7 +914,7 @@ struct Renderer::Impl {
             return it->second;
         }
         if (it != depth_targets.end()) {
-            retire(it->second.image, it->second.view, it->second.memory, it->second.bytes);
+            retire(it->second.image, it->second.view, it->second.memory, it->second.bytes, it->second.array_view);
             depth_targets.erase(it);
         }
         Target t;
@@ -984,24 +1171,30 @@ struct Renderer::Impl {
                     const uint32_t w0 = source_value(st, b.descriptor[0]), w1 = source_value(st, b.descriptor[1]);
                     const uint64_t base = (w0 | (static_cast<uint64_t>(w1 & 0xFFu) << 32)) << 8;
                     const auto rt = targets.find(base);
-                    VkImageView view = placeholder_view;
+                    VkImageView view = VK_NULL_HANDLE;
                     const uint32_t w2 = source_value(st, b.descriptor[2]), w3 = source_value(st, b.descriptor[3]);
-                    const uint32_t tile = (w3 >> 20) & 0x1Fu, type = w3 >> 28;
+                    const uint32_t tile = (w3 >> 20) & 0x1Fu;
                     const bool written = std::find(drawing_to.begin(), drawing_to.end(), base) != drawing_to.end();
                     const auto dt = depth_targets.find(base);
                     if (rt != targets.end() && !written) {
-                        view = rt->second.view;
+                        view = target_view(rt->second, b.view, b.component, b.compare);
                     } else if (dt != depth_targets.end() && !written) {
-                        view = dt->second.view;  // a depth target sampled (shadow maps)
-                    } else if ((tile == 8 || tile == 13) && type == 9 && b.descriptor.size() >= 8) {
-                        // T#: width [77:64] + 1, height [91:78] + 1, pitch [154:141] + 1, data
-                        // format [57:52], number format [61:58].
-                        const uint32_t w4 = source_value(st, b.descriptor[4]);
-                        view = texture(base, (w2 & 0x3FFFu) + 1, ((w2 >> 14) & 0x3FFFu) + 1, ((w4 >> 13) & 0x3FFFu) + 1,
-                                       (w1 >> 20) & 0x3Fu, (w1 >> 26) & 0xFu, tile);
-                    } else {
+                        view = target_view(dt->second, b.view, b.component, b.compare);  // shadow maps
+                    } else if ((tile == 8 || tile == 13) && b.descriptor.size() >= 8 && !b.compare) {
+                        uint32_t tw[8];
+                        for (int k = 0; k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
+                        try {
+                            view = texture(base, tw, b.view);
+                        } catch (const std::runtime_error& e) {  // this texture only: the draw goes on
+                            if (reasons.size() < 64 && reasons.insert(e.what()).second) {
+                                std::fprintf(stderr, "[ps4] GPU: texture not rendered: %s\n", e.what());
+                            }
+                        }
+                    }
+                    if (view == VK_NULL_HANDLE) {
                         ++stats.placeholder_textures;
                         dump_texture(base, w1, w2, w3, b.descriptor.size() >= 8 ? source_value(st, b.descriptor[4]) : 0);
+                        view = placeholder_for(b.view, b.component, b.compare);
                     }
                     if (trace_textures()) {
                         // T#: width [77:64] + 1, height [91:78] + 1, data format [57:52], tiling
@@ -1017,11 +1210,14 @@ struct Renderer::Impl {
                     w.pImageInfo = &images[i];
                     break;
                 }
-                case gcn::ShaderBinding::Kind::Sampler:
-                    images[i] = {sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+                case gcn::ShaderBinding::Kind::Sampler: {
+                    uint32_t v[4];
+                    for (int k = 0; k < 4; ++k) v[k] = source_value(st, b.descriptor[k]);
+                    images[i] = {sampler_for(v, b.compare), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
                     w.pImageInfo = &images[i];
                     break;
+                }
             }
             writes.push_back(w);
         }
@@ -1177,11 +1373,18 @@ struct Renderer::Impl {
                                   p.ps.translation != nullptr ? 2 : 1, sets, 0, nullptr);
         d.vkCmdSetViewport(cmd, 0, 1, &v);
         d.vkCmdSetScissor(cmd, 0, 1, &scissor);
+        Slot& sl = slots[current];
+        const bool timed = profiling && sl.profiled.size() < kProfiledDraws;
+        if (timed) d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2));
         if (indexed) {
             d.vkCmdBindIndexBuffer(cmd, ring, index_at, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
             d.vkCmdDrawIndexed(cmd, index_count, std::max(call.instances, 1u), 0, 0, 0);
         } else {
             d.vkCmdDraw(cmd, call.count, std::max(call.instances, 1u), 0, 0);
+        }
+        if (timed) {
+            d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2 + 1));
+            sl.profiled.emplace_back(p.vs.program, p.ps.program);
         }
         ++stats.drawn;
     }
@@ -1260,6 +1463,7 @@ struct Renderer::Impl {
     }
 
     void init() {
+        if (const char* v = std::getenv("PS4RL_GPU_PROFILE")) profiling = *v != '\0' && *v != '0';
         // Textures may hold 40% of the largest device-local heap (render targets and the
         // driver need the rest), and images 3/4 of the driver's allocation limit.
         VkDeviceSize heap = 0;
@@ -1296,6 +1500,12 @@ struct Renderer::Impl {
             dpi.poolSizeCount = 4;
             dpi.pPoolSizes = sizes;
             vk::check(d.vkCreateDescriptorPool(d.device, &dpi, nullptr, &sl.descriptors), "vkCreateDescriptorPool");
+            if (profiling) {
+                VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                qpi.queryCount = kProfiledDraws * 2;
+                vk::check(d.vkCreateQueryPool(d.device, &qpi, nullptr, &sl.queries), "vkCreateQueryPool");
+            }
         }
         use_slot(0);
         VkDescriptorSetLayoutCreateInfo eci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -1310,6 +1520,7 @@ struct Renderer::Impl {
                                  &placeholder_view);
         begin();
         to_general(placeholder, VkClearColorValue{{1.0f, 0.0f, 1.0f, 1.0f}});
+        placeholders.emplace(static_cast<uint32_t>(gcn::ImageView::D2), placeholder_view);
         flush();
     }
 };
@@ -1372,4 +1583,15 @@ bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bo
 
 RendererStats Renderer::stats() const { return impl_->stats; }
 
+}  // namespace ps4::gnm
+
+namespace ps4::gnm {
+std::vector<ProgramTime> Renderer::take_profile(std::size_t count) {
+    std::vector<ProgramTime> out;
+    for (const auto& [key, t] : impl_->profile) out.push_back(t);
+    impl_->profile.clear();
+    std::sort(out.begin(), out.end(), [](const ProgramTime& a, const ProgramTime& b) { return a.ms > b.ms; });
+    if (out.size() > count) out.resize(count);
+    return out;
+}
 }  // namespace ps4::gnm

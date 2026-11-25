@@ -172,6 +172,19 @@ First version:
   when read linearly. 2D indices (10, 14) need the PS4's pipe and bank configuration, still
   open (spec 15.9). `PS4RL_DUMP_TEXTURES=<dir>` writes the raw memory of placeholder textures
   for such studies.
+- **Image views and samplers**: the T# type picks the view (1D, 2D, 3D, cube, 1D / 2D arrays);
+  layered textures upload every slice or face (level 0). Cube sampling takes the (s, t, face)
+  that V_CUBESC / V_CUBETC / V_CUBEID produce (s and t in [1, 2]) back to a direction.
+  Samplers are made from the S# (address modes, filters, anisotropy, LOD range and bias, border
+  type, depth compare for IMAGE_*_C); render and depth targets are sampled through 2D or
+  one-slice 2D-array views; anything else binds a 1x1 placeholder of the right view kind and
+  component type (magenta; depth 1.0 for compares). Image loads out of range read 0.
+- **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
+  hang the GPU. `PS4RL_GPU_PROFILE=1` adds the most expensive (vertex, pixel) program pairs to
+  the stats, named by the programs' hashes as in `PS4RL_DUMP_SHADERS`.
+- **Compute** dispatches do not run yet. The test title builds per-tile light lists with
+  them; its lighting pass walks those lists to an 0xFFFF end that is never written, so it
+  stops at the loop cap and the lit surfaces stay dark.
 - **Occlusion queries**: EVENT_WRITE ZPASS_DONE / PIXEL_PIPE_STAT_DUMP write 8 depth blocks'
   counts (bit 63 set), each larger than the last: pixels are not counted, so queried objects
   count as visible and are drawn.
