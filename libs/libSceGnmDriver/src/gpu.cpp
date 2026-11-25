@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 
@@ -16,6 +17,8 @@ namespace ps4::gnm {
 namespace {
 
 std::atomic<bool> g_errors_fatal{true};
+std::mutex g_gds_lock;
+uint8_t g_gds[pm4::kGdsBytes];
 
 std::string hex(uint64_t v) {
     char buf[24];
@@ -29,6 +32,7 @@ constexpr std::size_t kRegisterCount = 0x10000;
 }  // namespace
 
 void set_errors_fatal(bool fatal) { g_errors_fatal = fatal; }
+uint8_t* gds() { return g_gds; }
 bool errors_fatal() { return g_errors_fatal; }
 
 // ---- CommandProcessor --------------------------------------------------------
@@ -139,6 +143,44 @@ void CommandProcessor::driver_command(uint32_t command) {
     fail("unknown driver command " + std::to_string(command));
 }
 
+void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
+    if (n < 6) fail("DMA_DATA with " + std::to_string(n) + " body dwords");
+    const uint32_t control = body[0], command = body[5];
+    const uint32_t src_sel = (control >> 29) & 3u, dst_sel = (control >> 20) & 3u;
+    const uint32_t bytes = command & 0x1FFFFFu;
+    if ((command & ((1u << 26) | (1u << 27))) != 0) fail("DMA_DATA to or from registers is not modelled yet");
+    if ((command & (1u << 29)) != 0) fail("DMA_DATA without destination increment is not modelled yet");
+    if ((command & (1u << 28)) != 0 && src_sel != pm4::kDmaSrcData) {
+        fail("DMA_DATA without source increment is not modelled yet");
+    }
+    const uint64_t src = (static_cast<uint64_t>(body[2]) << 32) | body[1];
+    const uint64_t dst = (static_cast<uint64_t>(body[4]) << 32) | body[3];
+    uint8_t* out = nullptr;
+    std::unique_lock<std::mutex> gds_guard(g_gds_lock, std::defer_lock);
+    auto gds_range = [&](uint64_t offset, const char* what) {
+        if (offset > pm4::kGdsBytes || bytes > pm4::kGdsBytes - offset) {
+            fail(std::string("DMA_DATA ") + what + " GDS range " + hex(offset) + "+" + hex(bytes) + " is outside GDS");
+        }
+        if (!gds_guard.owns_lock()) gds_guard.lock();
+        return g_gds + offset;
+    };
+    switch (dst_sel) {
+        case pm4::kDmaDstAddress:
+        case pm4::kDmaDstAddressL2: out = gpu_pointer<uint8_t>(dst); break;
+        case pm4::kDmaDstGds: out = gds_range(dst, "destination"); break;
+        default: fail("DMA_DATA destination select " + std::to_string(dst_sel) + " is not modelled yet");
+    }
+    switch (src_sel) {
+        case pm4::kDmaSrcData:
+            for (uint32_t k = 0; k + 4 <= bytes; k += 4) std::memcpy(out + k, &body[1], 4);
+            if (bytes % 4 != 0) fail("DMA_DATA fill of " + std::to_string(bytes) + " bytes (not whole dwords)");
+            return;
+        case pm4::kDmaSrcAddress:
+        case pm4::kDmaSrcAddressL2: std::memmove(out, gpu_pointer<const uint8_t>(src), bytes); return;
+        case pm4::kDmaSrcGds: std::memmove(out, gds_range(src, "source"), bytes); return;
+    }
+}
+
 void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int depth) {
     switch (op) {
         case pm4::kNop:
@@ -193,12 +235,18 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             end_of_pipe((body[1] >> 29) & 7u, (body[1] >> 24) & 7u, address, body[4], body[5]);
             return;
         }
+        case pm4::kDmaData: dma_data(body, n); return;
         case pm4::kAcquireMem: return;  // cache invalidation: memory is coherent here
         case pm4::kSetConfigReg: set_regs(pm4::kConfigRegBase, body, n, "SET_CONFIG_REG"); return;
         case pm4::kSetContextReg: set_regs(pm4::kContextRegBase, body, n, "SET_CONTEXT_REG"); return;
         case pm4::kSetShReg: set_regs(pm4::kShRegBase, body, n, "SET_SH_REG"); return;
         case pm4::kSetUconfigReg: set_regs(pm4::kUconfigRegBase, body, n, "SET_UCONFIG_REG"); return;
-        default: fail("packet is not modelled yet");
+        default: {
+            std::string dump = "packet is not modelled yet; body:";
+            for (uint32_t k = 0; k < n && k < 12; ++k) dump += " " + hex(body[k]);
+            if (n > 12) dump += " ...";
+            fail(dump);
+        }
     }
 }
 

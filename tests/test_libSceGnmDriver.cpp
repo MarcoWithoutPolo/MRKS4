@@ -140,6 +140,34 @@ TEST_CASE(init_default_state_builders_write_packets_the_queue_runs) {
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
+TEST_CASE(dma_data_fills_and_copies_memory_and_gds) {
+    gd::set_gpu_errors_fatal(false);
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(3, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    static uint32_t src[4] = {1, 2, 3, 4}, dst[4] = {}, back[4] = {};
+    constexpr uint32_t kDma = 0x50, kSync = 1u << 31;
+    // The test title's packet: zero 512 bytes of GDS at 0x404 (SRC_SEL data, DST_SEL GDS).
+    ring.put({type3(kDma, 6), 0xc4104000u, 0, 0, 0x404, 0, 0x200});
+    // Fill GDS 0x10..0x20 with a pattern, copy memory -> GDS -> memory, and memory -> memory.
+    ring.put({type3(kDma, 6), kSync | (2u << 29) | (1u << 20), 0xA5A5A5A5u, 0, 0x10, 0, 16});
+    ring.put({type3(kDma, 6), kSync | (0u << 29) | (1u << 20), lo(src), hi(src), 0x20, 0, 16});
+    ring.put({type3(kDma, 6), kSync | (1u << 29) | (0u << 20), 0x20, 0, lo(back), hi(back), 16});
+    ring.put({type3(kDma, 6), kSync, lo(src), hi(src), lo(dst), hi(dst), 8});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(back[3], 4u);
+    CHECK_EQ(dst[0], 1u);
+    CHECK_EQ(dst[1], 2u);
+    CHECK_EQ(dst[2], 0u);  // 8 bytes only
+    ring.put({type3(kDma, 6), kSync | (2u << 29) | (1u << 20), 0, 0, 0xFFF0, 0, 64});  // past the end of GDS
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "outside GDS");
+    ring.put({type3(kDma, 6), kSync, lo(src), hi(src), 0x100, 0, 4 | (1u << 27)});  // to a register
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "registers");
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone

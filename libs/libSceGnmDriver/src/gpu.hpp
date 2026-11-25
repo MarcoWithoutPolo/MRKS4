@@ -40,6 +40,7 @@ private:
     void set_regs(uint32_t base, const uint32_t* body, uint32_t n, const char* what);
     void wait_reg_mem(const uint32_t* body, uint32_t n);
     void driver_command(uint32_t command);
+    void dma_data(const uint32_t* body, uint32_t n);
     void end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t address, uint32_t lo, uint32_t hi);
     [[noreturn]] void fail(const std::string& what) const;
 
@@ -80,6 +81,9 @@ private:
     std::exception_ptr error_;
     std::thread thread_;
 };
+
+/// The GPU's global data share (shared by every queue; see pm4::kGdsBytes). Tests read it.
+uint8_t* gds();
 
 /// Whether a GPU job failure aborts the process (default) like a guest-side failure, or is
 /// kept for wait_idle() to rethrow (unit tests).

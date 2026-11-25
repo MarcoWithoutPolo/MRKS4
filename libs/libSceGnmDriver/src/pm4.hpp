@@ -28,6 +28,7 @@ inline constexpr uint32_t kIndirectBuffer = 0x3F;
 inline constexpr uint32_t kEventWrite = 0x46;
 inline constexpr uint32_t kEventWriteEop = 0x47;
 inline constexpr uint32_t kReleaseMem = 0x49;
+inline constexpr uint32_t kDmaData = 0x50;
 inline constexpr uint32_t kAcquireMem = 0x58;
 inline constexpr uint32_t kSetConfigReg = 0x68;
 inline constexpr uint32_t kSetContextReg = 0x69;
@@ -46,6 +47,15 @@ inline constexpr uint32_t kWriteDstMemorySync = 1;
 inline constexpr uint32_t kWriteDstTcL2 = 2;
 inline constexpr uint32_t kWriteDstGds = 3;
 inline constexpr uint32_t kWriteDstMemoryAsync = 5;
+
+// DMA_DATA: control dword SRC_SEL bits 30:29, DST_SEL bits 21:20; command dword BYTE_COUNT
+// bits 20:0, SAS bit 26 / DAS bit 27 (register address space), SAIC bit 28 / DAIC bit 29 (no
+// address increment).
+inline constexpr uint32_t kDmaSrcAddress = 0, kDmaSrcGds = 1, kDmaSrcData = 2, kDmaSrcAddressL2 = 3;
+inline constexpr uint32_t kDmaDstAddress = 0, kDmaDstGds = 1, kDmaDstAddressL2 = 3;
+
+/// Global data share: on-chip memory shared by all queues (shader counters, append buffers).
+inline constexpr uint32_t kGdsBytes = 64 * 1024;
 
 // WAIT_REG_MEM control: FUNCTION bits 2:0, MEM_SPACE bit 4 (1 = memory).
 enum class Compare : uint32_t { Always = 0, Less = 1, LessEqual = 2, Equal = 3, NotEqual = 4, GreaterEqual = 5, Greater = 6 };
