@@ -65,6 +65,13 @@ inline constexpr uint32_t kDrawFlagPredicate = 1;
 /// Writes a DRAW_INDEX_AUTO packet (3 dwords, then a NOP; titles reserve 7) and returns 0.
 PS4_API int32_t sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count, uint32_t flags);
 
+/// Makes the GPU wait until no flip to display buffer `display_buffer_index` of the VideoOut
+/// port is pending, so it is safe to render into: one WAIT_REG_MEM on the buffer's
+/// flip-pending label (libSceVideoOut::flip_pending_label), 7 dwords. Returns 0. A port or
+/// buffer that does not exist throws.
+PS4_API int32_t sceGnmInsertWaitFlipDone(uint32_t* cmd, uint32_t num_dwords, int32_t video_out_handle,
+                                         uint32_t display_buffer_index);
+
 // ---- Asynchronous compute queues (src/compute_queue.cpp) ----
 inline constexpr uint32_t kComputePipes = 7;   // compute pipes a title may map
 inline constexpr uint32_t kQueuesPerPipe = 8;

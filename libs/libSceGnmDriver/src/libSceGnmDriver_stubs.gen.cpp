@@ -145,9 +145,6 @@ PS4_REGISTER_STUB("jiItzS6+22g", "sceGnmInsertSetMarker", sceGnmInsertSetMarker)
 namespace { int64_t impl_sceGnmInsertThreadTraceMarker() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmInsertThreadTraceMarker", "URDgJcXhQOs"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmInsertThreadTraceMarker() { return ::ps4::guest_call<&impl_sceGnmInsertThreadTraceMarker>("sceGnmInsertThreadTraceMarker"); }
 PS4_REGISTER_STUB("URDgJcXhQOs", "sceGnmInsertThreadTraceMarker", sceGnmInsertThreadTraceMarker);
-namespace { int64_t impl_sceGnmInsertWaitFlipDone() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmInsertWaitFlipDone", "1qXLHIpROPE"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmInsertWaitFlipDone() { return ::ps4::guest_call<&impl_sceGnmInsertWaitFlipDone>("sceGnmInsertWaitFlipDone"); }
-PS4_REGISTER_STUB("1qXLHIpROPE", "sceGnmInsertWaitFlipDone", sceGnmInsertWaitFlipDone);
 namespace { int64_t impl_sceGnmIsUserPaEnabled() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmIsUserPaEnabled", "jg33rEKLfVs"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmIsUserPaEnabled() { return ::ps4::guest_call<&impl_sceGnmIsUserPaEnabled>("sceGnmIsUserPaEnabled"); }
 PS4_REGISTER_STUB("jg33rEKLfVs", "sceGnmIsUserPaEnabled", sceGnmIsUserPaEnabled);

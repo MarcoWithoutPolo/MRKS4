@@ -113,6 +113,10 @@ PS4_API int32_t sceVideoOutColorSettingsSetGamma_(ColorSettings* settings, float
 /// Applies colour settings to the port: the gamma is kept with the port and applied to frames
 /// once they are presented (GPU stage G2, docs/gpu.md). kErrorInvalidHandle; NULL / size throw.
 PS4_API int32_t sceVideoOutAdjustColor_(int32_t handle, const ColorSettings* settings, uint64_t size);
+/// The flip-pending label of display buffer `slot`: a word in memory the GPU can wait on.
+/// It is 1 while a flip to that buffer is queued and not yet on screen, and 0 otherwise (the
+/// display engine clears it, as on the console). NULL for a closed port or a bad slot.
+PS4_API volatile uint32_t* flip_pending_label(int32_t handle, int32_t slot);
 /// The port's current gamma (1.0 until adjusted).
 PS4_API float port_gamma(int32_t handle);
 /// Frames the port's window has shown so far (0 when headless or not open).

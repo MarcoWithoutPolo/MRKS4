@@ -8,6 +8,7 @@
 
 #include "pm4.hpp"
 #include "ps4/libSceGnmDriver.h"
+#include "ps4/libSceVideoOut.h"
 
 namespace {
 
@@ -72,6 +73,9 @@ private:
     uint32_t used_ = 0;
 };
 
+constexpr uint32_t kWaitMemoryEqual = 0x10u | 3u;  // WAIT_REG_MEM: MEM_SPACE memory, FUNCTION equal
+constexpr uint32_t kWaitPollInterval = 10;
+
 }  // namespace
 
 namespace ps4::libSceGnmDriver {
@@ -113,6 +117,24 @@ int32_t sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_c
     }
     PacketWriter w("sceGnmDrawIndexAuto", cmd, num_dwords);
     w.packet(pm4::kDrawIndexAuto, {index_count, pm4::kDrawInitiatorAutoIndex}, (flags & kDrawFlagPredicate) != 0);
+    w.finish();
+    return PS4_OK;
+}
+
+int32_t sceGnmInsertWaitFlipDone(uint32_t* cmd, uint32_t num_dwords, int32_t video_out_handle,
+                                 uint32_t display_buffer_index) {
+    namespace pm4 = gnm::pm4;
+    volatile uint32_t* label =
+        libSceVideoOut::flip_pending_label(video_out_handle, static_cast<int32_t>(display_buffer_index));
+    if (label == nullptr) {
+        throw std::invalid_argument("sceGnmInsertWaitFlipDone: video out handle " + std::to_string(video_out_handle) +
+                                    " buffer " + std::to_string(display_buffer_index) + " does not exist");
+    }
+    const auto address = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(label));
+    PacketWriter w("sceGnmInsertWaitFlipDone", cmd, num_dwords);
+    // Wait until the label is 0: no flip to this buffer is pending any more.
+    w.packet(pm4::kWaitRegMem, {kWaitMemoryEqual, static_cast<uint32_t>(address),
+                                static_cast<uint32_t>(address >> 32), 0, 0xFFFFFFFFu, kWaitPollInterval});
     w.finish();
     return PS4_OK;
 }
@@ -174,5 +196,12 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwo
     return ps4::guest_call<&gd::sceGnmDrawIndexAuto>("sceGnmDrawIndexAuto", cmd, num_dwords, index_count, flags);
 }
 PS4_REGISTER_NID("GGsn7jMTxw4", "sceGnmDrawIndexAuto", sceGnmDrawIndexAuto);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmInsertWaitFlipDone(uint32_t* cmd, uint32_t num_dwords, int32_t video_out_handle,
+                                                      uint32_t display_buffer_index) {
+    return ps4::guest_call<&gd::sceGnmInsertWaitFlipDone>("sceGnmInsertWaitFlipDone", cmd, num_dwords,
+                                                          video_out_handle, display_buffer_index);
+}
+PS4_REGISTER_NID("1qXLHIpROPE", "sceGnmInsertWaitFlipDone", sceGnmInsertWaitFlipDone);
 
 }  // extern "C"

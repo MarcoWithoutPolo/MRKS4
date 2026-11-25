@@ -4,6 +4,7 @@
 // through a mapped compute queue; GPU errors are made non-fatal so the tests can see them.
 
 #include <chrono>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "ps4/libSceGnmDriver.h"
+#include "ps4/libSceVideoOut.h"
 #include "test_framework.hpp"
 
 namespace gd = ps4::libSceGnmDriver;
@@ -234,6 +236,43 @@ TEST_CASE(sceGnmDrawIndexAuto_writes_a_draw_the_queue_counts) {
     gd::wait_gpu_idle();
     CHECK_EQ(ring.read_ptr, ring.wp);
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
+TEST_CASE(sceGnmInsertWaitFlipDone_waits_on_the_flip_label) {
+    gd::set_gpu_errors_fatal(false);
+#if defined(_WIN32)
+    _putenv_s("PS4RL_HEADLESS", "1");
+#else
+    setenv("PS4RL_HEADLESS", "1", 1);
+#endif
+    namespace vo = ps4::libSceVideoOut;
+    uint32_t cmd[7];
+    CHECK_THROWS_WITH(gd::sceGnmInsertWaitFlipDone(cmd, 7, vo::kMainHandle, 0), "does not exist");  // port closed
+    const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
+    CHECK_EQ(gd::sceGnmInsertWaitFlipDone(cmd, 7, h, 1), PS4_OK);  // sceGnmInsertWaitFlipDone
+    volatile uint32_t* label = vo::flip_pending_label(h, 1);
+    CHECK_EQ(cmd[0], type3(kWaitRegMem, 6));
+    CHECK_EQ(cmd[2], lo(const_cast<uint32_t*>(label)));
+    CHECK_EQ(cmd[4], 0u);  // wait for 0: no flip pending
+    // No flip is pending: the wait passes.
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(6, 0, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : cmd) ring.put({d});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    // A pending flip holds the GPU until the display clears it.
+    *label = 1;
+    for (uint32_t d : cmd) ring.put({d});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(ring.read_ptr != ring.wp);
+    *label = 0;
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    CHECK_THROWS_WITH(gd::sceGnmInsertWaitFlipDone(cmd, 7, h, 16), "does not exist");
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+    CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);
 }
 
 TEST_CASE(sceGnmSubmitDone_is_counted) {

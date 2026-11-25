@@ -29,6 +29,9 @@ struct Port {
     float gamma = 1.0f;
 };
 
+// Flip-pending labels live outside Port so their addresses stay fixed for GPU waits.
+volatile uint32_t g_flip_pending[ps4::libSceVideoOut::kBufferSlots] = {};
+
 std::mutex g_lock;
 Port g_main;
 
@@ -156,6 +159,12 @@ int32_t sceVideoOutAdjustColor_(int32_t handle, const ColorSettings* settings, u
     if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
     g_main.gamma = settings->gamma[0];
     return PS4_OK;
+}
+
+volatile uint32_t* flip_pending_label(int32_t handle, int32_t slot) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open || slot < 0 || slot >= kBufferSlots) return nullptr;
+    return &g_flip_pending[slot];
 }
 
 float port_gamma(int32_t handle) {
