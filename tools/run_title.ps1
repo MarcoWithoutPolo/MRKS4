@@ -67,5 +67,13 @@ if ($timedOut) { $p.Kill(); $p.WaitForExit() }
 "--- run: " + $(if ($timedOut) { "TIMEOUT after $TimeoutSeconds s (killed)" } else { "exit 0x{0:X8}" -f $p.ExitCode })
 "--- stdout (tail)"; Get-Content $out -Tail 15
 "--- stderr (tail)"; Get-Content $err -Tail 25
+
+# ---- 5. Progress (README "Title progress") --------------------------------------------------
+$stop = Get-Content $err | Select-String -Pattern 'UNIMPLEMENTED: (\S+)' | Select-Object -First 1
+$stoppedAt = if ($stop) { $stop.Matches[0].Groups[1].Value } elseif ($timedOut) { "timeout after $TimeoutSeconds s" } elseif ($p.ExitCode -ne 0) { "exit 0x{0:X8}" -f $p.ExitCode } else { "" }
+$progressModules = @()
+for ($i = 0; $i -lt $modules.Count; $i += 2) { $progressModules += @("--module", $modules[$i + 1]) }
+python tools/title_progress.py measure --relinker (Join-Path $root "build\bin\ps4-relinker.exe") --elf $eboot @progressModules --stopped-at "$stoppedAt"
+if ($LASTEXITCODE -ne 0) { "title_progress.py failed (README progress not updated)" }
 if ($timedOut -or $p.ExitCode -ne 0) { exit 2 }
 exit 0

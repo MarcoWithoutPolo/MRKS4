@@ -19,6 +19,7 @@ import check_repo  # noqa: E402
 import gen_stubs  # noqa: E402
 import nid as nid_tool  # noqa: E402
 import self_to_elf  # noqa: E402
+import title_progress  # noqa: E402
 
 HANDWRITTEN = textwrap.dedent(
     """\
@@ -362,6 +363,81 @@ class NidTest(unittest.TestCase):
         rc, _ = run_quiet(nid_tool.main, ["--check", "959qrazPIrg", "nope"])
         self.assertEqual(rc, 1)
 
+
+class TitleProgressTest(unittest.TestCase):
+    EBOOT_DUMP = textwrap.dedent("""\
+        Imported libraries:
+          [1] libkernel v1
+
+        libkernel/libkernel (2 NIDs)
+          AAAAAAAAAAA  func relocs=1
+          BBBBBBBBBBB  func relocs=2
+
+        libkernel/libScePosix (1 NIDs)
+          CCCCCCCCCCC  func relocs=1
+
+        libc/libc (1 NIDs)
+          DDDDDDDDDDD  func relocs=1
+
+        libSceFoo/libSceFoo (1 NIDs)
+          EEEEEEEEEEE  func relocs=1
+
+        4 unique NIDs, 5 import relocations
+
+        Module: ne_ship v1.1
+        """)
+    LIBC_DUMP = textwrap.dedent("""\
+        libkernel/libkernel (1 NIDs)
+          AAAAAAAAAAA  func relocs=1
+
+        Module: libc v1.1
+        """)
+
+    def _root(self, tmp: str) -> Path:
+        root = Path(tmp)
+        (root / "docs" / "debt").mkdir(parents=True)
+        (root / "docs" / "debt" / "libkernel.md").write_text(
+            "# libkernel\n\n- [x] `a` `AAAAAAAAAAA`\n- [ ] `b` `BBBBBBBBBBB`\n- [x] `c` `CCCCCCCCCCC`\n",
+            encoding="utf-8")
+        return root
+
+    def test_parse_dump(self):
+        own, imports = title_progress.parse_dump(self.EBOOT_DUMP)
+        self.assertEqual(own, "ne_ship")
+        self.assertIn(("libkernel", "libScePosix", "CCCCCCCCCCC"), imports)
+        self.assertEqual(len(imports), 5)
+
+    def test_measure_counts_implemented_relinked_and_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            m = title_progress.measure(root, [self.EBOOT_DUMP], [self.LIBC_DUMP])
+            self.assertEqual(m["bundled"], ["libc"])
+            self.assertEqual(m["relinked"], 1)  # DDDD binds to the bundled libc
+            self.assertEqual(m["libraries"]["libkernel"], [2, 3])  # A (shared, counted once) and C done
+            self.assertEqual(m["libraries"]["libSceFoo"], [0, 1])
+
+    def test_render_and_readme_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            data = {"milestones": [{"name": "Boot", "weight": 30, "percent": 100, "status": "done"},
+                                   {"name": "Menu", "weight": 70, "percent": 50, "status": "in progress"}]}
+            data["measured"] = title_progress.measure(root, [self.EBOOT_DUMP], [self.LIBC_DUMP])
+            data["measured"].update(date="2026-01-01", stopped_at="libSceFoo::nid_EEEEEEEEEEE")
+            title_progress.save(root, data)
+            (root / "README.md").write_text(
+                f"intro\n{title_progress.BEGIN}\nold\n{title_progress.END}\nrest\n", encoding="utf-8")
+            current, fresh = title_progress.readme_texts(root)
+            self.assertNotEqual(current, fresh)
+            self.assertIn("| **Overall** | **100** | | `", fresh)
+            self.assertIn("65.0%", fresh)  # 30 + 70 * 50%
+            self.assertIn("stops at `libSceFoo::nid_EEEEEEEEEEE`", fresh)
+            self.assertIn("libSceFoo (no library yet) | 0 / 1", fresh)
+            self.assertIn("[libkernel](docs/debt/libkernel.md) | 2 / 3", fresh)
+            self.assertIn("| **All imports** | **3 / 5** |", fresh)
+            self.assertTrue(fresh.endswith("rest\n"))
+            self.assertEqual(title_progress.main(["render", "--root", str(root)]), 0)
+            current, fresh = title_progress.readme_texts(root)
+            self.assertEqual(current, fresh)  # rendered in place: no longer stale
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,10 +25,66 @@ Pipeline:
 At run time `libkernel`'s `ps4_start` copies resolved imports into the guest GOT, sets up the
 guest thread pointer and static TLS, and calls the guest entry point System V style with the
 FreeBSD process-start layout (`rdi` → `{argc, argv…, 0, envp…, 0, auxv…}`, cleanup function
-in `rsi` and `rdx`; see `libs/common/include/ps4/runtime_abi.hpp`). That layout is not yet
-confirmed on a retail title: `--dump-entry` shows what a real `_start` reads. Only a handful of
-syscalls and library functions are implemented so far: real titles stop at the first
-`UNIMPLEMENTED` call (see `docs/debt/`).
+in `rsi` and `rdx`; see `libs/common/include/ps4/runtime_abi.hpp`). A run stops at the first
+`UNIMPLEMENTED` call; that call is the next thing to implement (see `docs/debt/`). The GPU
+back end and its stages are described in [docs/gpu.md](docs/gpu.md).
+
+## Title progress
+
+How far a retail test title gets (the dump is not in the repository). Milestones and their
+weights (each one's estimated share of the work) live in `docs/progress.json`; the last run
+and the import counts are measured by `tools/title_progress.py`, which `tools/run_title.ps1`
+runs after every run. `tools/check_repo.py` fails when this section is out of date.
+
+<!-- title-progress:begin -->
+| Milestone | Weight | Status | Progress |
+|---|---:|---|---|
+| Relink: ELF to Windows .exe with bundled modules, TLS and relocations | 10 | done | `████████████████████` 100.0% |
+| Boot: module start-up, memory, threads, files, clocks | 10 | done | `████████████████████` 100.0% |
+| System services: user, PSN id, trophies, save data, network state | 5 | done | `████████████████████` 100.0% |
+| Display and GPU setup: window, display buffers, compute queue | 5 | done | `████████████████████` 100.0% |
+| Audio, input and network setup | 5 | in progress: audio plays, decoding is silent, HTTP/SSL next | `████████████░░░░░░░░` 60.0% |
+| GPU command processing (stage G1) | 10 | in progress: command processor and compute queues work; no frame submitted yet | `██████░░░░░░░░░░░░░░` 30.0% |
+| First frame on screen (stage G2) | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| Start menu rendered (stage G3: shaders, draws, textures) | 25 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| In-game | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| Playable: controls, decoded audio, saves, stable frame rate | 10 | not started | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| **Overall** | **100** | | `███████░░░░░░░░░░░░░` 36.0% |
+
+Last run (2026-11-25): stops at `libSceSsl::nid_hdpVEUDFW3s`.
+
+Imports of the test title and its bundled modules that our libraries implement (imports bound to a bundled module are relinked as they are):
+
+| Library | Implemented imports | Progress |
+|---|---:|---|
+| [libkernel](docs/debt/libkernel.md) | 114 / 148 | `███████████████░░░░░` 77.0% |
+| [libSceAjm](docs/debt/libSceAjm.md) | 6 / 11 | `███████████░░░░░░░░░` 54.5% |
+| [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 1 / 26 | `█░░░░░░░░░░░░░░░░░░░` 3.8% |
+| [libSceAudioOut](docs/debt/libSceAudioOut.md) | 6 / 6 | `████████████████████` 100.0% |
+| [libSceCommonDialog](docs/debt/libSceCommonDialog.md) | 1 / 1 | `████████████████████` 100.0% |
+| [libSceDiscMap](docs/debt/libSceDiscMap.md) | 2 / 2 | `████████████████████` 100.0% |
+| libSceErrorDialog (no library yet) | 0 / 4 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 7 / 85 | `██░░░░░░░░░░░░░░░░░░` 8.2% |
+| libSceHttp (no library yet) | 0 / 18 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 17 | `█░░░░░░░░░░░░░░░░░░░` 5.9% |
+| libSceMsgDialog (no library yet) | 0 / 3 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceNet](docs/debt/libSceNet.md) | 4 / 30 | `███░░░░░░░░░░░░░░░░░` 13.3% |
+| [libSceNetCtl](docs/debt/libSceNetCtl.md) | 6 / 6 | `████████████████████` 100.0% |
+| [libSceNpManager](docs/debt/libSceNpManager.md) | 1 / 14 | `█░░░░░░░░░░░░░░░░░░░` 7.1% |
+| [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 7 | `████████████████████` 100.0% |
+| [libScePad](docs/debt/libScePad.md) | 3 / 7 | `█████████░░░░░░░░░░░` 42.9% |
+| [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 10 | `████████████████████` 100.0% |
+| [libSceSaveData](docs/debt/libSceSaveData.md) | 2 / 8 | `█████░░░░░░░░░░░░░░░` 25.0% |
+| libSceSaveDataDialog (no library yet) | 0 / 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| libSceSsl (no library yet) | 0 / 2 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 2 | `████████████████████` 100.0% |
+| [libSceSystemService](docs/debt/libSceSystemService.md) | 3 / 6 | `██████████░░░░░░░░░░` 50.0% |
+| [libSceUserService](docs/debt/libSceUserService.md) | 5 / 5 | `████████████████████` 100.0% |
+| libSceVideodec (no library yet) | 0 / 6 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
+| Bound to bundled modules (dlcldr, libSceFios2, libc) | 148 | relinked |
+| **All imports** | **336 / 590** | `███████████░░░░░░░░░` 56.9% |
+<!-- title-progress:end -->
 
 ## Library progress
 

@@ -1,0 +1,176 @@
+{
+  "milestones": [
+    {
+      "name": "Relink: ELF to Windows .exe with bundled modules, TLS and relocations",
+      "weight": 10,
+      "percent": 100,
+      "status": "done"
+    },
+    {
+      "name": "Boot: module start-up, memory, threads, files, clocks",
+      "weight": 10,
+      "percent": 100,
+      "status": "done"
+    },
+    {
+      "name": "System services: user, PSN id, trophies, save data, network state",
+      "weight": 5,
+      "percent": 100,
+      "status": "done"
+    },
+    {
+      "name": "Display and GPU setup: window, display buffers, compute queue",
+      "weight": 5,
+      "percent": 100,
+      "status": "done"
+    },
+    {
+      "name": "Audio, input and network setup",
+      "weight": 5,
+      "percent": 60,
+      "status": "in progress: audio plays, decoding is silent, HTTP/SSL next"
+    },
+    {
+      "name": "GPU command processing (stage G1)",
+      "weight": 10,
+      "percent": 30,
+      "status": "in progress: command processor and compute queues work; no frame submitted yet"
+    },
+    {
+      "name": "First frame on screen (stage G2)",
+      "weight": 10,
+      "percent": 0,
+      "status": "not started"
+    },
+    {
+      "name": "Start menu rendered (stage G3: shaders, draws, textures)",
+      "weight": 25,
+      "percent": 0,
+      "status": "not started"
+    },
+    {
+      "name": "In-game",
+      "weight": 10,
+      "percent": 0,
+      "status": "not started"
+    },
+    {
+      "name": "Playable: controls, decoded audio, saves, stable frame rate",
+      "weight": 10,
+      "percent": 0,
+      "status": "not started"
+    }
+  ],
+  "measured": {
+    "bundled": [
+      "dlcldr",
+      "libSceFios2",
+      "libc"
+    ],
+    "relinked": 148,
+    "libraries": {
+      "libSceAjm": [
+        6,
+        11
+      ],
+      "libSceAppContentUtil": [
+        1,
+        26
+      ],
+      "libSceAudioOut": [
+        6,
+        6
+      ],
+      "libSceCommonDialog": [
+        1,
+        1
+      ],
+      "libSceDiscMap": [
+        2,
+        2
+      ],
+      "libSceErrorDialog": [
+        0,
+        4
+      ],
+      "libSceGnmDriver": [
+        7,
+        85
+      ],
+      "libSceHttp": [
+        0,
+        18
+      ],
+      "libSceLibcInternal": [
+        1,
+        17
+      ],
+      "libSceMsgDialog": [
+        0,
+        3
+      ],
+      "libSceNet": [
+        4,
+        30
+      ],
+      "libSceNetCtl": [
+        6,
+        6
+      ],
+      "libSceNpManager": [
+        1,
+        14
+      ],
+      "libSceNpTrophy": [
+        7,
+        7
+      ],
+      "libScePad": [
+        3,
+        7
+      ],
+      "libScePlayGo": [
+        10,
+        10
+      ],
+      "libSceSaveData": [
+        2,
+        8
+      ],
+      "libSceSaveDataDialog": [
+        0,
+        5
+      ],
+      "libSceSsl": [
+        0,
+        2
+      ],
+      "libSceSysmodule": [
+        2,
+        2
+      ],
+      "libSceSystemService": [
+        3,
+        6
+      ],
+      "libSceUserService": [
+        5,
+        5
+      ],
+      "libSceVideoOut": [
+        7,
+        13
+      ],
+      "libSceVideodec": [
+        0,
+        6
+      ],
+      "libkernel": [
+        114,
+        148
+      ]
+    },
+    "date": "2026-11-25",
+    "stopped_at": "libSceSsl::nid_hdpVEUDFW3s"
+  }
+}

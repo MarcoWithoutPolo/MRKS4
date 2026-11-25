@@ -25,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from debt_format import NID_PENDING, parse_debt, readme_with_progress  # noqa: E402
+from title_progress import readme_texts as title_progress_texts  # noqa: E402
 
 FORBIDDEN_EXT = {
     ".exe", ".dll", ".so", ".dylib", ".obj", ".o", ".pdb", ".pkg", ".self", ".bin", ".elf",
@@ -276,6 +277,9 @@ def check_debt(root: Path, rep: Report) -> None:
     if texts is not None and texts[0] != texts[1]:
         rep.error("README.md: library progress table is stale "
                   "(run `python tools/gen_stubs.py --normalize`)")
+    texts = title_progress_texts(root)
+    if texts is not None and texts[0] != texts[1]:
+        rep.error("README.md: title progress section is stale (run `python tools/title_progress.py`)")
 
 
 def main(argv: list[str] | None = None) -> int:
