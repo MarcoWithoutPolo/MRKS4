@@ -20,3 +20,4 @@ libSceNpManager,oPO9U42YpgI,sceNpGetGamePresenceStatusA
 libSceNpManager,qQJfO8HAiaY,sceNpRegisterStateCallbackA
 libSceNpManager,rbknaUjpqWo,sceNpGetAccountIdA
 libkernel,WslcK1FQcGI,sceKernelIsNeoMode
+libSceDiscMap,lbQKqsERhtE,sceDiscMapIsRequestOnHDD
