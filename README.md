@@ -49,6 +49,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 1 | `████████████████████` 100.0% |
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 1 / 10 | `██░░░░░░░░░░░░░░░░░░` 10.0% |
 | [libSceNpManager](docs/debt/libSceNpManager.md) | 1 / 39 | `█░░░░░░░░░░░░░░░░░░░` 2.6% |
+| [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 4 / 14 | `██████░░░░░░░░░░░░░░` 28.6% |
 | [libScePad](docs/debt/libScePad.md) | 0 / 13 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 2 / 13 | `███░░░░░░░░░░░░░░░░░` 15.4% |
@@ -56,7 +57,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 3 / 12 | `█████░░░░░░░░░░░░░░░` 25.0% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 7 / 35 | `████░░░░░░░░░░░░░░░░` 20.0% |
-| **All libraries** | **154 / 2733** | `█░░░░░░░░░░░░░░░░░░░` 5.6% |
+| **All libraries** | **158 / 2747** | `█░░░░░░░░░░░░░░░░░░░` 5.8% |
 <!-- library-progress:end -->
 
 ## Build

@@ -68,7 +68,8 @@ TEST_CASE(groups_imports_by_native_dll) {
     CHECK_EQ(layout.imports[1].nids.size(), std::size_t{2});
     CHECK(layout.unsupported_libraries.empty());
     CHECK(native_dll_for_module("libScePad").has_value());
-    CHECK(!native_dll_for_module("libSceNpTrophy").has_value());
+    CHECK(native_dll_for_module("libSceNpTrophy").has_value());
+    CHECK(!native_dll_for_module("libSceNoNativeLib").has_value());  // a made-up module
 }
 
 TEST_CASE(headers_disable_aslr_and_pin_image_base) {

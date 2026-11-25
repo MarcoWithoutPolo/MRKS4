@@ -219,7 +219,7 @@ std::vector<std::uint8_t> build(const std::string& variant) {
         return static_cast<std::uint64_t>(off);
     };
     const auto s_kernel = str("libkernel");
-    const auto s_trophy = str(variant == "module" ? "libSceTestMod" : "libSceNpTrophy");
+    const auto s_second_mod = str(variant == "module" ? "libSceTestMod" : "libSceNoNativeLib");
     const auto s_time = str("4J2sUJmuHZQ#B#B");  // sceKernelGetProcessTime, libkernel
     // "AAAAAAAAAAA" is a made-up NID in a module we have no native library for.
     const auto s_other = str(variant == "stub"     ? "M0z6Dr6TNnM#B#B"   // sceKernelReportUnpatchedFunctionCall
@@ -260,9 +260,9 @@ std::vector<std::uint8_t> build(const std::string& variant) {
     constexpr std::size_t kDyn = 0x3000;
     const std::vector<std::pair<std::int64_t, std::uint64_t>> dyn = {
         {DT_SCE_NEEDED_MODULE, (1ull << 48) | (1ull << 40) | s_kernel},
-        {DT_SCE_NEEDED_MODULE, (2ull << 48) | (1ull << 40) | s_trophy},
+        {DT_SCE_NEEDED_MODULE, (2ull << 48) | (1ull << 40) | s_second_mod},
         {DT_SCE_IMPORT_LIB, (1ull << 48) | (1ull << 32) | s_kernel},
-        {DT_SCE_IMPORT_LIB, (2ull << 48) | (1ull << 32) | s_trophy},
+        {DT_SCE_IMPORT_LIB, (2ull << 48) | (1ull << 32) | s_second_mod},
         {DT_SCE_STRTAB, 0},
         {DT_SCE_STRSZ, strtab.size()},
         {DT_SCE_SYMTAB, symtab},

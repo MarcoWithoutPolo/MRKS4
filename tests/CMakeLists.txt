@@ -30,6 +30,7 @@ ps4rl_add_test(test_libSceCommonDialog libSceCommonDialog)
 ps4rl_add_test(test_libSceNetCtl libSceNetCtl)
 ps4rl_add_test(test_libSceDiscMap libSceDiscMap)
 ps4rl_add_test(test_libSceSaveData libSceSaveData)
+ps4rl_add_test(test_libSceNpTrophy libSceNpTrophy)
 ps4rl_add_test(test_libSceVideoOut libSceVideoOut)
 ps4rl_add_test(test_lib_stubs libSceVideoOut libSceGnmDriver libSceAudioOut libScePad)
 
@@ -62,7 +63,7 @@ if(WIN32)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
   add_test(NAME e2e_unresolved_import_aborts
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=unresolved -DEXPECT_EXIT=nonzero
-      "-DEXPECT=FATAL: unresolved import: UNIMPLEMENTED: libSceNpTrophy::nid_AAAAAAAAAAA \\(AAAAAAAAAAA\\)"
+      "-DEXPECT=FATAL: unresolved import: UNIMPLEMENTED: libSceNoNativeLib::nid_AAAAAAAAAAA \\(AAAAAAAAAAA\\)"
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
   add_test(NAME e2e_stubbed_import_aborts
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=stub -DEXPECT_EXIT=nonzero
