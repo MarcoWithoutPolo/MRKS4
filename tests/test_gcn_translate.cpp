@@ -103,6 +103,30 @@ TEST_CASE(translate_pixel_shader_with_constant_colour) {
     check_valid(t, "ps_constant");
 }
 
+TEST_CASE(dual_source_blending_exports_a_second_source) {
+    // exp mrt0 and exp mrt1: with target 0 blending a SRC1_* factor, MRT 1 is the second source
+    // (location 0, index 1), not a target.
+    std::vector<uint32_t> w = {vop1(1, 0, 242), vop1(1, 1, 128)};  // v0 = 1.0, v1 = 0
+    append(w, exp(0, 0xF, false, false, {0, 0, 0, 0}));
+    append(w, exp(1, 0xF, false, true, {1, 1, 1, 0}));
+    w.push_back(kEndpgm);
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Pixel;
+    const auto plain = gcn::translate(gcn::decode_program(w.data(), w.size()), o);
+    CHECK_EQ(plain.colour_targets, 3u);
+    CHECK(!plain.dual_source);
+    o.dual_source = true;
+    const auto dual = gcn::translate(gcn::decode_program(w.data(), w.size()), o);
+    CHECK_EQ(dual.colour_targets, 1u);
+    CHECK(dual.dual_source);
+    bool index1 = false;  // OpDecorate (71) <id> Index (32) 1
+    for (std::size_t i = 5; i + 3 < dual.spirv.size() && (dual.spirv[i] >> 16) != 0; i += dual.spirv[i] >> 16) {
+        index1 = index1 || ((dual.spirv[i] & 0xFFFFu) == 71 && dual.spirv[i + 2] == 32 && dual.spirv[i + 3] == 1);
+    }
+    CHECK(index1);
+    check_valid(dual, "ps_dual_source");
+}
+
 TEST_CASE(translate_pixel_shader_sampling_a_texture) {
     std::vector<uint32_t> w = {
         sop1(3, 107, 255), 0xC,

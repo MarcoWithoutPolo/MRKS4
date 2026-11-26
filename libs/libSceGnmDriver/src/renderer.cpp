@@ -148,6 +148,11 @@ VkBlendFactor blend_factor(uint32_t v) {
         case 10: return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
         case 13: return VK_BLEND_FACTOR_CONSTANT_COLOR;
         case 14: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+        // The pixel shader's second source (its MRT 1 export; TranslateOptions::dual_source).
+        case 15: return VK_BLEND_FACTOR_SRC1_COLOR;
+        case 16: return VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR;
+        case 17: return VK_BLEND_FACTOR_SRC1_ALPHA;
+        case 18: return VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
         case 19: return VK_BLEND_FACTOR_CONSTANT_ALPHA;
         case 20: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
         default: throw std::runtime_error("blend factor " + std::to_string(v) + " is not rendered yet");
@@ -236,6 +241,20 @@ void trace_writer(uint64_t address, const char* how, uint64_t a, uint64_t b) {
     if (!seen.insert({a, b}).second) return;
     std::fprintf(stderr, "[ps4] GPU: 0x%llx written by %s %016llx %016llx\n", static_cast<unsigned long long>(address), how,
                  static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
+}
+
+// PS4RL_TRACE_READERS=<hex address>: each program that samples or loads the image there, with
+// the T#'s data and number formats (the readers' side of PS4RL_TRACE_WRITERS).
+void trace_reader(uint64_t address, uint64_t program, uint32_t word1) {
+    static const uint64_t watched = [] {
+        const char* v = std::getenv("PS4RL_TRACE_READERS");
+        return v != nullptr ? std::strtoull(v, nullptr, 16) : 0ull;
+    }();
+    if (watched == 0 || address != watched) return;
+    static auto& seen = *new std::set<std::pair<uint64_t, uint32_t>>();
+    if (!seen.insert({program, word1 >> 20}).second) return;
+    std::fprintf(stderr, "[ps4] GPU: 0x%llx read by %016llx as data format %u, number format %u\n", static_cast<unsigned long long>(address),
+                 static_cast<unsigned long long>(program), (word1 >> 20) & 0x3Fu, (word1 >> 26) & 0xFu);
 }
 
 // PS4RL_TRACE_TEXTURES=<n>: the first n image bindings and render targets, for diagnosis.
@@ -1964,6 +1983,7 @@ struct Renderer::Impl {
                     // images bind the placeholder until untiling is in place.
                     const uint32_t w0 = source_value(st, b.descriptor[0]), w1 = source_value(st, b.descriptor[1]);
                     const uint64_t base = gcn::image_base(w0, w1);
+                    trace_reader(base, st.program, w1);
                     const auto rt = targets.find(base);
                     VkImageView view = VK_NULL_HANDLE;
                     const uint32_t w2 = source_value(st, b.descriptor[2]), w3 = source_value(st, b.descriptor[3]);
@@ -2360,9 +2380,13 @@ struct Renderer::Impl {
                     if (channels == 4 && !t.depth) px[3] = 255;
                     rgba[i] = px[0] | (px[1] << 8) | (px[2] << 16) | (px[3] << 24);
                 }
-                char name[96];
-                std::snprintf(name, sizeof name, "%s_%llx_f%d_%ux%u.png", t.depth ? "depth" : "target",
-                              static_cast<unsigned long long>(address), static_cast<int>(t.format), t.width, t.height);
+                // Float images: the scale (lo..hi maps to black..white) is in the name, so values
+                // can be read back from the PNG.
+                char name[128];
+                char range[48] = "";
+                if (floats || halves) std::snprintf(range, sizeof range, "_range%g..%g", lo, hi);
+                std::snprintf(name, sizeof name, "%s_%llx_f%d_%ux%u%s.png", t.depth ? "depth" : "target",
+                              static_cast<unsigned long long>(address), static_cast<int>(t.format), t.width, t.height, range);
                 write_png(dir + "/" + name, rgba, t.width, t.height);
                 ++written;
             }

@@ -447,7 +447,12 @@ uint32_t Translator::output_var(std::map<uint32_t, uint32_t>& vars, uint32_t loc
     const auto it = vars.find(location);
     if (it != vars.end()) return it->second;
     const uint32_t var = m_.variable(m_.type_pointer(spv::StorageClassOutput, v4f_), spv::StorageClassOutput);
-    m_.decorate(var, spv::DecorationLocation, {location});
+    if (opt_.kind == ShaderKind::Pixel && opt_.dual_source && &vars == &colours_ && location == 1) {
+        m_.decorate(var, spv::DecorationLocation, {0});  // the second source of target 0
+        m_.decorate(var, spv::DecorationIndex, {1});
+    } else {
+        m_.decorate(var, spv::DecorationLocation, {location});
+    }
     m_.name(var, prefix + std::to_string(location));
     vars.emplace(location, var);
     interface_.push_back(var);
@@ -1993,6 +1998,12 @@ void Translator::export_(const Instruction& in) {
     } else if (opt_.kind == ShaderKind::Vertex && target >= 32 && target <= 63) {
         var = output_var(params_, target - 32, "param");
         out_.param_exports |= 1u << (target - 32);
+    } else if (opt_.kind == ShaderKind::Pixel && target == 1 && opt_.dual_source) {
+        // Target 0's second blend source: location 0, index 1.
+        var = output_var(colours_, 1, "mrt");
+        if (out_.colour_targets & 2u) not_translated(in, "MRT 1 as a target and as a second blend source");
+        out_.dual_source = true;
+        if (opt_.mrt_swap[0] == 1) value = m_.op(spv::OpVectorShuffle, v4f_, {value, value, 2, 1, 0, 3});  // as target 0's
     } else if (opt_.kind == ShaderKind::Pixel && target <= 7) {
         var = output_var(colours_, target, "mrt");
         out_.colour_targets |= 1u << target;

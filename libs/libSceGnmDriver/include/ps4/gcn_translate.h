@@ -100,6 +100,9 @@ struct TranslateOptions {
     /// Pixel shaders: CB_COLORn_INFO.COMP_SWAP of each colour target. Render targets are kept in
     /// memory component order, so an export to a SWAP_ALT target writes (z, y, x, w).
     uint8_t mrt_swap[8] = {};
+    /// Pixel shaders: target 0 blends with a second source (CB_BLEND0_CONTROL factors 15-18,
+    /// SRC1_*): the export to MRT 1 is that source, output location 0 index 1.
+    bool dual_source = false;
     /// Vertex shaders: the fetch program the shader calls (decoded up to its S_SETPC_B64), or
     /// null when there is none.
     const std::vector<Instruction>* fetch_program = nullptr;
@@ -148,7 +151,8 @@ struct Translation {
     std::vector<Specialization> specializations;
     uint32_t param_exports = 0;  // vertex shaders: parameters written (bit n = param n)
     uint32_t inputs_read = 0;    // pixel shaders: attributes read (bit n = attr n)
-    uint32_t colour_targets = 0; // pixel shaders: MRTs written (bit n = mrt n)
+    uint32_t colour_targets = 0; // pixel shaders: MRTs written (bit n = mrt n; not MRT 1's second source)
+    bool dual_source = false;    // pixel shaders: MRT 1 was exported as target 0's second blend source
     bool writes_memory = false;  // buffer stores or atomics (storage buffers are writable)
 };
 

@@ -197,6 +197,11 @@ First version:
   (the GPU does not write it). A draw sampling a target it writes reads a copy taken before
   it (when the target changed since); depth that is tested but not written is sampled in place.
   Stand-in bindings are counted by reason and address in the stats (`stand-in image`).
+- **Dual-source blending**: CB_BLEND0_CONTROL factors 15-18 (SRC1_COLOR, ONE_MINUS_SRC1_COLOR,
+  SRC1_ALPHA, ONE_MINUS_SRC1_ALPHA) blend target 0 with a second colour the pixel shader exports
+  to MRT 1; the translation (TranslateOptions::dual_source, part of its key) makes that export
+  output location 0 index 1, and the device's dualSrcBlend feature is enabled. The test title
+  composites its fog (scene x transmittance + in-scattering) this way.
 - **Stencil**: a depth buffer with stencil (DB_STENCIL_INFO) is D32_SFLOAT_S8_UINT. The stencil
   test, its three ops per face (DB_STENCIL_CONTROL), reference and masks (DB_STENCILREFMASK(_BF),
   dynamic state) and stencil clears are applied; StencilOp's ONES and logic ops are approximated
@@ -214,7 +219,9 @@ First version:
 - **Diagnostics**: `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
   `PS4RL_DUMP_TARGETS_AT` (900); `PS4RL_TRACE_WRITERS=<hex address>` names each program that
   writes that image; `PS4RL_SKIP_PROGRAMS=<hash,...>` leaves out draws running those programs.
-  Together they find the pass that misdraws. Dumps are in memory order: a SWAP_ALT target (such as the
+  `PS4RL_TRACE_READERS=<hex address>` names each program that samples or loads the image there
+  (with the T#'s formats). Together they find the pass that misdraws. Float targets are scaled from black to white over the range in their file name
+  (`_range<lo>..<hi>`). Dumps are in memory order: a SWAP_ALT target (such as the
   display buffers) shows red and blue exchanged.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_GPU_PROFILE=1` adds the GPU time of draws and dispatches and the most

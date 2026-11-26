@@ -42,6 +42,7 @@ constexpr uint32_t kRsrc2Vs = 0x2C4B, kUserDataVs = 0x2C4C, kRsrc2Ps = 0x2C0B, k
 constexpr uint32_t kRsrc2Cs = 0x2E13, kUserDataCs = 0x2E40, kNumThreadXCs = 0x2E07;  // COMPUTE_*
 constexpr uint32_t kPsInputCntl0 = 0xA191;
 constexpr uint32_t kCbColor0Info = 0xA31C;  // CB_COLORn_INFO, n * 0xF apart
+constexpr uint32_t kCbBlend0Control = 0xA1E0;
 constexpr std::size_t kMaxFetchDwords = 4096;
 
 struct Key {
@@ -148,6 +149,16 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
             options.mrt_swap[t] = static_cast<uint8_t>((regs[kCbColor0Info + t * 0xF] >> 11) & 3u);
             key.inputs.push_back(static_cast<int8_t>(options.mrt_swap[t]));
         }
+        // CB_BLEND0_CONTROL: blending on (ENABLE [30]) with a SRC1_* factor (15-18) in COLOR_SRCBLEND
+        // [4:0], COLOR_DESTBLEND [12:8], ALPHA_SRCBLEND [20:16] or ALPHA_DESTBLEND [28:24].
+        const uint32_t blend0 = regs[kCbBlend0Control];
+        if (blend0 & (1u << 30)) {
+            for (const uint32_t shift : {0u, 8u, 16u, 24u}) {
+                const uint32_t factor = (blend0 >> shift) & 0x1Fu;
+                options.dual_source = options.dual_source || (factor >= 15 && factor <= 18);
+            }
+        }
+        key.inputs.push_back(options.dual_source ? 1 : 0);
     }
     try {
         const auto& prog = decoded(program);
