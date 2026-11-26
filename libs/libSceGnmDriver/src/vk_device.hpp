@@ -78,6 +78,7 @@ namespace ps4::gnm::vk {
     X(vkCmdSetStencilReference)       \
     X(vkCmdSetStencilCompareMask)     \
     X(vkCmdSetStencilWriteMask)       \
+    X(vkCmdSetDepthBias)              \
     X(vkCmdDraw)                      \
     X(vkCmdDrawIndexed)               \
     X(vkCmdDrawIndirect)              \
@@ -116,6 +117,7 @@ struct Device {
     std::string name;
     bool bc_textures = false;  // textureCompressionBC enabled
     bool independent_blend = false;  // independentBlend enabled
+    bool depth_bias_clamp = false;   // depthBiasClamp enabled (PA_SU_POLY_OFFSET_CLAMP)
     bool anisotropy = false;         // samplerAnisotropy enabled
     uint32_t subgroup_size = 64;
     /// VK_EXT_external_memory_host: guest memory is imported, so the GPU reads and writes it

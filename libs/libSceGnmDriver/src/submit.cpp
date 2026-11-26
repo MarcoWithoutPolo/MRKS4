@@ -231,7 +231,8 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
         libSceVideoOut::BufferAttribute attr{};
         auto* r = gnm::Renderer::get();
         static const char* targets_dir = std::getenv("PS4RL_DUMP_TARGETS");
-        const bool dump_targets = targets_dir != nullptr && *targets_dir != '\0';
+        // (With PS4RL_DUMP_TARGETS_BEFORE the renderer dumps mid-frame instead.)
+        const bool dump_targets = targets_dir != nullptr && *targets_dir != '\0' && std::getenv("PS4RL_DUMP_TARGETS_BEFORE") == nullptr;
         // Without waiting: the frame is read back once the GPU finished it and goes to the
         // display from the flip thread, while this queue records the next frame.
         if (r != nullptr && !dump_targets && libSceVideoOut::registered_buffer(handle, slot, &address, &attr)) {

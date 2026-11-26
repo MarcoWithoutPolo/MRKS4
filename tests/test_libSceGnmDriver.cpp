@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "ps4/gnm_raster.h"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
 #include "test_framework.hpp"
@@ -495,6 +496,36 @@ TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
     CHECK_EQ(cmd[2], lo(buffer));
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, 3), "mode 3");
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
+}
+
+TEST_CASE(raster_state_decodes_culling_and_polygon_offset) {
+    using ps4::gnm::raster_state;
+    const float none[5] = {};
+    // PA_SU_SC_MODE_CNTL: CULL_BACK (bit 1), clockwise front faces (FACE, bit 2).
+    auto r = raster_state(0x6, 0, none, true);
+    CHECK(!r.cull_front);
+    CHECK(r.cull_back);
+    CHECK(r.front_clockwise);
+    CHECK(!r.bias);
+    // Front offset on (bit 11): scale in 1/16 units; the offset counts steps of the depth
+    // buffer's resolution. A float buffer (-23 bits, float flag) on a float host: unchanged.
+    const float values[5] = {0.5f, 32.0f, 4.0f, 16.0f, -2.0f};  // clamp, front scale, offset, back scale, offset
+    r = raster_state(1u << 11, 0x100u | 0xE9u, values, true);
+    CHECK(r.bias);
+    CHECK_EQ(r.bias_slope, 2.0f);
+    CHECK_EQ(r.bias_constant, 4.0f);
+    CHECK_EQ(r.bias_clamp, 0.5f);
+    // 16-bit depth on a 16-bit host: unchanged too; on a float host its 2^-16 steps are 2^8 of
+    // the float steps near 1 (2^-24).
+    CHECK_EQ(raster_state(1u << 11, 0xF0u, values, false).bias_constant, 4.0f);
+    CHECK_EQ(raster_state(1u << 11, 0xF0u, values, true).bias_constant, 1024.0f);
+    // Front faces culled: the back face's values (bit 12) serve; neither on: no bias.
+    r = raster_state((1u << 11) | (1u << 12) | 1u, 0x100u | 0xE9u, values, true);
+    CHECK(r.cull_front);
+    CHECK_EQ(r.bias_slope, 1.0f);
+    CHECK_EQ(r.bias_constant, -2.0f);
+    CHECK(!raster_state(1u << 11 | 1u, 0x100u | 0xE9u, values, true).bias);
+    CHECK(!raster_state(0, 0x100u | 0xE9u, values, true).bias);
 }
 
 TEST_CASE(sceGnmSubmitDone_is_counted) {

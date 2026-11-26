@@ -98,7 +98,15 @@ treat them as ordinary instructions.
   `S_SETPC_B64`. The draw decodes it and the translator inlines it; the cache key holds both.
 - **Inputs / outputs.** Vertex shaders: v0 = vertex index, `exp pos0` = Position, `exp paramN` =
   location N. Pixel shaders: V_INTERP of attribute N reads the location SPI_PS_INPUT_CNTL_N's
-  OFFSET [5:0] names, `exp mrtN` = colour location N; compressed exports are unpacked halves.
+  OFFSET [4:0] names - or, with OFFSET bit 5, no vertex output at all: the attribute is then the
+  constant DEFAULT_VAL [9:8] names ((0,0,0,0), (0,0,0,1), (1,1,1,0), (1,1,1,1)) and the shader
+  has no input for it. `exp mrtN` = colour location N; compressed exports are unpacked halves.
+- **Vertex formats narrower than a dword.** A V# base need not be dword-aligned (a 16-bit
+  attribute two bytes into a dword of an interleaved vertex). The component's place in its dword
+  is that of its byte in the bound buffer (the binding's offset word included), and read-only
+  buffers copied to video memory are copied from the base itself, so dword loads from such a
+  base do not straddle two words there. (Reading the wrong half gave the test title's characters
+  a per-vertex occlusion of hundreds instead of 0..1, which its shaders multiply lighting by.)
 - **Lane masks.** Programs without compares, branches or EXEC changes keep EXEC as "every lane"
   (copies, saves, restores and whole-quad mode of it). The others get real masks: a GCN wave is a
   Vulkan subgroup, EXEC starts as the ballot of the running invocations, compares
@@ -155,8 +163,24 @@ First version:
   mask and number type per target, depth control); draws without a pixel shader are depth only.
   The vertex shader's bindings are set 0 and the pixel shader's set 1. Viewport from
   PA_CL_VPORT_* (offset ± scale; a negative height keeps the PS4's Y flip); scissor = the target.
-  Quad lists become triangle lists through a generated index buffer. Culling is off until front
-  faces are checked on screen.
+  Quad lists become triangle lists through a generated index buffer.
+- **Rasteriser state** (`ps4/gnm_raster.h`): PA_SU_SC_MODE_CNTL CULL_FRONT / CULL_BACK and FACE
+  (0: counter-clockwise front faces) cull triangles and quads - faces are told apart in window
+  coordinates, the same here as on the GPU since the viewport is the title's; rectangles are
+  never culled. POLY_OFFSET_FRONT / BACK_ENABLE apply PA_SU_POLY_OFFSET_*: slope factor SCALE /
+  16, constant OFFSET in steps of the depth buffer's resolution (PA_SU_POLY_OFFSET_DB_FMT_CNTL:
+  minus its bits, float flag) converted to the host format's steps, CLAMP where the GPU has
+  depthBiasClamp. Vulkan has one bias for both faces: the front face's serves unless only back
+  faces are drawn or offset. Not yet: polygon modes (lines, points), PROVOKING_VTX_LAST.
+- **One image per target, shared by its views.** Draws address a target's padded surface (CB /
+  DB pitch and tile-aligned rows: 1920 x 1088, or 2048 x 1152, for a 1920 x 1080 image); shaders
+  sample, load and store through T#s that say the image's own extent, which is what normalized
+  coordinates span. The image is made as large as the surface and takes the first such T#'s
+  extent (contents kept) when the difference is padding - a much smaller T# is a corner of the
+  surface and leaves it alone. A compute shader's IMAGE_STORE and the draws that follow then
+  write the same image: before, each saw "another target at this address" and replaced the
+  other's, so the test title's lighting pass (a compute shader storing through a 1920 x 1080 T#
+  into the 1920 x 1088 target its draws render) lost its whole result every frame.
 - **Resources**: the constants block per stage; the memory each V# names, copied into an upload
   ring per submission (de-duplicated) until guest memory is imported directly
   (VK_EXT_external_memory_host); index data likewise. Images: a T# whose base is a render target
@@ -233,8 +257,17 @@ First version:
   float-to-integer conversions give 0 for NaN and saturate; the translation uses NMin / NMax /
   NClamp and explicit checks, since titles rely on max(x, 0) to clean NaNs.
 - **Diagnostics**: `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
-  `PS4RL_DUMP_TARGETS_AT` (900); `PS4RL_TRACE_WRITERS=<hex address>` names each program that
-  writes that image; `PS4RL_SKIP_PROGRAMS=<hash,...>` leaves out draws running those programs.
+  `PS4RL_DUMP_TARGETS_AT` (900) - or, with `PS4RL_DUMP_TARGETS_BEFORE=<program hash>`, mid-frame:
+  just before that program's `PS4RL_DUMP_TARGETS_AT`-th draw or dispatch (a G-buffer as the
+  lighting pass reads it, before later passes reuse the target). `PS4RL_TRACE_WRITERS=<hex
+  address>` names each program that writes that image, and `<first>..<end>` everything written
+  in that address range - targets, stored images, buffer stores and command-processor writes;
+  `PS4RL_SKIP_PROGRAMS=<hash,...>` leaves out draws running those programs.
+  `PS4RL_SHADER_PROBE=<dwords>:<pc>:<mrt>:<a>,<b>,<c>` makes the pixel shader of that many dwords
+  export VGPRs a, b and c, as they are before the instruction at dword `pc`, to colour target
+  `mrt`: a register read out on screen or in a target dump. `PS4RL_DUMP_SHADERS=<dir>` also
+  writes each fetch shader (`fetch_<vertex program hash>.bin`; append S_ENDPGM, 0xBF810000, to
+  disassemble it).
   `PS4RL_TRACE_READERS=<hex address>` names each program that samples or loads the image there
   (with the T#'s formats). Together they find the pass that misdraws. Float targets are scaled from black to white over the range in their file name
   (`_range<lo>..<hi>`). Dumps are in memory order: a SWAP_ALT target (such as the
@@ -287,7 +320,9 @@ First version:
   GPU's subgroups may be 32, so a wave's lane masks cover half of it (correct for the
   per-subgroup patterns seen so far). IMAGE_STORE writes a GPU-resident image kept with the
   render targets (keyed by the T# base, 2D so far), so later draws sample what compute wrote;
-  render targets are storage images too where the format allows. Not yet: table loads through
+  render targets are storage images too where the format allows. A store follows the T#'s
+  channel select like a read does: each component goes to the memory channel it would be read
+  from (a B G R A target's X is channel 2). Not yet: table loads through
   pointers the shader computes, 64-bit floats.
 - **Occlusion queries**: EVENT_WRITE ZPASS_DONE / PIXEL_PIPE_STAT_DUMP write 8 depth blocks'
   counts (bit 63 set), each larger than the last: pixels are not counted, so queried objects

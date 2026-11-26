@@ -97,6 +97,11 @@ struct TranslateOptions {
     /// -1 keeps the attribute's own number.
     int8_t ps_input_location[32] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
                                     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    /// Pixel shaders: >= 0 for an attribute no vertex output feeds (SPI_PS_INPUT_CNTL_n OFFSET
+    /// bit 5): it reads the constant DEFAULT_VAL names - 0 (0, 0, 0, 0), 1 (0, 0, 0, 1),
+    /// 2 (1, 1, 1, 0), 3 (1, 1, 1, 1).
+    int8_t ps_input_default[32] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                                   -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     /// Pixel shaders: CB_COLORn_INFO.COMP_SWAP of each colour target. Render targets are kept in
     /// memory component order, so an export to a SWAP_ALT target writes (z, y, x, w).
     uint8_t mrt_swap[8] = {};

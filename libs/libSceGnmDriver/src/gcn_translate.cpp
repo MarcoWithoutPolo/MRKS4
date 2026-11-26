@@ -293,6 +293,7 @@ private:
     void image(const Instruction& in, const std::string& name);
     void export_(const Instruction& in);
     bool step(const Instruction& in);  // true at the end of the program
+    uint32_t bound_byte(uint32_t buffer, uint32_t byte_offset);
     uint32_t typed_component(const Instruction& in, uint32_t buffer, uint32_t address, unsigned index, uint32_t dfmt,
                              uint32_t nfmt);
     uint32_t swizzle(const uint32_t raw[4], uint32_t dst_sel, unsigned channel, bool float_like);
@@ -311,6 +312,15 @@ private:
     std::map<uint32_t, uint32_t> inputs_, params_, colours_;
     uint32_t position_ = 0, vertex_index_ = 0, frag_depth_ = 0;
     uint32_t lds_ = 0;  // compute: LDS as a Workgroup array of dwords
+    std::set<uint32_t> flat_inputs_;  // attributes decorated Flat (once each)
+    // PS4RL_SHADER_PROBE=<dwords>:<pc>:<mrt>:<a>,<b>,<c>: the pixel shader of that many dwords
+    // exports VGPRs a, b and c, as they are before the instruction at dword `pc`, to colour
+    // target `mrt` (alpha 1) - a register read out on screen or in a target dump.
+    struct Probe {
+        bool on = false;
+        uint32_t pc = 0, mrt = 0, regs[3] = {}, vars[3] = {};
+    } probe_;
+    void probe_at(uint32_t dword);
     uint32_t gds_ = 0;  // the global data share, a storage buffer
     std::map<uint32_t, uint32_t> buffer_slots_;  // buffer variable -> its offset word
     std::map<uint32_t, std::size_t> buffer_bindings_;  // buffer variable -> its entry in out_.bindings
@@ -411,12 +421,14 @@ uint32_t Translator::buffer_var(const Instruction& in, uint32_t sgpr) {
     return var;
 }
 
-uint32_t Translator::buffer_pointer(uint32_t buffer, uint32_t byte_offset) {
+uint32_t Translator::bound_byte(uint32_t buffer, uint32_t byte_offset) {
     // Offsets are from the V# base, which lies the slot's bytes above the bound offset.
-    if (const auto it = buffer_slots_.find(buffer); it != buffer_slots_.end()) {
-        byte_offset = m_.op(spv::OpIAdd, u32_, {byte_offset, constant_word(it->second)});
-    }
-    const uint32_t index = m_.op(spv::OpShiftRightLogical, u32_, {byte_offset, u(2)});
+    const auto it = buffer_slots_.find(buffer);
+    return it != buffer_slots_.end() ? m_.op(spv::OpIAdd, u32_, {byte_offset, constant_word(it->second)}) : byte_offset;
+}
+
+uint32_t Translator::buffer_pointer(uint32_t buffer, uint32_t byte_offset) {
+    const uint32_t index = m_.op(spv::OpShiftRightLogical, u32_, {bound_byte(buffer, byte_offset), u(2)});
     const uint32_t ptr = m_.type_pointer(spv::StorageClassStorageBuffer, u32_);
     return m_.op(spv::OpAccessChain, ptr, {buffer, u(0), index});
 }
@@ -1267,8 +1279,14 @@ void Translator::interp(const Instruction& in) {
     // P1 and P2 together interpolate attr.chan at the pixel; the Vulkan input variable is
     // already interpolated, so both write the final value (P2 overwrites P1's partial result).
     // MOV reads a vertex's value for flat attributes: the input then must be flat.
+    // An attribute no vertex output feeds is a constant (TranslateOptions::ps_input_default).
+    if (const int8_t fixed = in.attr < 32 ? opt_.ps_input_default[in.attr] : int8_t{-1}; fixed >= 0) {
+        const bool one = in.attr_chan == 3 ? (fixed & 1) != 0 : (fixed & 2) != 0;
+        write_vgpr(in.dst, u(float_bits(one ? 1.0f : 0.0f)));
+        return;
+    }
     const uint32_t var = input_var(in.attr);
-    if (std::string(in.name) == "V_INTERP_MOV_F32") m_.decorate(var, spv::DecorationFlat);
+    if (std::string(in.name) == "V_INTERP_MOV_F32" && flat_inputs_.insert(in.attr).second) m_.decorate(var, spv::DecorationFlat);
     const uint32_t vec = m_.op(spv::OpLoad, v4f_, {var});
     write_vgpr(in.dst, to_u(m_.op(spv::OpCompositeExtract, f32_, {vec, in.attr_chan})));
 }
@@ -1321,8 +1339,10 @@ uint32_t Translator::typed_component(const Instruction& in, uint32_t buffer, uin
         if (nfmt == 4 || nfmt == 5 || nfmt == 7) return word;
         not_translated(in, "32-bit normalized or scaled data");
     }
-    const uint32_t shift = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {byte, u(3)}), u(3)});
-    return convert_component(in, word, shift, bits, nfmt);
+    // The component's place in its dword is that of its byte in the bound buffer: a V# base need
+    // not be dword-aligned (16-bit attributes two bytes into a dword).
+    const uint32_t place = m_.op(spv::OpBitwiseAnd, u32_, {bound_byte(buffer, byte), u(3)});
+    return convert_component(in, word, m_.op(spv::OpShiftLeftLogical, u32_, {place, u(3)}), bits, nfmt);
 }
 
 uint32_t Translator::convert_component(const Instruction& in, uint32_t word, uint32_t shift, unsigned bits, uint32_t nfmt) {
@@ -1506,9 +1526,17 @@ void Translator::image(const Instruction& in, const std::string& name) {
                 texel[c] = comp == ImageComponent::Float ? f(0.0f) : comp == ImageComponent::Sint ? m_.constant_i32(0) : u(0);
             }
         }
+        // The T# channel select names the memory channel each component reads from (a B G R A
+        // surface reads X from channel 2), so a store puts each component in that channel.
+        uint32_t stored[4];
+        for (unsigned c = 0; c < 4; ++c) stored[c] = comp == ImageComponent::Float ? f(0.0f) : comp == ImageComponent::Sint ? m_.constant_i32(0) : u(0);
+        for (unsigned c = 0; c < 4; ++c) {
+            const uint32_t sel = (dst_sel >> (3 * c)) & 7u;
+            if (sel >= 4) stored[sel - 4] = texel[c];
+        }
         if_active([&] {
             const uint32_t image_value = m_.op(spv::OpLoad, type, {var});
-            m_.op_void(spv::OpImageWrite, {image_value, vec(i32_, coord), vec(ctype, {texel[0], texel[1], texel[2], texel[3]})});
+            m_.op_void(spv::OpImageWrite, {image_value, vec(i32_, coord), vec(ctype, {stored[0], stored[1], stored[2], stored[3]})});
         });
         return;
     }
@@ -2068,6 +2096,10 @@ void Translator::export_(const Instruction& in) {
         m_.op_void(spv::OpStore, {frag_depth_, depth});
         return;
     }
+    if (probe_.on && opt_.kind == ShaderKind::Pixel && target == probe_.mrt) {
+        for (int k = 0; k < 3; ++k) c[k] = to_f(m_.op(spv::OpLoad, u32_, {probe_.vars[k]}));
+        c[3] = f(1.0f);
+    }
     uint32_t value = m_.op(spv::OpCompositeConstruct, v4f_, {c[0], c[1], c[2], c[3]});
     uint32_t var = 0;
     if (opt_.kind == ShaderKind::Vertex && target == 12) {
@@ -2104,6 +2136,11 @@ void Translator::export_(const Instruction& in) {
         stored = select(all, value, m_.op(spv::OpLoad, v4f_, {var}), v4f_);
     }
     m_.op_void(spv::OpStore, {var, stored});
+}
+
+void Translator::probe_at(uint32_t dword) {
+    if (!probe_.on || dword != probe_.pc) return;
+    for (int k = 0; k < 3; ++k) m_.op_void(spv::OpStore, {probe_.vars[k], m_.op(spv::OpLoad, u32_, {vgpr_var(probe_.regs[k])})});
 }
 
 bool Translator::step(const Instruction& in) {
@@ -2237,6 +2274,7 @@ void Translator::emit_blocks(const std::vector<Instruction>& program) {
         for (std::size_t i = first; i < last && !decided; ++i) {
             const Instruction& in = program[i];
             const std::string nm = in.name;
+            probe_at(pos[i]);
             if (nm == "S_ENDPGM") {
                 next = u(end);
                 decided = true;
@@ -2412,6 +2450,18 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         write_vgpr(0, to_u(m_.op(spv::OpLoad, i32_, {vertex_index_})));
     }
 
+    if (const char* e = std::getenv("PS4RL_SHADER_PROBE"); e != nullptr && opt_.kind == ShaderKind::Pixel) {
+        uint32_t dwords = 0, total = 0;
+        for (const Instruction& in : program) total += in.size;
+        if (std::sscanf(e, "%u:%u:%u:%u,%u,%u", &dwords, &probe_.pc, &probe_.mrt, &probe_.regs[0], &probe_.regs[1], &probe_.regs[2]) == 6 &&
+            dwords == total) {
+            probe_.on = true;
+            for (uint32_t& v : probe_.vars) {
+                v = m_.variable(m_.type_pointer(spv::StorageClassPrivate, u32_), spv::StorageClassPrivate);
+                m_.op_void(spv::OpStore, {v, u(0)});
+            }
+        }
+    }
     bool branches = false;
     for (const Instruction& in : program) {
         const std::string n = in.name;
@@ -2421,7 +2471,10 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         emit_blocks(program);
     } else {
         bool ended = false;
+        uint32_t dword = 0;
         for (const Instruction& in : program) {
+            probe_at(dword);
+            dword += in.size;
             if ((ended = step(in))) break;
         }
         if (!ended) throw std::runtime_error("GCN translate: program without S_ENDPGM");

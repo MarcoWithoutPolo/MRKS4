@@ -503,6 +503,132 @@ TEST_CASE(translate_discard) {
     check_valid(t, "ps_discard");
 }
 
+namespace {
+// How many instructions `opcode` there are whose words include `operand` after the first.
+std::size_t count_with_operand(const std::vector<uint32_t>& spirv, uint32_t opcode, uint32_t operand) {
+    std::size_t n = 0;
+    for (std::size_t i = 5; i < spirv.size() && (spirv[i] >> 16) != 0; i += spirv[i] >> 16) {
+        if ((spirv[i] & 0xFFFFu) != opcode) continue;
+        for (std::size_t k = 1; k < (spirv[i] >> 16); ++k) {
+            if (spirv[i + k] == operand) {
+                ++n;
+                break;
+            }
+        }
+    }
+    return n;
+}
+// The id of the 32-bit OpConstant (43) of `value`, or 0.
+uint32_t constant_id(const std::vector<uint32_t>& spirv, uint32_t value) {
+    for (std::size_t i = 5; i < spirv.size() && (spirv[i] >> 16) != 0; i += spirv[i] >> 16) {
+        if ((spirv[i] & 0xFFFFu) == 43 && (spirv[i] >> 16) == 4 && spirv[i + 3] == value) return spirv[i + 2];
+    }
+    return 0;
+}
+// The constituents of the texel the first OpImageWrite (99) stores (an OpCompositeConstruct, 80).
+std::vector<uint32_t> written_texel(const std::vector<uint32_t>& spirv) {
+    uint32_t texel = 0;
+    for (std::size_t i = 5; i < spirv.size() && (spirv[i] >> 16) != 0 && texel == 0; i += spirv[i] >> 16) {
+        if ((spirv[i] & 0xFFFFu) == 99) texel = spirv[i + 3];
+    }
+    for (std::size_t i = 5; i < spirv.size() && (spirv[i] >> 16) != 0; i += spirv[i] >> 16) {
+        if ((spirv[i] & 0xFFFFu) == 80 && spirv[i + 2] == texel) return {spirv.begin() + static_cast<long>(i) + 3, spirv.begin() + static_cast<long>(i + (spirv[i] >> 16))};
+    }
+    return {};
+}
+}  // namespace
+
+TEST_CASE(pixel_inputs_without_a_vertex_output_read_constants) {
+    // SPI_PS_INPUT_CNTL OFFSET bit 5: no vertex output feeds the attribute; it is the constant
+    // DEFAULT_VAL names, and the shader has no input variable for it.
+    std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 3), vintrp(1, 2, 1, 0, 3)};  // v2 = attr0.w
+    append(w, exp(0, 0xF, false, true, {2, 2, 2, 2}));
+    w.push_back(kEndpgm);
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Pixel;
+    const auto fed = gcn::translate(program, o);
+    CHECK_EQ(fed.inputs_read, 1u);
+    o.ps_input_default[0] = 1;  // (0, 0, 0, 1)
+    const auto fixed = gcn::translate(program, o);
+    CHECK_EQ(fixed.inputs_read, 0u);
+    CHECK(constant_id(fixed.spirv, 0x3F800000u) != 0);  // w reads 1.0
+    check_valid(fixed, "ps_default_input");
+}
+
+TEST_CASE(flat_attributes_are_decorated_once) {
+    // Two V_INTERP_MOV_F32 of one attribute: one Flat decoration (14) on its input (a second is
+    // invalid SPIR-V).
+    std::vector<uint32_t> w = {vintrp(2, 2, 0, 0, 0), vintrp(2, 3, 0, 0, 1)};
+    append(w, exp(0, 0xF, false, true, {2, 3, 2, 3}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    std::size_t flat = 0;
+    for (std::size_t i = 5; i < t.spirv.size() && (t.spirv[i] >> 16) != 0; i += t.spirv[i] >> 16) {
+        if (t.spirv[i] == ((3u << 16) | 71u) && t.spirv[i + 2] == 14) ++flat;  // OpDecorate <id> Flat
+    }
+    CHECK_EQ(flat, std::size_t{1});
+    check_valid(t, "ps_flat_once");
+}
+
+TEST_CASE(image_stores_follow_the_channel_select) {
+    // A T# of a B G R A surface (channel select Z Y X W): X is read from memory channel 2, so a
+    // store puts its first component there. Components are loaded in order, so their ids rise.
+    const auto plain = written_texel(image_shader(mimg(8, 0xF, 8, 2), 10u << 20, (9u << 28) | kRgba, "ps_store_rgba").spirv);
+    const uint32_t bgra = 6u | (5u << 3) | (4u << 6) | (7u << 9);
+    const auto swapped = written_texel(image_shader(mimg(8, 0xF, 8, 2), 10u << 20, (9u << 28) | bgra, "ps_store_bgra").spirv);
+    CHECK_EQ(plain.size(), std::size_t{4});
+    CHECK_EQ(swapped.size(), std::size_t{4});
+    if (plain.size() == 4 && swapped.size() == 4) {
+        CHECK(plain[0] < plain[2]);
+        CHECK(swapped[0] > swapped[2]);
+        CHECK(swapped[1] > swapped[2] && swapped[1] < swapped[0]);
+        CHECK(swapped[3] > swapped[0]);
+    }
+}
+
+TEST_CASE(narrow_vertex_components_follow_the_bound_offset) {
+    // A 16-bit attribute whose V# base is not dword-aligned lies two bytes into a dword of the
+    // bound buffer: its place in the dword comes from the binding's offset word (constants block
+    // word kConstantWords + n) as well as its dword does - two reads of that word for one
+    // component; a 32-bit component reads it once.
+    std::vector<uint32_t> fetch = {smrd(2, 8, 1, 0), (0x38u << 26) | (0u << 18) | (1u << 13),
+                                   (128u << 24) | (2u << 16) | (4u << 8) | 0u,  // buffer_load_format_x v4, v0, s[8:11], 0 idxen
+                                   sopp(12, 0x0F70), sop1(32, 0, 0)};
+    std::vector<uint32_t> vs = {sop1(3, 107, 255), 0x8, sop1(33, 0, 0)};
+    append(vs, exp(12, 0xF, false, true, {4, 4, 4, 4}));
+    vs.push_back(kEndpgm);
+    std::vector<gcn::Instruction> fetch_program;
+    for (std::size_t pos = 0; pos < fetch.size();) {
+        fetch_program.push_back(gcn::decode(fetch.data(), fetch.size(), pos));
+        pos += fetch_program.back().size;
+    }
+    const auto program = gcn::decode_program(vs.data(), vs.size());
+    std::size_t reads[2] = {};
+    int k = 0;
+    for (const uint32_t format : {(7u << 12) | (2u << 15), (7u << 12) | (4u << 15)}) {  // 16 float, 32 float
+        const uint32_t vsharp[4] = {0x1002, 8u << 16, 3, 4u | (1u << 9) | format};
+        gcn::DrawValues draw;
+        draw.user_data[2] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(vsharp));
+        draw.user_data[3] = static_cast<uint32_t>(reinterpret_cast<uint64_t>(vsharp) >> 32);
+        draw.read_memory = [](uint64_t address, uint32_t count, uint32_t* out) {
+            std::memcpy(out, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), count * 4);
+            return true;
+        };
+        gcn::TranslateOptions o;
+        o.kind = gcn::ShaderKind::Vertex;
+        o.fetch_program = &fetch_program;
+        o.draw = &draw;
+        const auto t = gcn::translate(program, o);
+        check_valid(t, k == 0 ? "vs_half_attribute" : "vs_float_attribute");
+        const uint32_t slot = constant_id(t.spirv, gcn::kConstantWords / 4);  // (the block is an array of 4-word vectors)
+        CHECK(slot != 0);
+        reads[k++] = count_with_operand(t.spirv, 65, slot);  // OpAccessChain ... slot
+    }
+    CHECK_EQ(reads[0], std::size_t{2});
+    CHECK_EQ(reads[1], std::size_t{1});
+}
+
 int main() { return tf::run_all(); }
 
 TEST_CASE(compute_shaders_translate) {

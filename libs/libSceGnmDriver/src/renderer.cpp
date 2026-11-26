@@ -34,6 +34,7 @@
 #include <tuple>
 
 #include "ps4/gcn_tiling.h"
+#include "ps4/gnm_raster.h"
 #include "frame_dump.hpp"
 #include "gpu.hpp"
 #include "pm4.hpp"
@@ -60,6 +61,11 @@ struct Target {
     VkDeviceSize bytes = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t width = 0, height = 0;
+    // The surface in memory as draws address it: CB / DB pitch and (tile-aligned) rows, at least
+    // the image's extent. 0 while only a texture descriptor has described the target. The image
+    // is what descriptors say is in it once one has (`fitted`), the whole surface until then.
+    uint32_t pitch = 0, rows = 0;
+    bool fitted = false;
     bool depth = false;
     bool stencil = false;  // a depth target with stencil (D32_SFLOAT_S8_UINT)
     VkImageView stencil_view = VK_NULL_HANDLE;  // its stencil, sampled (as uint)
@@ -230,15 +236,20 @@ VkFormat depth_format(uint32_t z_format) {
 
 
 // PS4RL_TRACE_WRITERS=<hex address>: each distinct program writing the image at that address
-// (as a draw's target or a compute shader's IMAGE_STORE), said once.
-void trace_writer(uint64_t address, const char* how, uint64_t a, uint64_t b) {
-    static const uint64_t watched = [] {
+// (as a draw's target or a compute shader's IMAGE_STORE), said once. <first>..<end> watches an
+// address range instead, buffer stores and command-processor writes into it included.
+void trace_writer(uint64_t address, const char* how, uint64_t a, uint64_t b, uint64_t bytes = 1) {
+    static const std::pair<uint64_t, uint64_t> watched = [] {  // [first, second)
         const char* v = std::getenv("PS4RL_TRACE_WRITERS");
-        return v != nullptr ? std::strtoull(v, nullptr, 16) : 0ull;
+        if (v == nullptr) return std::pair<uint64_t, uint64_t>{0, 0};
+        char* end = nullptr;
+        const uint64_t lo = std::strtoull(v, &end, 16);
+        const uint64_t hi = end != nullptr && end[0] == '.' && end[1] == '.' ? std::strtoull(end + 2, nullptr, 16) : lo + 1;
+        return std::pair<uint64_t, uint64_t>{lo, hi};
     }();
-    if (watched == 0 || address != watched) return;
-    static auto& seen = *new std::set<std::pair<uint64_t, uint64_t>>();
-    if (!seen.insert({a, b}).second) return;
+    if (watched.second == 0 || address >= watched.second || address + bytes <= watched.first) return;
+    static auto& seen = *new std::set<std::tuple<uint64_t, uint64_t, uint64_t>>();
+    if (seen.size() >= 256 || !seen.insert({address, a, b}).second) return;
     std::fprintf(stderr, "[ps4] GPU: 0x%llx written by %s %016llx %016llx\n", static_cast<unsigned long long>(address), how,
                  static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
 }
@@ -550,6 +561,61 @@ struct Renderer::Impl {
         return t.view;
     }
 
+    // A colour target's image, cleared: sampled, copied, and drawn or stored to as the format
+    // allows (compute shaders write targets with IMAGE_STORE; draws render what they stored).
+    void make_colour_image(Target& t) {
+        VkFormatProperties fp;
+        d.vkGetPhysicalDeviceFormatProperties(d.gpu, t.format, &fp);
+        t.storage = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+        VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (t.storage) usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        t.image = make_image(t.format, t.width, t.height, usage, &t.view, &t.memory, &t.bytes);
+        end_pass();
+        to_general(t.image, VkClearColorValue{{0, 0, 0, 0}});
+    }
+
+    // The same target with another extent: a new image holding what the old one did where they
+    // overlap.
+    void reshape(Target& t, uint32_t width, uint32_t height) {
+        Target n;
+        n.format = t.format;
+        n.width = width;
+        n.height = height;
+        n.pitch = t.pitch;
+        n.rows = t.rows;
+        n.depth = t.depth;
+        n.stencil = t.stencil;
+        n.version = t.version + 1;
+        if (t.depth) make_depth_image(n);
+        else make_colour_image(n);
+        end_pass();
+        barrier();
+        const VkImageAspectFlags aspects = !t.depth ? VK_IMAGE_ASPECT_COLOR_BIT
+                                                    : VK_IMAGE_ASPECT_DEPTH_BIT | (t.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
+        VkImageCopy region{};
+        region.srcSubresource = region.dstSubresource = {aspects, 0, 0, 1};
+        region.extent = {std::min(width, t.width), std::min(height, t.height), 1};
+        d.vkCmdCopyImage(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, n.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        barrier();
+        retire_target(t);
+        t = n;
+    }
+
+    // A texture descriptor's view of a target: `width` x `height` texels in rows of `pitch` (0:
+    // not said). Draws address the padded surface (a 1920 x 1080 image is 1920 x 1088, or 2048 x
+    // 1152, in memory); shaders sample and store through the descriptor's extent, which is what
+    // normalized coordinates span. So the image takes the descriptor's extent, its contents
+    // kept - when the difference is padding: a much smaller descriptor is a corner of the surface
+    // and leaves it alone. It only grows after that (descriptors that disagree share the larger).
+    void fit(Target& t, uint32_t width, uint32_t height, uint32_t pitch) {
+        if (t.pitch == 0 || t.rows == 0 || (pitch != 0 && pitch != t.pitch)) return;
+        if (width > t.pitch || height > t.rows || t.pitch - width >= 256 || t.rows - height >= 128) return;
+        const uint32_t w = t.fitted ? std::max(t.width, width) : width, h = t.fitted ? std::max(t.height, height) : height;
+        if (w != t.width || h != t.height) reshape(t, w, h);
+        t.fitted = true;
+    }
+
     // An image a shader writes (IMAGE_STORE): GPU-resident like render targets, keyed by the T#
     // base address in the same map, so later draws sample what was written. 2D only so far;
     // otherwise (or when the format cannot be stored to) a 1x1 stand-in takes the writes.
@@ -566,8 +632,11 @@ struct Renderer::Impl {
                 throw std::runtime_error("format " + std::to_string(tf.format) + " cannot be a storage image");
             }
             if (component_of(tf.format) != comp) throw std::runtime_error("storage image component type differs from its format");
+            const uint32_t pitch = w[4] != 0 ? ((w[4] >> 13) & 0x3FFFu) + 1 : 0;  // (a 4-word descriptor has none)
             auto it = targets.find(base);
-            if (it != targets.end() && it->second.format == tf.format && it->second.width == width && it->second.height == height &&
+            if (it != targets.end()) fit(it->second, width, height, pitch);
+            // The target the draws render (its surface is at least this large) is the image.
+            if (it != targets.end() && it->second.format == tf.format && it->second.width >= width && it->second.height >= height &&
                 it->second.storage) {
                 return it->second.view;
             }
@@ -579,13 +648,9 @@ struct Renderer::Impl {
             t.format = tf.format;
             t.width = width;
             t.height = height;
-            t.storage = true;
-            VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-            if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-            t.image = make_image(t.format, width, height, usage, &t.view, &t.memory, &t.bytes);
-            end_pass();
-            to_general(t.image, VkClearColorValue{{0, 0, 0, 0}});
+            t.pitch = pitch != 0 ? pitch : width;  // (rows: when a draw addresses it)
+            t.fitted = true;
+            make_colour_image(t);
             barrier();
             targets[base] = t;
             return targets[base].view;
@@ -1162,8 +1227,27 @@ struct Renderer::Impl {
         return pipe;
     }
 
+    // PS4RL_DUMP_TARGETS_BEFORE=<program hash> (with PS4RL_DUMP_TARGETS=<dir>): the targets as
+    // they are when that program is about to run for the PS4RL_DUMP_TARGETS_AT-th time (900) -
+    // mid-frame, before later passes reuse them (a G-buffer just before the lighting reads it).
+    void dump_before(uint64_t a, uint64_t b) {
+        static const uint64_t program = [] {
+            const char* v = std::getenv("PS4RL_DUMP_TARGETS_BEFORE");
+            return v != nullptr ? std::strtoull(v, nullptr, 16) : 0ull;
+        }();
+        if (program == 0 || (a != program && b != program)) return;
+        static const long at = [] {
+            const char* v = std::getenv("PS4RL_DUMP_TARGETS_AT");
+            return v != nullptr ? std::strtol(v, nullptr, 10) : 900L;
+        }();
+        static long runs = 0;
+        const char* dir = std::getenv("PS4RL_DUMP_TARGETS");
+        if (++runs == at && dir != nullptr && *dir != '\0') dump_targets(dir);
+    }
+
     void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
         if (indirect == 0 && (x == 0 || y == 0 || z == 0)) return;
+        dump_before(cs.program, 0);
         if (ring_used > kRingBytes / 2 || sets_used + 1 > kMaxSets) flush();
         begin();
         struct Guard {
@@ -1318,6 +1402,7 @@ struct Renderer::Impl {
     const bool buffer_cache = std::getenv("PS4RL_NO_BUFFER_CACHE") == nullptr;  // (for comparisons)
     void mark_gpu_written(uint64_t address, uint64_t bytes) {
         if (bytes == 0) return;
+        trace_writer(address, "a buffer store or command-processor write (bytes, 0)", bytes, 0, bytes);
         if (gpu_written.size() > (1u << 16)) {  // forget pages whose writes are done
             for (auto it = gpu_written.begin(); it != gpu_written.end();) it = it->second < finished ? gpu_written.erase(it) : std::next(it);
         }
@@ -1588,12 +1673,21 @@ struct Renderer::Impl {
         return fb;
     }
 
+    // Whether `t` is the image of the surface of `pitch` x `rows` texels a draw addresses: made
+    // for it, or made by a shader's store through a descriptor of rows of that pitch, less the
+    // padding (then the surface's rows are noted).
+    static bool same_surface(Target& t, uint32_t pitch, uint32_t rows) {
+        if (t.pitch != pitch) return false;
+        if (t.rows == rows) return true;
+        if (t.rows != 0 || t.width > pitch || t.height > rows || pitch - t.width >= 256 || rows - t.height >= 128) return false;
+        t.rows = rows;
+        return true;
+    }
+
     Target& target(const ColorTarget& c) {
         const VkFormat format = target_format(c);
         auto it = targets.find(c.address);
-        if (it != targets.end() && it->second.format == format && it->second.width == c.pitch && it->second.height == c.height) {
-            return it->second;
-        }
+        if (it != targets.end() && it->second.format == format && same_surface(it->second, c.pitch, c.height)) return it->second;
         // A target changing shape at the same address replaces the old image.
         if (it != targets.end()) {
             retire_target(it->second);
@@ -1601,18 +1695,9 @@ struct Renderer::Impl {
         }
         Target t;
         t.format = format;
-        t.width = c.pitch;
-        t.height = c.height;
-        // Storage too when the format allows: compute shaders may write the target (IMAGE_STORE).
-        VkFormatProperties fp;
-        d.vkGetPhysicalDeviceFormatProperties(d.gpu, format, &fp);
-        t.storage = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
-        t.image = make_image(format, t.width, t.height,
-                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                                 VK_IMAGE_USAGE_SAMPLED_BIT | (t.storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0u),
-                             &t.view, &t.memory, &t.bytes);
-        end_pass();
-        to_general(t.image, VkClearColorValue{{0, 0, 0, 0}});
+        t.width = t.pitch = c.pitch;
+        t.height = t.rows = c.height;
+        make_colour_image(t);
         if (trace_textures()) {
             std::fprintf(stderr, "[ps4] render target 0x%llx %ux%u format %d\n", static_cast<unsigned long long>(c.address),
                          t.width, t.height, static_cast<int>(format));
@@ -1623,17 +1708,24 @@ struct Renderer::Impl {
 
     Target& depth_target(uint64_t address, uint32_t w, uint32_t h, VkFormat format) {
         auto it = depth_targets.find(address);
-        if (it != depth_targets.end() && it->second.format == format && it->second.width == w && it->second.height == h) {
-            return it->second;
-        }
+        if (it != depth_targets.end() && it->second.format == format && same_surface(it->second, w, h)) return it->second;
         if (it != depth_targets.end()) {
             retire_target(it->second);
             depth_targets.erase(it);
         }
         Target t;
         t.format = format;
-        t.width = w;
-        t.height = h;
+        t.width = t.pitch = w;
+        t.height = t.rows = h;
+        make_depth_image(t);
+        depth_targets[address] = t;
+        return depth_targets[address];
+    }
+
+    // A depth target's image (not cleared), with its stencil views when the format has stencil.
+    void make_depth_image(Target& t) {
+        const VkFormat format = t.format;
+        const uint32_t w = t.width, h = t.height;
         t.depth = true;
         t.stencil = format == VK_FORMAT_D32_SFLOAT_S8_UINT;
         const VkImageAspectFlags aspects = VK_IMAGE_ASPECT_DEPTH_BIT | (t.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
@@ -1645,7 +1737,8 @@ struct Renderer::Impl {
         ici.arrayLayers = 1;
         ici.samples = VK_SAMPLE_COUNT_1_BIT;
         ici.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                    VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         vk::check(d.vkCreateImage(d.device, &ici, nullptr, &t.image), "vkCreateImage");
         VkMemoryRequirements req;
         d.vkGetImageMemoryRequirements(d.device, t.image, &req);
@@ -1684,8 +1777,6 @@ struct Renderer::Impl {
         ib.image = t.image;
         ib.subresourceRange = {aspects, 0, 1, 0, 1};
         d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
-        depth_targets[address] = t;
-        return depth_targets[address];
     }
 
     VkDescriptorSetLayout set_layout(const gcn::Translation* t, uint32_t set, VkShaderStageFlags stage) {
@@ -1781,8 +1872,19 @@ struct Renderer::Impl {
         return f;
     }
 
+    // Culling and polygon offset of a draw (ps4/gnm_raster.h): for triangles and quads, the
+    // offset with a depth buffer only.
+    static RasterState raster_of(const RenderState& s, const Attachments& at) {
+        const bool polygons = s.primitive == kPrimTriList || s.primitive == kPrimTriFan || s.primitive == kPrimTriStrip ||
+                              s.primitive == kPrimQuadList;
+        if (!polygons) return {};
+        RasterState r = raster_state(s.mode, s.poly_offset_format, s.poly_offset, at.depth != VK_FORMAT_D16_UNORM);
+        if (at.depth == VK_FORMAT_UNDEFINED) r.bias = false;
+        return r;
+    }
+
     // k.state: [0] topology, [1..10] attachments key, then per colour slot blend and write mask,
-    // then DB_DEPTH_CONTROL.
+    // then DB_DEPTH_CONTROL, then culling, front face and polygon offset enable.
     VkPipeline pipeline(const PipelineKey& k, const Attachments& at, const RenderState& s, VkPrimitiveTopology topo) {
         const auto it = pipelines.find(k);
         if (it != pipelines.end()) return it->second;
@@ -1805,8 +1907,12 @@ struct Renderer::Impl {
         vp.scissorCount = 1;
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
         rs.polygonMode = VK_POLYGON_MODE_FILL;
-        rs.cullMode = VK_CULL_MODE_NONE;  // culling follows once front faces are checked on screen
-        rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        // Faces are told apart in window coordinates, the same here as on the GPU (the viewport
+        // is the title's). Triangles only: rectangles have no back.
+        const RasterState raster = raster_of(s, at);
+        rs.cullMode = (raster.cull_front ? VK_CULL_MODE_FRONT_BIT : 0u) | (raster.cull_back ? VK_CULL_MODE_BACK_BIT : 0u);
+        rs.frontFace = raster.front_clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        rs.depthBiasEnable = raster.bias ? VK_TRUE : VK_FALSE;  // (the values are dynamic)
         rs.lineWidth = 1.0f;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -1855,9 +1961,9 @@ struct Renderer::Impl {
         }
         const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
                                       VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
-                                      VK_DYNAMIC_STATE_STENCIL_WRITE_MASK};
+                                      VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_DEPTH_BIAS};
         VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-        ds.dynamicStateCount = 6;
+        ds.dynamicStateCount = 7;
         ds.pDynamicStates = dyn;
         VkGraphicsPipelineCreateInfo pci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         pci.stageCount = k.ps != nullptr ? 2 : 1;
@@ -1941,11 +2047,11 @@ struct Renderer::Impl {
                         bytes = std::min<uint64_t>(bytes, d.properties.limits.maxStorageBufferRange & ~uint64_t{3});
                         Span span = guest_span(base, &bytes);
                         if (buffer_cache && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !gpu_write_pending(base, bytes)) {
-                            Span copy;  // read-only: a video-memory copy, from the address aligned down
-                            const VkDeviceSize lead = span.offset % 4;
-                            if (buffer_copy({span.buffer, span.offset - lead}, (bytes + lead + 3) & ~VkDeviceSize{3}, &copy)) {
-                                span = {copy.buffer, copy.offset + lead};
-                            }
+                            // Read-only: a video-memory copy. It starts at the base, so a base that is
+                            // not dword-aligned in memory is in the copy, and dword loads from it do
+                            // not straddle two words.
+                            Span copy;
+                            if (buffer_copy(span, (bytes + 3) & ~VkDeviceSize{3}, &copy)) span = copy;
                         } else if (b.written) {
                             mark_gpu_written(base, bytes);
                         }
@@ -1996,6 +2102,14 @@ struct Renderer::Impl {
                             dt = depth_targets.find(so->second);
                             stencil_read = dt != depth_targets.end();
                         }
+                    }
+                    // A 2D descriptor's extent is the image's (see fit); not while this draw
+                    // renders the target.
+                    if (b.view == gcn::ImageView::D2 && !written && !stencil_read) {
+                        const uint32_t tw = (w2 & 0x3FFFu) + 1, th = ((w2 >> 14) & 0x3FFFu) + 1;
+                        const uint32_t tp = b.descriptor.size() >= 8 ? ((source_value(st, b.descriptor[4]) >> 13) & 0x3FFFu) + 1 : 0;
+                        if (rt != targets.end()) fit(rt->second, tw, th, tp);
+                        else if (dt != depth_targets.end()) fit(dt->second, tw, th, tp);
                     }
                     std::string why;  // when a stand-in is bound
                     if (rt != targets.end() && !written) {
@@ -2091,6 +2205,7 @@ struct Renderer::Impl {
             return out;
         }();
         if (!skipped.empty() && (skipped.count(p.vs.program) != 0 || skipped.count(p.ps.program) != 0)) return;
+        dump_before(p.vs.program, p.ps.program);
         const RenderState s = decode_render_state(regs);
         // Colour targets the draw writes: a CB_TARGET_MASK nibble, a format and an address.
         Attachments at;
@@ -2152,6 +2267,9 @@ struct Renderer::Impl {
             key.state.push_back(s.stencil_control & 0xFFFFFFu);
             key.state.push_back(((s.stencil_ref >> 24) == (s.stencil_ref & 0xFFu)) ? 0u : 1u);
         }
+        const RasterState raster = raster_of(s, at);
+        key.state.push_back((raster.cull_front ? 1u : 0u) | (raster.cull_back ? 2u : 0u) | (raster.front_clockwise ? 4u : 0u) |
+                            (raster.bias ? 8u : 0u));
         // Room for this draw's uploads and sets: flush now, never in the middle of the draw.
         if (ring_used > kRingBytes / 2 || sets_used + 2 > kMaxSets) flush();
         begin();
@@ -2217,12 +2335,10 @@ struct Renderer::Impl {
             h = std::min(h, t.height);
         }
         if (at.depth != VK_FORMAT_UNDEFINED) {
-            const uint32_t dw = images.empty() ? s.depth_pitch : std::min(w, s.depth_pitch);
-            const uint32_t dh = images.empty() ? s.depth_height : std::min(h, s.depth_height);
             const Target& t = depth_target(s.z_write, s.depth_pitch, s.depth_height, at.depth);
             images.push_back(&t);
-            w = dw;
-            h = dh;
+            w = std::min(w, t.width);
+            h = std::min(h, t.height);
         }
         if (stores_only) {  // the viewport's extent (offset + |scale| on each axis)
             const float vw = std::fabs(s.viewport[1]) + std::fabs(s.viewport[0]), vh = std::fabs(s.viewport[3]) + std::fabs(s.viewport[2]);
@@ -2275,6 +2391,9 @@ struct Renderer::Impl {
                                   p.ps.translation != nullptr ? 2 : 1, sets, 0, nullptr);
         d.vkCmdSetViewport(cmd, 0, 1, &v);
         d.vkCmdSetScissor(cmd, 0, 1, &scissor);
+        if (raster.bias) {
+            d.vkCmdSetDepthBias(cmd, raster.bias_constant, d.depth_bias_clamp ? raster.bias_clamp : 0.0f, raster.bias_slope);
+        }
         // Stencil reference (the op value when an op replaces with it) and masks, per face.
         for (int face = 0; face < 2; ++face) {
             const uint32_t rm = face == 0 || (s.depth_control & 0x80u) == 0 ? s.stencil_ref : s.stencil_ref_bf;

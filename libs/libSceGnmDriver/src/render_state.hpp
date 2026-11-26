@@ -28,6 +28,8 @@ inline constexpr uint32_t kSpiShaderPosFormat = 0xA1C3, kSpiShaderZFormat = 0xA1
 inline constexpr uint32_t kCbBlend0Control = 0xA1E0;  // one per target
 inline constexpr uint32_t kDbDepthControl = 0xA200, kCbColorControl = 0xA202, kDbShaderControl = 0xA203;
 inline constexpr uint32_t kPaClClipCntl = 0xA204, kPaSuScModeCntl = 0xA205, kPaClVteCntl = 0xA206, kPaClVsOutCntl = 0xA207;
+// PA_SU_POLY_OFFSET_DB_FMT_CNTL, then CLAMP, FRONT_SCALE, FRONT_OFFSET, BACK_SCALE, BACK_OFFSET.
+inline constexpr uint32_t kPaSuPolyOffsetDbFmtCntl = 0xA2DE, kPaSuPolyOffsetClamp = 0xA2DF;
 inline constexpr uint32_t kCbColor0Base = 0xA318;  // BASE, PITCH, SLICE, VIEW, INFO, ATTRIB; next target +0xF
 inline constexpr uint32_t kCbColorStride = 0xF;
 inline constexpr uint32_t kVgtPrimitiveType = 0xC242;
@@ -54,7 +56,9 @@ struct RenderState {
     ColorTarget targets[8];
     float viewport[6] = {};    // x scale, x offset, y scale, y offset, z scale, z offset
     uint32_t vte = 0;          // PA_CL_VTE_CNTL
-    uint32_t mode = 0;         // PA_SU_SC_MODE_CNTL (culling, face)
+    uint32_t mode = 0;         // PA_SU_SC_MODE_CNTL (culling, face, polygon offset enables)
+    uint32_t poly_offset_format = 0;  // PA_SU_POLY_OFFSET_DB_FMT_CNTL
+    float poly_offset[5] = {};        // clamp, front scale, front offset, back scale, back offset
     uint32_t depth_control = 0;  // DB_DEPTH_CONTROL
     uint32_t z_info = 0;
     uint32_t color_control = 0;

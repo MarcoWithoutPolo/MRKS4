@@ -2,7 +2,8 @@
 //
 // Registers (GFX7, Linux amdgpu gfx_7_2_d.h / gfx_7_2_sh_mask.h): SPI_SHADER_PGM_RSRC2_VS 0x2C4B
 // and _PS 0x2C0B (USER_SGPR in bits [5:1]); SPI_SHADER_USER_DATA_VS_0 0x2C4C and _PS_0 0x2C0C
-// (16 each); SPI_PS_INPUT_CNTL_0..31 0xA191.. (OFFSET [5:0], FLAT_SHADE bit 10).
+// (16 each); SPI_PS_INPUT_CNTL_0..31 0xA191.. (OFFSET [5:0] - the vertex output, or with bit 5
+// none: the constant DEFAULT_VAL [9:8] names; FLAT_SHADE bit 10).
 
 #include "draw_shaders.hpp"
 #include "renderer.hpp"
@@ -117,6 +118,13 @@ const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_progr
         pos += program.back().size;
         if (std::strcmp(program.back().name, "S_SETPC_B64") == 0) break;
     }
+    // PS4RL_DUMP_SHADERS=<dir>: the fetch shader too, named after the first vertex shader calling it.
+    if (const char* dir = std::getenv("PS4RL_DUMP_SHADERS"); dir != nullptr && *dir != '\0') {
+        char name[64];
+        std::snprintf(name, sizeof name, "fetch_%016llx.bin", static_cast<unsigned long long>(vs_program.hash));
+        std::ofstream out(std::filesystem::path(dir) / name, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(words), static_cast<std::streamsize>(pos * 4));
+    }
     return &g_fetch.emplace(*address, std::move(program)).first->second;
 }
 
@@ -142,8 +150,11 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     }
     if (!vs) {
         for (uint32_t i = 0; i < 32; ++i) {
-            options.ps_input_location[i] = static_cast<int8_t>(regs[kPsInputCntl0 + i] & 0x3Fu);
+            const uint32_t cntl = regs[kPsInputCntl0 + i];
+            options.ps_input_location[i] = static_cast<int8_t>(cntl & 0x1Fu);
+            options.ps_input_default[i] = (cntl & 0x20u) != 0 ? static_cast<int8_t>((cntl >> 8) & 3u) : int8_t{-1};
             key.inputs.push_back(options.ps_input_location[i]);
+            key.inputs.push_back(options.ps_input_default[i]);
         }
         for (uint32_t t = 0; t < 8; ++t) {  // CB_COLORn_INFO.COMP_SWAP [12:11]
             options.mrt_swap[t] = static_cast<uint8_t>((regs[kCbColor0Info + t * 0xF] >> 11) & 3u);

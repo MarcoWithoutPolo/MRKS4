@@ -141,6 +141,8 @@ std::unique_ptr<Device> create() {
     enabled.dualSrcBlend = supported.dualSrcBlend;  // CB blend factors SRC1_* (15-18)
     enabled.shaderFloat64 = supported.shaderFloat64;  // V_*_F64
     d->independent_blend = supported.independentBlend == VK_TRUE;
+    enabled.depthBiasClamp = supported.depthBiasClamp;
+    d->depth_bias_clamp = supported.depthBiasClamp == VK_TRUE;
     // S# MAX_ANISO_RATIO; cube arrays for array cube views.
     enabled.samplerAnisotropy = supported.samplerAnisotropy;
     d->anisotropy = supported.samplerAnisotropy == VK_TRUE;
