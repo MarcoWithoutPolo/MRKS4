@@ -86,7 +86,8 @@ treat them as ordinary instructions.
   from the descriptor (V#: base [47:0], stride [61:48]; address = base + soffset + offset +
   voffset + stride × index, ISA §8.1). GPU addresses are 40 bits: titles leave other values in
   base bits 47:40 (the test title writes its tile light lists through 0x7002_edc12000 and reads
-  them at 0x2_edc12000), so the renderer uses bits 39:0. A T# whose type is not an image (0..7,
+  them at 0x2_edc12000), so the renderer uses bits 39:0 of V# and T# bases (`buffer_base`,
+  `image_base`); a T# with unit bit 39 set otherwise forked its HDR target into a second image. A T# whose type is not an image (0..7,
   a slot left stale for that path) reads zeros and drops stores, as on the GPU.
 - **Specializations.** Static descriptor fields the shader's code depends on are read at
   translation time and recorded: V# word 3 of format loads (dst_sel [11:0], nfmt [14:12], dfmt
@@ -181,7 +182,11 @@ First version:
   layered textures upload every slice or face (level 0). Cube sampling takes the (s, t, face)
   that V_CUBESC / V_CUBETC / V_CUBEID produce (s and t in [1, 2]) back to a direction.
   Samplers are made from the S# (address modes, filters, anisotropy, LOD range and bias, border
-  type). Depth compares (IMAGE_*_C) run in the shader: the red channel of the 2 x 2 footprint
+  type). S# FORCE_DEGAMMA (word 0 bit 20) decodes sRGB to linear in the shader for T# data
+  formats with an sRGB form (8, 8_8, 8_8_8_8, BC1-3, BC7; red, green and blue): the test title
+  keeps sRGB colour in 8-bit UNORM targets, decodes on every read and encodes on every write, so
+  without it each post pass encoded again (washed-out, banded darks). Depth compares (IMAGE_*_C)
+  run in the shader: the red channel of the 2 x 2 footprint
   is gathered, compared by the S#'s DEPTH_COMPARE_FUNC and blended bilinearly (one texel for
   point filtering), since titles compare float colour targets, which Vulkan's Dref sampling
   cannot. Render targets are mutable-format, so a shader may read their bits as another
@@ -209,7 +214,8 @@ First version:
 - **Diagnostics**: `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
   `PS4RL_DUMP_TARGETS_AT` (900); `PS4RL_TRACE_WRITERS=<hex address>` names each program that
   writes that image; `PS4RL_SKIP_PROGRAMS=<hash,...>` leaves out draws running those programs.
-  Together they find the pass that misdraws.
+  Together they find the pass that misdraws. Dumps are in memory order: a SWAP_ALT target (such as the
+  display buffers) shows red and blue exchanged.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_GPU_PROFILE=1` adds the most expensive (vertex, pixel) program pairs to
   the stats, named by the programs' hashes as in `PS4RL_DUMP_SHADERS`.

@@ -1552,6 +1552,26 @@ void Translator::image(const Instruction& in, const std::string& name) {
             c = {x, y, z};
             if (view == ImageView::CubeArray) c.push_back(layer);
         }
+        // S# FORCE_DEGAMMA [20]: the texture holds sRGB-encoded colour, decoded to linear on
+        // read (red, green and blue; not alpha) - for the formats with an sRGB form only (T#
+        // data formats 8, 8_8, 8_8_8_8, BC1-3 and BC7): one sampler often serves a pass's float
+        // textures and colour tables too. Titles keep sRGB in 8-bit UNORM targets and sample
+        // them this way. The GPU decodes before filtering, this after: equal for the
+        // one-texel-per-pixel passes that use it.
+        bool degamma = false;
+        if (!compare && opt_.draw != nullptr) {
+            const auto sw = descriptor(in, in.ssamp, 4, "sampler descriptor");
+            if ((specialize(in, sw[0], 1u << 20) & (1u << 20)) != 0) {
+                const auto tw = descriptor(in, in.srsrc, 4, "image descriptor");
+                const uint32_t dfmt = (specialize(in, tw[1], 0x03F00000u) >> 20) & 0x3Fu;
+                degamma = dfmt == 1 || dfmt == 3 || dfmt == 10 || (dfmt >= 35 && dfmt <= 37) || dfmt == 41;
+            }
+        }
+        auto decode = [&](uint32_t x) {  // sRGB to linear
+            const uint32_t low = fop(spv::OpFDiv, x, f(12.92f));
+            const uint32_t high = ext(GLSLstd450Pow, f32_, {fop(spv::OpFDiv, fop(spv::OpFAdd, ext(GLSLstd450NMax, f32_, {x, f(0.0f)}), f(0.055f)), f(1.055f)), f(2.4f)});
+            return select(m_.op(spv::OpFOrdLessThanEqual, bool_, {x, f(0.04045f)}), low, high, f32_);
+        };
         const uint32_t coord = vec(f32_, c);
         const uint32_t smp = m_.op(spv::OpLoad, m_.type_sampler(), {sampler_var(in, in.ssamp, false)});
         const uint32_t combined = m_.op(spv::OpSampledImage, m_.type_sampled_image(image_type), {image_value, smp});
@@ -1571,6 +1591,11 @@ void Translator::image(const Instruction& in, const std::string& name) {
                 texels = m_.op(spv::OpCompositeConstruct, v4f_, {r[0], r[1], r[2], r[3]});
             } else if (sel >= 4) {
                 texels = m_.op(spv::OpImageGather, v4f_, {combined, coord, u(sel - 4)});
+                if (degamma && sel < 7) {
+                    uint32_t t[4];
+                    for (unsigned k = 0; k < 4; ++k) t[k] = decode(m_.op(spv::OpCompositeExtract, f32_, {texels, k}));
+                    texels = m_.op(spv::OpCompositeConstruct, v4f_, {t[0], t[1], t[2], t[3]});
+                }
             } else {
                 const uint32_t k = f(sel == 1 ? 1.0f : 0.0f);
                 texels = m_.op(spv::OpCompositeConstruct, v4f_, {k, k, k, k});
@@ -1628,7 +1653,10 @@ void Translator::image(const Instruction& in, const std::string& name) {
             std::vector<uint32_t> args{combined, coord};
             args.insert(args.end(), operands.begin(), operands.end());
             const uint32_t texel = m_.op(explicit_lod ? spv::OpImageSampleExplicitLod : spv::OpImageSampleImplicitLod, v4f_, args);
-            for (unsigned ch = 0; ch < 4; ++ch) raw[ch] = to_u(m_.op(spv::OpCompositeExtract, f32_, {texel, ch}));
+            for (unsigned ch = 0; ch < 4; ++ch) {
+                const uint32_t v = m_.op(spv::OpCompositeExtract, f32_, {texel, ch});
+                raw[ch] = to_u(degamma && ch < 3 ? decode(v) : v);
+            }
         }
         float_like = true;
     }

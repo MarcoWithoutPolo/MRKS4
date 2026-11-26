@@ -62,6 +62,20 @@ struct Specialization {
     uint32_t value;
 };
 
+/// GPU addresses are 40 bits. Descriptor base fields are wider (V# [47:0] bytes, T# [39:0] in
+/// 256-byte units) and titles leave other values in the bits past 40: the test title writes its
+/// tile light lists through V# base 0x7002_edc12000 and reads them at 0x2_edc12000, and samples
+/// its HDR target through a T# whose unit bit 39 is set.
+inline constexpr uint64_t kGpuAddressMask = (uint64_t{1} << 40) - 1;
+/// A V#'s base address (words 0 and 1).
+inline constexpr uint64_t buffer_base(uint32_t w0, uint32_t w1) {
+    return (w0 | (static_cast<uint64_t>(w1 & 0xFFFFu) << 32)) & kGpuAddressMask;
+}
+/// A T#'s base address (words 0 and 1).
+inline constexpr uint64_t image_base(uint32_t w0, uint32_t w1) {
+    return ((w0 | (static_cast<uint64_t>(w1 & 0xFFu) << 32)) << 8) & kGpuAddressMask;
+}
+
 inline constexpr uint32_t kConstantWords = 256;  // user data (16) + table-load slots (240)
 /// After those, one word per buffer binding: the byte offset of the V# base above the bound
 /// descriptor offset (descriptor offsets must be aligned; V# bases need not be).

@@ -523,7 +523,7 @@ struct Renderer::Impl {
     // base address in the same map, so later draws sample what was written. 2D only so far;
     // otherwise (or when the format cannot be stored to) a 1x1 stand-in takes the writes.
     VkImageView storage_view(const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp) {
-        const uint64_t base = (w[0] | (static_cast<uint64_t>(w[1] & 0xFFu) << 32)) << 8;
+        const uint64_t base = gcn::image_base(w[0], w[1]);
         const uint32_t width = (w[2] & 0x3FFFu) + 1, height = ((w[2] >> 14) & 0x3FFFu) + 1;
         try {
             if (vt != gcn::ImageView::D2) throw std::runtime_error("stores to non-2D images are not rendered yet");
@@ -1631,10 +1631,7 @@ struct Renderer::Impl {
                 case gcn::ShaderBinding::Kind::Buffer: {
                     uint32_t v[4];
                     for (int k = 0; k < 4; ++k) v[k] = source_value(st, b.descriptor[k]);
-                    // The V# base field is 48 bits, but GPU addresses are 40 bits: titles leave
-                    // other values in bits 47:40 (the test title's light-culling shader writes its
-                    // tile lists through 0x7002_edc12000; the lighting reads them at 0x2_edc12000).
-                    const uint64_t base = v[0] | (static_cast<uint64_t>(v[1] & 0xFFu) << 32);
+                    const uint64_t base = gcn::buffer_base(v[0], v[1]);  // 40-bit GPU address
                     const uint32_t stride = (v[1] >> 16) & 0x3FFFu;
                     uint64_t bytes = stride != 0 ? uint64_t{stride} * v[2] : v[2];
                     bytes = (bytes + 3) & ~uint64_t{3};
@@ -1661,7 +1658,7 @@ struct Renderer::Impl {
                 case gcn::ShaderBinding::Kind::StorageImage: {
                     uint32_t tw[8] = {};
                     for (std::size_t k = 0; k < b.descriptor.size() && k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
-                    trace_writer((tw[0] | (static_cast<uint64_t>(tw[1] & 0xFFu) << 32)) << 8, "compute (cs hash, 0)", st.program, 0);
+                    trace_writer(gcn::image_base(tw[0], tw[1]), "compute (cs hash, 0)", st.program, 0);
                     images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component), VK_IMAGE_LAYOUT_GENERAL};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                     w.pImageInfo = &images[i];
@@ -1680,7 +1677,7 @@ struct Renderer::Impl {
                     // that is a render target drawn here samples it (render to texture); other
                     // images bind the placeholder until untiling is in place.
                     const uint32_t w0 = source_value(st, b.descriptor[0]), w1 = source_value(st, b.descriptor[1]);
-                    const uint64_t base = (w0 | (static_cast<uint64_t>(w1 & 0xFFu) << 32)) << 8;
+                    const uint64_t base = gcn::image_base(w0, w1);
                     const auto rt = targets.find(base);
                     VkImageView view = VK_NULL_HANDLE;
                     const uint32_t w2 = source_value(st, b.descriptor[2]), w3 = source_value(st, b.descriptor[3]);

@@ -182,6 +182,15 @@ TEST_CASE(translate_descriptors_loaded_from_tables) {
     check_valid(t, "ps_tables");
 }
 
+TEST_CASE(descriptor_bases_are_40_bit_gpu_addresses) {
+    // V#: base [47:0] in bytes; bits past 40 are not part of the address.
+    CHECK_EQ(gcn::buffer_base(0xedc12000u, 0x7002u | (2u << 16)), 0x2edc12000ull);
+    CHECK_EQ(gcn::buffer_base(0x1000u, 0xFFu), 0xFF00001000ull);
+    // T#: base [39:0] in 256-byte units; unit bit 39 (word 1 bit 7) is past 40 address bits.
+    CHECK_EQ(gcn::image_base(0x2fcdf00u, 0x80u | (0x3Fu << 20)), 0x2fcdf0000ull);
+    CHECK_EQ(gcn::image_base(0xFFFFFFFFu, 0u), 0xFFFFFFFF00ull);
+}
+
 TEST_CASE(repeated_table_loads_share_slots) {
     // Compilers reload descriptors: a load of words an earlier load (same pointer) already read
     // reuses its slots, so a shader reloading one table many times fits the 240 slots.
@@ -283,8 +292,9 @@ TEST_CASE(image_descriptors_are_specialized) {
     draw.user_data[3] = (9u << 28) | 6u | (5u << 3) | (4u << 6) | (7u << 9);
     o.draw = &draw;
     const auto t = gcn::translate(program, o);
-    CHECK_EQ(t.specializations.size(), 1u);
+    CHECK_EQ(t.specializations.size(), 2u);
     CHECK_EQ(t.specializations[0].mask, 0xF0000FFFu);
+    CHECK_EQ(t.specializations[1].mask, 1u << 20);  // the S#'s FORCE_DEGAMMA (clear: no T# format needed)
     check_valid(t, "ps_swizzle");
     draw.user_data[3] = 14u << 28;  // 2D MSAA: not translated
     CHECK_THROWS_WITH(gcn::translate(program, o), "image type 14");
@@ -292,6 +302,13 @@ TEST_CASE(image_descriptors_are_specialized) {
 
 namespace {
 bool has_opcode(const std::vector<uint32_t>& spirv, uint32_t opcode);  // below
+bool has_ext_inst(const std::vector<uint32_t>& spirv, uint32_t instruction) {  // OpExtInst (12) of `instruction`
+    for (std::size_t i = 5; i < spirv.size(); i += spirv[i] >> 16) {
+        if ((spirv[i] >> 16) == 0) break;
+        if ((spirv[i] & 0xFFFFu) == 12 && i + 4 < spirv.size() && spirv[i + 4] == instruction) return true;
+    }
+    return false;
+}
 std::vector<uint32_t> mimg(uint32_t op, uint32_t dmask, uint32_t vdata, uint32_t vaddr) {
     // T# in s[0:7], S# in s[8:11].
     return {(0x3Cu << 26) | (op << 18) | (dmask << 8), (2u << 21) | (0u << 16) | (vdata << 8) | vaddr};
@@ -367,6 +384,15 @@ TEST_CASE(images_of_every_kind_translate) {
     image_shader(mimg(32, 0xF, 8, 2), 0, (10u << 28) | kRgba, "ps_3d");
     image_shader(mimg(39, 0xF, 8, 2), 0, (8u << 28) | kRgba, "ps_1d");
     image_shader(mimg(14, 0xF, 8, 2), 0, (9u << 28) | kRgba, "ps_get_resinfo");
+
+    // S# FORCE_DEGAMMA (word 0 bit 20): an 8_8_8_8 texture (T# data format 10, word 1 [25:20])
+    // is decoded from sRGB in the shader (a pow); a float one (16_16_16_16, 12) is not.
+    const auto srgb = image_shader(mimg(32, 0xF, 8, 2), 10u << 20, (9u << 28) | kRgba, "ps_degamma", 1u << 20);
+    CHECK(has_ext_inst(srgb.spirv, 26));  // GLSL.std.450 Pow
+    const auto linear = image_shader(mimg(32, 0xF, 8, 2), 12u << 20, (9u << 28) | kRgba, "ps_degamma_float", 1u << 20);
+    CHECK(!has_ext_inst(linear.spirv, 26));
+    const auto plain = image_shader(mimg(32, 0xF, 8, 2), 10u << 20, (9u << 28) | kRgba, "ps_no_degamma");
+    CHECK(!has_ext_inst(plain.spirv, 26));
 
     // A descriptor whose type is not an image (0..7: a slot left stale for this path): loads
     // read zeros and stores are dropped, as on the GPU, and nothing is bound.
