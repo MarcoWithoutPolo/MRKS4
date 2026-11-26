@@ -232,9 +232,17 @@ First version:
   (end-of-pipe labels, EOS stores, WRITE_DATA, DMA_DATA copies and fills) are recorded as GPU
   transfers after the work before them (`Renderer::write_after`, `fill_after`, `copy_after`), so
   nothing waits for that work; the title sees a label once the GPU reaches it, and compute-queue
-  doorbells submit what they recorded. A WAIT_REG_MEM already met goes on at once; one that is
-  not, an end-of-pipe interrupt and an occlusion dump wait for the recorded work
-  (`Renderer::sync`), as does memory that is not imported.
+  doorbells submit what they recorded. Occlusion dumps (counts made up here) are written the
+  same way. End-of-pipe interrupts are raised from the renderer's completion thread once the GPU
+  finished the work before them (`Renderer::after_gpu`: a fence-only submission per interrupt).
+  A WAIT_REG_MEM goes on when memory already holds the value or when a label recorded on the
+  GPU before it will (`Renderer::pending_write`: work recorded later runs after it); otherwise
+  it waits for the recorded work (`Renderer::sync`), as does memory that is not imported.
+  Flips do not wait either: the display buffer is copied to a host buffer on the GPU, and the
+  completion thread hands the pixels to a flip thread, which completes the flip (vertical blank
+  included) while the command processor records the next frame (`read_target_async`).
+  PS4RL_DUMP_TARGETS keeps flips synchronous. Eight submissions (64 MiB upload ring each) may
+  be in flight, since every interrupt and doorbell submits.
 - **Compute**: dispatches (direct and indirect, every queue) run as Vulkan compute pipelines.
   The translator maps COMPUTE_PGM_RSRC2's group ids, TG_SIZE and thread ids to WorkgroupId /
   LocalInvocationId, LDS to Workgroup memory (LDS_SIZE x 128 dwords), S_BARRIER to a workgroup

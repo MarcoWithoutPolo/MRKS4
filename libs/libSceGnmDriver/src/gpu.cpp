@@ -158,8 +158,8 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
     const uint32_t mask = body[4];
     const auto func = static_cast<pm4::Compare>(control & 7u);
     const auto* word = gpu_pointer<const volatile uint32_t>(address);
-    auto done = [&] {
-        const uint32_t v = *word & mask;
+    auto met = [&](uint32_t value) {
+        const uint32_t v = value & mask;
         switch (func) {
             case pm4::Compare::Always: return true;
             case pm4::Compare::Less: return v < reference;
@@ -171,10 +171,17 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
         }
         fail("WAIT_REG_MEM compare function 7 is reserved");
     };
+    auto done = [&] { return met(*word); };
     // Met already: go on, as the GPU's command processor does (it waits for memory, not for
     // earlier work). Otherwise the value may come from GPU work recorded before (a label
     // written on the GPU), so that runs first.
     if (done()) return;
+    // A label the GPU will write before anything recorded from here on (end-of-pipe, EOS,
+    // WRITE_DATA on the GPU timeline): met for the work that follows.
+    if (Renderer* r = Renderer::existing(); r != nullptr) {
+        uint32_t pending = 0;
+        if (r->pending_write(address, &pending) && met(pending)) return;
+    }
     sync_renderer("WAIT_REG_MEM");
     const auto start = std::chrono::steady_clock::now();
     bool warned = false;
@@ -202,13 +209,20 @@ void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t
         case pm4::kDataSelSystemCounter: value = gpu_clock(pm4::kSystemCounterHz), dwords = 2; break;
         default: fail("end-of-pipe data select " + std::to_string(data_sel) + " is not modelled yet");
     }
-    if (int_sel == pm4::kIntSelNone) {
-        if (dwords == 0) return;  // nothing written and nothing raised
-        // A label: written by the GPU after that work, so nothing waits for it here.
+    if (int_sel == pm4::kIntSelNone && dwords == 0) return;  // nothing written and nothing raised
+    if (Renderer* r = Renderer::existing(); r != nullptr) {
+        // The label is written by the GPU after that work and the interrupt raised once the GPU
+        // finished it (the renderer's completion thread), so nothing waits for it here.
         const uint32_t words[2] = {static_cast<uint32_t>(value), static_cast<uint32_t>(value >> 32)};
-        if (Renderer* r = Renderer::existing(); r != nullptr && r->write_after(address, words, dwords)) return;
+        if (dwords == 0 || r->write_after(address, words, dwords)) {
+            if (int_sel != pm4::kIntSelNone) {
+                const uint32_t source = interrupt_source_;
+                r->after_gpu([source] { raise_interrupt(source); });
+            }
+            return;
+        }
     }
-    // An interrupt is raised from here, so the work is waited for.
+    // Memory that is not imported (or no renderer): wait for the work, then write and raise.
     sync_renderer("end of pipe");
     if (dwords == 1) *gpu_pointer<volatile uint32_t>(address) = static_cast<uint32_t>(value);
     if (dwords == 2) *gpu_pointer<volatile uint64_t>(address) = value;
@@ -403,8 +417,17 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                 if (type == 21 || type == 57) {
                     if (n < 3) fail("EVENT_WRITE occlusion dump with " + std::to_string(n) + " body dwords");
                     const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~7u);
-                    sync_renderer("occlusion dump");
                     occlusion_count_ += 1u << 16;
+                    // Written by the GPU after the work recorded before (the counts are made
+                    // up here, nothing on the GPU is waited for), else after a sync.
+                    if (Renderer* r = Renderer::existing(); r != nullptr) {
+                        const uint64_t v = occlusion_count_ | (1ull << 63);
+                        const uint32_t words[2] = {static_cast<uint32_t>(v), static_cast<uint32_t>(v >> 32)};
+                        bool all = true;
+                        for (uint32_t db = 0; db < 8 && all; ++db) all = r->write_after(address + db * 16, words, 2);
+                        if (all) return;
+                    }
+                    sync_renderer("occlusion dump");
                     auto* out = gpu_pointer<volatile uint64_t>(address);
                     for (uint32_t db = 0; db < 8; ++db) out[db * 2] = occlusion_count_ | (1ull << 63);
                     return;

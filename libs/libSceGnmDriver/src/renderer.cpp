@@ -18,6 +18,10 @@
 #endif
 #include <array>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -38,8 +42,11 @@
 namespace ps4::gnm {
 namespace {
 
-constexpr VkDeviceSize kRingBytes = 128ull << 20;  // per frame slot
-constexpr uint32_t kSlots = 3;                       // submissions in flight
+// Submissions in flight, each with its own upload ring. A frame submits many times (every
+// end-of-pipe interrupt and compute doorbell), so there are enough slots that recording rarely
+// waits for an old submission.
+constexpr VkDeviceSize kRingBytes = 64ull << 20;   // per slot (the largest single upload)
+constexpr uint32_t kSlots = 8;
 constexpr VkDeviceSize kRingAlign = 256;
 constexpr VkDeviceSize kMaxBufferBytes = 64ull << 20;
 constexpr uint32_t kMaxSets = 16384;
@@ -899,6 +906,7 @@ struct Renderer::Impl {
         flush();
         for (Slot& sl : slots) wait_slot(sl);
         dirty = false;
+        pending_words.clear();  // in memory now
     }
 
     // The committed host allocation holding `address`, as [begin, end).
@@ -1269,12 +1277,17 @@ struct Renderer::Impl {
         d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                                0, 1, &mb, 0, nullptr, 0, nullptr);
     }
+    std::map<uint64_t, uint32_t> pending_words;  // write_after's dwords since the last finish()
     bool write_after(uint64_t address, const uint32_t* words, uint32_t count) {
         Span s;
         if (count == 0 || count > 65536 / 4 || !whole_span(address, uint64_t{count} * 4, &s)) return false;
         before_transfer();
         d.vkCmdUpdateBuffer(cmd, s.buffer, s.offset, uint64_t{count} * 4, words);
         after_transfer();
+        if (count <= 4) {  // labels (larger writes are data, not waited on)
+            if (pending_words.size() > 4096) pending_words.clear();  // only forgets: waits then sync
+            for (uint32_t k = 0; k < count; ++k) pending_words[address + 4 * k] = words[k];
+        }
         ++stats.gpu_writes;
         return true;
     }
@@ -1297,6 +1310,74 @@ struct Renderer::Impl {
         after_transfer();
         ++stats.gpu_writes;
         return true;
+    }
+
+    // ---- completion thread (Renderer::after_gpu) ----
+    // A fence-only submission signals once everything submitted before it is done; the thread
+    // waits for them in order and runs their callbacks.
+    std::mutex done_lock;
+    std::condition_variable done_cv;
+    std::deque<std::pair<VkFence, std::function<void()>>> done_queue;
+    std::vector<VkFence> spare_fences;
+    bool done_thread_started = false;
+    bool done_running = false;  // a callback is running
+    std::condition_variable done_idle_cv;
+
+    void after_gpu(std::function<void()> done) {
+        flush();
+        VkFence f = VK_NULL_HANDLE;
+        {
+            const std::lock_guard<std::mutex> g(done_lock);
+            if (!spare_fences.empty()) {
+                f = spare_fences.back();
+                spare_fences.pop_back();
+            }
+        }
+        if (f == VK_NULL_HANDLE) {
+            VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            vk::check(d.vkCreateFence(d.device, &fci, nullptr, &f), "vkCreateFence");
+        }
+        vk::check(d.vkQueueSubmit(d.queue, 0, nullptr, f), "vkQueueSubmit");
+        {
+            const std::lock_guard<std::mutex> g(done_lock);
+            done_queue.emplace_back(f, std::move(done));
+            if (!done_thread_started) {
+                done_thread_started = true;
+                std::thread([this] { completion_loop(); }).detach();  // the renderer lives as long as the process
+            }
+        }
+        done_cv.notify_one();
+    }
+
+    void completion_loop() {
+        for (;;) {
+            std::pair<VkFence, std::function<void()>> next;
+            {
+                std::unique_lock<std::mutex> g(done_lock);
+                done_cv.wait(g, [&] { return !done_queue.empty(); });
+                next = std::move(done_queue.front());
+                done_queue.pop_front();
+                done_running = true;
+            }
+            vk::check(d.vkWaitForFences(d.device, 1, &next.first, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+            vk::check(d.vkResetFences(d.device, 1, &next.first), "vkResetFences");
+            {
+                const std::lock_guard<std::mutex> g(done_lock);
+                spare_fences.push_back(next.first);
+            }
+            next.second();
+            {
+                const std::lock_guard<std::mutex> g(done_lock);
+                done_running = false;
+            }
+            done_idle_cv.notify_all();
+        }
+    }
+
+    // Callbacks run without the renderer's lock held by the caller (they may need it).
+    void wait_callbacks() {
+        std::unique_lock<std::mutex> g(done_lock);
+        done_idle_cv.wait(g, [&] { return done_queue.empty() && !done_running; });
     }
 
     void to_general(VkImage image, const VkClearColorValue& clear) { to_general(image, &clear); }
@@ -2211,6 +2292,109 @@ struct Renderer::Impl {
         readback_size = size;
     }
 
+    // Host buffers for read_target_async, one per read in flight (returned when it is done).
+    struct HostBuffer {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        uint8_t* ptr = nullptr;
+        VkDeviceSize size = 0;
+        bool coherent = true;
+    };
+    std::vector<HostBuffer> spare_readbacks;  // guarded by done_lock
+
+    HostBuffer make_host_buffer(VkDeviceSize size) {
+        HostBuffer h;
+        h.size = size;
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = size;
+        bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        vk::check(d.vkCreateBuffer(d.device, &bci, nullptr, &h.buffer), "vkCreateBuffer");
+        VkMemoryRequirements req;
+        d.vkGetBufferMemoryRequirements(d.device, h.buffer, &req);
+        const VkMemoryPropertyFlags visible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, cached = VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                                    coherent = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        uint32_t type = 0;
+        try {
+            type = d.memory_type(req.memoryTypeBits, visible | cached | coherent);
+        } catch (const std::exception&) {
+            try {
+                type = d.memory_type(req.memoryTypeBits, visible | cached);
+                h.coherent = false;
+            } catch (const std::exception&) {
+                type = d.memory_type(req.memoryTypeBits, visible | coherent);
+            }
+        }
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = type;
+        vk::check(d.vkAllocateMemory(d.device, &mai, nullptr, &h.memory), "vkAllocateMemory");
+        vk::check(d.vkBindBufferMemory(d.device, h.buffer, h.memory, 0), "vkBindBufferMemory");
+        void* mapped = nullptr;
+        vk::check(d.vkMapMemory(d.device, h.memory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory");
+        h.ptr = static_cast<uint8_t*>(mapped);
+        return h;
+    }
+
+    // RGBA8 display pixels from `t.width`-pitched read-back words (opaque; B and R swapped
+    // for BGRA buffers).
+    static void to_display(const uint8_t* words, uint32_t pitch, uint32_t w, uint32_t h, uint32_t width, uint32_t height, bool bgra,
+                           std::vector<uint32_t>& rgba) {
+        rgba.assign(std::size_t{width} * height, 0xFF000000u);
+        for (uint32_t y = 0; y < h; ++y) {
+            const auto* src = reinterpret_cast<const uint32_t*>(words) + std::size_t{y} * pitch;
+            uint32_t* dst = rgba.data() + std::size_t{y} * width;
+            for (uint32_t x = 0; x < w; ++x) {
+                const uint32_t p = src[x];
+                dst[x] = (bgra ? ((p & 0x0000FF00u) | ((p >> 16) & 0xFFu) | ((p & 0xFFu) << 16)) : (p & 0x00FFFFFFu)) | 0xFF000000u;
+            }
+        }
+    }
+
+    bool read_target_async(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::function<void(std::vector<uint32_t>)> done) {
+        const auto it = targets.find(address);
+        if (it == targets.end()) return false;
+        const Target& t = it->second;
+        const uint32_t w = std::min(width, t.width), h = std::min(height, t.height), pitch = t.width;
+        const VkDeviceSize bytes = VkDeviceSize{t.width} * h * 4;
+        HostBuffer hb;
+        {
+            const std::lock_guard<std::mutex> g(done_lock);
+            for (std::size_t k = 0; k < spare_readbacks.size(); ++k) {
+                if (spare_readbacks[k].size >= bytes) {
+                    hb = spare_readbacks[k];
+                    spare_readbacks.erase(spare_readbacks.begin() + static_cast<std::ptrdiff_t>(k));
+                    break;
+                }
+            }
+        }
+        if (hb.buffer == VK_NULL_HANDLE) hb = make_host_buffer(bytes);
+        begin();
+        end_pass();
+        barrier();
+        VkBufferImageCopy copy{};
+        copy.bufferRowLength = t.width;
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {w, h, 1};
+        d.vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, hb.buffer, 1, &copy);
+        after_transfer();
+        after_gpu([this, hb, pitch, w, h, width, height, bgra, done = std::move(done)] {
+            if (!hb.coherent) {
+                VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+                range.memory = hb.memory;
+                range.size = VK_WHOLE_SIZE;
+                d.vkInvalidateMappedMemoryRanges(d.device, 1, &range);
+            }
+            std::vector<uint32_t> rgba;
+            to_display(hb.ptr, pitch, w, h, width, height, bgra, rgba);
+            {
+                const std::lock_guard<std::mutex> g(done_lock);
+                spare_readbacks.push_back(hb);
+            }
+            done(std::move(rgba));
+        });
+        return true;
+    }
+
     bool read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba) {
         const auto it = targets.find(address);
         if (it == targets.end()) return false;
@@ -2235,16 +2419,7 @@ struct Renderer::Impl {
             range.size = VK_WHOLE_SIZE;
             vk::check(d.vkInvalidateMappedMemoryRanges(d.device, 1, &range), "vkInvalidateMappedMemoryRanges");
         }
-        rgba.assign(std::size_t{width} * height, 0xFF000000u);
-        for (uint32_t y = 0; y < h; ++y) {
-            const auto* src = reinterpret_cast<const uint32_t*>(readback_ptr + at) + std::size_t{y} * t.width;
-            uint32_t* dst = rgba.data() + std::size_t{y} * width;
-            for (uint32_t x = 0; x < w; ++x) {
-                const uint32_t p = src[x];
-                // Displayed pixels are opaque; swap B and R for BGRA targets.
-                dst[x] = (bgra ? ((p & 0x0000FF00u) | ((p >> 16) & 0xFFu) | ((p & 0xFFu) << 16)) : (p & 0x00FFFFFFu)) | 0xFF000000u;
-            }
-        }
+        to_display(readback_ptr + at, t.width, w, h, width, height, bgra, rgba);
         return true;
     }
 
@@ -2403,6 +2578,27 @@ bool Renderer::copy_after(uint64_t dst, uint64_t src, uint64_t bytes) {
     return impl_->copy_after(dst, src, bytes);
 }
 
+void Renderer::after_gpu(std::function<void()> done) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->after_gpu(std::move(done));
+}
+
+bool Renderer::pending_write(uint64_t address, uint32_t* value) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const auto it = impl_->pending_words.find(address);
+    if (it == impl_->pending_words.end()) return false;
+    *value = it->second;
+    return true;
+}
+
+void Renderer::drain() {
+    {
+        const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+        impl_->finish();
+    }
+    impl_->wait_callbacks();
+}
+
 void Renderer::sync(const char* why) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
     if (impl_->dirty) {
@@ -2438,6 +2634,17 @@ bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bo
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
     try {
         return impl_->read_target(address, width, height, bgra, rgba);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[ps4] GPU: display read-back failed: %s\n", e.what());
+        return false;
+    }
+}
+
+bool Renderer::read_target_async(uint64_t address, uint32_t width, uint32_t height, bool bgra,
+                                 std::function<void(std::vector<uint32_t>)> done) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    try {
+        return impl_->read_target_async(address, width, height, bgra, std::move(done));
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[ps4] GPU: display read-back failed: %s\n", e.what());
         return false;

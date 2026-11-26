@@ -9,6 +9,7 @@
 // Render targets live on the GPU, keyed by guest address; a flip reads the displayed one back.
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -86,9 +87,24 @@ public:
     bool write_after(uint64_t address, const uint32_t* words, uint32_t count);
     bool fill_after(uint64_t address, uint32_t value, uint64_t bytes);
     bool copy_after(uint64_t dst, uint64_t src, uint64_t bytes);
+    /// Submits what was recorded and runs `done` on the renderer's completion thread once the
+    /// GPU has finished it (in submission order): an end-of-pipe interrupt is raised from there,
+    /// so the command processor goes on recording instead of waiting.
+    void after_gpu(std::function<void()> done);
+    /// Waits until every recorded command ran and every after_gpu callback returned.
+    void drain();
+    /// The last dword write_after recorded at `address` that the GPU has not been waited for
+    /// yet. Work recorded later runs after it (one in-order stream), so a WAIT_REG_MEM on that
+    /// value is met for what follows.
+    bool pending_write(uint64_t address, uint32_t* value);
     /// RGBA8 pixels (rows of `width`) of the render target at `address`, after flushing; false
     /// when nothing was drawn there. `bgra`: the buffer's memory order is B G R A.
     bool read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba);
+    /// read_target without waiting: the copy is recorded, and `done` gets the pixels on the
+    /// completion thread once the GPU finished the work before it. False (and `done` not
+    /// called) when nothing was drawn there.
+    bool read_target_async(uint64_t address, uint32_t width, uint32_t height, bool bgra,
+                           std::function<void(std::vector<uint32_t>)> done);
     RendererStats stats() const;
     /// The most expensive program pairs since the last call (empty unless PS4RL_GPU_PROFILE).
     std::vector<ProgramTime> take_profile(std::size_t count);

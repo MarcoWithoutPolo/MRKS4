@@ -5,6 +5,10 @@
 // buffer's flip becomes pending) and completed by the queue once the commands ran.
 
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -24,6 +28,57 @@
 namespace gnm = ps4::gnm;
 
 namespace {
+
+// Flips whose frame the GPU has finished go to the display from this thread, in order:
+// completing one waits for the vertical blank, which must hold up neither the command
+// processor nor the renderer's completion thread.
+class FlipWorker {
+public:
+    void post(std::function<void()> job) {
+        {
+            const std::lock_guard<std::mutex> g(lock_);
+            jobs_.push_back(std::move(job));
+            if (!started_) {
+                started_ = true;
+                std::thread([this] { loop(); }).detach();  // lives as long as the process
+            }
+        }
+        cv_.notify_one();
+    }
+    void wait_idle() {
+        std::unique_lock<std::mutex> g(lock_);
+        idle_.wait(g, [&] { return jobs_.empty() && !running_; });
+    }
+
+private:
+    void loop() {
+        for (;;) {
+            std::function<void()> job;
+            {
+                std::unique_lock<std::mutex> g(lock_);
+                cv_.wait(g, [&] { return !jobs_.empty(); });
+                job = std::move(jobs_.front());
+                jobs_.pop_front();
+                running_ = true;
+            }
+            job();
+            {
+                const std::lock_guard<std::mutex> g(lock_);
+                running_ = false;
+            }
+            idle_.notify_all();
+        }
+    }
+    std::mutex lock_;
+    std::condition_variable cv_, idle_;
+    std::deque<std::function<void()>> jobs_;
+    bool started_ = false, running_ = false;
+};
+
+FlipWorker& flip_worker() {
+    static FlipWorker* w = new FlipWorker();  // never destroyed: its thread is detached
+    return *w;
+}
 
 struct Buffer {
     const uint32_t* dwords;
@@ -173,22 +228,47 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
         void* address = nullptr;
         libSceVideoOut::BufferAttribute attr{};
         auto* r = gnm::Renderer::get();
+        static const char* targets_dir = std::getenv("PS4RL_DUMP_TARGETS");
+        const bool dump_targets = targets_dir != nullptr && *targets_dir != '\0';
+        // Without waiting: the frame is read back once the GPU finished it and goes to the
+        // display from the flip thread, while this queue records the next frame.
+        if (r != nullptr && !dump_targets && libSceVideoOut::registered_buffer(handle, slot, &address, &attr)) {
+            const uint32_t w = attr.width, h = attr.height;
+            const bool queued = r->read_target_async(
+                reinterpret_cast<uintptr_t>(address), w, h, attr.pixel_format != libSceVideoOut::kPixelFormatA8B8G8R8Srgb,
+                [handle, slot, flip_arg, w, h](std::vector<uint32_t> rgba) {
+                    flip_worker().post([handle, slot, flip_arg, w, h, rgba = std::move(rgba)] {
+                        gnm::maybe_dump_frame(rgba, w, h);
+                        libSceVideoOut::complete_flip(handle, slot, flip_arg, rgba.data(), w, h);
+                    });
+                });
+            if (queued) {
+                report_stats(cp);
+                return;
+            }
+        }
         if (r != nullptr && libSceVideoOut::registered_buffer(handle, slot, &address, &attr) &&
             r->read_target(reinterpret_cast<uintptr_t>(address), attr.width, attr.height,
                            // A8R8G8B8 is stored B G R A; A8B8G8R8 R G B A.
                            attr.pixel_format != libSceVideoOut::kPixelFormatA8B8G8R8Srgb, rgba)) {
             gnm::maybe_dump_frame(rgba, attr.width, attr.height);
             // PS4RL_DUMP_TARGETS=<dir>: every render target at flip PS4RL_DUMP_TARGETS_AT (900).
-            static const char* targets_dir = std::getenv("PS4RL_DUMP_TARGETS");
             static const long targets_at = [] {
                 const char* v = std::getenv("PS4RL_DUMP_TARGETS_AT");
                 return v != nullptr ? std::strtol(v, nullptr, 10) : 900L;
             }();
             static long flips = 0;
-            if (targets_dir != nullptr && *targets_dir != '\0' && ++flips == targets_at) r->dump_targets(targets_dir);
+            if (dump_targets && ++flips == targets_at) r->dump_targets(targets_dir);
             libSceVideoOut::complete_flip(handle, slot, flip_arg, rgba.data(), attr.width, attr.height);
         } else {
-            if (r != nullptr) r->flush();
+            // Nothing drawn there: shown (black) after the work submitted before it.
+            if (r != nullptr) {
+                r->after_gpu([handle, slot, flip_arg] {
+                    flip_worker().post([handle, slot, flip_arg] { libSceVideoOut::complete_flip(handle, slot, flip_arg); });
+                });
+                report_stats(cp);
+                return;
+            }
             libSceVideoOut::complete_flip(handle, slot, flip_arg);
         }
         report_stats(cp);
@@ -196,7 +276,12 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
     return PS4_OK;
 }
 
-void wait_graphics_idle() { graphics_queue().wait_idle(); }
+void wait_graphics_idle() {
+    graphics_queue().wait_idle();
+    // Then what the GPU still runs, the interrupts and read-backs waiting on it, and the flips.
+    if (auto* r = gnm::Renderer::existing()) r->drain();
+    flip_worker().wait_idle();
+}
 
 }  // namespace ps4::libSceGnmDriver
 
