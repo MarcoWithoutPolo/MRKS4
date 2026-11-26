@@ -182,6 +182,30 @@ TEST_CASE(translate_descriptors_loaded_from_tables) {
     check_valid(t, "ps_tables");
 }
 
+TEST_CASE(repeated_table_loads_share_slots) {
+    // Compilers reload descriptors: a load of words an earlier load (same pointer) already read
+    // reuses its slots, so a shader reloading one table many times fits the 240 slots.
+    std::vector<uint32_t> w = {
+        smrd(3, 4, 0, 0),    // s_load_dwordx8 s[4:11], s[0:1], 0x0
+        smrd(2, 12, 0, 4),   // s_load_dwordx4 s[12:15], s[0:1], 0x4    (inside the first)
+        smrd(3, 16, 0, 0),   // s_load_dwordx8 s[16:23], s[0:1], 0x0    (the first again)
+        smrd(2, 24, 0, 6),   // s_load_dwordx4 s[24:27], s[0:1], 0x6    (past its end: a new load)
+        smrd(2, 28, 1, 0)};  // s_load_dwordx4 s[28:31], s[2:3], 0x0    (another pointer)
+    for (int i = 0; i < 70; ++i) w.push_back(smrd(2, 32, 0, 0));  // 280 words without sharing
+    w.push_back(sopp(12, 0x7F));
+    w.push_back(vop1(1, 0, 12));   // v_mov_b32 v0, s12 (word 4 of the table)
+    w.push_back(vop1(1, 1, 18));   // v_mov_b32 v1, s18 (word 2)
+    append(w, exp(0, 0xF, false, true, {0, 1, 0, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    CHECK_EQ(t.loads.size(), 3u);
+    CHECK_EQ(t.loaded_words, 16u);
+    CHECK_EQ(t.loads[1].byte_offset, 24u);
+    CHECK_EQ(t.loads[1].first_slot, 8u);
+    CHECK_EQ(t.loads[2].address_lo.index, 2u);
+    check_valid(t, "ps_shared_slots");
+}
+
 TEST_CASE(translate_vertex_shader_with_fetch_shader) {
     // Fetch shader: V# from a table at s[2:3], one XYZW attribute, return.
     std::vector<uint32_t> fetch = {smrd(2, 8, 1, 0), (0x38u << 26) | (3u << 18) | (1u << 13),
@@ -343,6 +367,13 @@ TEST_CASE(images_of_every_kind_translate) {
     image_shader(mimg(32, 0xF, 8, 2), 0, (10u << 28) | kRgba, "ps_3d");
     image_shader(mimg(39, 0xF, 8, 2), 0, (8u << 28) | kRgba, "ps_1d");
     image_shader(mimg(14, 0xF, 8, 2), 0, (9u << 28) | kRgba, "ps_get_resinfo");
+
+    // A descriptor whose type is not an image (0..7: a slot left stale for this path): loads
+    // read zeros and stores are dropped, as on the GPU, and nothing is bound.
+    const auto stale_load = image_shader(mimg(1, 0xF, 8, 2), 0, (6u << 28) | kRgba, "ps_load_not_image");
+    CHECK(find_binding(stale_load, gcn::ShaderBinding::Kind::Image) == nullptr);
+    const auto stale_store = image_shader(mimg(8, 0xF, 8, 2), 0, (6u << 28) | kRgba, "ps_store_not_image");
+    CHECK(find_binding(stale_store, gcn::ShaderBinding::Kind::StorageImage) == nullptr);
 
     // A depth export (MRTZ, target 8) next to the colour.
     std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 0, 0, 0)};

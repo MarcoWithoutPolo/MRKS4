@@ -76,13 +76,18 @@ treat them as ordinary instructions.
 - **Descriptor tables.** Each scalar register's draw-time source is tracked: user data, or a word
   of an `S_LOAD_DWORD*` through a pointer whose own source is known (tables of pointers work).
   Such loads become recipes (`Translation::loads`) that the draw evaluates from guest memory
-  (`evaluate_loads`) and passes in the constants block. Registers the shader computes have no
+  (`evaluate_loads`) and passes in the constants block (240 words). A load of words an earlier
+  load through the same pointer already read reuses its slots: compilers reload descriptors (the
+  test title's light culling loads one V# seven times). Registers the shader computes have no
   source; a descriptor or pointer built from them throws.
 - **Resources.** Each V# / T# / S# becomes a binding of set 0 (storage buffer, sampled image,
   sampler) described by the sources of its words; the draw binds what the descriptor names.
   Buffer addresses are computed in the shader relative to the bound V# base, with the stride read
   from the descriptor (V#: base [47:0], stride [61:48]; address = base + soffset + offset +
-  voffset + stride × index, ISA §8.1).
+  voffset + stride × index, ISA §8.1). GPU addresses are 40 bits: titles leave other values in
+  base bits 47:40 (the test title writes its tile light lists through 0x7002_edc12000 and reads
+  them at 0x2_edc12000), so the renderer uses bits 39:0. A T# whose type is not an image (0..7,
+  a slot left stale for that path) reads zeros and drops stores, as on the GPU.
 - **Specializations.** Static descriptor fields the shader's code depends on are read at
   translation time and recorded: V# word 3 of format loads (dst_sel [11:0], nfmt [14:12], dfmt
   [18:15]) and T# word 3 (dst_sel, type [31:28]; only 2D = 9 so far). A cached translation is

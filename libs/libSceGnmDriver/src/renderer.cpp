@@ -1631,7 +1631,10 @@ struct Renderer::Impl {
                 case gcn::ShaderBinding::Kind::Buffer: {
                     uint32_t v[4];
                     for (int k = 0; k < 4; ++k) v[k] = source_value(st, b.descriptor[k]);
-                    const uint64_t base = v[0] | (static_cast<uint64_t>(v[1] & 0xFFFFu) << 32);
+                    // The V# base field is 48 bits, but GPU addresses are 40 bits: titles leave
+                    // other values in bits 47:40 (the test title's light-culling shader writes its
+                    // tile lists through 0x7002_edc12000; the lighting reads them at 0x2_edc12000).
+                    const uint64_t base = v[0] | (static_cast<uint64_t>(v[1] & 0xFFu) << 32);
                     const uint32_t stride = (v[1] >> 16) & 0x3FFFu;
                     uint64_t bytes = stride != 0 ? uint64_t{stride} * v[2] : v[2];
                     bytes = (bytes + 3) & ~uint64_t{3};

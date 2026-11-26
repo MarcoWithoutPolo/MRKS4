@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -824,13 +825,27 @@ void Translator::smrd(const Instruction& in) {
         const auto lo = source_of(in.sbase), hi = source_of(in.sbase + 1u);
         if (!lo || !hi) not_translated(in, "pointer in s" + std::to_string(in.sbase) + " was computed by the shader");
         if (!in.imm) not_translated(in, "table offset in an SGPR");
-        const uint32_t first = out_.loaded_words;
-        if (16 + first + count > kConstantWords) not_translated(in, "more than " + std::to_string(kConstantWords - 16) + " table words");
-        out_.loads.push_back({*lo, *hi, in.offset * 4, count, first});
-        out_.loaded_words += count;
-        if (opt_.draw != nullptr) {
-            std::string error;
-            if (!evaluate_loads(out_, *opt_.draw, slot_values_, &error)) not_translated(in, error);
+        // Words an earlier load already read (same pointer, a range inside it) reuse its slots:
+        // compilers reload descriptors (a tiled-light culling shader loads one V# seven times),
+        // and the slots are few.
+        const uint32_t byte_offset = in.offset * 4;
+        std::optional<uint32_t> reused;
+        for (const TableLoad& l : out_.loads) {
+            if (l.address_lo == *lo && l.address_hi == *hi && byte_offset >= l.byte_offset &&
+                byte_offset + count * 4 <= l.byte_offset + l.count * 4) {
+                reused = l.first_slot + (byte_offset - l.byte_offset) / 4;
+                break;
+            }
+        }
+        const uint32_t first = reused ? *reused : out_.loaded_words;
+        if (!reused) {
+            if (16 + first + count > kConstantWords) not_translated(in, "more than " + std::to_string(kConstantWords - 16) + " table words");
+            out_.loads.push_back({*lo, *hi, byte_offset, count, first});
+            out_.loaded_words += count;
+            if (opt_.draw != nullptr) {
+                std::string error;
+                if (!evaluate_loads(out_, *opt_.draw, slot_values_, &error)) not_translated(in, error);
+            }
         }
         for (unsigned i = 0; i < count; ++i) {
             write_sgpr(in, in.dst + i, constant_word(16 + first + i), DwordSource{DwordSource::Kind::Loaded, first + i});
@@ -1340,6 +1355,14 @@ void Translator::image(const Instruction& in, const std::string& name) {
     if (opt_.draw != nullptr) {
         const auto words = descriptor(in, in.srsrc, (in.flags & kFlagR128) ? 4 : 8, "image descriptor");
         const uint32_t w3 = specialize(in, words[3], 0xF0000FFFu);
+        if ((w3 >> 28) < 8) {
+            // Not an image (types 8..15): a slot the title left stale or empty for this path. The
+            // GPU drops stores through such a descriptor and reads zeros.
+            if (base == "IMAGE_STORE" || base == "IMAGE_STORE_MIP") return;
+            const unsigned n = base == "IMAGE_GATHER4" ? 4u : static_cast<unsigned>(std::popcount(in.dmask & 0xFu));
+            for (unsigned c = 0; c < n; ++c) write_vgpr(in.vdata + c, u(0));
+            return;
+        }
         switch (w3 >> 28) {
             case 8: view = ImageView::D1; break;
             case 9: view = ImageView::D2; break;
@@ -2061,8 +2084,8 @@ void Translator::emit_blocks(const std::vector<Instruction>& program) {
     m_.op_void(spv::OpStore, {pc, u(0)});
     // Blocks run, capped: a program whose loop never ends here stops after kMaxBlocks instead
     // of hanging the GPU (device lost). Loops can end only through data: the test title's
-    // tiled lighting walks a per-tile light list to its 0xFFFF end, and the lists are written
-    // by compute dispatches, which do not run yet. 8192 blocks is far above any real per-pixel
+    // tiled lighting walks a per-tile light list (written by a compute pass) to its 0xFFFF end,
+    // so a list never written loops to the cap. 8192 blocks is far above any real per-pixel
     // loop seen so far (128 lights a tile).
     constexpr uint32_t kMaxBlocks = 1u << 13;
     const uint32_t runs = m_.local_variable(m_.type_pointer(spv::StorageClassFunction, u32_));
