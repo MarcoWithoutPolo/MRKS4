@@ -261,6 +261,7 @@ private:
     uint32_t lds_ = 0;  // compute: LDS as a Workgroup array of dwords
     uint32_t gds_ = 0;  // the global data share, a storage buffer
     std::map<uint32_t, uint32_t> buffer_slots_;  // buffer variable -> its offset word
+    std::map<uint32_t, std::size_t> buffer_bindings_;  // buffer variable -> its entry in out_.bindings
     uint32_t gds_var();
     void append(const Instruction& in, bool consume);
     uint32_t runtime_array_ = 0;
@@ -352,6 +353,7 @@ uint32_t Translator::buffer_var(const Instruction& in, uint32_t sgpr) {
     const uint32_t slot = kConstantWords + static_cast<uint32_t>(buffer_slots_.size());
     if (slot >= kConstantBlockWords) not_translated(in, "more than " + std::to_string(kBufferOffsetWords) + " buffers");
     buffer_slots_[var] = slot;
+    buffer_bindings_[var] = out_.bindings.size();
     out_.bindings.push_back({ShaderBinding::Kind::Buffer, binding, sgpr, words, ImageView::D2, ImageComponent::Float, false, slot});
     buffers_.emplace(key_of(words), var);  // SPIR-V 1.3 entry interfaces list only Input / Output variables
     return var;
@@ -1667,6 +1669,7 @@ void Translator::image(const Instruction& in, const std::string& name) {
 }
 
 void Translator::buffer_store(const Instruction& in, const std::string& name, uint32_t buffer, uint32_t address) {
+    if (const auto it = buffer_bindings_.find(buffer); it != buffer_bindings_.end()) out_.bindings[it->second].written = true;
     auto vdata = [&](unsigned i) { return m_.op(spv::OpLoad, u32_, {vgpr_var(in.vdata + i)}); };
     if (name.find("_ATOMIC_") != std::string::npos) {
         // BUFFER_ATOMIC_<op>: on the dword at the address; GLC returns the value before.

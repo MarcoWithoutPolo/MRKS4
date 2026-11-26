@@ -84,6 +84,7 @@ TEST_CASE(translate_vertex_shader_fetching_and_exporting) {
     CHECK(t.bindings[0].kind == gcn::ShaderBinding::Kind::Constants);
     CHECK(t.bindings[1].kind == gcn::ShaderBinding::Kind::Buffer);
     CHECK_EQ(t.bindings[1].sgpr, 0u);
+    CHECK(!t.bindings[1].written);  // only read: the renderer may bind a video-memory copy
     check_valid(t, "vs_fetch");
 }
 
@@ -504,6 +505,7 @@ TEST_CASE(compute_shaders_translate) {
         if (b.kind == gcn::ShaderBinding::Kind::Buffer) {
             buffer = true;
             CHECK_EQ(b.offset_slot, gcn::kConstantWords);  // the first buffer's offset word
+            CHECK(b.written);                              // stored to: bound in place
         }
     }
     CHECK(gds);

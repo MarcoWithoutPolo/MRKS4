@@ -130,6 +130,8 @@ void report_stats(const gnm::CommandProcessor& cp) {
                      rs.imported_bytes / 1048576.0, static_cast<unsigned long long>(rs.copied_buffers),
                      static_cast<unsigned long long>(rs.syncs), static_cast<unsigned long long>(rs.syncs - last_r.syncs),
                      static_cast<unsigned long long>(rs.gpu_writes), static_cast<unsigned long long>(rs.gpu_writes - last_r.gpu_writes));
+        std::fprintf(stderr, "[ps4]   renderer: %.1f MiB of read-only buffers copied to %s memory (+%.1f)\n", rs.cached_bytes / 1048576.0,
+                     rs.ring_in_vram ? "video" : "host", (rs.cached_bytes - last_r.cached_bytes) / 1048576.0);
         for (const auto& [why, n] : r->take_standin_reasons(6)) {
             std::fprintf(stderr, "[ps4]   stand-in image %llu times: %s\n", static_cast<unsigned long long>(n), why.c_str());
         }

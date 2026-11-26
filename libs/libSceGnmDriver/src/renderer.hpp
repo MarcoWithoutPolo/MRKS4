@@ -42,6 +42,8 @@ struct RendererStats {
     uint64_t copied_buffers = 0;    // buffers copied because their memory could not be imported
     uint64_t syncs = 0;             // waits for the GPU at command-processor memory operations
     uint64_t gpu_writes = 0;        // command-processor memory writes done on the GPU instead
+    uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
+    bool ring_in_vram = false;      // upload rings in device-local (host-writable) memory
 };
 
 /// PS4RL_GPU_PROFILE=1: GPU time per (vertex, pixel) program pair, named by the programs'
