@@ -2133,7 +2133,10 @@ struct Renderer::Impl {
             throw std::runtime_error("draws that write no target and no memory have no effect");
         }
         // Quad lists have no Vulkan topology: each quad (0 1 2 3) becomes triangles 0 1 2, 0 2 3.
+        // (Indirect ones, whose counts the GPU writes, cannot be split here. Drawing them through
+        // a geometry shader as lines with adjacency stalled the test title, its draws empty.)
         const bool quads = s.primitive == kPrimQuadList;
+        if (quads && call.indirect != 0) throw std::runtime_error("indirect quad lists are not rendered yet");
         const VkPrimitiveTopology topo = quads ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : topology(s.primitive);
         PipelineKey key{p.vs.translation, p.ps.translation, {static_cast<uint32_t>(topo)}};
         const auto ak = at.key();
@@ -2165,7 +2168,7 @@ struct Renderer::Impl {
         uint32_t index_count = call.count;
         bool indexed = call.indexed;
         bool index32 = call.index_type != 0;
-        if (quads) {
+        if (quads && call.indirect == 0) {
             const uint32_t n = call.count / 4;
             std::vector<uint32_t> source(n * 4);
             if (call.indexed) {
@@ -2194,7 +2197,8 @@ struct Renderer::Impl {
             indexed = true;
             index32 = true;
         } else if (call.indexed) {
-            uint64_t index_bytes = uint64_t{call.count} * (call.index_type ? 4 : 2);
+            // (An indirect draw without INDEX_BUFFER_SIZE may index up to its allocation's end.)
+            uint64_t index_bytes = call.indirect != 0 && call.count == 0 ? kMaxBufferBytes : uint64_t{call.count} * (call.index_type ? 4 : 2);
             const Span span = guest_span(call.index_address, &index_bytes);
             index_buffer = span.buffer;
             index_at = span.offset;
@@ -2284,8 +2288,14 @@ struct Renderer::Impl {
         Slot& sl = slots[current];
         const bool timed = profiling && sl.profiled.size() < kProfiledDraws;
         if (timed) d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2));
-        if (indexed) {
-            d.vkCmdBindIndexBuffer(cmd, index_buffer, index_at, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+        if (indexed) d.vkCmdBindIndexBuffer(cmd, index_buffer, index_at, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+        if (call.indirect != 0) {  // the arguments, in place (the GPU wrote them)
+            uint64_t arg_bytes = indexed ? 20 : 16;
+            const Span args = guest_span(call.indirect, &arg_bytes);
+            if (arg_bytes < (indexed ? 20u : 16u) || args.offset % 4 != 0) throw std::runtime_error("indirect draw arguments not readable");
+            if (indexed) d.vkCmdDrawIndexedIndirect(cmd, args.buffer, args.offset, 1, 20);
+            else d.vkCmdDrawIndirect(cmd, args.buffer, args.offset, 1, 16);
+        } else if (indexed) {
             d.vkCmdDrawIndexed(cmd, index_count, std::max(call.instances, 1u), 0, 0, 0);
         } else {
             d.vkCmdDraw(cmd, call.count, std::max(call.instances, 1u), 0, 0);

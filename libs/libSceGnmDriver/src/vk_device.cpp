@@ -139,6 +139,7 @@ std::unique_ptr<Device> create() {
     // Each render target has its own CB_BLENDn_CONTROL.
     enabled.independentBlend = supported.independentBlend;
     enabled.dualSrcBlend = supported.dualSrcBlend;  // CB blend factors SRC1_* (15-18)
+    enabled.shaderFloat64 = supported.shaderFloat64;  // V_*_F64
     d->independent_blend = supported.independentBlend == VK_TRUE;
     // S# MAX_ANISO_RATIO; cube arrays for array cube views.
     enabled.samplerAnisotropy = supported.samplerAnisotropy;

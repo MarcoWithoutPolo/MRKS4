@@ -492,8 +492,19 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                 call.index_address = index_base_ + uint64_t{body[1]} * (index_type_ ? 4 : 2);
                 call.index_type = index_type_;
                 count_draw(&call);
+            } else if ((body[1] & 0xFFu) == 0 && (body[2] & 0xFFu) == 0) {
+                // DRAW_INDEX_INDIRECT: arguments at the SET_BASE address + offset, indices from
+                // INDEX_BASE (INDEX_BUFFER_SIZE of them). No base vertex / instance SGPRs asked
+                // for (the packet's (stage << 8 | SGPR) fields are 0): the GPU applies both.
+                DrawCall call;
+                call.count = index_count_;
+                call.indexed = true;
+                call.index_address = index_base_;
+                call.index_type = index_type_;
+                call.indirect = indirect_args_ + body[0];
+                count_draw(&call);
             } else {
-                count_draw();  // indirect: not rendered yet
+                count_draw();  // the arguments go to SGPRs the GPU writes: not rendered yet
             }
             return;
         }
@@ -513,6 +524,12 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
         }
         case pm4::kDrawIndirect: {
             if (n < 4) fail("DRAW_INDIRECT with " + std::to_string(n) + " body dwords");
+            if ((body[1] & 0xFFu) == 0 && (body[2] & 0xFFu) == 0) {  // as DRAW_INDEX_INDIRECT, auto indices
+                DrawCall call;
+                call.indirect = indirect_args_ + body[0];
+                count_draw(&call);
+                return;
+            }
             note_skipped("draw", "DRAW_INDIRECT at argument offset " + std::to_string(body[0]));
             count_draw();
             return;

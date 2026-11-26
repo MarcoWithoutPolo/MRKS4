@@ -216,6 +216,58 @@ private:
         write_vgpr(in.dst, value);
     }
 
+    // ---- doubles: a register pair (low dword first), as the bits of an IEEE double ----
+    uint32_t f64_ = 0, v2u_ = 0;
+    uint32_t f64_type() {
+        if (f64_ == 0) {
+            m_.capability(spv::CapabilityFloat64);
+            f64_ = m_.type_float(64);
+            v2u_ = m_.type_vector(u32_, 2);
+        }
+        return f64_;
+    }
+    uint32_t double_of(uint32_t lo, uint32_t hi) {
+        f64_type();
+        return m_.op(spv::OpBitcast, f64_, {m_.op(spv::OpCompositeConstruct, v2u_, {lo, hi})});
+    }
+    uint32_t d(double value) {
+        uint64_t bits;
+        std::memcpy(&bits, &value, 8);
+        return double_of(u(static_cast<uint32_t>(bits)), u(static_cast<uint32_t>(bits >> 32)));
+    }
+    uint32_t read_f64(const Instruction& in, uint32_t code) {
+        if (code >= op::kVgprFirst) {
+            const uint32_t v = code - op::kVgprFirst;
+            return double_of(m_.op(spv::OpLoad, u32_, {vgpr_var(v)}), m_.op(spv::OpLoad, u32_, {vgpr_var(v + 1)}));
+        }
+        if (code <= op::kSgprLast - 1 || code == op::kVccLo || code == op::kExecLo) return double_of(read(in, code), read(in, code + 1));
+        if (code == op::kZero) return d(0.0);
+        if (code >= op::kIntPosFirst && code <= op::kIntPosLast) return d(static_cast<double>(code - op::kIntPosFirst + 1));
+        if (code >= op::kIntNegFirst && code <= op::kIntNegLast) return d(-static_cast<double>(code - op::kIntNegFirst + 1));
+        if (code >= op::kFloatFirst && code <= op::kFloatLast) {  // the same values, as doubles
+            static const double values[] = {0.5, -0.5, 1.0, -1.0, 2.0, -2.0, 4.0, -4.0};
+            return d(values[code - op::kFloatFirst]);
+        }
+        if (code == op::kLiteral) return double_of(u(0), u(in.literal));  // a literal is the high dword
+        not_translated(in, "double operand " + operand_text(code, in.literal));
+    }
+    uint32_t src_f64(const Instruction& in, int i) {
+        uint32_t v = read_f64(in, in.src[i]);
+        if (in.abs & (1u << i)) v = ext(GLSLstd450FAbs, f64_, {v});
+        if (in.neg & (1u << i)) v = m_.op(spv::OpFNegate, f64_, {v});
+        return v;
+    }
+    void dst_f64(const Instruction& in, uint32_t value) {
+        if (in.omod == 1) value = m_.op(spv::OpFMul, f64_, {value, d(2.0)});
+        if (in.omod == 2) value = m_.op(spv::OpFMul, f64_, {value, d(4.0)});
+        if (in.omod == 3) value = m_.op(spv::OpFMul, f64_, {value, d(0.5)});
+        if (in.clamp) value = ext(GLSLstd450NClamp, f64_, {value, d(0.0), d(1.0)});
+        const uint32_t bits = m_.op(spv::OpBitcast, v2u_, {value});
+        write_vgpr(in.dst, m_.op(spv::OpCompositeExtract, u32_, {bits, 0}));
+        write_vgpr(in.dst + 1, m_.op(spv::OpCompositeExtract, u32_, {bits, 1}));
+    }
+    bool vector_f64(const Instruction& in, const std::string& name);
+
     // ---- resources ----
     uint32_t constant_word(uint32_t index);
     std::vector<DwordSource> descriptor(const Instruction& in, uint32_t sgpr, uint32_t count, const char* what);
@@ -868,6 +920,35 @@ void Translator::smrd(const Instruction& in) {
     }
 }
 
+// Double-precision VALU operations (titles use them where float sums lose precision: the
+// test title's exposure metering). False for the ones not translated yet.
+bool Translator::vector_f64(const Instruction& in, const std::string& name) {
+    f64_type();
+    auto D = [&](int i) { return src_f64(in, i); };
+    auto dop = [&](spv::Op o, uint32_t a, uint32_t b) { return m_.op(o, f64_, {a, b}); };
+    if (name == "V_ADD_F64") return dst_f64(in, dop(spv::OpFAdd, D(0), D(1))), true;
+    if (name == "V_MUL_F64") return dst_f64(in, dop(spv::OpFMul, D(0), D(1))), true;
+    if (name == "V_FMA_F64") return dst_f64(in, ext(GLSLstd450Fma, f64_, {D(0), D(1), D(2)})), true;
+    if (name == "V_MIN_F64") return dst_f64(in, ext(GLSLstd450NMin, f64_, {D(0), D(1)})), true;
+    if (name == "V_MAX_F64") return dst_f64(in, ext(GLSLstd450NMax, f64_, {D(0), D(1)})), true;
+    if (name == "V_RCP_F64") return dst_f64(in, dop(spv::OpFDiv, d(1.0), D(0))), true;
+    if (name == "V_RSQ_F64") return dst_f64(in, ext(GLSLstd450InverseSqrt, f64_, {D(0)})), true;
+    if (name == "V_SQRT_F64") return dst_f64(in, ext(GLSLstd450Sqrt, f64_, {D(0)})), true;
+    if (name == "V_CVT_F64_I32") return dst_f64(in, m_.op(spv::OpConvertSToF, f64_, {to_i(src_u(in, 0))})), true;
+    if (name == "V_CVT_F64_U32") return dst_f64(in, m_.op(spv::OpConvertUToF, f64_, {src_u(in, 0)})), true;
+    if (name == "V_CVT_F64_F32") return dst_f64(in, m_.op(spv::OpFConvert, f64_, {src_f(in, 0)})), true;
+    if (name == "V_CVT_F32_F64") return dst_f(in, m_.op(spv::OpFConvert, f32_, {D(0)})), true;
+    if (name == "V_CVT_I32_F64" || name == "V_CVT_U32_F64") {
+        // As the float conversions: NaN gives 0, out of range the nearest limit.
+        const uint32_t x = ext(GLSLstd450Trunc, f64_, {D(0)});
+        const bool sign = name == "V_CVT_I32_F64";
+        const uint32_t c = ext(GLSLstd450NClamp, f64_, {x, d(sign ? -2147483648.0 : 0.0), d(sign ? 2147483647.0 : 4294967295.0)});
+        const uint32_t v = sign ? to_u(m_.op(spv::OpConvertFToS, i32_, {c})) : m_.op(spv::OpConvertFToU, u32_, {c});
+        return dst_u(in, select(m_.op(spv::OpIsNan, bool_, {x}), u(0), v, u32_)), true;
+    }
+    return false;
+}
+
 void Translator::vector_alu(const Instruction& in, const std::string& name) {
     auto F = [&](int i) { return src_f(in, i); };
     auto U = [&](int i) { return src_u(in, i); };
@@ -877,6 +958,7 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
 
     if (name == "V_NOP") return;
     if (in.format == Format::VOP3 && in.opcode < 256) return compare(in);
+    if (name.find("F64") != std::string::npos && vector_f64(in, name)) return;
     auto mask_bit = [&](uint32_t code) {  // this lane's bit of a mask operand (VCC for VOP2)
         const auto pair = read_pair(in, code);
         return lane_bit(pair.first, pair.second);

@@ -197,6 +197,18 @@ First version:
   (the GPU does not write it). A draw sampling a target it writes reads a copy taken before
   it (when the target changed since); depth that is tested but not written is sampled in place.
   Stand-in bindings are counted by reason and address in the stats (`stand-in image`).
+- **Doubles**: V_ADD/MUL/FMA/MIN/MAX/RCP/RSQ/SQRT_F64 and conversions between doubles and
+  32-bit floats and integers are translated with the Float64 capability (shaderFloat64): a
+  register pair, low dword first, holds the double's bits; inline constants are their double
+  values and a literal is the high dword. The test title's exposure metering (a Gaussian-
+  weighted log-luminance sum in doubles) was the last untranslated program; without it the
+  exposure never adapted and every scene stayed dark.
+- **Indirect draws**: DRAW_INDIRECT and DRAW_INDEX_INDIRECT read their arguments at the SET_BASE
+  address + offset, in place, with vkCmdDraw(Indexed)Indirect (layouts match: vertex or index
+  count, instance count, first vertex or index, [base vertex,] first instance); indexed ones
+  bind INDEX_BASE's INDEX_BUFFER_SIZE indices. Draws that ask for the base vertex / instance in
+  user SGPRs (written by the GPU) and indirect quad lists (no CPU split possible) are not
+  rendered yet. The test title issues about 250 indirect draws a frame.
 - **Draws without targets**: a draw with no colour or depth target whose pixel shader stores to
   memory (buffers, images, GDS counters: particle and bokeh generation) runs in a render pass
   without attachments, as large as its viewport; one that stores nothing has no effect and is

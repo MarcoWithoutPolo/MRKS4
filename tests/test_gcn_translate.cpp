@@ -576,3 +576,23 @@ TEST_CASE(compute_shaders_translate) {
     o.compute_rsrc2 = 1u << 7;
     CHECK_THROWS_WITH(gcn::translate(gcn::decode_program(w.data(), w.size()), o), "LDS access without LDS");
 }
+
+TEST_CASE(double_precision_arithmetic_translates) {
+    // v[2:3] = double(5); v[2:3] *= 2.0; v[4:5] = fma(v[2:3], v[2:3], v[2:3]); v0 = float(v[4:5]).
+    std::vector<uint32_t> w = {vop1(4, 2, 133)};                     // v_cvt_f64_i32 v[2:3], 5
+    append(w, vop3(357, 2, 256 + 2, 244, 0));                         // v_mul_f64 v[2:3], v[2:3], 2.0
+    append(w, vop3(332, 4, 256 + 2, 256 + 2, 256 + 2));               // v_fma_f64 v[4:5], ...
+    w.push_back(vop1(15, 0, 256 + 4));                                // v_cvt_f32_f64 v0, v[4:5]
+    append(w, exp(0, 0xF, false, true, {0, 0, 0, 0}));
+    w.push_back(kEndpgm);
+    const auto program = gcn::decode_program(w.data(), w.size());
+    CHECK_EQ(std::string(program[0].name), std::string("V_CVT_F64_I32"));
+    CHECK_EQ(std::string(program[1].name), std::string("V_MUL_F64"));
+    CHECK_EQ(std::string(program[2].name), std::string("V_FMA_F64"));
+    CHECK_EQ(std::string(program[3].name), std::string("V_CVT_F32_F64"));
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Pixel;
+    const auto t = gcn::translate(program, o);
+    CHECK(has_opcode(t.spirv, 115));  // OpFConvert
+    check_valid(t, "ps_f64");
+}

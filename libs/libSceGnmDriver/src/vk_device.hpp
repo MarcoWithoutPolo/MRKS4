@@ -80,6 +80,8 @@ namespace ps4::gnm::vk {
     X(vkCmdSetStencilWriteMask)       \
     X(vkCmdDraw)                      \
     X(vkCmdDrawIndexed)               \
+    X(vkCmdDrawIndirect)              \
+    X(vkCmdDrawIndexedIndirect)       \
     X(vkCmdPipelineBarrier)           \
     X(vkCmdClearColorImage)           \
     X(vkCmdClearDepthStencilImage)    \

@@ -24,6 +24,11 @@ struct DrawCall {
     uint64_t index_address = 0;  // guest address of the first index
     uint32_t index_type = 0;     // 0: 16-bit, 1: 32-bit
     uint32_t instances = 1;
+    /// Indirect draws: the guest address of the arguments (written by earlier GPU work, so read
+    /// by the GPU): vertex count, instance count, first vertex, first instance; indexed: index
+    /// count, instance count, first index, base vertex, first instance. `count` is then the
+    /// index buffer's size in indices (INDEX_BUFFER_SIZE).
+    uint64_t indirect = 0;
 };
 
 struct RendererStats {
