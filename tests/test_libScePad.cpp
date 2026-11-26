@@ -217,3 +217,44 @@ TEST_CASE(scePadRead_and_the_motion_switches) {
     CHECK_EQ(pad::scePadSetAngularVelocityDeadbandState(h, false), PS4_OK);
     CHECK_EQ(pad::scePadClose(h), PS4_OK);
 }
+
+TEST_CASE(pad_scripts_parse_and_apply_timed_input) {
+    // parse_pad_script / apply_pad_script (PS4RL_PAD_SCRIPT): taps release after 0.15 s, holds
+    // last until "up", sticks / triggers / sensors replace the controller's from their time on.
+    const pad::PadScript script = pad::parse_pad_script(
+        "# hold the controller sideways, then spray\n"
+        "1.0  tap cross\n"
+        "2    down r1   # held\n"
+        "3    up r1\n"
+        "\n"
+        "4    stick left 255 128\n"
+        "5    trigger r2 200\n"
+        "6    accel 1 0 0\n");
+    CHECK_EQ(script.events.size(), 7u);  // the tap adds its release
+    pad::HostPadState s;
+    pad::apply_pad_script(script, 0.5, s);
+    CHECK_EQ(s.buttons, 0u);
+    s = {};
+    pad::apply_pad_script(script, 1.1, s);
+    CHECK_EQ(s.buttons, pad::kButtonCross);
+    s = {};
+    pad::apply_pad_script(script, 1.2, s);
+    CHECK_EQ(s.buttons, 0u);  // released
+    s = {};
+    s.buttons = pad::kButtonSquare;  // the controller's buttons stay
+    pad::apply_pad_script(script, 2.5, s);
+    CHECK_EQ(s.buttons, pad::kButtonSquare | pad::kButtonR1);
+    s = {};
+    pad::apply_pad_script(script, 6.5, s);
+    CHECK_EQ(s.buttons, pad::kButtonR2);  // the trigger past its threshold
+    CHECK_EQ(s.lx, 255);
+    CHECK_EQ(s.ly, 128);
+    CHECK_EQ(s.r2, 200);
+    CHECK(s.motion);
+    CHECK_EQ(s.acceleration[0], 1.0f);
+    CHECK_EQ(s.sensor_time_us, uint64_t{6500000});
+    CHECK_THROWS_WITH(pad::parse_pad_script("1 tap cross\n2 press cross\n"), "pad script line 2: unknown command press");
+    CHECK_THROWS_WITH(pad::parse_pad_script("x tap cross\n"), "line 1: expected a time");
+    CHECK_THROWS_WITH(pad::parse_pad_script("1 tap select\n"), "unknown button");
+    CHECK_THROWS_WITH(pad::parse_pad_script("1 stick left 300 0\n"), "values are 0..255");
+}

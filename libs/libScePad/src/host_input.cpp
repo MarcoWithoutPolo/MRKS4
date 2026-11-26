@@ -2,8 +2,14 @@
 
 #include "host_input.hpp"
 
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <stdexcept>
 
 #include "dualsense.hpp"
 #include "ps4/libScePad.h"
@@ -151,7 +157,9 @@ void set_host_vibration(uint8_t large, uint8_t small) {
 #endif
 }
 
-HostPad read_host_pad() {
+namespace {
+
+HostPad read_device() {
     if (headless()) return HostPad{};
     HostPad ds;
     if (read_dualsense(&ds)) return ds;  // a DualSense first: it has motion and touch
@@ -166,6 +174,36 @@ HostPad read_host_pad() {
 #else
     return HostPad{};
 #endif
+}
+
+}  // namespace
+
+HostPad read_host_pad() {
+    HostPad s = read_device();
+    // PS4RL_PAD_SCRIPT=<file>: timed input on top (libScePad.h), from the first read on.
+    static const pad::PadScript* script = []() -> const pad::PadScript* {
+        const char* path = std::getenv("PS4RL_PAD_SCRIPT");
+        if (path == nullptr || *path == '\0') return nullptr;
+        std::ifstream in(path);
+        if (!in) throw std::runtime_error(std::string("PS4RL_PAD_SCRIPT: cannot read ") + path);
+        std::stringstream text;
+        text << in.rdbuf();
+        auto* s = new pad::PadScript(pad::parse_pad_script(text.str()));
+        std::fprintf(stderr, "[ps4] pad script: %zu events from %s\n", s->events.size(), path);
+        return s;
+    }();
+    if (script == nullptr) return s;
+    static const auto start = std::chrono::steady_clock::now();
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    pad::apply_pad_script(*script, t, s);
+    static std::mutex log_lock;
+    static std::size_t logged = 0;
+    const std::lock_guard<std::mutex> guard(log_lock);
+    while (logged < script->events.size() && script->events[logged].at <= t) {
+        std::fprintf(stderr, "[ps4] pad script %.1f s: %s\n", t, script->events[logged].text.c_str());
+        ++logged;
+    }
+    return s;
 }
 
 }  // namespace ps4::padinput

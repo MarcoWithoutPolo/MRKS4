@@ -2,6 +2,8 @@
 // libScePad — clean-room native replacement (controller input).
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include "ps4/common.hpp"
 
@@ -80,6 +82,33 @@ struct HostPadState {
         uint8_t id = 0;
     } touch[2];
 };
+/// Scripted input (PS4RL_PAD_SCRIPT=<file>), for unattended runs: timed events merged into
+/// what the host controller reports. One event a line, `<seconds> <command> <arguments>`,
+/// seconds from the title's first pad read; `#` starts a comment. Commands:
+///   down <button> / up <button> / tap <button> (held 0.15 s)
+///   stick left|right <x> <y>     0..255, 128 the centre, y growing downwards
+///   trigger l2|r2 <0..255>       (the L2 / R2 button is down above 30)
+///   accel <x> <y> <z>            accelerometer in g (x right, y up, z towards the player)
+///   gyro <x> <y> <z>             angular velocity in rad/s
+/// Buttons: cross circle square triangle l1 r1 l2 r2 l3 r3 options touchpad up down left
+/// right. Sticks and triggers set by the script replace the controller's; sensors set by it
+/// replace the controller's and make the motion real (held sideways: accel 1 0 0).
+struct PadScriptEvent {
+    double at = 0;
+    enum class Kind : uint8_t { Down, Up, Stick, Trigger, Accel, Gyro } kind = Kind::Down;
+    uint32_t button = 0;   // Down / Up
+    uint8_t which = 0;     // Stick: 0 left, 1 right; Trigger: 0 l2, 1 r2
+    float value[3] = {};   // Stick x y, Trigger value, Accel / Gyro x y z
+    std::string text;      // the line, for the log
+};
+struct PadScript {
+    std::vector<PadScriptEvent> events;  // in time order
+};
+/// Parses a script; throws std::invalid_argument("pad script line N: ...") for a bad line.
+PS4_API PadScript parse_pad_script(const std::string& text);
+/// `state` with the script applied as it stands `seconds` after its start.
+PS4_API void apply_pad_script(const PadScript& script, double seconds, HostPadState& state);
+
 /// The XInput-to-DualShock-4 mapping (for tests): wButtons, triggers, thumbs (y upwards).
 PS4_API HostPadState map_xinput_state(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger, int16_t lx,
                                       int16_t ly, int16_t rx, int16_t ry);

@@ -179,6 +179,20 @@ sticks, Enter/Space Cross, Escape/Backspace Circle, F Square, R Triangle, Q/E L1
 Z/C L3/R3, Tab Options, T touch pad. Audio plays on the default output device; relinked titles
 are offline (no PSN, no HTTP).
 
+Scripted input for unattended runs: `PS4RL_PAD_SCRIPT=<file>` merges timed events into what
+the controller reports, one a line, seconds from the title's first pad read (`#` comments):
+
+```
+20   accel 1 0 0          # held sideways (accelerometer in g: x right, y up, z to the player)
+26   gyro 0 10 0          # angular velocity in rad/s
+30   tap cross            # also: down / up <button>
+31   stick left 255 128   # 0..255, 128 the centre
+32   trigger r2 255       # the R2 button is down above 30
+```
+
+Buttons: cross circle square triangle l1 r1 l2 r2 l3 r3 options touchpad up down left right.
+The log names each event as it fires.
+
 To check audio decoding against a title's own files (output stays in `build/`):
 `python tools/psarc.py list|extract <archive.psarc> ...` unpacks PSARC archives, and
 `build/bin/ps4rl_at9_wav <file> <out_dir>` decodes every ATRAC9 stream it finds to `.wav`

@@ -197,6 +197,10 @@ First version:
   (the GPU does not write it). A draw sampling a target it writes reads a copy taken before
   it (when the target changed since); depth that is tested but not written is sampled in place.
   Stand-in bindings are counted by reason and address in the stats (`stand-in image`).
+- **Draws without targets**: a draw with no colour or depth target whose pixel shader stores to
+  memory (buffers, images, GDS counters: particle and bokeh generation) runs in a render pass
+  without attachments, as large as its viewport; one that stores nothing has no effect and is
+  not drawn.
 - **Dual-source blending**: CB_BLEND0_CONTROL factors 15-18 (SRC1_COLOR, ONE_MINUS_SRC1_COLOR,
   SRC1_ALPHA, ONE_MINUS_SRC1_ALPHA) blend target 0 with a second colour the pixel shader exports
   to MRT 1; the translation (TranslateOptions::dual_source, part of its key) makes that export

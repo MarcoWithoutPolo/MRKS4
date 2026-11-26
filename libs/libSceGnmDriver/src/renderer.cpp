@@ -2124,7 +2124,14 @@ struct Renderer::Impl {
                 if ((stencil_on && ((s.stencil_ref >> 16) & 0xFFu) != 0) || stencil_clear) drawing_to.push_back(s.stencil_write);
             }
         }
-        if (at.count == 0 && at.depth == VK_FORMAT_UNDEFINED) throw std::runtime_error("draws that write no target are not rendered yet");
+        // No colour or depth target: only a pixel shader's memory stores are visible (particles,
+        // decals written through buffers and images), and the draw runs in a render pass without
+        // attachments as large as its viewport. Without stores it has no effect here
+        // (occlusion-counting draws).
+        const bool stores_only = at.count == 0 && at.depth == VK_FORMAT_UNDEFINED;
+        if (stores_only && (p.ps.translation == nullptr || !p.ps.translation->writes_memory)) {
+            throw std::runtime_error("draws that write no target and no memory have no effect");
+        }
         // Quad lists have no Vulkan topology: each quad (0 1 2 3) becomes triangles 0 1 2, 0 2 3.
         const bool quads = s.primitive == kPrimQuadList;
         const VkPrimitiveTopology topo = quads ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : topology(s.primitive);
@@ -2212,6 +2219,11 @@ struct Renderer::Impl {
             images.push_back(&t);
             w = dw;
             h = dh;
+        }
+        if (stores_only) {  // the viewport's extent (offset + |scale| on each axis)
+            const float vw = std::fabs(s.viewport[1]) + std::fabs(s.viewport[0]), vh = std::fabs(s.viewport[3]) + std::fabs(s.viewport[2]);
+            w = std::clamp<uint32_t>(static_cast<uint32_t>(std::ceil(vw)), 1, d.properties.limits.maxFramebufferWidth);
+            h = std::clamp<uint32_t>(static_cast<uint32_t>(std::ceil(vh)), 1, d.properties.limits.maxFramebufferHeight);
         }
         const VkFramebuffer fb = framebuffer(at, images, w, h);
         if (open_fb != fb) {
