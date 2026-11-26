@@ -87,6 +87,9 @@ namespace ps4::gnm::vk {
     X(vkCmdCopyImageToBuffer)         \
     X(vkCmdCopyBufferToImage)         \
     X(vkCmdCopyImage)                 \
+    X(vkCmdCopyBuffer)                \
+    X(vkCmdUpdateBuffer)              \
+    X(vkCmdFillBuffer)                \
     X(vkCreateQueryPool)              \
     X(vkCmdResetQueryPool)            \
     X(vkCmdWriteTimestamp)            \

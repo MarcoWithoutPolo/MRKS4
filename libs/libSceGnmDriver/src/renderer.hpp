@@ -40,10 +40,13 @@ struct RendererStats {
     uint64_t imported_bytes = 0;    // guest memory the GPU uses in place
     uint64_t copied_buffers = 0;    // buffers copied because their memory could not be imported
     uint64_t syncs = 0;             // waits for the GPU at command-processor memory operations
+    uint64_t gpu_writes = 0;        // command-processor memory writes done on the GPU instead
 };
 
 /// PS4RL_GPU_PROFILE=1: GPU time per (vertex, pixel) program pair, named by the programs'
 /// content hashes (as in PS4RL_DUMP_SHADERS), most expensive first.
+/// ProgramTime::ps of a compute dispatch (vs is then the compute program).
+inline constexpr uint64_t kComputeMark = ~0ull;
 struct ProgramTime {
     uint64_t vs = 0, ps = 0;
     double ms = 0;
@@ -75,6 +78,14 @@ public:
     /// Waits until every recorded draw and dispatch has run on the GPU (nothing to do when none
     /// is pending). Guest memory the GPU uses in place is then the CPU's again.
     void sync(const char* why);
+    /// Memory writes of the command processor (end-of-pipe labels, EOS stores, WRITE_DATA,
+    /// DMA_DATA) done on the GPU after the work recorded before them, instead of waiting for
+    /// that work on the CPU: `count` dwords at `address`, `bytes` of `value`, or a copy of
+    /// `bytes`. False (nothing recorded) when the memory is not imported or a copy overlaps;
+    /// the caller then syncs and writes on the CPU.
+    bool write_after(uint64_t address, const uint32_t* words, uint32_t count);
+    bool fill_after(uint64_t address, uint32_t value, uint64_t bytes);
+    bool copy_after(uint64_t dst, uint64_t src, uint64_t bytes);
     /// RGBA8 pixels (rows of `width`) of the render target at `address`, after flushing; false
     /// when nothing was drawn there. `bgra`: the buffer's memory order is B G R A.
     bool read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba);

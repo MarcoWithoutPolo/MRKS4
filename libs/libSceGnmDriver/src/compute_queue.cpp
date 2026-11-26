@@ -13,6 +13,7 @@
 
 #include "gpu.hpp"
 #include "pm4.hpp"
+#include "renderer.hpp"
 #include "ps4/libSceGnmDriver.h"
 
 namespace {
@@ -94,6 +95,8 @@ void sceGnmDingDong(uint32_t queue_id, uint32_t next_offset_dw) {
     q->submitted = next_offset_dw;
     q->worker->submit([q, packets = std::move(packets), next_offset_dw](gnm::CommandProcessor& cp) {
         cp.execute(packets.data(), packets.size());
+        // Submit what the packets recorded: their labels are written by the GPU once it runs.
+        if (auto* r = gnm::Renderer::existing()) r->flush();
         *q->read_ptr = next_offset_dw;
     });
 }

@@ -217,17 +217,22 @@ First version:
   Together they find the pass that misdraws. Dumps are in memory order: a SWAP_ALT target (such as the
   display buffers) shows red and blue exchanged.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
-  hang the GPU. `PS4RL_GPU_PROFILE=1` adds the most expensive (vertex, pixel) program pairs to
-  the stats, named by the programs' hashes as in `PS4RL_DUMP_SHADERS`.
+  hang the GPU. `PS4RL_GPU_PROFILE=1` adds the GPU time of draws and dispatches and the most
+  expensive (vertex, pixel) program pairs and compute programs to the stats, named by the
+  programs' hashes as in `PS4RL_DUMP_SHADERS`.
 - **Guest memory in place**: with VK_EXT_external_memory_host the renderer imports each
   host allocation holding a buffer (VirtualQuery finds it; whole allocations, cached) and binds
   buffers, index buffers, indirect arguments and the GDS straight from guest memory, so the GPU
   reads and writes the PS4's unified memory like the real one. Descriptor offsets are aligned
   down and the shader adds the rest (one constants-block word per buffer). V# sizes running past
   the allocation are cut there; a buffer with nothing mapped binds zeros. Memory that cannot be
-  imported is copied into the upload ring as before. The command processor's own memory
-  operations (end-of-pipe labels and interrupts, EOS stores, WRITE_DATA, DMA_DATA, WAIT_REG_MEM,
-  occlusion dumps) first wait for the GPU work recorded before them (`Renderer::sync`).
+  imported is copied into the upload ring as before. The command processor's own memory writes
+  (end-of-pipe labels, EOS stores, WRITE_DATA, DMA_DATA copies and fills) are recorded as GPU
+  transfers after the work before them (`Renderer::write_after`, `fill_after`, `copy_after`), so
+  nothing waits for that work; the title sees a label once the GPU reaches it, and compute-queue
+  doorbells submit what they recorded. A WAIT_REG_MEM already met goes on at once; one that is
+  not, an end-of-pipe interrupt and an occlusion dump wait for the recorded work
+  (`Renderer::sync`), as does memory that is not imported.
 - **Compute**: dispatches (direct and indirect, every queue) run as Vulkan compute pipelines.
   The translator maps COMPUTE_PGM_RSRC2's group ids, TG_SIZE and thread ids to WorkgroupId /
   LocalInvocationId, LDS to Workgroup memory (LDS_SIZE x 128 dwords), S_BARRIER to a workgroup

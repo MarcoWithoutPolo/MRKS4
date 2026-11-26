@@ -1095,10 +1095,17 @@ struct Renderer::Impl {
         barrier();  // earlier draws' and dispatches' writes are visible
         d.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
         d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
+        Slot& sl = slots[current];
+        const bool timed = profiling && sl.profiled.size() < kProfiledDraws;  // as a (cs, kComputeMark) pair
+        if (timed) d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2));
         if (indirect != 0) {
             d.vkCmdDispatchIndirect(cmd, args.buffer, args.offset);
         } else {
             d.vkCmdDispatch(cmd, x, y, z);
+        }
+        if (timed) {
+            d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2 + 1));
+            sl.profiled.emplace_back(cs.program, kComputeMark);
         }
         barrier();  // and its writes to what follows
         dirty = true;
@@ -1206,6 +1213,56 @@ struct Renderer::Impl {
         mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
         d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0,
                                nullptr, 0, nullptr);
+    }
+
+    // ---- command-processor memory writes on the GPU timeline (Renderer::write_after) ----
+    // The whole range must lie in one imported allocation.
+    bool whole_span(uint64_t address, uint64_t bytes, Span* s) {
+        uint64_t got = bytes;
+        return bytes != 0 && address % 4 == 0 && bytes % 4 == 0 && imported(address, &got, s) && got >= bytes && s->offset % 4 == 0;
+    }
+    // Before: everything recorded so far is done. After: the CPU (polling the memory) and later
+    // GPU work see the write.
+    void before_transfer() {
+        begin();
+        end_pass();
+        barrier();
+    }
+    void after_transfer() {
+        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
+        d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                               0, 1, &mb, 0, nullptr, 0, nullptr);
+    }
+    bool write_after(uint64_t address, const uint32_t* words, uint32_t count) {
+        Span s;
+        if (count == 0 || count > 65536 / 4 || !whole_span(address, uint64_t{count} * 4, &s)) return false;
+        before_transfer();
+        d.vkCmdUpdateBuffer(cmd, s.buffer, s.offset, uint64_t{count} * 4, words);
+        after_transfer();
+        ++stats.gpu_writes;
+        return true;
+    }
+    bool fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
+        Span s;
+        if (!whole_span(address, bytes, &s)) return false;
+        before_transfer();
+        d.vkCmdFillBuffer(cmd, s.buffer, s.offset, bytes, value);
+        after_transfer();
+        ++stats.gpu_writes;
+        return true;
+    }
+    bool copy_after(uint64_t dst, uint64_t src, uint64_t bytes) {
+        Span sd, ss;
+        if (!whole_span(dst, bytes, &sd) || !whole_span(src, bytes, &ss)) return false;
+        if (sd.buffer == ss.buffer && sd.offset < ss.offset + bytes && ss.offset < sd.offset + bytes) return false;  // overlap
+        before_transfer();
+        VkBufferCopy region{ss.offset, sd.offset, bytes};
+        d.vkCmdCopyBuffer(cmd, ss.buffer, sd.buffer, 1, &region);
+        after_transfer();
+        ++stats.gpu_writes;
+        return true;
     }
 
     void to_general(VkImage image, const VkClearColorValue& clear) { to_general(image, &clear); }
@@ -2295,6 +2352,21 @@ void Renderer::dump_targets(const std::string& dir) {
 void Renderer::flush() {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
     impl_->flush();
+}
+
+bool Renderer::write_after(uint64_t address, const uint32_t* words, uint32_t count) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    return impl_->write_after(address, words, count);
+}
+
+bool Renderer::fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    return impl_->fill_after(address, value, bytes);
+}
+
+bool Renderer::copy_after(uint64_t dst, uint64_t src, uint64_t bytes) {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    return impl_->copy_after(dst, src, bytes);
 }
 
 void Renderer::sync(const char* why) {

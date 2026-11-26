@@ -70,10 +70,11 @@ void report_stats(const gnm::CommandProcessor& cp) {
                      static_cast<unsigned long long>(rs.drawn), static_cast<unsigned long long>(rs.drawn - last_r.drawn),
                      (rs.record_ns - last_r.record_ns) / 1e6, (rs.wait_ns - last_r.wait_ns) / 1e6,
                      (rs.readback_ns - last_r.readback_ns) / 1e6, seconds);
-        std::fprintf(stderr, "[ps4]   renderer: %llu dispatches (+%llu), %.0f MiB of guest memory imported, %llu buffers copied, %llu syncs (+%llu)\n",
+        std::fprintf(stderr, "[ps4]   renderer: %llu dispatches (+%llu), %.0f MiB of guest memory imported, %llu buffers copied, %llu syncs (+%llu), %llu memory writes on the GPU (+%llu)\n",
                      static_cast<unsigned long long>(rs.dispatched), static_cast<unsigned long long>(rs.dispatched - last_r.dispatched),
                      rs.imported_bytes / 1048576.0, static_cast<unsigned long long>(rs.copied_buffers),
-                     static_cast<unsigned long long>(rs.syncs), static_cast<unsigned long long>(rs.syncs - last_r.syncs));
+                     static_cast<unsigned long long>(rs.syncs), static_cast<unsigned long long>(rs.syncs - last_r.syncs),
+                     static_cast<unsigned long long>(rs.gpu_writes), static_cast<unsigned long long>(rs.gpu_writes - last_r.gpu_writes));
         for (const auto& [why, n] : r->take_standin_reasons(6)) {
             std::fprintf(stderr, "[ps4]   stand-in image %llu times: %s\n", static_cast<unsigned long long>(n), why.c_str());
         }
@@ -83,7 +84,20 @@ void report_stats(const gnm::CommandProcessor& cp) {
         std::fprintf(stderr, "[ps4]   renderer memory: %llu images, %.0f MiB; textures evicted %llu, reloaded %llu\n",
                      static_cast<unsigned long long>(rs.images), rs.image_bytes / 1048576.0,
                      static_cast<unsigned long long>(rs.evicted_textures), static_cast<unsigned long long>(rs.reloaded_textures));
-        for (const gnm::ProgramTime& p : r->take_profile(6)) {
+        const auto profile = r->take_profile(SIZE_MAX);
+        if (!profile.empty()) {
+            double draw_ms = 0, compute_ms = 0;
+            for (const gnm::ProgramTime& p : profile) (p.ps == gnm::kComputeMark ? compute_ms : draw_ms) += p.ms;
+            std::fprintf(stderr, "[ps4]   GPU time %.0f ms: draws %.0f ms, dispatches %.0f ms (timed ones)\n", draw_ms + compute_ms,
+                         draw_ms, compute_ms);
+        }
+        for (std::size_t k = 0; k < profile.size() && k < 8; ++k) {
+            const gnm::ProgramTime& p = profile[k];
+            if (p.ps == gnm::kComputeMark) {
+                std::fprintf(stderr, "[ps4]   GPU time %.1f ms in %llu dispatches: cs_%016llx\n", p.ms,
+                             static_cast<unsigned long long>(p.draws), static_cast<unsigned long long>(p.vs));
+                continue;
+            }
             std::fprintf(stderr, "[ps4]   GPU time %.1f ms in %llu draws: vs_%016llx ps_%016llx\n", p.ms,
                          static_cast<unsigned long long>(p.draws), static_cast<unsigned long long>(p.vs),
                          static_cast<unsigned long long>(p.ps));

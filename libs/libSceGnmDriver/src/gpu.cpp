@@ -157,7 +157,6 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
     const uint32_t reference = body[3];
     const uint32_t mask = body[4];
     const auto func = static_cast<pm4::Compare>(control & 7u);
-    sync_renderer("WAIT_REG_MEM");  // the awaited value may come from GPU work recorded before
     const auto* word = gpu_pointer<const volatile uint32_t>(address);
     auto done = [&] {
         const uint32_t v = *word & mask;
@@ -172,6 +171,11 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
         }
         fail("WAIT_REG_MEM compare function 7 is reserved");
     };
+    // Met already: go on, as the GPU's command processor does (it waits for memory, not for
+    // earlier work). Otherwise the value may come from GPU work recorded before (a label
+    // written on the GPU), so that runs first.
+    if (done()) return;
+    sync_renderer("WAIT_REG_MEM");
     const auto start = std::chrono::steady_clock::now();
     bool warned = false;
     while (!done()) {
@@ -186,23 +190,28 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
 }
 
 void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t address, uint32_t lo, uint32_t hi) {
-    // Earlier work is complete when the packet runs: the command processor is in order, and
-    // the renderer's work recorded before it has finished.
-    sync_renderer("end of pipe");
+    // The value is written once the work recorded before the packet is done. Counters are read
+    // when the packet is processed.
+    uint64_t value = 0;
+    uint32_t dwords = 0;
     switch (data_sel) {
         case pm4::kDataSelNone: break;
-        case pm4::kDataSelLow32:
-            *gpu_pointer<volatile uint32_t>(address) = lo;
-            break;
-        case pm4::kDataSel64:
-            *gpu_pointer<volatile uint64_t>(address) = (static_cast<uint64_t>(hi) << 32) | lo;
-            break;
-        case pm4::kDataSelGpuCounter: *gpu_pointer<volatile uint64_t>(address) = gpu_clock(pm4::kGpuCounterHz); break;
-        case pm4::kDataSelSystemCounter:
-            *gpu_pointer<volatile uint64_t>(address) = gpu_clock(pm4::kSystemCounterHz);
-            break;
+        case pm4::kDataSelLow32: value = lo, dwords = 1; break;
+        case pm4::kDataSel64: value = (static_cast<uint64_t>(hi) << 32) | lo, dwords = 2; break;
+        case pm4::kDataSelGpuCounter: value = gpu_clock(pm4::kGpuCounterHz), dwords = 2; break;
+        case pm4::kDataSelSystemCounter: value = gpu_clock(pm4::kSystemCounterHz), dwords = 2; break;
         default: fail("end-of-pipe data select " + std::to_string(data_sel) + " is not modelled yet");
     }
+    if (int_sel == pm4::kIntSelNone) {
+        if (dwords == 0) return;  // nothing written and nothing raised
+        // A label: written by the GPU after that work, so nothing waits for it here.
+        const uint32_t words[2] = {static_cast<uint32_t>(value), static_cast<uint32_t>(value >> 32)};
+        if (Renderer* r = Renderer::existing(); r != nullptr && r->write_after(address, words, dwords)) return;
+    }
+    // An interrupt is raised from here, so the work is waited for.
+    sync_renderer("end of pipe");
+    if (dwords == 1) *gpu_pointer<volatile uint32_t>(address) = static_cast<uint32_t>(value);
+    if (dwords == 2) *gpu_pointer<volatile uint64_t>(address) = value;
     if (int_sel != pm4::kIntSelNone) raise_interrupt(interrupt_source_);  // after the data write
 }
 
@@ -235,7 +244,6 @@ void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
         (src_sel == pm4::kDmaSrcAddress || src_sel == pm4::kDmaSrcAddressL2)) {
         return;  // prefetch into L2: memory is coherent here, so there is nothing to do
     }
-    sync_renderer("DMA_DATA");  // (after prefetches, which touch no memory)
     if ((command & ((1u << 26) | (1u << 27))) != 0) fail("DMA_DATA to or from registers is not modelled yet");
     if ((command & (1u << 29)) != 0) fail("DMA_DATA without destination increment is not modelled yet");
     if ((command & (1u << 28)) != 0 && src_sel != pm4::kDmaSrcData) {
@@ -243,6 +251,28 @@ void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
     }
     const uint64_t src = (static_cast<uint64_t>(body[2]) << 32) | body[1];
     const uint64_t dst = (static_cast<uint64_t>(body[4]) << 32) | body[3];
+    // On the GPU after the work recorded before, when both ends are imported memory (the GDS is).
+    if (Renderer* r = Renderer::existing(); r != nullptr && bytes != 0) {
+        auto host = [&](bool gds_end, uint64_t a, uint64_t* out_address) {
+            if (!gds_end) {
+                *out_address = a;
+                return true;
+            }
+            if (a > pm4::kGdsBytes || bytes > pm4::kGdsBytes - a) return false;  // the CPU path says so
+            *out_address = reinterpret_cast<uintptr_t>(g_gds + a);
+            return true;
+        };
+        const bool dst_known = dst_sel == pm4::kDmaDstAddress || dst_sel == pm4::kDmaDstAddressL2 || dst_sel == pm4::kDmaDstGds;
+        uint64_t to = 0, from = 0;
+        if (dst_known && host(dst_sel == pm4::kDmaDstGds, dst, &to)) {
+            if (src_sel == pm4::kDmaSrcData) {
+                if (bytes % 4 == 0 && r->fill_after(to, body[1], bytes)) return;
+            } else if (host(src_sel == pm4::kDmaSrcGds, src, &from) && r->copy_after(to, from, bytes)) {
+                return;
+            }
+        }
+    }
+    sync_renderer("DMA_DATA");  // (after prefetches, which touch no memory)
     uint8_t* out = nullptr;
     std::unique_lock<std::mutex> gds_guard(g_gds_lock, std::defer_lock);
     auto gds_range = [&](uint64_t offset, const char* what) {
@@ -344,6 +374,12 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                 fail("WRITE_DATA destination " + std::to_string(dst) + " is not modelled yet");
             }
             const uint64_t address = (static_cast<uint64_t>(body[2]) << 32) | (body[1] & ~3u);
+            // In order after the work recorded before (on the GPU when the memory is imported;
+            // to one address, only the last value stays).
+            if (Renderer* r = Renderer::existing();
+                r != nullptr && values != 0 && r->write_after(address, one_address ? &body[3 + values - 1] : &body[3], one_address ? 1 : values)) {
+                return;
+            }
             sync_renderer("WRITE_DATA");
             auto* out = gpu_pointer<volatile uint32_t>(address);
             for (uint32_t k = 0; k < values; ++k) out[one_address ? 0 : k] = body[3 + k];
@@ -391,6 +427,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                 fail("EVENT_WRITE_EOS command " + std::to_string(command) + " (GDS data) is not modelled yet");
             }
             const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~3u);
+            if (Renderer* r = Renderer::existing(); r != nullptr && r->write_after(address, &body[3], 1)) return;
             sync_renderer("EVENT_WRITE_EOS");
             *gpu_pointer<volatile uint32_t>(address) = body[3];
             return;
