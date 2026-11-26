@@ -2268,6 +2268,16 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         m_.op_void(spv::OpStore, {sgpr_var(program.front(), i), constant_word(i)});
         sources_[i] = DwordSource{DwordSource::Kind::UserData, i};
     }
+    // EXEC first: the registers written below (a compute shader's thread ids) are written for
+    // the active lanes only.
+    if (dynamic_) {  // EXEC: the invocations running in this subgroup
+        const auto all = ballot(m_.constant_bool(true));
+        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecLo), all.first});
+        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecHi), all.second});
+    } else {
+        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecLo), u(0xFFFFFFFFu)});
+        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecHi), u(0xFFFFFFFFu)});
+    }
     if (opt_.kind == ShaderKind::Compute) {
         // SGPRs after the user data: the workgroup id x, y, z (each when enabled), then
         // TG_SIZE; VGPRs v0..v2: the thread id in the group (TIDIG_COMP_CNT + 1 of them).
@@ -2298,14 +2308,6 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         }
         const uint32_t components = ((opt_.compute_rsrc2 >> 11) & 3u) + 1;
         for (uint32_t c = 0; c < components && c < 3; ++c) write_vgpr(c, m_.op(spv::OpCompositeExtract, u32_, {l, c}));
-    }
-    if (dynamic_) {  // EXEC: the invocations running in this subgroup
-        const auto all = ballot(m_.constant_bool(true));
-        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecLo), all.first});
-        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecHi), all.second});
-    } else {
-        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecLo), u(0xFFFFFFFFu)});
-        m_.op_void(spv::OpStore, {sgpr_var(program.front(), op::kExecHi), u(0xFFFFFFFFu)});
     }
     if (opt_.kind == ShaderKind::Vertex) {  // v0: the vertex index
         vertex_index_ = m_.variable(m_.type_pointer(spv::StorageClassInput, i32_), spv::StorageClassInput);

@@ -99,6 +99,7 @@ std::unique_ptr<Device> create() {
     VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     std::vector<const char*> extensions;
+    bool host_import = false, statistics = false;
     {
         uint32_t n = 0;
         d->vkEnumerateDeviceExtensionProperties(d->gpu, nullptr, &n, nullptr);
@@ -108,6 +109,11 @@ std::unique_ptr<Device> create() {
             if (std::strcmp(e.extensionName, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) == 0) {
                 extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
                 sub.pNext = &host;
+                host_import = true;
+            }
+            if (std::strcmp(e.extensionName, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0 && std::getenv("PS4RL_GPU_PROFILE") != nullptr) {
+                extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+                statistics = true;
             }
         }
     }
@@ -143,6 +149,9 @@ std::unique_ptr<Device> create() {
     enabled.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
     enabled.shaderStorageImageWriteWithoutFormat = supported.shaderStorageImageWriteWithoutFormat;  // IMAGE_STORE
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    executables.pipelineExecutableInfo = VK_TRUE;
+    if (statistics) dci.pNext = &executables;
     dci.pEnabledFeatures = &enabled;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
@@ -155,7 +164,14 @@ std::unique_ptr<Device> create() {
     PS4_GNM_VK_DEVICE_FUNCS(PS4_GNM_VK_LOAD)
 #undef PS4_GNM_VK_LOAD
     d->vkGetDeviceQueue(d->device, d->queue_family, 0, &d->queue);
-    if (!extensions.empty()) {
+    if (statistics) {
+        d->vkGetPipelineExecutablePropertiesKHR = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+            d->vkGetDeviceProcAddr(d->device, "vkGetPipelineExecutablePropertiesKHR"));
+        d->vkGetPipelineExecutableStatisticsKHR = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+            d->vkGetDeviceProcAddr(d->device, "vkGetPipelineExecutableStatisticsKHR"));
+        d->pipeline_statistics = d->vkGetPipelineExecutablePropertiesKHR != nullptr && d->vkGetPipelineExecutableStatisticsKHR != nullptr;
+    }
+    if (host_import) {
         d->vkGetMemoryHostPointerPropertiesEXT = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(
             d->vkGetDeviceProcAddr(d->device, "vkGetMemoryHostPointerPropertiesEXT"));
         d->import_alignment = host.minImportedHostPointerAlignment;

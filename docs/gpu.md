@@ -219,7 +219,9 @@ First version:
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_GPU_PROFILE=1` adds the GPU time of draws and dispatches and the most
   expensive (vertex, pixel) program pairs and compute programs to the stats, named by the
-  programs' hashes as in `PS4RL_DUMP_SHADERS`.
+  programs' hashes as in `PS4RL_DUMP_SHADERS`, and, where the driver has
+  VK_KHR_pipeline_executable_properties, each compute pipeline's statistics (registers, binary
+  size) once. `PS4RL_DUMP_SPIRV=<dir>` names each translation `<stage>_<program hash>_<n>.spv`.
 - **Guest memory in place**: with VK_EXT_external_memory_host the renderer imports each
   host allocation holding a buffer (VirtualQuery finds it; whole allocations, cached) and binds
   buffers, index buffers, indirect arguments and the GDS straight from guest memory, so the GPU

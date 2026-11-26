@@ -172,11 +172,12 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
             gcn::evaluate_loads(*entries.back(), draw, fresh, nullptr);
             *out = PreparedStage{entries.back().get(), draw, std::move(fresh), program.hash};
         }
-        // PS4RL_DUMP_SPIRV=<dir>: every translation as <stage>_<address>_<n>.spv (check with spirv-val).
+        // PS4RL_DUMP_SPIRV=<dir>: every translation as <stage>_<program hash>_<n>.spv (the hashes of
+        // PS4RL_DUMP_SHADERS and the GPU profile; check with spirv-val).
         if (const char* dir = std::getenv("PS4RL_DUMP_SPIRV"); dir != nullptr && *dir != '\0') {
             char name[80];
-            std::snprintf(name, sizeof name, "%s_%llx_%u.spv", vs ? "vs" : "ps", static_cast<unsigned long long>(program.address),
-                          static_cast<unsigned>(g_stats.translations));
+            std::snprintf(name, sizeof name, "%s_%016llx_%u.spv", cs ? "cs" : vs ? "vs" : "ps",
+                          static_cast<unsigned long long>(program.hash), static_cast<unsigned>(g_stats.translations));
             std::ofstream out(std::filesystem::path(dir) / name, std::ios::binary);
             const auto& spv = entries.back()->spirv;
             out.write(reinterpret_cast<const char*>(spv.data()), static_cast<std::streamsize>(spv.size() * 4));

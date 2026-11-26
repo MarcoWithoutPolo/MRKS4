@@ -120,6 +120,11 @@ struct Device {
     /// in place (null when the device lacks the extension).
     PFN_vkGetMemoryHostPointerPropertiesEXT vkGetMemoryHostPointerPropertiesEXT = nullptr;
     VkDeviceSize import_alignment = 0;
+    // VK_KHR_pipeline_executable_properties, enabled for PS4RL_GPU_PROFILE: the driver's
+    // statistics of a pipeline (registers, spills...).
+    bool pipeline_statistics = false;
+    PFN_vkGetPipelineExecutablePropertiesKHR vkGetPipelineExecutablePropertiesKHR = nullptr;
+    PFN_vkGetPipelineExecutableStatisticsKHR vkGetPipelineExecutableStatisticsKHR = nullptr;
 
     /// A memory type index with `flags` among `bits`; throws when none fits.
     uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags flags) const;

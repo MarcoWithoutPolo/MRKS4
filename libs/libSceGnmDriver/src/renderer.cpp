@@ -1047,7 +1047,39 @@ struct Renderer::Impl {
         return {ring, upload_guest(address, *bytes)};
     }
 
-    VkPipeline compute_pipeline(const gcn::Translation* t, VkPipelineLayout* layout_out) {
+    // PS4RL_GPU_PROFILE: the driver's statistics of a new pipeline (VK_KHR_pipeline_executable_
+    // properties: registers, binary size...), once per program.
+    void print_statistics(VkPipeline pipe, const char* stage, uint64_t program) {
+        static std::set<uint64_t> said;
+        if (!said.insert(program).second) return;
+        VkPipelineInfoKHR pi{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
+        pi.pipeline = pipe;
+        uint32_t count = 0;
+        if (d.vkGetPipelineExecutablePropertiesKHR(d.device, &pi, &count, nullptr) != VK_SUCCESS) return;
+        for (uint32_t e = 0; e < count; ++e) {
+            VkPipelineExecutableInfoKHR ei{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
+            ei.pipeline = pipe;
+            ei.executableIndex = e;
+            uint32_t n = 0;
+            if (d.vkGetPipelineExecutableStatisticsKHR(d.device, &ei, &n, nullptr) != VK_SUCCESS) continue;
+            std::vector<VkPipelineExecutableStatisticKHR> stats(n, VkPipelineExecutableStatisticKHR{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+            if (d.vkGetPipelineExecutableStatisticsKHR(d.device, &ei, &n, stats.data()) != VK_SUCCESS) continue;
+            std::string line;
+            for (const auto& st : stats) {
+                char v[48];
+                switch (st.format) {
+                    case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR: std::snprintf(v, sizeof v, "%u", st.value.b32); break;
+                    case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR: std::snprintf(v, sizeof v, "%lld", static_cast<long long>(st.value.i64)); break;
+                    case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR: std::snprintf(v, sizeof v, "%llu", static_cast<unsigned long long>(st.value.u64)); break;
+                    default: std::snprintf(v, sizeof v, "%g", st.value.f64); break;
+                }
+                line += std::string(line.empty() ? "" : ", ") + st.name + " " + v;
+            }
+            std::fprintf(stderr, "[ps4] GPU: %s_%016llx: %s\n", stage, static_cast<unsigned long long>(program), line.c_str());
+        }
+    }
+
+    VkPipeline compute_pipeline(const gcn::Translation* t, uint64_t program, VkPipelineLayout* layout_out) {
         auto lit = compute_layouts.find(t);
         if (lit == compute_layouts.end()) {
             const VkDescriptorSetLayout set = set_layout(t, 0, VK_SHADER_STAGE_COMPUTE_BIT);
@@ -1067,9 +1099,11 @@ struct Renderer::Impl {
         pci.stage.module = module(t);
         pci.stage.pName = "main";
         pci.layout = lit->second;
+        if (d.pipeline_statistics) pci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
         VkPipeline pipe;
         vk::check(d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateComputePipelines");
         compute_pipelines.emplace(t, pipe);
+        if (d.pipeline_statistics) print_statistics(pipe, "cs", program);
         return pipe;
     }
 
@@ -1084,7 +1118,7 @@ struct Renderer::Impl {
         } guard(in_draw);
         const VkDescriptorSet set = stage_set(cs, 0, VK_SHADER_STAGE_COMPUTE_BIT, {});
         VkPipelineLayout layout;
-        const VkPipeline pipe = compute_pipeline(cs.translation, &layout);
+        const VkPipeline pipe = compute_pipeline(cs.translation, cs.program, &layout);
         Span args{};
         if (indirect != 0) {
             uint64_t n = 12;

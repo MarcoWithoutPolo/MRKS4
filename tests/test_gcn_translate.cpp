@@ -302,6 +302,17 @@ TEST_CASE(image_descriptors_are_specialized) {
 
 namespace {
 bool has_opcode(const std::vector<uint32_t>& spirv, uint32_t opcode);  // below
+// Word position of the first OpStore (62) to the variable named `name` (OpName, 5); size() if none.
+std::size_t first_store(const std::vector<uint32_t>& spirv, const std::string& name) {
+    uint32_t id = 0;
+    for (std::size_t i = 5; i < spirv.size() && (spirv[i] >> 16) != 0; i += spirv[i] >> 16) {
+        if ((spirv[i] & 0xFFFFu) == 5 && std::strcmp(reinterpret_cast<const char*>(&spirv[i + 2]), name.c_str()) == 0) id = spirv[i + 1];
+    }
+    for (std::size_t i = 5; i < spirv.size() && (spirv[i] >> 16) != 0; i += spirv[i] >> 16) {
+        if (id != 0 && (spirv[i] & 0xFFFFu) == 62 && spirv[i + 1] == id) return i;
+    }
+    return spirv.size();
+}
 bool has_ext_inst(const std::vector<uint32_t>& spirv, uint32_t instruction) {  // OpExtInst (12) of `instruction`
     for (std::size_t i = 5; i < spirv.size(); i += spirv[i] >> 16) {
         if ((spirv[i] >> 16) == 0) break;
@@ -498,6 +509,9 @@ TEST_CASE(compute_shaders_translate) {
     CHECK(gds);
     CHECK(buffer);
     check_valid(t, "cs_lds_store_append");
+    // The thread id is written to v0 after EXEC holds the running lanes (writes are for active
+    // lanes only: before, every thread kept v0 = 0).
+    CHECK(first_store(t.spirv, "exec_lo") < first_store(t.spirv, "v0"));
     // On a GPU with 32-lane subgroups a 64-thread group is one emulated wave: lanes are the
     // group's invocations, masks go through workgroup memory, LDS accesses are fenced.
     o.subgroup_size = 32;
