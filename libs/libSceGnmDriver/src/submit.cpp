@@ -5,6 +5,7 @@
 // buffer's flip becomes pending) and completed by the queue once the commands ran.
 
 #include <chrono>
+#include <cstdarg>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -22,6 +23,7 @@
 #include "frame_dump.hpp"
 #include "renderer.hpp"
 #include "pm4.hpp"
+#include "profiler.hpp"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
 
@@ -52,6 +54,7 @@ public:
 
 private:
     void loop() {
+        gnm::profiler::sample_this_thread("flip");  // PS4RL_PROFILE=1
         for (;;) {
             std::function<void()> job;
             {
@@ -92,6 +95,19 @@ gnm::GpuQueue& graphics_queue() {
     return *queue;
 }
 
+// Text made with printf formats, to be written at once.
+struct Lines {
+    std::string text;
+    __attribute__((format(printf, 2, 3))) void add(const char* format, ...) {
+        char line[1024];
+        va_list args;
+        va_start(args, format);
+        std::vsnprintf(line, sizeof line, format, args);
+        va_end(args);
+        text += line;
+    }
+};
+
 /// With PS4RL_STATS=1, prints the frame rate and the graphics queue's draw / dispatch counts
 /// every 5 seconds of flipping (diagnostic for the stages before frames are rendered).
 void report_stats(const gnm::CommandProcessor& cp) {
@@ -107,9 +123,10 @@ void report_stats(const gnm::CommandProcessor& cp) {
     const auto now = clock::now();
     const double seconds = std::chrono::duration<double>(now - last).count();
     if (seconds < 5.0) return;
+    Lines out;  // written at once: stderr is unbuffered, and formatting into it is slow
     const gnm::DrawShaderStats sh = gnm::draw_shader_stats();
     const uint64_t prepared = sh.draws_ready + sh.draws_blocked;
-    std::fprintf(stderr,
+    out.add(
                  "[ps4] stats: %.1f flips/s, %llu draws (+%llu), %llu dispatches on the graphics queue; shaders ready "
                  "for %.1f%% of draws (%llu translations, %llu programs not translated, %.1f us/draw)\n",
                  static_cast<double>(flips) / seconds, static_cast<unsigned long long>(cp.draws_skipped()),
@@ -121,49 +138,52 @@ void report_stats(const gnm::CommandProcessor& cp) {
     if (auto* r = gnm::Renderer::get()) {
         static gnm::RendererStats last_r;
         const gnm::RendererStats rs = r->stats();
-        std::fprintf(stderr, "[ps4]   renderer: %llu drawn (+%llu), record %.0f ms, GPU wait %.0f ms, read-back %.0f ms in %.1f s\n",
+        out.add("[ps4]   renderer: %llu drawn (+%llu), record %.0f ms, GPU wait %.0f ms, read-back %.0f ms in %.1f s, %llu submissions\n",
                      static_cast<unsigned long long>(rs.drawn), static_cast<unsigned long long>(rs.drawn - last_r.drawn),
                      (rs.record_ns - last_r.record_ns) / 1e6, (rs.wait_ns - last_r.wait_ns) / 1e6,
-                     (rs.readback_ns - last_r.readback_ns) / 1e6, seconds);
-        std::fprintf(stderr, "[ps4]   renderer: %llu dispatches (+%llu), %.0f MiB of guest memory imported, %llu buffers copied, %llu syncs (+%llu), %llu memory writes on the GPU (+%llu)\n",
+                     (rs.readback_ns - last_r.readback_ns) / 1e6, seconds,
+                     static_cast<unsigned long long>(rs.submissions - last_r.submissions));
+        out.add("[ps4]   renderer: %llu dispatches (+%llu), %.0f MiB of guest memory imported, %llu buffers copied, %llu syncs (+%llu), %llu memory writes on the GPU (+%llu)\n",
                      static_cast<unsigned long long>(rs.dispatched), static_cast<unsigned long long>(rs.dispatched - last_r.dispatched),
                      rs.imported_bytes / 1048576.0, static_cast<unsigned long long>(rs.copied_buffers),
                      static_cast<unsigned long long>(rs.syncs), static_cast<unsigned long long>(rs.syncs - last_r.syncs),
                      static_cast<unsigned long long>(rs.gpu_writes), static_cast<unsigned long long>(rs.gpu_writes - last_r.gpu_writes));
-        std::fprintf(stderr, "[ps4]   renderer: %.1f MiB of read-only buffers copied to %s memory (+%.1f)\n", rs.cached_bytes / 1048576.0,
+        out.add("[ps4]   renderer: %.1f MiB of read-only buffers copied to %s memory (+%.1f)\n", rs.cached_bytes / 1048576.0,
                      rs.ring_in_vram ? "video" : "host", (rs.cached_bytes - last_r.cached_bytes) / 1048576.0);
         for (const auto& [why, n] : r->take_standin_reasons(6)) {
-            std::fprintf(stderr, "[ps4]   stand-in image %llu times: %s\n", static_cast<unsigned long long>(n), why.c_str());
+            out.add("[ps4]   stand-in image %llu times: %s\n", static_cast<unsigned long long>(n), why.c_str());
         }
         for (const auto& [why, n] : r->take_copy_reasons()) {
-            std::fprintf(stderr, "[ps4]   copied %llu buffers: %s\n", static_cast<unsigned long long>(n), why.c_str());
+            out.add("[ps4]   copied %llu buffers: %s\n", static_cast<unsigned long long>(n), why.c_str());
         }
-        std::fprintf(stderr, "[ps4]   renderer memory: %llu images, %.0f MiB; textures evicted %llu, reloaded %llu\n",
+        out.add("[ps4]   renderer memory: %llu images, %.0f MiB; textures evicted %llu, reloaded %llu\n",
                      static_cast<unsigned long long>(rs.images), rs.image_bytes / 1048576.0,
                      static_cast<unsigned long long>(rs.evicted_textures), static_cast<unsigned long long>(rs.reloaded_textures));
         const auto profile = r->take_profile(SIZE_MAX);
         if (!profile.empty()) {
             double draw_ms = 0, compute_ms = 0;
             for (const gnm::ProgramTime& p : profile) (p.ps == gnm::kComputeMark ? compute_ms : draw_ms) += p.ms;
-            std::fprintf(stderr, "[ps4]   GPU time %.0f ms: draws %.0f ms, dispatches %.0f ms (timed ones)\n", draw_ms + compute_ms,
+            out.add("[ps4]   GPU time %.0f ms: draws %.0f ms, dispatches %.0f ms (timed ones)\n", draw_ms + compute_ms,
                          draw_ms, compute_ms);
         }
         for (std::size_t k = 0; k < profile.size() && k < 8; ++k) {
             const gnm::ProgramTime& p = profile[k];
             if (p.ps == gnm::kComputeMark) {
-                std::fprintf(stderr, "[ps4]   GPU time %.1f ms in %llu dispatches: cs_%016llx\n", p.ms,
+                out.add("[ps4]   GPU time %.1f ms in %llu dispatches: cs_%016llx\n", p.ms,
                              static_cast<unsigned long long>(p.draws), static_cast<unsigned long long>(p.vs));
                 continue;
             }
-            std::fprintf(stderr, "[ps4]   GPU time %.1f ms in %llu draws: vs_%016llx ps_%016llx\n", p.ms,
+            out.add("[ps4]   GPU time %.1f ms in %llu draws: vs_%016llx ps_%016llx\n", p.ms,
                          static_cast<unsigned long long>(p.draws), static_cast<unsigned long long>(p.vs),
                          static_cast<unsigned long long>(p.ps));
         }
         last_r = rs;
     }
     for (const auto& [reason, draws] : sh.top_blockers) {
-        std::fprintf(stderr, "[ps4]   blocks %llu draws: %s\n", static_cast<unsigned long long>(draws), reason.c_str());
+        out.add("[ps4]   blocks %llu draws: %s\n", static_cast<unsigned long long>(draws), reason.c_str());
     }
+    for (const std::string& line : gnm::profiler::take_report(12)) out.add("[ps4]   profile: %s\n", line.c_str());
+    std::fputs(out.text.c_str(), stderr);
     std::fflush(stderr);
     last = now;
     flips = 0;
@@ -233,9 +253,17 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
         static const char* targets_dir = std::getenv("PS4RL_DUMP_TARGETS");
         // (With PS4RL_DUMP_TARGETS_BEFORE the renderer dumps mid-frame instead.)
         const bool dump_targets = targets_dir != nullptr && *targets_dir != '\0' && std::getenv("PS4RL_DUMP_TARGETS_BEFORE") == nullptr;
+        // PS4RL_DUMP_TARGETS=<dir>: every render target at flip PS4RL_DUMP_TARGETS_AT (900).
+        static const long targets_at = [] {
+            const char* v = std::getenv("PS4RL_DUMP_TARGETS_AT");
+            return v != nullptr ? std::strtol(v, nullptr, 10) : 900L;
+        }();
+        static long flips = 0;
+        const bool dump_now = dump_targets && ++flips == targets_at;
         // Without waiting: the frame is read back once the GPU finished it and goes to the
-        // display from the flip thread, while this queue records the next frame.
-        if (r != nullptr && !dump_targets && libSceVideoOut::registered_buffer(handle, slot, &address, &attr)) {
+        // display from the flip thread, while this queue records the next frame (all but the
+        // frame whose targets are dumped).
+        if (r != nullptr && !dump_now && libSceVideoOut::registered_buffer(handle, slot, &address, &attr)) {
             const uint32_t w = attr.width, h = attr.height;
             const bool queued = r->read_target_async(
                 reinterpret_cast<uintptr_t>(address), w, h, attr.pixel_format != libSceVideoOut::kPixelFormatA8B8G8R8Srgb,
@@ -255,13 +283,7 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
                            // A8R8G8B8 is stored B G R A; A8B8G8R8 R G B A.
                            attr.pixel_format != libSceVideoOut::kPixelFormatA8B8G8R8Srgb, rgba)) {
             gnm::maybe_dump_frame(rgba, attr.width, attr.height);
-            // PS4RL_DUMP_TARGETS=<dir>: every render target at flip PS4RL_DUMP_TARGETS_AT (900).
-            static const long targets_at = [] {
-                const char* v = std::getenv("PS4RL_DUMP_TARGETS_AT");
-                return v != nullptr ? std::strtol(v, nullptr, 10) : 900L;
-            }();
-            static long flips = 0;
-            if (dump_targets && ++flips == targets_at) r->dump_targets(targets_dir);
+            if (dump_now) r->dump_targets(targets_dir);
             libSceVideoOut::complete_flip(handle, slot, flip_arg, rgba.data(), attr.width, attr.height);
         } else {
             // Nothing drawn there: shown (black) after the work submitted before it.

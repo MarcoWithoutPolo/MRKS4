@@ -13,6 +13,7 @@
 
 #include "pm4.hpp"
 #include "draw_shaders.hpp"
+#include "profiler.hpp"
 #include "renderer.hpp"
 #include "shaders.hpp"
 #include "ps4/common.hpp"
@@ -603,6 +604,7 @@ void GpuQueue::wait_idle() {
 }
 
 void GpuQueue::run() {
+    profiler::sample_this_thread(name_);  // PS4RL_PROFILE=1
     for (;;) {
         Job job;
         {

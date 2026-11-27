@@ -273,7 +273,12 @@ First version:
   (`_range<lo>..<hi>`). Dumps are in memory order: a SWAP_ALT target (such as the
   display buffers) shows red and blue exchanged.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
-  hang the GPU. `PS4RL_GPU_PROFILE=1` adds the GPU time of draws and dispatches and the most
+  hang the GPU. `PS4RL_PROFILE=1` samples the command processors' threads (graphics, compute
+  queues, flip, fence completion) every millisecond and adds, per thread, the functions most
+  samples were in - by their own samples, anywhere on the stack, and with the system calls
+  each function of the GPU library makes counted as its own, with its callers - as
+  `<module>+0x<offset>` (resolve with `nm` against the module's image base, `objdump -p`).
+  `PS4RL_GPU_PROFILE=1` adds the GPU time of draws and dispatches and the most
   expensive (vertex, pixel) program pairs and compute programs to the stats, named by the
   programs' hashes as in `PS4RL_DUMP_SHADERS`, and, where the driver has
   VK_KHR_pipeline_executable_properties, each compute pipeline's statistics (registers, binary
@@ -297,8 +302,14 @@ First version:
   Flips do not wait either: the display buffer is copied to a host buffer on the GPU, and the
   completion thread hands the pixels to a flip thread, which completes the flip (vertical blank
   included) while the command processor records the next frame (`read_target_async`).
-  PS4RL_DUMP_TARGETS keeps flips synchronous. Eight submissions (64 MiB upload ring each) may
-  be in flight, since every interrupt and doorbell submits.
+  PS4RL_DUMP_TARGETS makes the flip it dumps at synchronous. 64 submissions may be in flight,
+  since every interrupt and doorbell submits (about 30 a frame in the test title's open areas,
+  mostly compute doorbells): with 8, recording waited for the GPU at almost every doorbell -
+  holding the renderer's lock, so the graphics queue waited too - and recording and GPU work
+  ran one after the other (8 frames a second in the fish cannery, about 21 with 64). The
+  submissions share one upload ring and one buffer cache (512 MiB each), each taking the next
+  part of up to 64 MiB; recording waits for an old submission when the part it needs is still
+  in use or its slot comes round again.
 - **Video-memory copies of read-only buffers**: imported guest memory is host memory the GPU
   reads over the bus (draws ran about half as fast from it). A buffer binding the shader only
   reads (`ShaderBinding::written` false) of up to 4 MiB is copied into a device-local cache

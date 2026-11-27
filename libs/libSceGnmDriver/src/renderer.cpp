@@ -38,20 +38,24 @@
 #include "frame_dump.hpp"
 #include "gpu.hpp"
 #include "pm4.hpp"
+#include "profiler.hpp"
 #include "render_state.hpp"
 #include "vk_device.hpp"
 
 namespace ps4::gnm {
 namespace {
 
-// Submissions in flight, each with its own upload ring. A frame submits many times (every
-// end-of-pipe interrupt and compute doorbell), so there are enough slots that recording rarely
-// waits for an old submission.
-constexpr VkDeviceSize kRingBytes = 64ull << 20;   // per slot (the largest single upload)
-constexpr uint32_t kSlots = 8;
+// Submissions in flight. A frame submits many times (every end-of-pipe interrupt and compute
+// doorbell: tens of times in the test title), so there are enough slots for recording to stay
+// a frame or more ahead of the GPU. They share one upload ring and one buffer cache, each
+// submission taking the next part (at most kRingBytes / kCacheBytes): recording waits for an
+// old submission only when the part it needs is still in use - or its slot comes round again.
+constexpr VkDeviceSize kRingBytes = 64ull << 20;   // per submission (the largest single upload)
+constexpr VkDeviceSize kRingTotal = 512ull << 20;  // shared by the submissions in flight
+constexpr uint32_t kSlots = 64;
 constexpr VkDeviceSize kRingAlign = 256;
 constexpr VkDeviceSize kMaxBufferBytes = 64ull << 20;
-constexpr uint32_t kMaxSets = 16384;
+constexpr uint32_t kMaxSets = 4096;  // per submission
 
 struct Target {
     VkImage image = VK_NULL_HANDLE;
@@ -309,20 +313,20 @@ uint32_t source_value(const PreparedStage& st, const gcn::DwordSource& s) {
 struct Renderer::Impl {
     vk::Device& d;
     VkCommandPool pool = VK_NULL_HANDLE;
-    // Submissions in flight: each slot has its own command buffer, fence, upload ring and
-    // descriptor pool; a slot is waited for only when it comes round again (or for read-back).
+    // Submissions in flight: each slot has its own command buffer, fence and descriptor pool,
+    // and notes the parts of the shared ring and cache its submission uses; a slot is waited for
+    // when it comes round again, when a new submission needs those parts, or for read-back.
     struct Slot {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
-        VkBuffer ring = VK_NULL_HANDLE;
-        uint8_t* ring_ptr = nullptr;
         VkDescriptorPool descriptors = VK_NULL_HANDLE;
         bool pending = false;
         uint64_t epoch = 0;  // the submission it carries
+        VkDeviceSize ring_begin = 0, ring_end = 0;    // its part of the upload ring
+        VkDeviceSize cache_begin = 0, cache_end = 0;  // and of the buffer cache
         VkQueryPool queries = VK_NULL_HANDLE;                   // PS4RL_GPU_PROFILE
-        // Read-only buffer copies (see buffer_copy): device-local, filled by `prologue`, which
-        // runs before `cmd` in the same submission.
-        VkBuffer cache = VK_NULL_HANDLE;
+        // Read-only buffer copies (see buffer_copy) are made by `prologue`, which runs before
+        // `cmd` in the same submission.
         VkCommandBuffer prologue = VK_NULL_HANDLE;
         std::vector<std::pair<uint64_t, uint64_t>> profiled;    // (vs, ps) per timestamp pair
     };
@@ -341,9 +345,11 @@ struct Renderer::Impl {
     uint8_t* readback_ptr = nullptr;
     VkDeviceSize readback_size = 0;
     bool readback_coherent = true;
-    // Upload ring: host-visible, coherent; reset at every flush.
+    // Upload ring: host-visible, coherent, shared by the submissions in flight; this submission
+    // uses [ring_base, ring_base + ring_used) of it.
     VkBuffer ring = VK_NULL_HANDLE;
     uint8_t* ring_ptr = nullptr;
+    VkDeviceSize ring_base = 0;
     VkDeviceSize ring_used = 0;
     std::map<std::pair<uint64_t, uint64_t>, VkDeviceSize> copies;  // (address, bytes) -> offset this submission
     VkDescriptorPool descriptors = VK_NULL_HANDLE;
@@ -944,7 +950,7 @@ struct Renderer::Impl {
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vk::check(d.vkBeginCommandBuffer(sl.prologue, &bi), "vkBeginCommandBuffer");
             for (const auto& [source, regions] : cache_regions) {
-                d.vkCmdCopyBuffer(sl.prologue, source, sl.cache, static_cast<uint32_t>(regions.size()), regions.data());
+                d.vkCmdCopyBuffer(sl.prologue, source, cache, static_cast<uint32_t>(regions.size()), regions.data());
             }
             cache_regions.clear();
             VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -960,10 +966,18 @@ struct Renderer::Impl {
         si.commandBufferCount = n;
         si.pCommandBuffers = cmds;
         vk::check(d.vkQueueSubmit(d.queue, 1, &si, fence), "vkQueueSubmit");
+        ++stats.submissions;
+        Slot& done = slots[current];
+        done.ring_begin = ring_base;
+        done.ring_end = ring_base + ring_used;
+        done.cache_begin = cache_base;
+        done.cache_end = cache_base + cache_used;
+        ring_base = (done.ring_end + kRingAlign - 1) / kRingAlign * kRingAlign;
+        cache_base = (done.cache_end + kRingAlign - 1) / kRingAlign * kRingAlign;
         cache_used = 0;
         cache_copies.clear();
-        slots[current].pending = true;
-        slots[current].epoch = epoch;
+        done.pending = true;
+        done.epoch = epoch;
         use_slot((current + 1) % kSlots);
         recording = false;
         ring_used = 0;
@@ -998,18 +1012,26 @@ struct Renderer::Impl {
         destroy_retired();
     }
 
-    // Makes slot `i` current, once its previous submission finished.
+    // Makes slot `i` current, once its previous submission finished, and the next parts of the
+    // ring and cache free for it (starting over at the beginning when the end is too near).
     void use_slot(uint32_t i) {
         Slot& sl = slots[i];
         wait_slot(sl);
+        if (ring_base + kRingBytes > kRingTotal) ring_base = 0;
+        if (cache_base + kCacheBytes > kCacheTotal) cache_base = 0;
+        for (Slot& other : slots) {
+            if (!other.pending) continue;
+            const bool ring_overlap = other.ring_end > other.ring_begin && other.ring_begin < ring_base + kRingBytes && ring_base < other.ring_end;
+            const bool cache_overlap =
+                other.cache_end > other.cache_begin && other.cache_begin < cache_base + kCacheBytes && cache_base < other.cache_end;
+            if (ring_overlap || cache_overlap) wait_slot(other);
+        }
         vk::check(d.vkResetCommandBuffer(sl.cmd, 0), "vkResetCommandBuffer");
         if (sl.prologue != VK_NULL_HANDLE) vk::check(d.vkResetCommandBuffer(sl.prologue, 0), "vkResetCommandBuffer");
         vk::check(d.vkResetDescriptorPool(d.device, sl.descriptors, 0), "vkResetDescriptorPool");
         current = i;
         cmd = sl.cmd;
         fence = sl.fence;
-        ring = sl.ring;
-        ring_ptr = sl.ring_ptr;
         descriptors = sl.descriptors;
     }
 
@@ -1294,7 +1316,7 @@ struct Renderer::Impl {
             flush();
             begin();
         }
-        const VkDeviceSize at = ring_used;
+        const VkDeviceSize at = ring_base + ring_used;
         ring_used += bytes;
         return at;
     }
@@ -1397,6 +1419,9 @@ struct Renderer::Impl {
     static constexpr uint64_t kPageShift = 16;
     static constexpr uint64_t kCachedBufferBytes = 4ull << 20;  // larger buffers stay in place
     static constexpr VkDeviceSize kCacheBytes = 64ull << 20;    // per submission
+    static constexpr VkDeviceSize kCacheTotal = 512ull << 20;   // shared by the submissions in flight
+    VkBuffer cache = VK_NULL_HANDLE;                             // device-local
+    VkDeviceSize cache_base = 0;
     std::unordered_map<uint64_t, uint64_t> gpu_written;  // 64 KiB page -> last submission writing it
     bool ring_vram = false;
     const bool buffer_cache = std::getenv("PS4RL_NO_BUFFER_CACHE") == nullptr;  // (for comparisons)
@@ -1428,21 +1453,20 @@ struct Renderer::Impl {
     // submission (its memory is final when recorded: no GPU write to it is pending). False when
     // the submission's cache is full.
     bool buffer_copy(const Span& src, VkDeviceSize bytes, Span* out) {
-        Slot& sl = slots[current];
-        if (sl.cache == VK_NULL_HANDLE) return false;
+        if (cache == VK_NULL_HANDLE) return false;
         const SourceKey key{src.buffer, src.offset};
         if (const auto it = cache_copies.find(key); it != cache_copies.end() && it->second.bytes >= bytes) {
-            *out = {sl.cache, it->second.at};
+            *out = {cache, cache_base + it->second.at};
             return true;
         }
         const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 256);
         const VkDeviceSize at = (cache_used + align - 1) / align * align;
         if (at + bytes > kCacheBytes) return false;
-        cache_regions[src.buffer].push_back(VkBufferCopy{src.offset, at, bytes});
+        cache_regions[src.buffer].push_back(VkBufferCopy{src.offset, cache_base + at, bytes});
         cache_used = at + bytes;
         cache_copies[key] = CacheCopy{at, bytes};
         stats.cached_bytes += bytes;
-        *out = {sl.cache, at};
+        *out = {cache, cache_base + at};
         return true;
     }
 
@@ -1550,6 +1574,7 @@ struct Renderer::Impl {
     }
 
     void completion_loop() {
+        profiler::sample_this_thread("completion");  // PS4RL_PROFILE=1
         for (;;) {
             std::pair<VkFence, std::function<void()>> next;
             {
@@ -2723,10 +2748,21 @@ struct Renderer::Impl {
                                             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         for (uint32_t i = 0; i < d.memory.memoryTypeCount; ++i) {
             const VkMemoryType& t = d.memory.memoryTypes[i];
-            if ((t.propertyFlags & rebar) == rebar && d.memory.memoryHeaps[t.heapIndex].size >= 2 * kSlots * kRingBytes) ring_vram = true;
+            if ((t.propertyFlags & rebar) == rebar && d.memory.memoryHeaps[t.heapIndex].size >= 2 * kRingTotal) ring_vram = true;
         }
         if (std::getenv("PS4RL_RING_IN_HOST") != nullptr) ring_vram = false;
         stats.ring_in_vram = ring_vram;
+        void* mapped = nullptr;
+        make_buffer(kRingTotal,
+                    VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | (ring_vram ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0u),
+                    &ring, &mapped);
+        ring_ptr = static_cast<uint8_t*>(mapped);
+        if (buffer_cache) {
+            make_buffer(kCacheTotal, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &cache, nullptr);
+        }
         for (Slot& sl : slots) {
             VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
             cai.commandPool = pool;
@@ -2735,18 +2771,7 @@ struct Renderer::Impl {
             vk::check(d.vkAllocateCommandBuffers(d.device, &cai, &sl.cmd), "vkAllocateCommandBuffers");
             VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
             vk::check(d.vkCreateFence(d.device, &fci, nullptr, &sl.fence), "vkCreateFence");
-            void* mapped = nullptr;
-            make_buffer(kRingBytes,
-                        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | (ring_vram ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0u),
-                        &sl.ring, &mapped);
-            sl.ring_ptr = static_cast<uint8_t*>(mapped);
-            if (buffer_cache) {
-                vk::check(d.vkAllocateCommandBuffers(d.device, &cai, &sl.prologue), "vkAllocateCommandBuffers");
-                make_buffer(kCacheBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &sl.cache, nullptr);
-            }
+            if (buffer_cache) vk::check(d.vkAllocateCommandBuffers(d.device, &cai, &sl.prologue), "vkAllocateCommandBuffers");
             const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxSets},
                                                   {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * 8},
                                                   {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxSets * 8},

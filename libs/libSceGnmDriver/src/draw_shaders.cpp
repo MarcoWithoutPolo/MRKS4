@@ -212,8 +212,9 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         const std::string kind_of = reason_kind(reason);
         ++g_blocked_by[kind_of];
         if (g_reasons.size() < 64 && g_reasons.insert(kind_of).second) {
-            std::fprintf(stderr, "[ps4] GPU: %s shader at 0x%llx not translated: %s\n", cs ? "compute" : vs ? "vertex" : "pixel",
-                         static_cast<unsigned long long>(program.address), reason.c_str());
+            std::fprintf(stderr, "[ps4] GPU: %s shader at 0x%llx (%016llx) not translated: %s\n", cs ? "compute" : vs ? "vertex" : "pixel",
+                         static_cast<unsigned long long>(program.address), static_cast<unsigned long long>(program.hash),
+                         reason.c_str());
         }
         return false;
     }
