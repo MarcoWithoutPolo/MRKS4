@@ -329,7 +329,7 @@ First version:
   count as visible and are drawn.
 - **Presenting**: a flip reads back the render target at the display buffer's address and hands
   the RGBA pixels to the VideoOut presenter (black when nothing was drawn there).
-  `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 as PNG.
+  `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 (`PS4RL_DUMP_FRAMES_EVERY=<n>`: per n) as PNG.
 - **Diagnostics**: `PS4RL_TRACE_DRAWS=<n>` prints the first n distinct render states,
   `PS4RL_TRACE_TEXTURES=<n>` the first n image bindings and render targets.
 

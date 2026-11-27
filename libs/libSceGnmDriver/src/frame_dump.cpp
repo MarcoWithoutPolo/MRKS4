@@ -86,9 +86,15 @@ bool write_png(const std::string& path, const std::vector<uint32_t>& rgba, uint3
 void maybe_dump_frame(const std::vector<uint32_t>& rgba, uint32_t width, uint32_t height) {
     static const char* dir = std::getenv("PS4RL_DUMP_FRAMES");
     if (dir == nullptr || *dir == '\0') return;
+    // PS4RL_DUMP_FRAMES_EVERY=<n>: every n-th frame (60 by default).
+    static const uint64_t every = [] {
+        const char* v = std::getenv("PS4RL_DUMP_FRAMES_EVERY");
+        const long long n = v != nullptr ? std::atoll(v) : 0;
+        return n > 0 ? static_cast<uint64_t>(n) : uint64_t{60};
+    }();
     static std::atomic<uint64_t> frames{0};
     const uint64_t n = frames++;
-    if (n % 60 != 0) return;
+    if (n % every != 0) return;
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     char name[64];
