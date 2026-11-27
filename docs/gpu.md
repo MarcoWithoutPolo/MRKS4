@@ -204,7 +204,14 @@ First version:
   frames our decoder writes) is uploaded row by row by its pitch, once per submission; a 1D-thin
   T# (tiling index 13) is untiled on the CPU with `include/ps4/gcn_tiling.h` (written from
   docs/gpu/tiling.md only) and kept; a sample of 64 words of its memory, checked once per
-  submission, re-reads it when the title streams another texture into the same memory. A texture in a layout not read yet
+  submission, re-reads it when the title streams another texture into the same memory. **Mip levels**: a 2D 1D-tiled
+  texture whose sides are powers of two is uploaded with every level its T# names (LAST_LEVEL),
+  each level a 1D-tiled surface of its own, padded to whole micro tiles and following the one
+  before (`gcn::tiling::mip_chain_1d`; found from the test title's textures, whose allocation
+  spacing it also matches - the tiling specification leaves mip placement open). Nearly all of
+  the title's material textures have full chains; with level 0 alone every minified surface
+  aliased and shimmered in motion. Arrays, cubes and other sizes still load level 0 only (their
+  placement is not known), and S# MIP_FILTER none samples the base level. A texture in a layout not read yet
   (the macro-tiled indices) is rendered when its memory is one element repeated: tiling only
   moves elements, so it is that element everywhere whatever the layout (`gcn::tiling::uniform`;
   looked at when the sample of its memory changes). The test title samples a zeroed 4-slice R8
@@ -341,7 +348,10 @@ First version:
   the same buffers every submission, and left a value stale; copies that persist while the
   memory is unchanged are the next step.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
-  hang the GPU. `PS4RL_PROFILE=2` also samples every other thread (the title's own: where each runs, or -
+  hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
+  rendered textures of 256 texels and more that have a mip chain; the stats list the textures
+  in use by size (what resolution the title streams in).
+  `PS4RL_PROFILE=2` also samples every other thread (the title's own: where each runs, or -
   not unwound, guest code has no unwind data - the first address on its stack in an image
   here when it is in system code, `in`, with the commonest stack addresses of running samples,
   `up1`-`up3`), and `=3` lists the graphics threads' innermost addresses in this library

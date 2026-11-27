@@ -69,6 +69,26 @@ PS4_API void detile(const Params& p, const uint8_t* src, uint64_t src_bytes, uin
 /// Bytes a tiled 2D surface (one slice, one sample) spans from its base.
 PS4_API uint64_t surface_bytes(const Params& p);
 
+/// One level of a mip chain: where its surface starts (bytes from the texture's base), its
+/// extent in elements (texels, or 4 x 4 blocks) and the padded pitch and rows it is stored with.
+struct MipLevel {
+    uint64_t offset = 0;
+    uint32_t width = 0, height = 0;
+    uint32_t pitch = 0, rows = 0;
+};
+/// The levels of a 1D-tiled (ARRAY_MODE 2) mip chain of a 2D texture whose sides are powers of
+/// two: each level is a 1D-tiled surface of its own, padded to whole 8 x 8 micro tiles, and the
+/// levels follow one another without gaps. `width`, `height` and `pitch` are level 0's, in
+/// texels; `block` is 4 for block-compressed formats and 1 otherwise.
+///
+/// Not from the specification (its 15.7 leaves mip placement open) but from the test title's
+/// textures: for BC1 and BC3 chains the placement that matches a box-filtered copy of the
+/// level above is exactly this one for every level large enough to tell (down to 4 x 4
+/// blocks), and the total - 28672 bytes for a 256 x 64 BC3 texture with levels 0..8 - is the
+/// spacing of the title's own texture allocations.
+PS4_API std::vector<MipLevel> mip_chain_1d(uint32_t width, uint32_t height, uint32_t pitch, uint32_t block, uint32_t element_bytes,
+                                           uint32_t levels);
+
 /// Whether `bytes` of memory hold one element of `element_bytes` repeated. Tiling only moves
 /// elements, so such a surface is that element everywhere in any tile mode: it can be read
 /// without knowing its layout (a zeroed surface a title samples without filling it).

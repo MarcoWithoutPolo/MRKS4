@@ -47,6 +47,9 @@ struct RendererStats {
     uint64_t images = 0;           // images (memory allocations) held now
     uint64_t evicted_textures = 0; // textures freed to stay within the budget
     uint64_t reloaded_textures = 0; // tiled textures read again because their memory changed
+    // Textures bound in the last 256 submissions, by their longer side: up to 64, 128, 256,
+    // 512, 1024, and larger (what resolution the title is streaming in).
+    uint32_t textures_by_size[6] = {};
     uint64_t dispatched = 0;        // compute dispatches recorded
     uint64_t imported_bytes = 0;    // guest memory the GPU uses in place
     uint64_t copied_buffers = 0;    // buffers copied because their memory could not be imported

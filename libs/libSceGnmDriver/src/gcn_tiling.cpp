@@ -230,6 +230,27 @@ uint64_t surface_bytes(const Params& p) {
     return uint64_t{p.pitch} * p.height * E * p.samples * thickness(p.array_mode);
 }
 
+std::vector<MipLevel> mip_chain_1d(uint32_t width, uint32_t height, uint32_t pitch, uint32_t block, uint32_t element_bytes,
+                                   uint32_t levels) {
+    if (width == 0 || height == 0 || block == 0 || element_bytes == 0) throw std::invalid_argument("tiling: an empty mip chain");
+    std::vector<MipLevel> out;
+    uint64_t offset = 0;
+    for (uint32_t l = 0; l < levels; ++l) {
+        const uint32_t w = std::max(1u, width >> l), h = std::max(1u, height >> l);
+        MipLevel level;
+        level.offset = offset;
+        level.width = (w + block - 1) / block;
+        level.height = (h + block - 1) / block;
+        // Level 0 keeps the pitch the texture was given; the others are as wide as they are.
+        const uint32_t across = l == 0 ? (std::max(pitch, width) + block - 1) / block : level.width;
+        level.pitch = (across + 7) & ~7u;
+        level.rows = (level.height + 7) & ~7u;
+        offset += uint64_t{level.pitch} * level.rows * element_bytes;
+        out.push_back(level);
+    }
+    return out;
+}
+
 bool uniform(const uint8_t* src, uint64_t bytes, uint32_t element_bytes) {
     if (element_bytes == 0) throw std::invalid_argument("tiling: elements of 0 bytes");
     // Equal to itself one element on: every element equals the one before it.

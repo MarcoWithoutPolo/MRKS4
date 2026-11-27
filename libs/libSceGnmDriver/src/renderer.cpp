@@ -502,7 +502,8 @@ struct Renderer::Impl {
         throw std::runtime_error("texture data format " + std::to_string(dfmt) + " is not rendered yet");
     }
 
-    // A texture from guest memory: level 0 of each slice or face, slices one after another.
+    // A texture from guest memory: each slice or face, slices one after another - level 0 of
+    // them, and for 2D 1D-tiled textures every level (see `mips` below).
     // Tiling index 8 is linear (rows of `pitch` elements); 13 is 1D thin (docs/gpu/tiling.md
     // section 9.1, untiled on the CPU). The other indices are layouts not read yet (macro-tiled:
     // the PS4's tile tables are unknown, the specification's 15.9); such a texture is rendered
@@ -529,8 +530,20 @@ struct Renderer::Impl {
         }
         if (layers > 2048 || depth > 2048) throw std::runtime_error("texture with more than 2048 slices");
         const uint32_t slices = std::max(layers, depth);
+        // Mip levels: a 2D 1D-tiled texture whose sides are powers of two gets the levels its
+        // T# names (BASE_LEVEL [111:108] 0 to LAST_LEVEL [115:112]), placed as
+        // gcn::tiling::mip_chain_1d says. Other kinds (arrays, cubes, other sides) keep level 0
+        // only: where their levels lie is not known yet.
+        const uint32_t base_level = (w[3] >> 12) & 0xFu, last_level = (w[3] >> 16) & 0xFu;
+        uint32_t mips = 1;
+        if (tile == 13 && vt == gcn::ImageView::D2 && base_level == 0 && last_level > 0 && (width & (width - 1)) == 0 &&
+            (height & (height - 1)) == 0) {
+            uint32_t full = 1;
+            while ((std::max(width, height) >> full) != 0) ++full;
+            mips = std::min(last_level + 1, full);
+        }
         auto& t = textures[{base, width, height, static_cast<uint32_t>(tf.format), pitch,
-                            tile | (static_cast<uint32_t>(vt) << 8) | (slices << 12)}];
+                            tile | (static_cast<uint32_t>(vt) << 8) | (slices << 12) | (mips << 24)}];
         t.used = epoch;  // (before evicting: the new entry stays)
         // Elements: texels, or 4x4 blocks.
         const uint32_t ew = (width + tf.block - 1) / tf.block, eh = (height + tf.block - 1) / tf.block;
@@ -556,12 +569,16 @@ struct Renderer::Impl {
         if (t.image == VK_NULL_HANDLE) {
             evict_textures();
             t.image = make_image_ex(tf.format, width, height, depth, layers, vt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                                    VK_IMAGE_ASPECT_COLOR_BIT, &t.view, &t.memory, &t.bytes);
+                                    VK_IMAGE_ASPECT_COLOR_BIT, &t.view, &t.memory, &t.bytes, mips);
             end_pass();
             to_general(t.image, nullptr);  // the upload below fills it (compressed images cannot be cleared)
         }
         const bool linear = tile == 8;
         if (t.epoch == epoch) return t.view;
+        // PS4RL_DUMP_TEXTURES_ALL=1 (with PS4RL_DUMP_TEXTURES): the textures that are rendered
+        // as well, those of 256 texels and more with a mip chain (to study where levels lie).
+        static const bool dump_all = std::getenv("PS4RL_DUMP_TEXTURES_ALL") != nullptr;
+        if (dump_all && t.epoch == ~0ull && width >= 256 && ((w[3] >> 16) & 0xFu) != 0) dump_texture(base, w[1], w[2], w[3], w[4]);
         if (!known && t.epoch != ~0ull) {  // (checked above)
             t.epoch = epoch;
             return t.view;
@@ -575,6 +592,46 @@ struct Renderer::Impl {
                 return t.view;
             }
             ++stats.reloaded_textures;
+        }
+        if (mips > 1) {  // every level, each a 1D-tiled surface of its own
+            const auto chain = gcn::tiling::mip_chain_1d(width, height, pitch, tf.block, tf.element_bytes, mips);
+            const uint64_t bytes = chain.back().offset + uint64_t{chain.back().pitch} * chain.back().rows * tf.element_bytes;
+            if (!guest_readable(base, bytes)) throw std::runtime_error("texture memory is not readable");
+            t.source_bytes = bytes;
+            t.fingerprint = fingerprint(base, bytes);
+            uint64_t ring_bytes = 0;
+            for (const auto& level : chain) ring_bytes += uint64_t{level.width} * level.height * tf.element_bytes;
+            const VkDeviceSize start = alloc(ring_bytes);
+            std::vector<VkBufferImageCopy> copies(mips);
+            std::vector<uint8_t> rows;
+            VkDeviceSize to = start;
+            for (uint32_t l = 0; l < mips; ++l) {
+                const auto& level = chain[l];
+                gcn::tiling::Params p;
+                p.array_mode = 2;  // 1D_TILED_THIN1
+                p.micro = gcn::tiling::Micro::Thin;
+                p.element_bytes = tf.element_bytes;
+                p.pitch = level.pitch;
+                p.height = level.rows;
+                const uint64_t source = uint64_t{level.pitch} * level.rows * tf.element_bytes;
+                const uint64_t out = uint64_t{level.width} * level.height * tf.element_bytes;
+                gcn::tiling::detile(p, reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base + level.offset)), source, level.width,
+                                    level.height, rows);
+                std::memcpy(ring_ptr + to, rows.data(), std::min<std::size_t>(rows.size(), out));
+                VkBufferImageCopy& copy = copies[l];
+                copy = {};
+                copy.bufferOffset = to;
+                copy.bufferRowLength = level.width * tf.block;  // in texels: whole blocks
+                copy.bufferImageHeight = level.height * tf.block;
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
+                copy.imageExtent = {std::max(1u, width >> l), std::max(1u, height >> l), 1};
+                to += out;
+            }
+            end_pass();  // copies run outside render passes
+            barrier();
+            d.vkCmdCopyBufferToImage(cmd, ring, t.image, VK_IMAGE_LAYOUT_GENERAL, mips, copies.data());
+            t.epoch = epoch;
+            return t.view;
         }
         VkDeviceSize at;
         uint64_t slice_bytes;  // in the ring
@@ -909,6 +966,7 @@ struct Renderer::Impl {
         sci.compareOp = static_cast<VkCompareOp>((v[0] >> 12) & 7u);  // SQ_TEX_DEPTH_COMPARE: VkCompareOp's order
         sci.minLod = static_cast<float>(v[1] & 0xFFFu) / 256.0f;
         sci.maxLod = std::max(sci.minLod, static_cast<float>((v[1] >> 12) & 0xFFFu) / 256.0f);
+        if (((v[2] >> 26) & 3u) == 0) sci.maxLod = sci.minLod;  // MIP_FILTER none: the base level only
         const int32_t bias = static_cast<int32_t>((v[2] & 0x3FFFu) << 18) >> 18;
         const float limit = d.properties.limits.maxSamplerLodBias;
         sci.mipLodBias = std::clamp(static_cast<float>(bias) / 256.0f, -limit, limit);
@@ -1489,7 +1547,7 @@ struct Renderer::Impl {
     // An image of `layers` slices (or `depth` for 3D) with one level, and a view of kind `vt`.
     VkImage make_image_ex(VkFormat format, uint32_t w, uint32_t h, uint32_t depth, uint32_t layers, gcn::ImageView vt,
                           VkImageUsageFlags usage, VkImageAspectFlags aspect, VkImageView* view,
-                          VkDeviceMemory* memory_out = nullptr, VkDeviceSize* bytes_out = nullptr) {
+                          VkDeviceMemory* memory_out = nullptr, VkDeviceSize* bytes_out = nullptr, uint32_t mip_levels = 1) {
         const bool one_d = vt == gcn::ImageView::D1 || vt == gcn::ImageView::D1Array;
         const bool cube = vt == gcn::ImageView::Cube || vt == gcn::ImageView::CubeArray;
         VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -1499,7 +1557,7 @@ struct Renderer::Impl {
         ici.imageType = one_d ? VK_IMAGE_TYPE_1D : vt == gcn::ImageView::D3 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
         ici.format = format;
         ici.extent = {w, h, depth};
-        ici.mipLevels = 1;
+        ici.mipLevels = mip_levels;
         ici.arrayLayers = layers;
         ici.samples = VK_SAMPLE_COUNT_1_BIT;
         ici.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -1532,7 +1590,7 @@ struct Renderer::Impl {
         vci.image = image;
         vci.viewType = types[static_cast<uint32_t>(vt)];
         vci.format = format;
-        vci.subresourceRange = {aspect, 0, 1, 0, layers};
+        vci.subresourceRange = {aspect, 0, mip_levels, 0, layers};
         vk::check(d.vkCreateImageView(d.device, &vci, nullptr, view), "vkCreateImageView");
         return image;
     }
@@ -2617,10 +2675,14 @@ struct Renderer::Impl {
                             const auto* m = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base));
                             for (int k = 0; k < shown; ++k) std::snprintf(head + 2 * k, 3, "%02x", m[k]);
                         }
-                        std::fprintf(stderr, "[ps4] program %016llx image %zu: 0x%llx %ux%u fmt %u num %u tile %u type %u -> %s (target 0x%llx, memory %s)\n",
+                        // (T# levels: BASE_LEVEL [111:108], LAST_LEVEL [115:112]; pow2pad [121];
+                        // pitch [154:141] + 1; MIN_LOD [51:40] in 1/256.)
+                        const uint32_t w4 = b.descriptor.size() >= 8 ? source_value(st, b.descriptor[4]) : 0;
+                        std::fprintf(stderr, "[ps4] program %016llx image %zu: 0x%llx %ux%u fmt %u num %u tile %u type %u levels %u..%u pitch %u pow2pad %u minlod %u -> %s (target 0x%llx, memory %s)\n",
                                      static_cast<unsigned long long>(st.program), i, static_cast<unsigned long long>(base),
                                      (w2 & 0x3FFFu) + 1, ((w2 >> 14) & 0x3FFFu) + 1, (w1 >> 20) & 0x3Fu, (w1 >> 26) & 0xFu,
-                                     (w3 >> 20) & 0x1Fu, w3 >> 28,
+                                     (w3 >> 20) & 0x1Fu, w3 >> 28, (w3 >> 12) & 0xFu, (w3 >> 16) & 0xFu, ((w4 >> 13) & 0x3FFFu) + 1,
+                                     (w3 >> 25) & 1u, (w1 >> 8) & 0xFFFu,
                                      outcome.c_str(),
                                      static_cast<unsigned long long>(drawing_to.empty() ? 0 : drawing_to.front()), head);
                     }
@@ -3533,7 +3595,13 @@ bool Renderer::read_target_async(uint64_t address, uint32_t width, uint32_t heig
 RendererStats Renderer::stats() const {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
     impl_->holder = "stats";
-    return impl_->stats;
+    RendererStats out = impl_->stats;
+    for (const auto& [key, t] : impl_->textures) {
+        if (t.image == VK_NULL_HANDLE || t.used + 256 < impl_->epoch) continue;
+        const uint32_t side = std::max(std::get<1>(key), std::get<2>(key));
+        ++out.textures_by_size[side <= 64 ? 0 : side <= 128 ? 1 : side <= 256 ? 2 : side <= 512 ? 3 : side <= 1024 ? 4 : 5];
+    }
+    return out;
 }
 
 }  // namespace ps4::gnm

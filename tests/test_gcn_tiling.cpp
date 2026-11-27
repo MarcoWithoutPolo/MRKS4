@@ -193,6 +193,37 @@ TEST_CASE(tiling_surface_and_detile_are_one_to_one) {
     CHECK_THROWS_WITH(t::detile(p, tiled.data(), 16, 256, 128, linear), "outside");
 }
 
+TEST_CASE(mip_levels_of_1d_tiled_chains_follow_one_another) {
+    // A 256 x 512 BC1 texture (8-byte blocks): 64 x 128 blocks, then 32 x 64, 16 x 32, 8 x 16,
+    // each right after the one before; from 4 x 8 blocks on a level is one 8 x 8 micro tile.
+    const auto bc1 = t::mip_chain_1d(256, 512, 256, 4, 8, 6);  // mip_chain_1d
+    CHECK_EQ(bc1.size(), std::size_t{6});
+    CHECK_EQ(bc1[0].offset, 0u);
+    CHECK_EQ(bc1[1].offset, 0x10000u);
+    CHECK_EQ(bc1[2].offset, 0x14000u);
+    CHECK_EQ(bc1[3].offset, 0x15000u);
+    CHECK_EQ(bc1[4].offset, 0x15400u);
+    CHECK_EQ(bc1[5].offset, 0x15600u);
+    CHECK_EQ(bc1[1].width, 32u);
+    CHECK_EQ(bc1[1].height, 64u);
+    CHECK_EQ(bc1[4].width, 4u);
+    CHECK_EQ(bc1[4].pitch, 8u);
+    CHECK_EQ(bc1[4].rows, 8u);
+    // 256 x 64 BC3 (16-byte blocks) with levels 0..8: 28672 bytes, the test title's spacing
+    // of such textures. The last levels are single blocks, a micro tile each.
+    const auto bc3 = t::mip_chain_1d(256, 64, 256, 4, 16, 9);
+    CHECK_EQ(bc3[8].offset + uint64_t{bc3[8].pitch} * bc3[8].rows * 16, 28672u);
+    CHECK_EQ(bc3[8].width, 1u);
+    CHECK_EQ(bc3[8].height, 1u);
+    // Uncompressed texels, a pitch wider than the image on level 0 only.
+    const auto rgba = t::mip_chain_1d(60, 64, 64, 1, 4, 3);
+    CHECK_EQ(rgba[0].pitch, 64u);
+    CHECK_EQ(rgba[1].offset, uint64_t{64} * 64 * 4);
+    CHECK_EQ(rgba[1].width, 30u);
+    CHECK_EQ(rgba[1].pitch, 32u);
+    CHECK_THROWS_WITH(t::mip_chain_1d(0, 64, 64, 1, 4, 3), "empty");
+}
+
 TEST_CASE(uniform_memory_is_one_element_repeated) {
     // Any tile mode gives the same image for it, so it needs no layout.
     std::vector<uint8_t> zeros(4096, 0);

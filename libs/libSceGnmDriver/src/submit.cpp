@@ -166,6 +166,9 @@ void report_stats(const gnm::CommandProcessor& cp) {
         out.add("[ps4]   renderer memory: %llu images, %.0f MiB; textures evicted %llu, reloaded %llu\n",
                      static_cast<unsigned long long>(rs.images), rs.image_bytes / 1048576.0,
                      static_cast<unsigned long long>(rs.evicted_textures), static_cast<unsigned long long>(rs.reloaded_textures));
+        out.add("[ps4]   textures in use by longer side: %u up to 64, %u of 128, %u of 256, %u of 512, %u of 1024, %u larger\n",
+                rs.textures_by_size[0], rs.textures_by_size[1], rs.textures_by_size[2], rs.textures_by_size[3], rs.textures_by_size[4],
+                rs.textures_by_size[5]);
         const auto profile = r->take_profile(SIZE_MAX);
         if (!profile.empty()) {
             double draw_ms = 0, compute_ms = 0;
