@@ -230,9 +230,14 @@ First version:
 - **Indirect draws**: DRAW_INDIRECT and DRAW_INDEX_INDIRECT read their arguments at the SET_BASE
   address + offset, in place, with vkCmdDraw(Indexed)Indirect (layouts match: vertex or index
   count, instance count, first vertex or index, [base vertex,] first instance); indexed ones
-  bind INDEX_BASE's INDEX_BUFFER_SIZE indices. Draws that ask for the base vertex / instance in
-  user SGPRs (written by the GPU) and indirect quad lists (no CPU split possible) are not
-  rendered yet. The test title issues about 250 indirect draws a frame.
+  bind INDEX_BASE's INDEX_BUFFER_SIZE indices. Indirect quad lists read their arguments on the
+  CPU - after waiting for the recorded work when the GPU still writes them - and are split into
+  triangles like direct ones (a wait per such draw while GPU-driven counts are pending). Draws
+  that ask for the base vertex / instance in user SGPRs (written by the GPU) are not rendered
+  yet. The test title issues about 250 indirect draws a frame.
+- **Depth sampled by a draw that writes it** (soft particles, fog volumes: depth tested and
+  written while reading the depth drawn before) reads a copy of the depth aspect, taken when
+  depth was written since the last copy, as colour targets do.
 - **Draws without targets**: a draw with no colour or depth target whose pixel shader stores to
   memory (buffers, images, GDS counters: particle and bokeh generation) runs in a render pass
   without attachments, as large as its viewport; one that stores nothing has no effect and is

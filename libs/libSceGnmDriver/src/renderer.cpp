@@ -737,19 +737,31 @@ struct Renderer::Impl {
 
     // The target as it was before this draw, for a draw that samples what it writes (the GPU
     // reads memory; Vulkan forbids the feedback): copied when the target changed since.
+    // Depth targets too: a draw that tests and writes depth may sample the depth drawn before
+    // it (soft particles, fog volumes); it reads the copy, its depth (aspect) only.
     VkImageView snapshot(Target& t, gcn::ImageView vt, gcn::ImageComponent comp, bool compare) {
-        if (compare || t.depth || vt != gcn::ImageView::D2 || component_of(t.format) != comp) return VK_NULL_HANDLE;
+        if (vt != gcn::ImageView::D2) return VK_NULL_HANDLE;
+        if (t.depth ? comp != gcn::ImageComponent::Float : compare || component_of(t.format) != comp) return VK_NULL_HANDLE;
+        const VkImageAspectFlags aspect = t.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         if (t.snap == VK_NULL_HANDLE) {
-            t.snap = make_image(t.format, t.width, t.height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &t.snap_view,
-                                &t.snap_memory, &t.snap_bytes);
-            end_pass();
-            to_general(t.snap, nullptr);
+            if (t.depth) {
+                t.snap = make_image_ex(t.format, t.width, t.height, 1, 1, gcn::ImageView::D2,
+                                       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, aspect, &t.snap_view,
+                                       &t.snap_memory, &t.snap_bytes);
+                end_pass();
+                depth_to_general(t.snap, t.format);
+            } else {
+                t.snap = make_image(t.format, t.width, t.height, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                    &t.snap_view, &t.snap_memory, &t.snap_bytes);
+                end_pass();
+                to_general(t.snap, nullptr);
+            }
         }
         if (t.snap_version != t.version) {
             end_pass();
             barrier();
             VkImageCopy region{};
-            region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.srcSubresource = region.dstSubresource = {aspect, 0, 0, 1};
             region.extent = {t.width, t.height, 1};
             d.vkCmdCopyImage(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, t.snap, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
             barrier();
@@ -1747,6 +1759,19 @@ struct Renderer::Impl {
         return depth_targets[address];
     }
 
+    // A new depth image (both aspects of a combined format) to GENERAL layout.
+    void depth_to_general(VkImage image, VkFormat format) {
+        VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        ib.image = image;
+        ib.subresourceRange = {static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_DEPTH_BIT | (format == VK_FORMAT_D32_SFLOAT_S8_UINT ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u)),
+                               0, 1, 0, 1};
+        d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
+    }
+
     // A depth target's image (not cleared), with its stencil views when the format has stencil.
     void make_depth_image(Target& t) {
         const VkFormat format = t.format;
@@ -2159,6 +2184,9 @@ struct Renderer::Impl {
                     } else if (written && rt != targets.end()) {
                         view = snapshot(rt->second, b.view, b.component, b.compare);
                         if (view == VK_NULL_HANDLE) why = "sampled by a draw that writes it (no copy of this kind)";
+                    } else if (written && dt != depth_targets.end() && !stencil_read) {
+                        view = snapshot(dt->second, b.view, b.component, b.compare);
+                        if (view == VK_NULL_HANDLE) why = "depth sampled by a draw that writes it (no copy of this kind)";
                     } else if (written) {
                         why = "sampled by a draw that writes it";
                     } else if ((tile == 8 || tile == 13) && b.descriptor.size() >= 8 && !b.compare) {
@@ -2273,10 +2301,34 @@ struct Renderer::Impl {
             throw std::runtime_error("draws that write no target and no memory have no effect");
         }
         // Quad lists have no Vulkan topology: each quad (0 1 2 3) becomes triangles 0 1 2, 0 2 3.
-        // (Indirect ones, whose counts the GPU writes, cannot be split here. Drawing them through
-        // a geometry shader as lines with adjacency stalled the test title, its draws empty.)
+        // (Drawing them through a geometry shader as lines with adjacency stalled the test
+        // title, its draws empty.)
         const bool quads = s.primitive == kPrimQuadList;
-        if (quads && call.indirect != 0) throw std::runtime_error("indirect quad lists are not rendered yet");
+        // An indirect quad list's counts are in memory the GPU writes: read once it has (the
+        // work recorded so far submitted and waited for when the arguments are still pending),
+        // the draw is then split like a direct one.
+        DrawCall dc = call;
+        uint32_t first_vertex = 0, first_instance = 0;
+        int32_t base_vertex = 0;
+        if (quads && call.indirect != 0) {
+            const uint32_t words = call.indexed ? 5 : 4;
+            if (gpu_write_pending(call.indirect, words * 4)) finish();
+            if (!guest_readable(call.indirect, words * 4)) throw std::runtime_error("indirect draw arguments not readable");
+            uint32_t a[5] = {};
+            std::memcpy(a, reinterpret_cast<const void*>(static_cast<uintptr_t>(call.indirect)), words * 4);
+            dc.indirect = 0;
+            dc.count = a[0];
+            dc.instances = a[1];
+            if (call.indexed) {
+                dc.index_address = call.index_address + uint64_t{a[2]} * (call.index_type ? 4 : 2);
+                base_vertex = static_cast<int32_t>(a[3]);
+                first_instance = a[4];
+            } else {
+                first_vertex = a[2];
+                first_instance = a[3];
+            }
+            if (dc.count < 4 || dc.instances == 0) return;  // nothing to draw
+        }
         const VkPrimitiveTopology topo = quads ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : topology(s.primitive);
         PipelineKey key{p.vs.translation, p.ps.translation, {static_cast<uint32_t>(topo)}};
         const auto ak = at.key();
@@ -2308,16 +2360,16 @@ struct Renderer::Impl {
         if (p.ps.translation != nullptr) sets[1] = stage_set(p.ps, 1, VK_SHADER_STAGE_FRAGMENT_BIT, drawing_to);
         VkDeviceSize index_at = 0;
         VkBuffer index_buffer = ring;
-        uint32_t index_count = call.count;
-        bool indexed = call.indexed;
-        bool index32 = call.index_type != 0;
-        if (quads && call.indirect == 0) {
-            const uint32_t n = call.count / 4;
+        uint32_t index_count = dc.count;
+        bool indexed = dc.indexed;
+        bool index32 = dc.index_type != 0;
+        if (quads && dc.indirect == 0) {
+            const uint32_t n = dc.count / 4;
             std::vector<uint32_t> source(n * 4);
-            if (call.indexed) {
+            if (dc.indexed) {
                 const uint64_t bytes = uint64_t{n} * 4 * (index32 ? 4 : 2);
-                if (!guest_readable(call.index_address, bytes)) throw std::runtime_error("index memory is not readable");
-                const auto* base = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(call.index_address));
+                if (!guest_readable(dc.index_address, bytes)) throw std::runtime_error("index memory is not readable");
+                const auto* base = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(dc.index_address));
                 for (uint32_t i = 0; i < n * 4; ++i) {
                     if (index32) {
                         std::memcpy(&source[i], base + i * 4, 4);
@@ -2328,7 +2380,7 @@ struct Renderer::Impl {
                     }
                 }
             } else {
-                for (uint32_t i = 0; i < n * 4; ++i) source[i] = i;
+                for (uint32_t i = 0; i < n * 4; ++i) source[i] = first_vertex + i;
             }
             index_at = alloc(uint64_t{n} * 6 * 4);
             auto* out = reinterpret_cast<uint32_t*>(ring_ptr + index_at);
@@ -2339,10 +2391,10 @@ struct Renderer::Impl {
             index_count = n * 6;
             indexed = true;
             index32 = true;
-        } else if (call.indexed) {
+        } else if (dc.indexed) {
             // (An indirect draw without INDEX_BUFFER_SIZE may index up to its allocation's end.)
-            uint64_t index_bytes = call.indirect != 0 && call.count == 0 ? kMaxBufferBytes : uint64_t{call.count} * (call.index_type ? 4 : 2);
-            const Span span = guest_span(call.index_address, &index_bytes);
+            uint64_t index_bytes = dc.indirect != 0 && dc.count == 0 ? kMaxBufferBytes : uint64_t{dc.count} * (dc.index_type ? 4 : 2);
+            const Span span = guest_span(dc.index_address, &index_bytes);
             index_buffer = span.buffer;
             index_at = span.offset;
         }
@@ -2360,7 +2412,8 @@ struct Renderer::Impl {
             h = std::min(h, t.height);
         }
         if (at.depth != VK_FORMAT_UNDEFINED) {
-            const Target& t = depth_target(s.z_write, s.depth_pitch, s.depth_height, at.depth);
+            Target& t = depth_target(s.z_write, s.depth_pitch, s.depth_height, at.depth);
+            if ((s.depth_control & 6u) == 6u) ++t.version;  // depth written by this draw (for snapshot)
             images.push_back(&t);
             w = std::min(w, t.width);
             h = std::min(h, t.height);
@@ -2433,16 +2486,16 @@ struct Renderer::Impl {
         const bool timed = profiling && sl.profiled.size() < kProfiledDraws;
         if (timed) d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2));
         if (indexed) d.vkCmdBindIndexBuffer(cmd, index_buffer, index_at, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
-        if (call.indirect != 0) {  // the arguments, in place (the GPU wrote them)
+        if (dc.indirect != 0) {  // the arguments, in place (the GPU wrote them)
             uint64_t arg_bytes = indexed ? 20 : 16;
-            const Span args = guest_span(call.indirect, &arg_bytes);
+            const Span args = guest_span(dc.indirect, &arg_bytes);
             if (arg_bytes < (indexed ? 20u : 16u) || args.offset % 4 != 0) throw std::runtime_error("indirect draw arguments not readable");
             if (indexed) d.vkCmdDrawIndexedIndirect(cmd, args.buffer, args.offset, 1, 20);
             else d.vkCmdDrawIndirect(cmd, args.buffer, args.offset, 1, 16);
         } else if (indexed) {
-            d.vkCmdDrawIndexed(cmd, index_count, std::max(call.instances, 1u), 0, 0, 0);
+            d.vkCmdDrawIndexed(cmd, index_count, std::max(dc.instances, 1u), 0, base_vertex, first_instance);
         } else {
-            d.vkCmdDraw(cmd, call.count, std::max(call.instances, 1u), 0, 0);
+            d.vkCmdDraw(cmd, dc.count, std::max(dc.instances, 1u), 0, 0);
         }
         if (timed) {
             d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2 + 1));
