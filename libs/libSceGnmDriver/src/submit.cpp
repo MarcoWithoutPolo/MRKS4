@@ -138,9 +138,9 @@ void report_stats(const gnm::CommandProcessor& cp) {
     if (auto* r = gnm::Renderer::get()) {
         static gnm::RendererStats last_r;
         const gnm::RendererStats rs = r->stats();
-        out.add("[ps4]   renderer: %llu drawn (+%llu), record %.0f ms, GPU wait %.0f ms, read-back %.0f ms in %.1f s, %llu submissions\n",
+        out.add("[ps4]   renderer: %llu drawn (+%llu), record %.0f ms (%.0f ms of it waiting for the renderer), GPU wait %.0f ms, read-back %.0f ms in %.1f s, %llu submissions\n",
                      static_cast<unsigned long long>(rs.drawn), static_cast<unsigned long long>(rs.drawn - last_r.drawn),
-                     (rs.record_ns - last_r.record_ns) / 1e6, (rs.wait_ns - last_r.wait_ns) / 1e6,
+                     (rs.record_ns - last_r.record_ns) / 1e6, (rs.lock_ns - last_r.lock_ns) / 1e6, (rs.wait_ns - last_r.wait_ns) / 1e6,
                      (rs.readback_ns - last_r.readback_ns) / 1e6, seconds,
                      static_cast<unsigned long long>(rs.submissions - last_r.submissions));
         out.add("[ps4]   renderer: %llu dispatches (+%llu), %.0f MiB of guest memory imported, %llu buffers copied, %llu syncs (+%llu), %llu memory writes on the GPU (+%llu)\n",
@@ -150,6 +150,13 @@ void report_stats(const gnm::CommandProcessor& cp) {
                      static_cast<unsigned long long>(rs.gpu_writes), static_cast<unsigned long long>(rs.gpu_writes - last_r.gpu_writes));
         out.add("[ps4]   renderer: %.1f MiB of read-only buffers copied to %s memory (+%.1f)\n", rs.cached_bytes / 1048576.0,
                      rs.ring_in_vram ? "video" : "host", (rs.cached_bytes - last_r.cached_bytes) / 1048576.0);
+        out.add("[ps4]   renderer: %llu render passes, %llu target copies for draws sampling what they write (%.0f megatexels), %llu dispatches without a barrier\n",
+                static_cast<unsigned long long>(rs.passes - last_r.passes), static_cast<unsigned long long>(rs.snapshots - last_r.snapshots),
+                static_cast<double>(rs.snapshot_texels - last_r.snapshot_texels) / 1e6,
+                static_cast<unsigned long long>(rs.barriers_spared - last_r.barriers_spared));
+        for (const auto& [who, ns] : r->take_lock_waits()) {
+            if (ns >= 1000000) out.add("[ps4]   draws waited %.0f ms for the renderer behind %s\n", static_cast<double>(ns) / 1e6, who.c_str());
+        }
         for (const auto& [why, n] : r->take_standin_reasons(6)) {
             out.add("[ps4]   stand-in image %llu times: %s\n", static_cast<unsigned long long>(n), why.c_str());
         }

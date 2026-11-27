@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "ps4/gnm_quads.h"
 #include "ps4/gnm_raster.h"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
@@ -560,6 +561,43 @@ TEST_CASE(draws_and_dispatches_find_their_shader_programs) {
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     CHECK_THROWS_WITH(gd::wait_gpu_idle(), "draw: vs shader address 0");
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
+TEST_CASE(indirect_quad_lists_become_indexed_triangle_draws) {
+    // DRAW_INDIRECT's vertex count, instance count, first vertex and first instance, as the
+    // arguments of an indexed draw over the pattern 0 1 2 0 2 3 a quad.
+    uint32_t out[5] = {};
+    const uint32_t particles[4] = {400, 1, 12, 0};  // 100 quads from vertex 12
+    ps4::gnm::quad_list_arguments(particles, false, ps4::gnm::kMaxIndirectQuads, out);  // quad_list_arguments
+    CHECK_EQ(out[0], 600u);
+    CHECK_EQ(out[1], 1u);
+    CHECK_EQ(out[2], 0u);
+    CHECK_EQ(out[3], 12u);
+    CHECK_EQ(out[4], 0u);
+    const uint32_t none[4] = {0, 1, 0, 0};  // an empty system draws nothing
+    ps4::gnm::quad_list_arguments(none, false, ps4::gnm::kMaxIndirectQuads, out);
+    CHECK_EQ(out[0], 0u);
+    const uint32_t ragged[4] = {11, 3, 0, 7};  // whole quads only; instances and their base pass through
+    ps4::gnm::quad_list_arguments(ragged, false, ps4::gnm::kMaxIndirectQuads, out);
+    CHECK_EQ(out[0], 12u);
+    CHECK_EQ(out[1], 3u);
+    CHECK_EQ(out[4], 7u);
+    const uint32_t huge[4] = {0xFFFFFFFFu, 1, 0, 0};  // cut at what the index buffer covers
+    ps4::gnm::quad_list_arguments(huge, false, 16, out);
+    CHECK_EQ(out[0], 96u);
+    // DRAW_INDEX_INDIRECT: index count, instances, first index, base vertex, first instance.
+    // The title's indices are rearranged six for each four, so the first index moves with them.
+    const uint32_t sprites[5] = {8, 2, 4, 100, 9};
+    ps4::gnm::quad_list_arguments(sprites, true, 64, out);
+    CHECK_EQ(out[0], 12u);
+    CHECK_EQ(out[1], 2u);
+    CHECK_EQ(out[2], 6u);
+    CHECK_EQ(out[3], 100u);
+    CHECK_EQ(out[4], 9u);
+    const uint32_t one[5] = {4, 1, 0, 0, 0};  // the test title's: one quad
+    ps4::gnm::quad_list_arguments(one, true, 1, out);
+    CHECK_EQ(out[0], 6u);
+    CHECK_EQ(out[2], 0u);
 }
 
 int main() { return tf::run_all(); }

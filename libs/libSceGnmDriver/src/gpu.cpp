@@ -186,6 +186,9 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
     sync_renderer("WAIT_REG_MEM");
     const auto start = std::chrono::steady_clock::now();
     bool warned = false;
+    // The value comes from another queue or the title: this queue's hold on the renderer is
+    // given up while it waits.
+    auto sleep = [] { std::this_thread::sleep_for(std::chrono::microseconds(50)); };
     while (!done()) {
         if (stop_ != nullptr && *stop_) fail("queue stopped during WAIT_REG_MEM on " + hex(address));
         if (!warned && std::chrono::steady_clock::now() - start > std::chrono::seconds(5)) {
@@ -193,7 +196,11 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
                          name_.c_str(), hex(address).c_str(), hex(reference).c_str(), hex(mask).c_str());
             warned = true;
         }
-        std::this_thread::sleep_for(std::chrono::microseconds(50));
+        if (Renderer* r = Renderer::existing(); r != nullptr) {
+            r->waiting(sleep);
+        } else {
+            sleep();
+        }
     }
 }
 

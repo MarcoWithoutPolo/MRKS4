@@ -36,6 +36,11 @@ struct RendererStats {
     uint64_t skipped = 0;
     uint64_t placeholder_textures = 0;
     uint64_t record_ns = 0;    // time recording draws (CPU)
+    uint64_t lock_ns = 0;      // ... of which waiting for the renderer (another thread recording or waiting)
+    uint64_t snapshots = 0;        // copies of a target for draws that sample what they write
+    uint64_t snapshot_texels = 0;  // ... and their size
+    uint64_t passes = 0;           // render passes begun
+    uint64_t barriers_spared = 0;  // dispatches recorded without a barrier (independent of those before)
     uint64_t wait_ns = 0;      // time waiting for submitted work (GPU)
     uint64_t readback_ns = 0;  // time reading the displayed target back
     uint64_t image_bytes = 0;      // GPU memory held by images now
@@ -82,6 +87,14 @@ public:
     void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect);
     /// Submits what was recorded and waits for it.
     void flush();
+    /// Keeps the renderer for the calling thread until release(): a queue running a batch of
+    /// packets records them in one piece instead of between another queue's draws, each of
+    /// which would otherwise end the render pass the other had open. Nests. A thread that has
+    /// to wait for another queue's work meanwhile gives it up for that time (waiting()).
+    void hold();
+    void release();
+    /// Runs `wait` with this thread's holds given up.
+    void waiting(const std::function<void()>& wait);
     /// Writes every render and depth target as a PNG into `dir` (PS4RL_DUMP_TARGETS).
     void dump_targets(const std::string& dir);
     /// Waits until every recorded draw and dispatch has run on the GPU (nothing to do when none
@@ -121,6 +134,9 @@ public:
     /// The most frequent reasons (with the image address) a stand-in image was bound, since
     /// the last call.
     std::vector<std::pair<std::string, uint64_t>> take_standin_reasons(std::size_t count);
+    /// Nanoseconds draws waited for the renderer since the last call, by the entry point that
+    /// held it (the largest first).
+    std::vector<std::pair<std::string, uint64_t>> take_lock_waits();
 
     struct Impl;
     ~Renderer();

@@ -34,6 +34,7 @@
 #include <tuple>
 
 #include "ps4/gcn_tiling.h"
+#include "ps4/gnm_quads.h"
 #include "ps4/gnm_raster.h"
 #include "frame_dump.hpp"
 #include "gpu.hpp"
@@ -826,6 +827,8 @@ struct Renderer::Impl {
             d.vkCmdCopyImage(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, t.snap, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
             barrier();
             t.snap_version = t.version;
+            ++stats.snapshots;
+            stats.snapshot_texels += uint64_t{t.width} * t.height;
         }
         return t.snap_view;
     }
@@ -957,6 +960,7 @@ struct Renderer::Impl {
 
     // Destroys an image once the GPU is done with it, with the framebuffers that use its view.
     void retire(VkImage image, VkImageView view, VkDeviceMemory memory, VkDeviceSize bytes, VkImageView view2 = VK_NULL_HANDLE) {
+        last_fb = VK_NULL_HANDLE;
         retired.push_back({epoch, image, view, memory, VK_NULL_HANDLE, view2});
         for (auto it = framebuffers.begin(); it != framebuffers.end();) {
             if (std::find(it->first.begin() + 2, it->first.end(), reinterpret_cast<uint64_t>(view)) != it->first.end()) {
@@ -1007,12 +1011,14 @@ struct Renderer::Impl {
         if (open_fb != VK_NULL_HANDLE) {
             d.vkCmdEndRenderPass(cmd);
             open_fb = VK_NULL_HANDLE;
+            end_run();  // (draws are not tracked: see dispatch_needs_barrier)
         }
     }
 
     void flush() {
         if (!recording) return;
         end_pass();
+        end_run();
         vk::check(d.vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
         VkCommandBuffer cmds[2];
         uint32_t n = 0;
@@ -1402,9 +1408,18 @@ struct Renderer::Impl {
             uint64_t n = 12;
             args = guest_span(indirect, &n);
             if (n < 12) throw std::runtime_error("indirect dispatch arguments past mapped memory");
+            access_buffer(indirect, 12, false);
         }
         end_pass();
-        barrier();  // earlier draws' and dispatches' writes are visible
+        // Earlier work's writes must be visible to this dispatch, and its own must not race
+        // what earlier work reads: a barrier, unless the work since the last one is dispatches
+        // only and none of them touches what this one does (dispatch_needs_barrier).
+        if (dispatch_needs_barrier()) {
+            barrier();
+        } else {
+            ++stats.barriers_spared;
+        }
+        note_dispatch_accesses();
         d.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
         d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
         Slot& sl = slots[current];
@@ -1419,7 +1434,8 @@ struct Renderer::Impl {
             d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2 + 1));
             sl.profiled.emplace_back(cs.program, kComputeMark);
         }
-        barrier();  // and its writes to what follows
+        // (Its writes are made visible by whoever reads next: every dispatch, render pass,
+        // transfer and read-back begins with a barrier.)
         dirty = true;
         ++stats.dispatched;
     }
@@ -1488,6 +1504,9 @@ struct Renderer::Impl {
         ici.samples = VK_SAMPLE_COUNT_1_BIT;
         ici.tiling = VK_IMAGE_TILING_OPTIMAL;
         ici.usage = usage;
+        if (feedback_loops && (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0) {
+            ici.usage |= VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
+        }
         ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         VkImage image;
         vk::check(d.vkCreateImage(d.device, &ici, nullptr, &image), "vkCreateImage");
@@ -1519,7 +1538,89 @@ struct Renderer::Impl {
     }
 
     // Every image stays in GENERAL layout; a full barrier orders transfers and render passes.
+    // ---- which dispatches need a barrier before them ----
+    // A barrier orders everything before it against everything after. Between two dispatches
+    // it is only needed when one writes what the other reads or writes; a title's compute
+    // queue runs hundreds of small independent ones a frame (one a skinned mesh), and a
+    // barrier each made the GPU finish one before starting the next.
+    //
+    // run_reads / run_writes: what the dispatches recorded since the last barrier touch -
+    // buffers as 64 KiB pages of guest memory, images by their guest address. They are valid
+    // (run_known) only while nothing but dispatches was recorded since that barrier: draws,
+    // transfers, uploads and new images are not tracked, so each of them ends the run.
+    struct KeySet {
+        std::vector<uint64_t> keys;
+        std::vector<uint32_t> stamps;
+        uint32_t stamp = 1;
+        KeySet() : keys(4096), stamps(4096, 0) {}
+        void clear() {
+            if (++stamp == 0) {
+                std::fill(stamps.begin(), stamps.end(), 0u);
+                stamp = 1;
+            }
+            used = 0;
+        }
+        std::size_t used = 0;
+        std::size_t slot(uint64_t key) const {
+            std::size_t i = static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ull) >> 40) & (keys.size() - 1);
+            while (stamps[i] == stamp && keys[i] != key) i = (i + 1) & (keys.size() - 1);
+            return i;
+        }
+        bool has(uint64_t key) const { return stamps[slot(key)] == stamp; }
+        // False when the set is full (the caller then gives the run up).
+        bool add(uint64_t key) {
+            const std::size_t i = slot(key);
+            if (stamps[i] == stamp) return true;
+            if (used * 2 >= keys.size()) return false;
+            keys[i] = key;
+            stamps[i] = stamp;
+            ++used;
+            return true;
+        }
+    };
+    KeySet run_reads, run_writes;
+    bool run_known = false;
+    static constexpr uint64_t kImageKey = 1ull << 63, kGdsKey = (1ull << 62) | 1;
+    struct Access {
+        uint64_t first, last;  // keys first..last
+        bool write;
+    };
+    std::vector<Access> set_accesses;  // what stage_set bound for the stage being recorded
+    void access_buffer(uint64_t address, uint64_t bytes, bool write) {
+        if (bytes != 0) set_accesses.push_back({address >> kPageShift, (address + bytes - 1) >> kPageShift, write});
+    }
+    void access_image(uint64_t address, bool write) { set_accesses.push_back({kImageKey | address, kImageKey | address, write}); }
+    void end_run() {
+        run_known = false;
+        run_reads.clear();
+        run_writes.clear();
+    }
+    bool dispatch_needs_barrier() const {
+        if (!run_known) return true;
+        for (const Access& a : set_accesses) {
+            if (a.last - a.first > 4096) return true;  // (too large to look up page by page)
+            for (uint64_t k = a.first; k <= a.last; ++k) {
+                if (run_writes.has(k) || (a.write && run_reads.has(k))) return true;
+            }
+        }
+        return false;
+    }
+    // After the decision (and the barrier, which ended the run before): this dispatch's own.
+    void note_dispatch_accesses() {
+        bool fits = true;
+        for (const Access& a : set_accesses) {
+            if (a.last - a.first > 4096) fits = false;
+            for (uint64_t k = a.first; fits && k <= a.last; ++k) fits = (a.write ? run_writes : run_reads).add(k);
+        }
+        if (fits) {
+            run_known = true;
+        } else {
+            end_run();
+        }
+    }
+
     void barrier() {
+        end_run();
         VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -1614,6 +1715,7 @@ struct Renderer::Impl {
         barrier();
     }
     void after_transfer() {
+        end_run();
         VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
@@ -1731,6 +1833,7 @@ struct Renderer::Impl {
 
     // Moves a new colour image to GENERAL layout and clears it, unless `clear` is null.
     void to_general(VkImage image, const VkClearColorValue* clear) {
+        end_run();  // (a new image, cleared: not tracked)
         VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         ib.srcAccessMask = 0;
         ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -1795,9 +1898,16 @@ struct Renderer::Impl {
         return rp;
     }
 
+    std::vector<uint64_t> fb_key, last_fb_key;  // framebuffer()'s scratch, and the draw before's
+    std::vector<VkImageView> fb_views;
+    VkFramebuffer last_fb = VK_NULL_HANDLE;  // (forgotten when a framebuffer is retired)
     VkFramebuffer framebuffer(const Attachments& at, const std::vector<const Target*>& images, uint32_t w, uint32_t h) {
-        std::vector<uint64_t> key{w, h};
-        std::vector<VkImageView> views;
+        std::vector<uint64_t>& key = fb_key;
+        std::vector<VkImageView>& views = fb_views;
+        key.clear();
+        key.push_back(w);
+        key.push_back(h);
+        views.clear();
         for (const Target* t : images) {
             // Keyed by the target's own view (retiring it drops the framebuffer); a stencil
             // target attaches its depth-and-stencil view.
@@ -1805,8 +1915,12 @@ struct Renderer::Impl {
             views.push_back(both != t->alias_views.end() ? both->second : t->view);
             key.push_back(reinterpret_cast<uint64_t>(t->view));
         }
+        if (last_fb != VK_NULL_HANDLE && key == last_fb_key) return last_fb;
         const auto it = framebuffers.find(key);
-        if (it != framebuffers.end()) return it->second;
+        if (it != framebuffers.end()) {
+            last_fb_key = key;
+            return last_fb = it->second;
+        }
         VkFramebufferCreateInfo fci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         fci.renderPass = pass(at);
         fci.attachmentCount = static_cast<uint32_t>(views.size());
@@ -1817,7 +1931,8 @@ struct Renderer::Impl {
         VkFramebuffer fb;
         vk::check(d.vkCreateFramebuffer(d.device, &fci, nullptr, &fb), "vkCreateFramebuffer");
         framebuffers.emplace(key, fb);
-        return fb;
+        last_fb_key = key;
+        return last_fb = fb;
     }
 
     // Whether `t` is the image of the surface of `pitch` x `rows` texels a draw addresses: made
@@ -1871,6 +1986,7 @@ struct Renderer::Impl {
 
     // A new depth image (both aspects of a combined format) to GENERAL layout.
     void depth_to_general(VkImage image, VkFormat format) {
+        end_run();
         VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -2045,7 +2161,17 @@ struct Renderer::Impl {
 
     // k.state: [0] topology, [1..10] attachments key, then per colour slot blend and write mask,
     // then DB_DEPTH_CONTROL, then culling, front face and polygon offset enable.
+    PipelineKey draw_key;       // draw()'s scratch
+    PipelineKey last_key{};     // the pipeline of the draw before, which the next one mostly uses too
+    VkPipeline last_pipeline = VK_NULL_HANDLE;
     VkPipeline pipeline(const PipelineKey& k, const Attachments& at, const RenderState& s, VkPrimitiveTopology topo) {
+        if (last_pipeline != VK_NULL_HANDLE && k.vs == last_key.vs && k.ps == last_key.ps && k.state == last_key.state) return last_pipeline;
+        const VkPipeline found = pipeline_of(k, at, s, topo);
+        last_key = k;
+        last_pipeline = found;
+        return found;
+    }
+    VkPipeline pipeline_of(const PipelineKey& k, const Attachments& at, const RenderState& s, VkPrimitiveTopology topo) {
         const auto it = pipelines.find(k);
         if (it != pipelines.end()) return it->second;
         VkPipelineShaderStageCreateInfo stages[2]{};
@@ -2126,6 +2252,9 @@ struct Renderer::Impl {
         ds.dynamicStateCount = 7;
         ds.pDynamicStates = dyn;
         VkGraphicsPipelineCreateInfo pci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        // A draw sampling its own targets (the key's last word, from draw()).
+        if (k.state.back() & 1u) pci.flags |= VK_PIPELINE_CREATE_COLOR_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
+        if (k.state.back() & 2u) pci.flags |= VK_PIPELINE_CREATE_DEPTH_STENCIL_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
         pci.stageCount = k.ps != nullptr ? 2 : 1;
         pci.pStages = stages;
         pci.pVertexInputState = &vi;
@@ -2144,6 +2273,112 @@ struct Renderer::Impl {
         return pipe;
     }
 
+    // Which entry point last took the lock, and the time draws waited behind each (stats).
+    const char* holder = "nobody";
+    std::map<std::string, uint64_t> lock_waits;
+
+    // ---- indirect quad lists whose arguments the GPU writes (ps4/gnm_quads.h) ----
+    VkBuffer quad_indices = VK_NULL_HANDLE;  // 0 1 2 0 2 3, 4 5 6 4 6 7, ... for kMaxIndirectQuads
+    VkDescriptorSetLayout quad_args_set = VK_NULL_HANDLE;
+    VkPipelineLayout quad_args_layout = VK_NULL_HANDLE;
+    VkPipeline quad_args_pipeline = VK_NULL_HANDLE;
+
+    void make_quad_arguments() {
+        void* mapped = nullptr;
+        make_buffer(VkDeviceSize{kMaxIndirectQuads} * 6 * 4, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &quad_indices, &mapped);
+        auto* index = static_cast<uint32_t*>(mapped);
+        static const uint32_t order[6] = {0, 1, 2, 0, 2, 3};
+        for (uint32_t q = 0; q < kMaxIndirectQuads; ++q) {
+            for (uint32_t k = 0; k < 6; ++k) index[q * 6 + k] = q * 4 + order[k];
+        }
+        VkDescriptorSetLayoutBinding bindings[2] = {};
+        for (uint32_t i = 0; i < 2; ++i) {
+            bindings[i].binding = i;
+            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            bindings[i].descriptorCount = 1;
+            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        VkDescriptorSetLayoutCreateInfo sci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        sci.bindingCount = 2;
+        sci.pBindings = bindings;
+        vk::check(d.vkCreateDescriptorSetLayout(d.device, &sci, nullptr, &quad_args_set), "vkCreateDescriptorSetLayout");
+        const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+        VkPipelineLayoutCreateInfo lci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        lci.setLayoutCount = 1;
+        lci.pSetLayouts = &quad_args_set;
+        lci.pushConstantRangeCount = 1;
+        lci.pPushConstantRanges = &range;
+        vk::check(d.vkCreatePipelineLayout(d.device, &lci, nullptr, &quad_args_layout), "vkCreatePipelineLayout");
+        const std::vector<uint32_t> code = quad_list_arguments_spirv();
+        VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mci.codeSize = code.size() * 4;
+        mci.pCode = code.data();
+        VkShaderModule shader;
+        vk::check(d.vkCreateShaderModule(d.device, &mci, nullptr, &shader), "vkCreateShaderModule");
+        VkComputePipelineCreateInfo pci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        pci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        pci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        pci.stage.module = shader;
+        pci.stage.pName = "main";
+        pci.layout = quad_args_layout;
+        vk::check(d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &quad_args_pipeline), "vkCreateComputePipelines");
+    }
+
+    // Records the pass that turns the quad list arguments at `indirect` (which the GPU writes)
+    // into an indexed draw's, and returns where in the ring they will be.
+    VkDeviceSize convert_quad_arguments(uint64_t indirect, bool with_indices, uint32_t max_quads) {
+        if (quad_args_pipeline == VK_NULL_HANDLE) make_quad_arguments();
+        if (sets_used >= kMaxSets) throw std::runtime_error("descriptor sets exhausted for this submission");
+        const uint64_t arg_bytes = with_indices ? 20 : 16;
+        uint64_t bytes = arg_bytes;
+        const Span args = guest_span(indirect, &bytes);
+        if (bytes < arg_bytes || args.offset % 4 != 0) throw std::runtime_error("indirect draw arguments not readable");
+        const VkDeviceSize out = alloc(20);
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = descriptors;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &quad_args_set;
+        VkDescriptorSet ds;
+        vk::check(d.vkAllocateDescriptorSets(d.device, &ai, &ds), "vkAllocateDescriptorSets");
+        ++sets_used;
+        // Bound from an aligned offset; the push constants say where the dwords are.
+        const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 4);
+        const VkDeviceSize in_extra = args.offset % align, out_extra = out % align;
+        const VkDescriptorBufferInfo info[2] = {{args.buffer, args.offset - in_extra, in_extra + arg_bytes}, {ring, out - out_extra, out_extra + 20}};
+        VkWriteDescriptorSet writes[2] = {};
+        for (uint32_t i = 0; i < 2; ++i) {
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet = ds;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo = &info[i];
+        }
+        d.vkUpdateDescriptorSets(d.device, 2, writes, 0, nullptr);
+        end_pass();
+        barrier();  // the arguments are written by work recorded before
+        const uint32_t constants[4] = {static_cast<uint32_t>(in_extra / 4), static_cast<uint32_t>(out_extra / 4), max_quads,
+                                       with_indices ? 1u : 0u};
+        d.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, quad_args_pipeline);
+        d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, quad_args_layout, 0, 1, &ds, 0, nullptr);
+        d.vkCmdPushConstants(cmd, quad_args_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, constants);
+        d.vkCmdDispatch(cmd, 1, 1, 1);
+        barrier();
+        return out;
+    }
+
+    // Feedback loops: on where the device has them, unless PS4RL_FEEDBACK_COPIES=1 asks for the
+    // copies (to compare). set_feedback: what the stages bound since it was cleared sample of
+    // the draw's own targets (1 colour, 2 depth); the pipeline is made for it.
+    bool feedback_loops = false;
+    uint32_t set_feedback = 0;
+    std::vector<uint64_t> draw_targets;        // draw()'s scratch
+    std::vector<const Target*> draw_images;
+    std::vector<VkDescriptorBufferInfo> set_buffers;  // stage_set's scratch
+    std::vector<VkDescriptorImageInfo> set_images;
+    std::vector<VkWriteDescriptorSet> set_writes;
+
     // The descriptor set of one stage: constants, buffers (copied guest memory), images
     // (placeholder) and samplers.
     VkDescriptorSet stage_set(const PreparedStage& st, uint32_t set, VkShaderStageFlags stage,
@@ -2158,9 +2393,16 @@ struct Renderer::Impl {
         vk::check(d.vkAllocateDescriptorSets(d.device, &ai, &ds), "vkAllocateDescriptorSets");
         ++sets_used;
         const auto& bindings = st.translation->bindings;
-        std::vector<VkDescriptorBufferInfo> buffers(bindings.size());
-        std::vector<VkDescriptorImageInfo> images(bindings.size());
-        std::vector<VkWriteDescriptorSet> writes;
+        // (Kept between calls: three allocations a stage a draw otherwise, and the writes grew
+        // one at a time.)
+        std::vector<VkDescriptorBufferInfo>& buffers = set_buffers;
+        std::vector<VkDescriptorImageInfo>& images = set_images;
+        std::vector<VkWriteDescriptorSet>& writes = set_writes;
+        if (set == 0) set_accesses.clear();  // (a draw's second stage adds to the first's)
+        buffers.assign(bindings.size(), VkDescriptorBufferInfo{});
+        images.assign(bindings.size(), VkDescriptorImageInfo{});
+        writes.clear();
+        writes.reserve(bindings.size());
         uint32_t* constant_words = nullptr;  // the buffers' offset words are filled as they bind
         // A buffer this stage writes may alias one it reads: mark the writes first, so the read
         // stays in place (and sees them).
@@ -2236,6 +2478,7 @@ struct Renderer::Impl {
                         } else if (b.written) {
                             mark_gpu_written(base, bytes);
                         }
+                        access_buffer(base, bytes, b.written);
                         const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 4);
                         const VkDeviceSize extra = span.offset % align;
                         buffers[i] = {span.buffer, span.offset - extra, bytes + extra};
@@ -2251,6 +2494,7 @@ struct Renderer::Impl {
                     uint32_t tw[8] = {};
                     for (std::size_t k = 0; k < b.descriptor.size() && k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
                     trace_writer(gcn::image_base(tw[0], tw[1]), "compute (cs hash, 0)", st.program, 0);
+                    access_image(gcn::image_base(tw[0], tw[1]), true);
                     images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component), VK_IMAGE_LAYOUT_GENERAL};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                     w.pImageInfo = &images[i];
@@ -2259,6 +2503,7 @@ struct Renderer::Impl {
                 case gcn::ShaderBinding::Kind::Gds: {
                     uint64_t gds_bytes = pm4::kGdsBytes;
                     const Span span = guest_span(reinterpret_cast<uintptr_t>(gds()), &gds_bytes);
+                    set_accesses.push_back({kGdsKey, kGdsKey, true});
                     buffers[i] = {span.buffer, span.offset, pm4::kGdsBytes};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                     w.pBufferInfo = &buffers[i];
@@ -2271,6 +2516,7 @@ struct Renderer::Impl {
                     const uint32_t w0 = source_value(st, b.descriptor[0]), w1 = source_value(st, b.descriptor[1]);
                     const uint64_t base = gcn::image_base(w0, w1);
                     trace_reader(base, st.program, w1);
+                    access_image(base, false);
                     const auto rt = targets.find(base);
                     VkImageView view = VK_NULL_HANDLE;
                     const uint32_t w2 = source_value(st, b.descriptor[2]), w3 = source_value(st, b.descriptor[3]);
@@ -2313,11 +2559,25 @@ struct Renderer::Impl {
                         view = target_view(dt->second, b.view, b.component, b.compare);  // shadow maps
                         if (view == VK_NULL_HANDLE) why = "depth target seen as another view";
                     } else if (written && rt != targets.end()) {
-                        view = snapshot(rt->second, b.view, b.component, b.compare);
-                        if (view == VK_NULL_HANDLE) why = "sampled by a draw that writes it (no copy of this kind)";
+                        // Sampled by the draw that writes it: the target itself where the device
+                        // has feedback loops (the GPU reads the memory it writes; a pixel reading
+                        // its own texel sees what was there before), a copy taken before the
+                        // draw otherwise.
+                        if (feedback_loops) view = target_view(rt->second, b.view, b.component, b.compare);
+                        if (view != VK_NULL_HANDLE) {
+                            set_feedback |= 1u;
+                        } else {
+                            view = snapshot(rt->second, b.view, b.component, b.compare);
+                            if (view == VK_NULL_HANDLE) why = "sampled by a draw that writes it (no copy of this kind)";
+                        }
                     } else if (written && dt != depth_targets.end() && !stencil_read) {
-                        view = snapshot(dt->second, b.view, b.component, b.compare);
-                        if (view == VK_NULL_HANDLE) why = "depth sampled by a draw that writes it (no copy of this kind)";
+                        if (feedback_loops) view = target_view(dt->second, b.view, b.component, b.compare);
+                        if (view != VK_NULL_HANDLE) {
+                            set_feedback |= 2u;
+                        } else {
+                            view = snapshot(dt->second, b.view, b.component, b.compare);
+                            if (view == VK_NULL_HANDLE) why = "depth sampled by a draw that writes it (no copy of this kind)";
+                        }
                     } else if (written) {
                         why = "sampled by a draw that writes it";
                     } else if (b.descriptor.size() >= 8 && !b.compare) {
@@ -2410,7 +2670,8 @@ struct Renderer::Impl {
         if (frame_traced()) trace_pass(p.vs.program, p.ps.program, s.targets[0].address, &s);
         // Colour targets the draw writes: a CB_TARGET_MASK nibble, a format and an address.
         Attachments at;
-        std::vector<uint64_t> drawing_to;
+        std::vector<uint64_t>& drawing_to = draw_targets;  // (kept between draws)
+        drawing_to.clear();
         if (p.ps.translation != nullptr) {
             for (uint32_t i = 0; i < 8; ++i) {
                 if (((s.target_mask >> (4 * i)) & 0xFu) == 0 || s.targets[i].format == 0 || s.targets[i].address == 0) continue;
@@ -2452,15 +2713,22 @@ struct Renderer::Impl {
         // (Drawing them through a geometry shader as lines with adjacency stalled the test
         // title, its draws empty.)
         const bool quads = s.primitive == kPrimQuadList;
-        // An indirect quad list's counts are in memory the GPU writes: read once it has (the
-        // work recorded so far submitted and waited for when the arguments are still pending),
-        // the draw is then split like a direct one.
+        // An indirect quad list's counts are read here when they are in memory already and the
+        // draw is split like a direct one. When the GPU still has to write them (work recorded
+        // but not finished), the list is drawn on the GPU from converted arguments
+        // (ps4/gnm_quads.h): over a fixed index pattern, or over the title's indices rearranged
+        // here - all INDEX_BUFFER_SIZE of them; without that size the work is waited for.
         DrawCall dc = call;
         uint32_t first_vertex = 0, first_instance = 0;
         int32_t base_vertex = 0;
+        bool gpu_quads = false;
         if (quads && call.indirect != 0) {
+            const bool pending = gpu_write_pending(call.indirect, call.indexed ? 20 : 16);
+            gpu_quads = pending && (!call.indexed || call.count >= 4);
+            if (pending && !gpu_quads) finish();
+        }
+        if (quads && call.indirect != 0 && !gpu_quads) {
             const uint32_t words = call.indexed ? 5 : 4;
-            if (gpu_write_pending(call.indirect, words * 4)) finish();
             if (!guest_readable(call.indirect, words * 4)) throw std::runtime_error("indirect draw arguments not readable");
             uint32_t a[5] = {};
             std::memcpy(a, reinterpret_cast<const void*>(static_cast<uintptr_t>(call.indirect)), words * 4);
@@ -2478,9 +2746,14 @@ struct Renderer::Impl {
             if (dc.count < 4 || dc.instances == 0) return;  // nothing to draw
         }
         const VkPrimitiveTopology topo = quads ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : topology(s.primitive);
-        PipelineKey key{p.vs.translation, p.ps.translation, {static_cast<uint32_t>(topo)}};
-        const auto ak = at.key();
-        key.state.insert(key.state.end(), ak.begin(), ak.end());
+        PipelineKey& key = draw_key;  // (kept between draws: no allocation)
+        key.vs = p.vs.translation;
+        key.ps = p.ps.translation;
+        key.state.clear();
+        key.state.push_back(static_cast<uint32_t>(topo));
+        for (const VkFormat f : at.colour) key.state.push_back(static_cast<uint32_t>(f));
+        key.state.push_back(at.count);
+        key.state.push_back(static_cast<uint32_t>(at.depth));
         for (uint32_t i = 0; i < at.count; ++i) {
             key.state.push_back(s.targets[i].blend);
             key.state.push_back((s.target_mask >> (4 * i)) & 0xFu);
@@ -2496,7 +2769,7 @@ struct Renderer::Impl {
         key.state.push_back((raster.cull_front ? 1u : 0u) | (raster.cull_back ? 2u : 0u) | (raster.front_clockwise ? 4u : 0u) |
                             (raster.bias ? 8u : 0u));
         // Room for this draw's uploads and sets: flush now, never in the middle of the draw.
-        if (ring_used > kRingBytes / 2 || sets_used + 2 > kMaxSets) flush();
+        if (ring_used > kRingBytes / 2 || sets_used + 3 > kMaxSets) flush();
         begin();
         struct Guard {
             bool& flag;
@@ -2504,14 +2777,22 @@ struct Renderer::Impl {
             ~Guard() { flag = false; }
         } guard(in_draw);
         // Resources first: uploads end the render pass.
+        set_feedback = 0;
         VkDescriptorSet sets[2] = {stage_set(p.vs, 0, VK_SHADER_STAGE_VERTEX_BIT, drawing_to), VK_NULL_HANDLE};
         if (p.ps.translation != nullptr) sets[1] = stage_set(p.ps, 1, VK_SHADER_STAGE_FRAGMENT_BIT, drawing_to);
+        key.state.push_back(set_feedback);  // (last: pipeline_of reads it)
         VkDeviceSize index_at = 0;
         VkBuffer index_buffer = ring;
         uint32_t index_count = dc.count;
         bool indexed = dc.indexed;
         bool index32 = dc.index_type != 0;
-        if (quads && dc.indirect == 0) {
+        VkDeviceSize quad_arguments = 0;
+        if (gpu_quads && !call.indexed) {
+            quad_arguments = convert_quad_arguments(call.indirect, false, kMaxIndirectQuads);
+            index_buffer = quad_indices;
+            indexed = true;
+            index32 = true;
+        } else if (quads && (dc.indirect == 0 || gpu_quads)) {
             const uint32_t n = dc.count / 4;
             std::vector<uint32_t> source(n * 4);
             if (dc.indexed) {
@@ -2539,6 +2820,7 @@ struct Renderer::Impl {
             index_count = n * 6;
             indexed = true;
             index32 = true;
+            if (gpu_quads) quad_arguments = convert_quad_arguments(call.indirect, true, n);
         } else if (dc.indexed) {
             // (An indirect draw without INDEX_BUFFER_SIZE may index up to its allocation's end.)
             uint64_t index_bytes = dc.indirect != 0 && dc.count == 0 ? kMaxBufferBytes : uint64_t{dc.count} * (dc.index_type ? 4 : 2);
@@ -2548,7 +2830,8 @@ struct Renderer::Impl {
         }
         const VkPipeline pipe = pipeline(key, at, s, topo);
         // The images, and a framebuffer as large as all of them.
-        std::vector<const Target*> images;
+        std::vector<const Target*>& images = draw_images;  // (kept between draws)
+        images.clear();
         uint32_t w = UINT32_MAX, h = UINT32_MAX;
         for (uint32_t i = 0; i < at.count; ++i) {
             if (at.colour[i] == VK_FORMAT_UNDEFINED) continue;
@@ -2579,6 +2862,7 @@ struct Renderer::Impl {
             rb.renderPass = pass(at);
             rb.framebuffer = fb;
             rb.renderArea = {{0, 0}, {w, h}};
+            ++stats.passes;
             d.vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
             open_fb = fb;
         }
@@ -2634,7 +2918,9 @@ struct Renderer::Impl {
         const bool timed = profiling && sl.profiled.size() < kProfiledDraws;
         if (timed) d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2));
         if (indexed) d.vkCmdBindIndexBuffer(cmd, index_buffer, index_at, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
-        if (dc.indirect != 0) {  // the arguments, in place (the GPU wrote them)
+        if (gpu_quads) {
+            d.vkCmdDrawIndexedIndirect(cmd, ring, quad_arguments, 1, 20);
+        } else if (dc.indirect != 0) {  // the arguments, in place (the GPU wrote them)
             uint64_t arg_bytes = indexed ? 20 : 16;
             const Span args = guest_span(dc.indirect, &arg_bytes);
             if (arg_bytes < (indexed ? 20u : 16u) || args.offset % 4 != 0) throw std::runtime_error("indirect draw arguments not readable");
@@ -2971,11 +3257,12 @@ struct Renderer::Impl {
             if ((t.propertyFlags & rebar) == rebar && d.memory.memoryHeaps[t.heapIndex].size >= 2 * kRingTotal) ring_vram = true;
         }
         if (std::getenv("PS4RL_RING_IN_HOST") != nullptr) ring_vram = false;
+        feedback_loops = d.feedback_loops && std::getenv("PS4RL_FEEDBACK_COPIES") == nullptr;
         stats.ring_in_vram = ring_vram;
         void* mapped = nullptr;
         make_buffer(kRingTotal,
                     VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | (ring_vram ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0u),
                     &ring, &mapped);
         ring_ptr = static_cast<uint8_t*>(mapped);
@@ -3066,7 +3353,12 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
         uint64_t& sum;
         ~Timer() { sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
     } timer{t0, impl_->stats.record_ns};
+    const char* const behind = impl_->holder;  // (read without the lock: only names who had it)
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const uint64_t waited = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    impl_->stats.lock_ns += waited;
+    if (waited > 50000) impl_->lock_waits[behind] += waited;
+    impl_->holder = "draw";
     try {
         impl_->draw(regs, prepared, call);
     } catch (const std::exception& e) {
@@ -3079,6 +3371,7 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
 
 void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "dispatch";
     try {
         impl_->dispatch(cs, x, y, z, indirect);
     } catch (const std::exception& e) {
@@ -3091,6 +3384,7 @@ void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_
 
 void Renderer::dump_targets(const std::string& dir) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "dump_targets";
     try {
         impl_->dump_targets(dir);
     } catch (const std::exception& e) {
@@ -3100,31 +3394,62 @@ void Renderer::dump_targets(const std::string& dir) {
 
 void Renderer::flush() {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "flush";
     impl_->flush();
+}
+
+namespace {
+thread_local int t_holds = 0;  // this thread's hold()s
+}
+
+void Renderer::hold() {
+    impl_->lock.lock();
+    impl_->holder = "a batch";
+    ++t_holds;
+}
+
+void Renderer::release() {
+    if (t_holds == 0) return;
+    --t_holds;
+    impl_->lock.unlock();
+}
+
+void Renderer::waiting(const std::function<void()>& wait) {
+    const int holds = t_holds;
+    for (int i = 0; i < holds; ++i) impl_->lock.unlock();
+    t_holds = 0;
+    wait();
+    for (int i = 0; i < holds; ++i) impl_->lock.lock();
+    t_holds = holds;
 }
 
 bool Renderer::write_after(uint64_t address, const uint32_t* words, uint32_t count) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "write_after";
     return impl_->write_after(address, words, count);
 }
 
 bool Renderer::fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "fill_after";
     return impl_->fill_after(address, value, bytes);
 }
 
 bool Renderer::copy_after(uint64_t dst, uint64_t src, uint64_t bytes) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "copy_after";
     return impl_->copy_after(dst, src, bytes);
 }
 
 void Renderer::after_gpu(std::function<void()> done) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "after_gpu";
     impl_->after_gpu(std::move(done));
 }
 
 bool Renderer::pending_write(uint64_t address, uint32_t* value) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "pending_write";
     const auto it = impl_->pending_words.find(address);
     if (it == impl_->pending_words.end()) return false;
     *value = it->second;
@@ -3134,6 +3459,7 @@ bool Renderer::pending_write(uint64_t address, uint32_t* value) {
 void Renderer::drain() {
     {
         const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "drain";
         impl_->finish();
     }
     impl_->wait_callbacks();
@@ -3141,6 +3467,7 @@ void Renderer::drain() {
 
 void Renderer::sync(const char* why) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "sync";
     if (impl_->dirty) {
         ++impl_->stats.syncs;
         ++impl_->copy_reasons[std::string("sync at ") + why];
@@ -3148,8 +3475,17 @@ void Renderer::sync(const char* why) {
     }
 }
 
+std::vector<std::pair<std::string, uint64_t>> Renderer::take_lock_waits() {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    std::vector<std::pair<std::string, uint64_t>> out(impl_->lock_waits.begin(), impl_->lock_waits.end());
+    impl_->lock_waits.clear();
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    return out;
+}
+
 std::vector<std::pair<std::string, uint64_t>> Renderer::take_standin_reasons(std::size_t count) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "take_standin_reasons";
     std::vector<std::pair<std::string, uint64_t>> out(impl_->standin_reasons.begin(), impl_->standin_reasons.end());
     impl_->standin_reasons.clear();
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
@@ -3159,6 +3495,7 @@ std::vector<std::pair<std::string, uint64_t>> Renderer::take_standin_reasons(std
 
 std::vector<std::pair<std::string, uint64_t>> Renderer::take_copy_reasons() {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "take_copy_reasons";
     std::vector<std::pair<std::string, uint64_t>> out(impl_->copy_reasons.begin(), impl_->copy_reasons.end());
     impl_->copy_reasons.clear();
     return out;
@@ -3172,6 +3509,7 @@ bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bo
         ~Timer() { sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
     } timer{t0, impl_->stats.readback_ns};
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "read_target";
     try {
         return impl_->read_target(address, width, height, bgra, rgba);
     } catch (const std::exception& e) {
@@ -3183,6 +3521,7 @@ bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bo
 bool Renderer::read_target_async(uint64_t address, uint32_t width, uint32_t height, bool bgra,
                                  std::function<void(std::vector<uint32_t>)> done) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "read_target_async";
     try {
         return impl_->read_target_async(address, width, height, bgra, std::move(done));
     } catch (const std::exception& e) {
@@ -3193,6 +3532,7 @@ bool Renderer::read_target_async(uint64_t address, uint32_t width, uint32_t heig
 
 RendererStats Renderer::stats() const {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "stats";
     return impl_->stats;
 }
 
@@ -3201,6 +3541,7 @@ RendererStats Renderer::stats() const {
 namespace ps4::gnm {
 std::vector<ProgramTime> Renderer::take_profile(std::size_t count) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    impl_->holder = "take_profile";
     std::vector<ProgramTime> out;
     for (const auto& [key, t] : impl_->profile) out.push_back(t);
     impl_->profile.clear();

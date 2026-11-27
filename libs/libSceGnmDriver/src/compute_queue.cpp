@@ -94,9 +94,19 @@ void sceGnmDingDong(uint32_t queue_id, uint32_t next_offset_dw) {
     for (uint32_t i = q->submitted; i != next_offset_dw; i = (i + 1) & (q->size_dw - 1)) packets.push_back(q->ring[i]);
     q->submitted = next_offset_dw;
     q->worker->submit([q, packets = std::move(packets), next_offset_dw](gnm::CommandProcessor& cp) {
-        cp.execute(packets.data(), packets.size());
+        // The batch is recorded in one piece (Renderer::hold): between the graphics queue's
+        // draws each dispatch would end the render pass open there.
+        gnm::Renderer* const held = gnm::Renderer::existing();
+        if (held != nullptr) held->hold();
+        try {
+            cp.execute(packets.data(), packets.size());
+        } catch (...) {
+            if (held != nullptr) held->release();
+            throw;
+        }
         // Submit what the packets recorded: their labels are written by the GPU once it runs.
         if (auto* r = gnm::Renderer::existing()) r->flush();
+        if (held != nullptr) held->release();
         *q->read_ptr = next_offset_dw;
     });
 }

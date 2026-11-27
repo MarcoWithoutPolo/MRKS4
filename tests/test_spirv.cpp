@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "ps4/gnm_quads.h"
 #include "ps4/spirv_module.h"
 #include "spirv_validate.hpp"
 #include "test_framework.hpp"
@@ -153,6 +154,15 @@ TEST_CASE(built_modules_pass_the_khronos_validator) {
     bad.entry_point(spv::ExecutionModelFragment, fn, "main", {});
     bad.execution_mode(fn, spv::ExecutionModeOriginUpperLeft);
     CHECK(!spirv_test::validate(bad.assemble(), "no_terminator").empty());
+}
+
+TEST_CASE(the_quad_list_argument_program_is_valid) {
+    // The renderer's own compute program (ps4/gnm_quads.h): two storage buffers and three
+    // push constants, one thread.
+    const auto words = ps4::gnm::quad_list_arguments_spirv();  // quad_list_arguments_spirv
+    CHECK(words.size() > 5);
+    CHECK_EQ(words[0], 0x07230203u);
+    if (spirv_test::validator_available()) CHECK_EQ(spirv_test::validate(words, "quad_arguments"), std::string());
 }
 
 int main() { return tf::run_all(); }

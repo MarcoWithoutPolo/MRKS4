@@ -238,8 +238,14 @@ First version:
   one-slice 2D-array views; anything else binds a 1x1 placeholder of the right view kind and
   component type (magenta; depth 1.0 for compares). Image loads out of range read 0.
 - **Feedback**: a colour target the pixel shader does not export to is left out of the draw
-  (the GPU does not write it). A draw sampling a target it writes reads a copy taken before
-  it (when the target changed since); depth that is tested but not written is sampled in place.
+  (the GPU does not write it). A draw sampling a target it writes samples the target itself
+  where the device has VK_EXT_attachment_feedback_loop_layout (the pipeline is made with the
+  feedback-loop flags; targets stay in the GENERAL layout, which VK_KHR_unified_image_layouts
+  makes valid for it): the PS4's GPU reads the memory it writes, and a pixel reading its own
+  texel sees what was there before. Without the extension, or with `PS4RL_FEEDBACK_COPIES=1`,
+  it reads a copy taken before the draw (when the target changed since) - the test title's
+  deferred decals read the G-buffer they write, which was 174 full-target copies a frame.
+  Depth that is tested but not written is sampled in place.
   Stand-in bindings are counted by reason and address in the stats (`stand-in image`).
 - **Doubles**: V_ADD/MUL/FMA/MIN/MAX/RCP/RSQ/SQRT_F64 and conversions between doubles and
   32-bit floats and integers are translated with the Float64 capability (shaderFloat64): a
@@ -251,8 +257,13 @@ First version:
   address + offset, in place, with vkCmdDraw(Indexed)Indirect (layouts match: vertex or index
   count, instance count, first vertex or index, [base vertex,] first instance); indexed ones
   bind INDEX_BASE's INDEX_BUFFER_SIZE indices. Indirect quad lists read their arguments on the
-  CPU - after waiting for the recorded work when the GPU still writes them - and are split into
-  triangles like direct ones (a wait per such draw while GPU-driven counts are pending). Draws
+  CPU when those are in memory already and are split into triangles like direct ones. When
+  work recorded but not finished still writes them (a compute pass counting particles),
+  reading them would mean waiting for all of it - a fifth of the graphics thread's time in the
+  test title - so a one-thread compute pass (`ps4/gnm_quads.h`) turns them into the arguments
+  of an indexed draw instead: over a fixed index buffer (0 1 2 0 2 3 a quad), or over the
+  title's INDEX_BUFFER_SIZE indices rearranged the same way; only an indexed list without that
+  size still waits. Draws
   that ask for the base vertex / instance in user SGPRs (written by the GPU) are not rendered
   yet. The test title issues about 250 indirect draws a frame.
 - **Depth sampled by a draw that writes it** (soft particles, fog volumes: depth tested and
@@ -313,8 +324,30 @@ First version:
   (OpArrayLength, the buffer being bound with its extent) was measured at 22 % of the test
   title's frame rate and changed nothing visible in it, so it was left out; robust buffer
   access in the device (VK_EXT_robustness2) is the way to add it.
+- **Queues share one recorder.** The graphics queue and the compute queues record into one
+  command buffer. A compute queue keeps the renderer for a whole batch of packets
+  (`Renderer::hold`): between the graphics queue's draws each of its dispatches ended the
+  render pass open there (the test title runs about 620 dispatches a frame). A dispatch is
+  preceded by a barrier only when it depends on what was recorded since the last one: while
+  that is dispatches only, their buffers (64 KiB pages of guest memory) and images are tracked,
+  and a dispatch that neither reads nor writes what they wrote, nor writes what they read,
+  goes without (`dispatches without a barrier` in the stats); draws, transfers, uploads and
+  new images are not tracked and end the run.
+- **Where the time goes** (test title, 2026-11): the title submits about 30 times a frame and
+  spins on a GPU-written label after each, so a frame is the sum of what recording and the GPU
+  take for each piece, with little overlap. The GPU is busy most of the frame at low power:
+  it reads the title's buffers from system memory in place. `PS4RL_BUFFER_CACHE=1` (copies in
+  video memory) cuts the GPU time of draws by a third but costs as much on the CPU, copying
+  the same buffers every submission, and left a value stale; copies that persist while the
+  memory is unchanged are the next step.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
-  hang the GPU. `PS4RL_PROFILE=1` samples the command processors' threads (graphics, compute
+  hang the GPU. `PS4RL_PROFILE=2` also samples every other thread (the title's own: where each runs, or -
+  not unwound, guest code has no unwind data - the first address on its stack in an image
+  here when it is in system code, `in`, with the commonest stack addresses of running samples,
+  `up1`-`up3`), and `=3` lists the graphics threads' innermost addresses in this library
+  (`site`) for `addr2line` (build with `-g`). The stats also give the time draws waited for
+  the renderer and behind which entry point, render passes begun and target copies made.
+  `PS4RL_PROFILE=1` samples the command processors' threads (graphics, compute
   queues, flip, fence completion) every millisecond and adds, per thread, the functions most
   samples were in - by their own samples, anywhere on the stack, and with the system calls
   each function of the GPU library makes counted as its own, with its callers - as

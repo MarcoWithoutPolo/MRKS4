@@ -62,6 +62,7 @@ namespace ps4::gnm::vk {
     X(vkCreateComputePipelines)       \
     X(vkCmdDispatch)                  \
     X(vkCmdDispatchIndirect)          \
+    X(vkCmdPushConstants)             \
     X(vkDestroyBuffer)                \
     X(vkCreateDescriptorPool)         \
     X(vkResetDescriptorPool)          \
@@ -127,6 +128,9 @@ struct Device {
     // VK_KHR_pipeline_executable_properties, enabled for PS4RL_GPU_PROFILE: the driver's
     // statistics of a pipeline (registers, spills...).
     bool pipeline_statistics = false;
+    /// VK_EXT_attachment_feedback_loop_layout: a draw may sample the target it renders (each
+    /// pixel reading its own texel), as the PS4's GPU does reading the memory it writes.
+    bool feedback_loops = false;
     PFN_vkGetPipelineExecutablePropertiesKHR vkGetPipelineExecutablePropertiesKHR = nullptr;
     PFN_vkGetPipelineExecutableStatisticsKHR vkGetPipelineExecutableStatisticsKHR = nullptr;
 

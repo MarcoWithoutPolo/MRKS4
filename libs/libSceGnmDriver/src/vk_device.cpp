@@ -99,7 +99,7 @@ std::unique_ptr<Device> create() {
     VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     std::vector<const char*> extensions;
-    bool host_import = false, statistics = false;
+    bool host_import = false, statistics = false, feedback = false, unified_layouts = false;
     {
         uint32_t n = 0;
         d->vkEnumerateDeviceExtensionProperties(d->gpu, nullptr, &n, nullptr);
@@ -111,6 +111,8 @@ std::unique_ptr<Device> create() {
                 sub.pNext = &host;
                 host_import = true;
             }
+            if (std::strcmp(e.extensionName, VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME) == 0) feedback = true;
+            if (std::strcmp(e.extensionName, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) == 0) unified_layouts = true;
             if (std::strcmp(e.extensionName, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0 && std::getenv("PS4RL_GPU_PROFILE") != nullptr) {
                 extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
                 statistics = true;
@@ -156,6 +158,23 @@ std::unique_ptr<Device> create() {
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
     executables.pipelineExecutableInfo = VK_TRUE;
     if (statistics) dci.pNext = &executables;
+    // Feedback loops (see the header). Targets stay in the GENERAL layout, which the unified
+    // image layouts extension makes valid for them where the driver has it.
+    VkPhysicalDeviceAttachmentFeedbackLoopLayoutFeaturesEXT loops{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_FEATURES_EXT};
+    loops.attachmentFeedbackLoopLayout = VK_TRUE;
+    VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unified{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR};
+    unified.unifiedImageLayouts = VK_TRUE;
+    if (feedback) {
+        extensions.push_back(VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME);
+        loops.pNext = const_cast<void*>(dci.pNext);
+        dci.pNext = &loops;
+        d->feedback_loops = true;
+        if (unified_layouts) {
+            extensions.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
+            unified.pNext = const_cast<void*>(dci.pNext);
+            dci.pNext = &unified;
+        }
+    }
     dci.pEnabledFeatures = &enabled;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
