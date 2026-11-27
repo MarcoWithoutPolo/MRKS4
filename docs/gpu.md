@@ -244,6 +244,12 @@ First version:
   component type (float as uint and back); render and depth targets are sampled through 2D or
   one-slice 2D-array views; anything else binds a 1x1 placeholder of the right view kind and
   component type (magenta; depth 1.0 for compares). Image loads out of range read 0.
+- **Scissors**: a draw is clipped to the intersection of PA_SC_SCREEN_SCISSOR, the window and
+  generic scissors (moved by PA_SC_WINDOW_OFFSET unless their WINDOW_OFFSET_DISABLE bit is set)
+  and, with PA_SC_MODE_CNTL_0 VPORT_SCISSOR_ENABLE, viewport 0's (`scissor_rect` in
+  `ps4/gnm_raster.h`); a rectangle never programmed (bottom-right 0) is left out. The test
+  title clips its scrolling menu lists this way; drawn to the whole target they ran over the
+  panel's title and out of its frame.
 - **Feedback**: a colour target the pixel shader does not export to is left out of the draw
   (the GPU does not write it). A draw sampling a target it writes samples the target itself
   where the device has VK_EXT_attachment_feedback_loop_layout (the pipeline is made with the

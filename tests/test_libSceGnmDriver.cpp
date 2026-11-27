@@ -600,4 +600,41 @@ TEST_CASE(indirect_quad_lists_become_indexed_triangle_draws) {
     CHECK_EQ(out[2], 0u);
 }
 
+TEST_CASE(scissors_are_intersected_within_the_target) {
+    // Screen 0..1920 x 0..1080, a generic scissor around a menu panel, the others not programmed.
+    const uint32_t screen[2] = {0, (1080u << 16) | 1920u}, none[2] = {0, 0};
+    const uint32_t panel[2] = {(100u << 16) | 330u | 0x80000000u, (1000u << 16) | 1090u};
+    auto r = ps4::gnm::scissor_rect(screen, 0, none, panel, none, 0, 1920, 1080);  // scissor_rect
+    CHECK_EQ(r.x0, 330);
+    CHECK_EQ(r.y0, 100);
+    CHECK_EQ(r.x1, 1090);
+    CHECK_EQ(r.y1, 1000);
+    CHECK(!r.empty());
+    // Nothing programmed: the whole target.
+    r = ps4::gnm::scissor_rect(none, 0, none, none, none, 0, 1920, 1080);
+    CHECK_EQ(r.x0, 0);
+    CHECK_EQ(r.x1, 1920);
+    CHECK_EQ(r.y1, 1080);
+    // The window offset moves a rectangle unless its TL says not to (bit 31).
+    const uint32_t offset = (20u << 16) | 10u;
+    const uint32_t moved[2] = {(100u << 16) | 330u, (1000u << 16) | 1090u};
+    r = ps4::gnm::scissor_rect(screen, offset, moved, none, none, 0, 1920, 1080);
+    CHECK_EQ(r.x0, 340);
+    CHECK_EQ(r.y0, 120);
+    CHECK_EQ(r.x1, 1100);
+    r = ps4::gnm::scissor_rect(screen, offset, panel, none, none, 0, 1920, 1080);
+    CHECK_EQ(r.x0, 330);
+    // The viewport scissor counts only with VPORT_SCISSOR_ENABLE; rectangles that miss each
+    // other leave nothing; the target bounds always hold.
+    const uint32_t corner[2] = {0x80000000u, (50u << 16) | 50u};
+    r = ps4::gnm::scissor_rect(screen, 0, none, panel, corner, 0, 1920, 1080);
+    CHECK(!r.empty());
+    r = ps4::gnm::scissor_rect(screen, 0, none, panel, corner, 2, 1920, 1080);
+    CHECK(r.empty());
+    const uint32_t wide[2] = {0, (16384u << 16) | 16384u};
+    r = ps4::gnm::scissor_rect(wide, 0, none, none, none, 0, 960, 540);
+    CHECK_EQ(r.x1, 960);
+    CHECK_EQ(r.y1, 540);
+}
+
 int main() { return tf::run_all(); }

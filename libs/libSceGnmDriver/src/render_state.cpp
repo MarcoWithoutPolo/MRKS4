@@ -38,6 +38,14 @@ RenderState decode_render_state(const std::vector<uint32_t>& regs) {
     s.ps_input_addr = regs[reg::kSpiPsInputAddr];
     s.screen_scissor[0] = regs[reg::kPaScScreenScissorTl];
     s.screen_scissor[1] = regs[reg::kPaScScreenScissorBr];
+    s.window_offset = regs[reg::kPaScWindowOffset];
+    s.window_scissor[0] = regs[reg::kPaScWindowScissorTl];
+    s.window_scissor[1] = regs[reg::kPaScWindowScissorBr];
+    s.generic_scissor[0] = regs[reg::kPaScGenericScissorTl];
+    s.generic_scissor[1] = regs[reg::kPaScGenericScissorBr];
+    s.vport_scissor[0] = regs[reg::kPaScVportScissor0Tl];
+    s.vport_scissor[1] = regs[reg::kPaScVportScissor0Br];
+    s.sc_mode_cntl_0 = regs[reg::kPaScModeCntl0];
     s.z_format = s.z_info & 3u;
     s.z_read = static_cast<uint64_t>(regs[reg::kDbZReadBase]) << 8;
     s.z_write = static_cast<uint64_t>(regs[reg::kDbZWriteBase]) << 8;

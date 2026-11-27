@@ -15,10 +15,55 @@
 // for fixed-point depth, and for float depth 2 ^ (e + NEG_NUM_DB_BITS) with e the exponent of
 // the polygon's largest depth.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace ps4::gnm {
+
+/// The pixels a draw may touch: [x0, x1) x [y0, y1) of the target (empty when x1 <= x0 or
+/// y1 <= y0).
+struct ScissorRect {
+    int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    bool empty() const { return x1 <= x0 || y1 <= y0; }
+};
+
+/// The rasteriser's scissors intersected, within a target of `width` x `height`.
+///
+/// Fields are from the Linux amdgpu header gfx_7_2_sh_mask.h (facts only):
+///   PA_SC_SCREEN_SCISSOR_TL / _BR: x [15:0], y [31:16] (signed), in target pixels.
+///   PA_SC_WINDOW_SCISSOR, PA_SC_GENERIC_SCISSOR and PA_SC_VPORT_SCISSOR_0, each TL / BR:
+///   x [14:0], y [30:16]; TL bit 31 WINDOW_OFFSET_DISABLE - without it PA_SC_WINDOW_OFFSET
+///   (x [15:0], y [31:16], signed) is added to the rectangle.
+///   PA_SC_MODE_CNTL_0 bit 1 VPORT_SCISSOR_ENABLE: the viewport scissor applies.
+/// Bottom-right corners are exclusive. Each argument is the register pair {TL, BR}.
+///
+/// A pair whose BR is 0 on an axis was never programmed (registers start at 0, and a title
+/// that wants nothing drawn does not draw): it is left out instead of clipping everything.
+inline ScissorRect scissor_rect(const uint32_t screen[2], uint32_t window_offset, const uint32_t window[2], const uint32_t generic[2],
+                                const uint32_t viewport[2], uint32_t mode_cntl_0, uint32_t width, uint32_t height) {
+    ScissorRect r{0, 0, static_cast<int32_t>(width), static_cast<int32_t>(height)};
+    auto clip = [&](int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+        r.x0 = std::max(r.x0, x0);
+        r.y0 = std::max(r.y0, y0);
+        r.x1 = std::min(r.x1, x1);
+        r.y1 = std::min(r.y1, y1);
+    };
+    auto s16 = [](uint32_t v) { return static_cast<int32_t>(static_cast<int16_t>(v & 0xFFFFu)); };
+    if ((screen[1] & 0xFFFFu) != 0 && (screen[1] >> 16) != 0) clip(s16(screen[0]), s16(screen[0] >> 16), s16(screen[1]), s16(screen[1] >> 16));
+    const int32_t ox = s16(window_offset), oy = s16(window_offset >> 16);
+    auto offset_pair = [&](const uint32_t pair[2]) {
+        const int32_t bx = static_cast<int32_t>(pair[1] & 0x7FFFu), by = static_cast<int32_t>((pair[1] >> 16) & 0x7FFFu);
+        if (bx == 0 || by == 0) return;
+        const bool offset = (pair[0] & 0x80000000u) == 0;
+        const int32_t dx = offset ? ox : 0, dy = offset ? oy : 0;
+        clip(static_cast<int32_t>(pair[0] & 0x7FFFu) + dx, static_cast<int32_t>((pair[0] >> 16) & 0x7FFFu) + dy, bx + dx, by + dy);
+    };
+    offset_pair(window);
+    offset_pair(generic);
+    if ((mode_cntl_0 & 2u) != 0) offset_pair(viewport);
+    return r;
+}
 
 struct RasterState {
     bool cull_front = false, cull_back = false;

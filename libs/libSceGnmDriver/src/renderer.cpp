@@ -2944,8 +2944,13 @@ struct Renderer::Impl {
             v.maxDepth = 1.0f;
         }
         if (v.width <= 0.0f) throw std::runtime_error("viewport with no width");
-        const VkRect2D scissor{{0, 0}, {w, h}};
-        if ((depth_clear || stencil_clear) && at.depth != VK_FORMAT_UNDEFINED) {
+        // The title's scissors (screen, window, generic, viewport), within the framebuffer.
+        const ScissorRect clip = scissor_rect(s.screen_scissor, s.window_offset, s.window_scissor, s.generic_scissor, s.vport_scissor,
+                                              s.sc_mode_cntl_0, w, h);
+        const VkRect2D scissor = clip.empty() ? VkRect2D{{0, 0}, {0, 0}}
+                                              : VkRect2D{{clip.x0, clip.y0},
+                                                         {static_cast<uint32_t>(clip.x1 - clip.x0), static_cast<uint32_t>(clip.y1 - clip.y0)}};
+        if ((depth_clear || stencil_clear) && at.depth != VK_FORMAT_UNDEFINED && !clip.empty()) {
             // DB_RENDER_CONTROL.DEPTH_CLEAR_ENABLE / STENCIL_CLEAR_ENABLE: the draw writes
             // DB_DEPTH_CLEAR / DB_STENCIL_CLEAR.
             VkClearAttachment ca{};

@@ -21,6 +21,7 @@ inline constexpr uint32_t kPaScWindowOffset = 0xA080, kPaScWindowScissorTl = 0xA
 inline constexpr uint32_t kCbTargetMask = 0xA08E, kCbShaderMask = 0xA08F;
 inline constexpr uint32_t kPaScGenericScissorTl = 0xA090, kPaScGenericScissorBr = 0xA091;
 inline constexpr uint32_t kPaScVportScissor0Tl = 0xA094, kPaScVportScissor0Br = 0xA095;
+inline constexpr uint32_t kPaScModeCntl0 = 0xA292;
 inline constexpr uint32_t kCbBlendRed = 0xA105;  // + GREEN, BLUE, ALPHA
 inline constexpr uint32_t kPaClVportXscale = 0xA10F;  // XSCALE, XOFFSET, YSCALE, YOFFSET, ZSCALE, ZOFFSET
 inline constexpr uint32_t kSpiVsOutConfig = 0xA1B1, kSpiPsInputEna = 0xA1B3, kSpiPsInputAddr = 0xA1B4;
@@ -65,6 +66,9 @@ struct RenderState {
     uint32_t col_format = 0;   // SPI_SHADER_COL_FORMAT
     uint32_t ps_input_ena = 0, ps_input_addr = 0;  // SPI_PS_INPUT_ENA / _ADDR
     uint32_t screen_scissor[2] = {};  // TL, BR
+    // PA_SC_WINDOW_OFFSET, the window, generic and viewport 0 scissors (TL, BR) and
+    // PA_SC_MODE_CNTL_0 (see scissor_rect in ps4/gnm_raster.h).
+    uint32_t window_offset = 0, window_scissor[2] = {}, generic_scissor[2] = {}, vport_scissor[2] = {}, sc_mode_cntl_0 = 0;
     // Depth: DB_Z_INFO FORMAT [1:0] (Z_16 1, Z_24 2, Z_32_FLOAT 3), bases << 8, DB_DEPTH_SIZE
     // PITCH_TILE_MAX [10:0] and HEIGHT_TILE_MAX [21:11] in 8-pixel units.
     uint32_t z_format = 0;
