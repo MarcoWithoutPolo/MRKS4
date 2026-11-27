@@ -316,9 +316,9 @@ First version:
   part of up to 64 MiB; recording waits for an old submission when the part it needs is still
   in use or its slot comes round again.
 - **Video-memory copies of read-only buffers**: imported guest memory is host memory the GPU
-  reads over the bus (draws ran about half as fast from it). A buffer binding the shader only
-  reads (`ShaderBinding::written` false) of up to 4 MiB is copied into a device-local cache
-  of the submission (64 MiB per slot) by the GPU, in a prologue command buffer submitted ahead
+  reads over the bus (draws ran about half as fast from it). A vertex shader's buffer binding it
+  only reads (`ShaderBinding::written` false) of up to 4 MiB is copied into a device-local cache
+  of the submission (up to 64 MiB of a shared 512 MiB) by the GPU, in a prologue command buffer submitted ahead
   of the submission's commands, and bound from there; copies are batched per source buffer.
   The copy is of the memory as it is when the work is recorded, which is final: the title
   writes before it submits and does not touch the memory until the GPU signals. Memory the GPU
@@ -327,7 +327,9 @@ First version:
   Upload rings (constants) are in host-writable video memory when the device has at least
   1 GiB of it (resizable BAR; `PS4RL_RING_IN_HOST=1` keeps them in host memory).
   `PS4RL_NO_BUFFER_CACHE=1` turns the copies off for comparisons. Test title: GPU time -24%,
-  about 16 -> 18 fps.
+  about 16 -> 18 fps. Pixel and compute shaders read their buffers in place: copying their
+  constant buffers as well (about 600 MiB a second, a cache lookup per binding on the command
+  processor's thread) held the test title's open areas at 7 frames a second; in place, 18.
 - **Compute**: dispatches (direct and indirect, every queue) run as Vulkan compute pipelines.
   The translator maps COMPUTE_PGM_RSRC2's group ids, TG_SIZE and thread ids to WorkgroupId /
   LocalInvocationId, LDS to Workgroup memory (LDS_SIZE x 128 dwords), S_BARRIER to a workgroup

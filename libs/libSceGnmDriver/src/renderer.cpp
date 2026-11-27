@@ -2096,10 +2096,11 @@ struct Renderer::Impl {
                         // offset word in the constants block).
                         bytes = std::min<uint64_t>(bytes, d.properties.limits.maxStorageBufferRange & ~uint64_t{3});
                         Span span = guest_span(base, &bytes);
-                        if (buffer_cache && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !gpu_write_pending(base, bytes)) {
-                            // Read-only: a video-memory copy. It starts at the base, so a base that is
-                            // not dword-aligned in memory is in the copy, and dword loads from it do
-                            // not straddle two words.
+                        if (buffer_cache && stage == VK_SHADER_STAGE_VERTEX_BIT && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !gpu_write_pending(base, bytes)) {
+                            // Read-only vertex data: a video-memory copy. It starts at the base, so a
+                            // base that is not dword-aligned in memory is in the copy, and dword loads
+                            // from it do not straddle two words. (Pixel and compute shaders read their
+                            // buffers in place: copying their constant buffers cost more than it saved.)
                             Span copy;
                             if (buffer_copy(span, (bytes + 3) & ~VkDeviceSize{3}, &copy)) span = copy;
                         } else if (b.written) {
