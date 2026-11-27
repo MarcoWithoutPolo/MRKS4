@@ -230,6 +230,12 @@ uint64_t surface_bytes(const Params& p) {
     return uint64_t{p.pitch} * p.height * E * p.samples * thickness(p.array_mode);
 }
 
+bool uniform(const uint8_t* src, uint64_t bytes, uint32_t element_bytes) {
+    if (element_bytes == 0) throw std::invalid_argument("tiling: elements of 0 bytes");
+    // Equal to itself one element on: every element equals the one before it.
+    return bytes <= element_bytes || std::memcmp(src, src + element_bytes, bytes - element_bytes) == 0;
+}
+
 void detile(const Params& p, const uint8_t* src, uint64_t src_bytes, uint32_t width, uint32_t height, std::vector<uint8_t>& out) {
     const uint32_t E = p.element_bytes;
     out.resize(std::size_t{width} * height * E);

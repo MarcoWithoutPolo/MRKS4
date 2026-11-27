@@ -96,7 +96,10 @@ treat them as ordinary instructions.
 - **Fetch shaders.** PS4 vertex shaders begin with `S_SWAPPC_B64 s[0:1], s[0:1]`, calling a fetch
   program (address in user data) that loads the vertex attributes and returns with
   `S_SETPC_B64`. The draw decodes it and the translator inlines it; the cache key holds both.
-- **Inputs / outputs.** Vertex shaders: v0 = vertex index, `exp pos0` = Position, `exp paramN` =
+- **Inputs / outputs.** Vertex shaders: v0 = vertex index, v3 = instance index (71 of the test
+  title's vertex programs load each copy's transform from a buffer by it; without it every
+  instance of a model was drawn on top of the first, so tanks, cranes, fences and trees were
+  missing), `exp pos0` = Position, `exp paramN` =
   location N. Pixel shaders: V_INTERP of attribute N reads the location SPI_PS_INPUT_CNTL_N's
   OFFSET [4:0] names - or, with OFFSET bit 5, no vertex output at all: the attribute is then the
   constant DEFAULT_VAL [9:8] names ((0,0,0,0), (0,0,0,1), (1,1,1,0), (1,1,1,1)) and the shader
@@ -201,7 +204,11 @@ First version:
   frames our decoder writes) is uploaded row by row by its pitch, once per submission; a 1D-thin
   T# (tiling index 13) is untiled on the CPU with `include/ps4/gcn_tiling.h` (written from
   docs/gpu/tiling.md only) and kept; a sample of 64 words of its memory, checked once per
-  submission, re-reads it when the title streams another texture into the same memory.
+  submission, re-reads it when the title streams another texture into the same memory. A texture in a layout not read yet
+  (the macro-tiled indices) is rendered when its memory is one element repeated: tiling only
+  moves elements, so it is that element everywhere whatever the layout (`gcn::tiling::uniform`;
+  looked at when the sample of its memory changes). The test title samples a zeroed 4-slice R8
+  array nothing ever fills; the magenta stand-in read 1 there.
   Textures may hold 40% of the largest device-local heap (`PS4RL_TEXTURE_BUDGET_MB` overrides)
   and images 3/4 of the driver's allocation limit; past either, the least recently bound
   textures are freed (after the submissions that used them finish). A render or depth target
@@ -288,10 +295,11 @@ First version:
   disassemble it).
   `PS4RL_TRACE_READERS=<hex address>` names each program that samples or loads the image there
   (with the T#'s formats). Together they find the pass that misdraws.
-  `PS4RL_TRACE_PROGRAM=<hash>` lists what one program is given: each image binding (address,
-  extent, formats, tiling index, type and what was bound - a target, an uploaded texture or the
-  reason for a stand-in; again when the outcome changes) and the first 96 dwords of each
-  buffer. `PS4RL_TRACE_FRAME=<n>` lists frame n's passes in order: each run of draws with the
+  `PS4RL_TRACE_PROGRAM=<hash>[,<hash>...]` lists what those programs are given: each image
+  binding (address, extent, formats, tiling index, type, what was bound - a target, an uploaded
+  texture or the reason for a stand-in; again when the outcome changes - and the first bytes of
+  its memory, all 512 of a texture no larger than 8 x 8), each buffer (stride, records, formats
+  and its first 96 dwords) and each sampler's four words. `PS4RL_TRACE_FRAME=<n>` lists frame n's passes in order: each run of draws with the
   same shaders and first colour target, with its draw count and render state, and each run of a
   compute program - the order to pick `PS4RL_DUMP_TARGETS_BEFORE` programs from.
   `PS4RL_DUMP_TARGETS_WHITE=<value>` shows four-channel float targets with that value as
@@ -299,6 +307,12 @@ First version:
   leave the image black. Float targets are scaled from black to white over the range in their file name
   (`_range<lo>..<hi>`). Dumps are in memory order: a SWAP_ALT target (such as the
   display buffers) shows red and blue exchanged.
+- **Buffer range checking is not done.** The GPU returns 0 for a load outside a buffer (index
+  >= NUM_RECORDS, or the offset past the size without a stride) and drops such stores (ISA
+  8.1.5.3); here they reach whatever memory lies beyond. Checking each access in the shader
+  (OpArrayLength, the buffer being bound with its extent) was measured at 22 % of the test
+  title's frame rate and changed nothing visible in it, so it was left out; robust buffer
+  access in the device (VK_EXT_robustness2) is the way to add it.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_PROFILE=1` samples the command processors' threads (graphics, compute
   queues, flip, fence completion) every millisecond and adds, per thread, the functions most

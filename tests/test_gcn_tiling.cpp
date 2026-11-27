@@ -193,4 +193,25 @@ TEST_CASE(tiling_surface_and_detile_are_one_to_one) {
     CHECK_THROWS_WITH(t::detile(p, tiled.data(), 16, 256, 128, linear), "outside");
 }
 
+TEST_CASE(uniform_memory_is_one_element_repeated) {
+    // Any tile mode gives the same image for it, so it needs no layout.
+    std::vector<uint8_t> zeros(4096, 0);
+    CHECK(t::uniform(zeros.data(), zeros.size(), 1));
+    CHECK(t::uniform(zeros.data(), zeros.size(), 16));
+    zeros[4095] = 1;  // one byte differs, at the very end
+    CHECK(!t::uniform(zeros.data(), zeros.size(), 1));
+    CHECK(!t::uniform(zeros.data(), zeros.size(), 16));
+    // Four-byte elements 01 02 03 04 repeated: uniform as dwords, not as bytes or words.
+    std::vector<uint8_t> texels(4096);
+    for (std::size_t i = 0; i < texels.size(); ++i) texels[i] = static_cast<uint8_t>(i % 4 + 1);
+    CHECK(t::uniform(texels.data(), texels.size(), 4));
+    CHECK(t::uniform(texels.data(), texels.size(), 8));
+    CHECK(!t::uniform(texels.data(), texels.size(), 1));
+    CHECK(!t::uniform(texels.data(), texels.size(), 2));
+    texels[2048] = 9;  // the first byte of an element in the middle
+    CHECK(!t::uniform(texels.data(), texels.size(), 4));
+    CHECK(t::uniform(texels.data(), 4, 4));  // a single element
+    CHECK_THROWS_WITH(t::uniform(texels.data(), 4, 0), "0 bytes");
+}
+
 int main() { return tf::run_all(); }

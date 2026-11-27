@@ -69,4 +69,9 @@ PS4_API void detile(const Params& p, const uint8_t* src, uint64_t src_bytes, uin
 /// Bytes a tiled 2D surface (one slice, one sample) spans from its base.
 PS4_API uint64_t surface_bytes(const Params& p);
 
+/// Whether `bytes` of memory hold one element of `element_bytes` repeated. Tiling only moves
+/// elements, so such a surface is that element everywhere in any tile mode: it can be read
+/// without knowing its layout (a zeroed surface a title samples without filling it).
+PS4_API bool uniform(const uint8_t* src, uint64_t bytes, uint32_t element_bytes);
+
 }  // namespace ps4::gcn::tiling

@@ -2455,6 +2455,12 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         m_.decorate(vertex_index_, spv::DecorationBuiltIn, {spv::BuiltInVertexIndex});
         interface_.push_back(vertex_index_);
         write_vgpr(0, to_u(m_.op(spv::OpLoad, i32_, {vertex_index_})));
+        // v3: the instance index (programs load per-instance data, such as each copy's
+        // transform, by it). Draws start at instance 0, so InstanceIndex is the instance.
+        const uint32_t instance = m_.variable(m_.type_pointer(spv::StorageClassInput, i32_), spv::StorageClassInput);
+        m_.decorate(instance, spv::DecorationBuiltIn, {spv::BuiltInInstanceIndex});
+        interface_.push_back(instance);
+        write_vgpr(3, to_u(m_.op(spv::OpLoad, i32_, {instance})));
     }
     if (opt_.kind == ShaderKind::Pixel && (opt_.ps_input_addr & 0xFF00u) != 0) {
         // The rasterizer's values in v0 and up, in SPI_PS_INPUT_ADDR bit order (see the option).

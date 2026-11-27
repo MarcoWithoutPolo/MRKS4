@@ -787,3 +787,18 @@ TEST_CASE(pixel_shaders_start_with_the_rasterizers_values) {
     CHECK(has_opcode(position.spirv, 109));  // OpConvertFToU: the fixed-point position
     check_valid(position, "ps_rasterizer_position");
 }
+
+TEST_CASE(vertex_shaders_start_with_the_vertex_and_instance_index) {
+    // v0 is the vertex index and v3 the instance index: programs load per-instance data (each
+    // copy's transform) by it. exp pos0, v0, v3, v3, v3.
+    std::vector<uint32_t> w = exp(12, 0xF, false, true, {0, 3, 3, 3});
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Vertex);
+    CHECK(has_builtin(t.spirv, 42));  // VertexIndex
+    CHECK(has_builtin(t.spirv, 43));  // InstanceIndex
+    check_valid(t, "vs_instance_index");
+    // Pixel shaders have neither.
+    std::vector<uint32_t> p = exp(0, 0xF, false, true, {0, 0, 0, 0});
+    p.push_back(kEndpgm);
+    CHECK(!has_builtin(translate_words(p, gcn::ShaderKind::Pixel).spirv, 43));
+}

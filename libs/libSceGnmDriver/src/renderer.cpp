@@ -283,18 +283,27 @@ long& trace_textures_budget() {
 bool trace_textures_on() { return trace_textures_budget() > 0; }
 bool trace_textures() { return trace_textures_budget() > 0 && trace_textures_budget()-- > 0; }
 
-// PS4RL_TRACE_PROGRAM=<hash>: that program's image bindings (each binding, address and outcome
-// once).
+// PS4RL_TRACE_PROGRAM=<hash>[,<hash>...]: those programs' image bindings (each binding, address
+// and outcome once) and buffers.
 bool traced_program(uint64_t program) {
-    static const uint64_t watched = [] {
-        const char* v = std::getenv("PS4RL_TRACE_PROGRAM");
-        return v != nullptr ? std::strtoull(v, nullptr, 16) : 0ull;
+    static const std::set<uint64_t> watched = [] {
+        std::set<uint64_t> out;
+        if (const char* v = std::getenv("PS4RL_TRACE_PROGRAM")) {
+            for (const char* at = v; *at != '\0';) {
+                char* end = nullptr;
+                const uint64_t h = std::strtoull(at, &end, 16);
+                if (end == at) break;
+                out.insert(h);
+                at = *end == ',' ? end + 1 : end;
+            }
+        }
+        return out;
     }();
-    return watched != 0 && program == watched;
+    return !watched.empty() && watched.count(program) != 0;
 }
-bool trace_program(std::size_t binding, uint64_t base, const std::string& outcome) {
-    static auto& seen = *new std::set<std::tuple<std::size_t, uint64_t, std::string>>();
-    return seen.size() < 256 && seen.insert({binding, base, outcome}).second;
+bool trace_program(uint64_t program, std::size_t binding, uint64_t base, const std::string& outcome) {
+    static auto& seen = *new std::set<std::tuple<uint64_t, std::size_t, uint64_t, std::string>>();
+    return seen.size() < 1024 && seen.insert({program, binding, base, outcome}).second;
 }
 
 // PS4RL_DUMP_TEXTURES=<dir>: the raw memory of the first 64 distinct non-linear textures, as
@@ -419,6 +428,10 @@ struct Renderer::Impl {
         uint64_t used = 0;         // submission it was last bound in
         uint64_t fingerprint = 0;  // of its guest memory when read (tiled textures)
         uint64_t source_bytes = 0;
+        // A layout not read yet: whether its memory is one element repeated (then it is that
+        // element in any layout), as of submission `checked`.
+        bool uniform = false;
+        uint64_t checked = ~0ull;
     };
     // Objects the GPU may still use: destroyed once the submission they were last recorded in
     // has finished (submissions finish in order).
@@ -490,14 +503,17 @@ struct Renderer::Impl {
 
     // A texture from guest memory: level 0 of each slice or face, slices one after another.
     // Tiling index 8 is linear (rows of `pitch` elements); 13 is 1D thin (docs/gpu/tiling.md
-    // section 9.1, untiled on the CPU). `w` is the T#: width [77:64] + 1, height [91:78] + 1,
+    // section 9.1, untiled on the CPU). The other indices are layouts not read yet (macro-tiled:
+    // the PS4's tile tables are unknown, the specification's 15.9); such a texture is rendered
+    // when its memory is one element repeated - the same image in any layout (surfaces a title
+    // samples without filling them: zeros) - and refused otherwise. `w` is the T#: width [77:64] + 1, height [91:78] + 1,
     // depth [140:128] + 1 (3D depth, or array slices), pitch [154:141] + 1, data format
     // [57:52], number format [61:58], tiling index [116:120].
     VkImageView texture(uint64_t base, const uint32_t w[8], gcn::ImageView vt) {
         const uint32_t width = (w[2] & 0x3FFFu) + 1, pitch = ((w[4] >> 13) & 0x3FFFu) + 1;
         const uint32_t dfmt = (w[1] >> 20) & 0x3Fu, nfmt = (w[1] >> 26) & 0xFu, tile = (w[3] >> 20) & 0x1Fu;
         const uint32_t depth_field = (w[4] & 0x1FFFu) + 1;
-        if (tile != 8 && tile != 13) throw std::runtime_error("texture tiling index " + std::to_string(tile) + " is not rendered yet");
+        const bool known = tile == 8 || tile == 13;
         const TexFormat tf = texture_format(dfmt, nfmt);
         if (pitch < width) throw std::runtime_error("texture pitch below its width");
         const bool one_d = vt == gcn::ImageView::D1 || vt == gcn::ImageView::D1Array;
@@ -515,6 +531,27 @@ struct Renderer::Impl {
         auto& t = textures[{base, width, height, static_cast<uint32_t>(tf.format), pitch,
                             tile | (static_cast<uint32_t>(vt) << 8) | (slices << 12)}];
         t.used = epoch;  // (before evicting: the new entry stays)
+        // Elements: texels, or 4x4 blocks.
+        const uint32_t ew = (width + tf.block - 1) / tf.block, eh = (height + tf.block - 1) / tf.block;
+        const uint32_t ep = (pitch + tf.block - 1) / tf.block;
+        if (!known) {
+            // Looked at once per submission: the whole surface when the sample of its memory
+            // changed. The surface is taken as rows of the pitch, padded to 256 rows a slice
+            // (no macro tile is taller); memory past it that differs only refuses the texture.
+            if (t.checked != epoch) {
+                t.checked = epoch;
+                const uint64_t bytes = uint64_t{ep} * ((eh + 255) & ~255u) * tf.element_bytes * slices;
+                const bool readable = guest_readable(base, bytes);
+                const uint64_t print = readable ? fingerprint(base, bytes) : 0;
+                if (!readable || bytes != t.source_bytes || print != t.fingerprint) {
+                    t.uniform = readable && gcn::tiling::uniform(reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base)), bytes, tf.element_bytes);
+                    t.source_bytes = bytes;
+                    t.fingerprint = print;
+                    t.epoch = ~0ull;  // read again
+                }
+            }
+            if (!t.uniform) throw std::runtime_error("tiling index " + std::to_string(tile) + " (not a target drawn here)");
+        }
         if (t.image == VK_NULL_HANDLE) {
             evict_textures();
             t.image = make_image_ex(tf.format, width, height, depth, layers, vt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
@@ -524,7 +561,11 @@ struct Renderer::Impl {
         }
         const bool linear = tile == 8;
         if (t.epoch == epoch) return t.view;
-        if (!linear && t.epoch != ~0ull) {
+        if (!known && t.epoch != ~0ull) {  // (checked above)
+            t.epoch = epoch;
+            return t.view;
+        }
+        if (known && !linear && t.epoch != ~0ull) {
             // Tiled textures are kept, but a title may stream another texture of the same
             // shape into the same memory: a sample of the memory, checked once per
             // submission, tells (writes that miss every sampled byte are not seen).
@@ -534,13 +575,16 @@ struct Renderer::Impl {
             }
             ++stats.reloaded_textures;
         }
-        // Elements: texels, or 4x4 blocks.
-        const uint32_t ew = (width + tf.block - 1) / tf.block, eh = (height + tf.block - 1) / tf.block;
-        const uint32_t ep = (pitch + tf.block - 1) / tf.block;
         VkDeviceSize at;
         uint64_t slice_bytes;  // in the ring
         uint32_t row_elements;
-        if (linear) {
+        if (!known) {  // one slice of the repeated element, copied to every slice
+            slice_bytes = uint64_t{ew} * eh * tf.element_bytes;
+            at = alloc(slice_bytes);
+            const auto* element = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base));
+            for (uint64_t k = 0; k < slice_bytes; k += tf.element_bytes) std::memcpy(ring_ptr + at + k, element, tf.element_bytes);
+            row_elements = ew;
+        } else if (linear) {
             slice_bytes = uint64_t{ep} * eh * tf.element_bytes;
             at = upload_guest(base, slice_bytes * slices);
             row_elements = ep;
@@ -572,7 +616,7 @@ struct Renderer::Impl {
         for (uint32_t i = 0; i < slices; ++i) {
             VkBufferImageCopy& copy = copies[i];
             copy = {};
-            copy.bufferOffset = at + i * slice_bytes;
+            copy.bufferOffset = at + (known ? i * slice_bytes : 0);
             copy.bufferRowLength = row_elements * tf.block;  // in texels
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, layers > 1 ? i : 0, 1};
             copy.imageOffset = {0, 0, depth > 1 ? static_cast<int32_t>(i) : 0};
@@ -2153,7 +2197,7 @@ struct Renderer::Impl {
                     const uint32_t stride = (v[1] >> 16) & 0x3FFFu;
                     uint64_t bytes = stride != 0 ? uint64_t{stride} * v[2] : v[2];
                     bytes = (bytes + 3) & ~uint64_t{3};
-                    if (base != 0 && bytes != 0 && traced_program(st.program) && trace_program(i, base, "buffer")) {
+                    if (base != 0 && bytes != 0 && traced_program(st.program) && trace_program(st.program, i, base, "buffer")) {
                         std::string line;
                         char item[40];
                         for (uint64_t k = 0; k < std::min<uint64_t>(bytes / 4, 96); ++k) {
@@ -2166,9 +2210,12 @@ struct Renderer::Impl {
                             if (k % 4 != 0) std::snprintf(item, sizeof item, " %08x (%g)", word, static_cast<double>(f));
                             line += item;
                         }
-                        std::fprintf(stderr, "[ps4] program %016llx buffer %zu: 0x%llx, %llu bytes%s\n",
+                        // V#: stride [61:48], records (word 2), channel selects [107:96], number
+                        // format [110:108], data format [114:111].
+                        std::fprintf(stderr, "[ps4] program %016llx buffer %zu: 0x%llx, %llu bytes, stride %u, %u records, fmt %u num %u sel 0x%03x%s\n",
                                      static_cast<unsigned long long>(st.program), i, static_cast<unsigned long long>(base),
-                                     static_cast<unsigned long long>(bytes), line.c_str());
+                                     static_cast<unsigned long long>(bytes), stride, v[2], (v[3] >> 15) & 0xFu, (v[3] >> 12) & 7u,
+                                     v[3] & 0xFFFu, line.c_str());
                     }
                     if (base == 0 || bytes == 0) {  // an unbound buffer reads zeros
                         const VkDeviceSize at = alloc(16);
@@ -2273,7 +2320,7 @@ struct Renderer::Impl {
                         if (view == VK_NULL_HANDLE) why = "depth sampled by a draw that writes it (no copy of this kind)";
                     } else if (written) {
                         why = "sampled by a draw that writes it";
-                    } else if ((tile == 8 || tile == 13) && b.descriptor.size() >= 8 && !b.compare) {
+                    } else if (b.descriptor.size() >= 8 && !b.compare) {
                         uint32_t tw[8];
                         for (int k = 0; k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
                         try {
@@ -2300,15 +2347,22 @@ struct Renderer::Impl {
                     const std::string outcome = !traced && !trace_textures_on() ? std::string()
                                                 : !why.empty() ? why : rt != targets.end() ? "render target"
                                                 : dt != depth_targets.end() ? "depth target" : "uploaded";
-                    if (traced ? trace_program(i, base, outcome) : trace_textures()) {
+                    if (traced ? trace_program(st.program, i, base, outcome) : trace_textures()) {
                         // T#: width [77:64] + 1, height [91:78] + 1, data format [57:52], tiling
                         // index [120:116], type [127:124].
-                        std::fprintf(stderr, "[ps4] program %016llx image %zu: 0x%llx %ux%u fmt %u num %u tile %u type %u -> %s (target 0x%llx)\n",
+                        // The first 16 bytes there (512 of a texture no larger than 8 x 8).
+                        char head[1032] = "?";
+                        const int shown = ((w2 & 0x3FFFu) < 8 && ((w2 >> 14) & 0x3FFFu) < 8) ? 512 : 16;
+                        if (guest_readable(base, static_cast<uint64_t>(shown))) {
+                            const auto* m = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base));
+                            for (int k = 0; k < shown; ++k) std::snprintf(head + 2 * k, 3, "%02x", m[k]);
+                        }
+                        std::fprintf(stderr, "[ps4] program %016llx image %zu: 0x%llx %ux%u fmt %u num %u tile %u type %u -> %s (target 0x%llx, memory %s)\n",
                                      static_cast<unsigned long long>(st.program), i, static_cast<unsigned long long>(base),
                                      (w2 & 0x3FFFu) + 1, ((w2 >> 14) & 0x3FFFu) + 1, (w1 >> 20) & 0x3Fu, (w1 >> 26) & 0xFu,
                                      (w3 >> 20) & 0x1Fu, w3 >> 28,
                                      outcome.c_str(),
-                                     static_cast<unsigned long long>(drawing_to.empty() ? 0 : drawing_to.front()));
+                                     static_cast<unsigned long long>(drawing_to.empty() ? 0 : drawing_to.front()), head);
                     }
                     images[i] = {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -2318,6 +2372,10 @@ struct Renderer::Impl {
                 case gcn::ShaderBinding::Kind::Sampler: {
                     uint32_t v[4];
                     for (int k = 0; k < 4; ++k) v[k] = source_value(st, b.descriptor[k]);
+                    if (traced_program(st.program) && trace_program(st.program, i, (uint64_t{v[0]} << 32) | v[2], "sampler")) {
+                        std::fprintf(stderr, "[ps4] program %016llx sampler %zu: %08x %08x %08x %08x\n",
+                                     static_cast<unsigned long long>(st.program), i, v[0], v[1], v[2], v[3]);
+                    }
                     images[i] = {sampler_for(v, b.compare), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
                     w.pImageInfo = &images[i];
