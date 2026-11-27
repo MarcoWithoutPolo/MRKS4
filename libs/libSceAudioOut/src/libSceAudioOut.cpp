@@ -2,13 +2,16 @@
 //
 // Ports queue PCM from the title; one mixer pulls every port, mixes them down to stereo and
 // feeds the host device (host_audio.cpp). sceAudioOutOutput blocks until the buffer passed
-// before it has been played, so a title pacing itself on audio runs at the real rate.
+// before it has gone to the device, whose buffer fills up when the title runs ahead: so a
+// title pacing itself on audio runs at the real rate. The device takes frames as they are
+// queued and only what is queued (mixable_frames), never padding a late buffer with silence.
 
 #include "ps4/libSceAudioOut.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -17,6 +20,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "host_audio.hpp"
 #include "ps4/libSceUserService.h"
@@ -33,6 +37,8 @@ struct Port {
     std::array<float, 8> gain{1, 1, 1, 1, 1, 1, 1, 1};
     std::deque<float> queue;  // interleaved stereo frames waiting to be played
     uint64_t played_frames = 0;
+    bool streamed = false;  // has queued frames
+    std::chrono::steady_clock::time_point last_queued;
 };
 
 std::atomic<bool> g_initialized{false};
@@ -88,6 +94,22 @@ void queue_samples(Port& port, const void* samples) {
         port.queue.push_back(l);
         port.queue.push_back(r);
     }
+    port.streamed = true;
+    port.last_queued = std::chrono::steady_clock::now();
+}
+
+/// What the device may take now (mixable_frames of the ports). Runs on the device thread.
+uint32_t available() {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<ao::PortFill> fills;
+    fills.reserve(g_ports.size());
+    for (const auto& [handle, port] : g_ports) {
+        const int64_t idle = port->streamed ? std::chrono::duration_cast<std::chrono::milliseconds>(now - port->last_queued).count()
+                                            : int64_t{1} << 40;
+        fills.push_back({static_cast<uint32_t>(port->queue.size() / 2), idle});
+    }
+    return ao::mixable_frames(fills.data(), fills.size());
 }
 
 /// Mixer: sums every port into `out` (frames of stereo), clamped. Runs on the device thread.
@@ -123,6 +145,15 @@ int32_t sceAudioOutInit() {
 
 bool is_initialized() { return g_initialized; }
 
+uint32_t mixable_frames(const PortFill* ports, std::size_t count) {
+    uint32_t streaming = UINT32_MAX, most = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        most = std::max(most, ports[i].queued_frames);
+        if (ports[i].idle_ms < kActiveMs) streaming = std::min(streaming, ports[i].queued_frames);
+    }
+    return streaming != UINT32_MAX ? streaming : most;
+}
+
 int32_t sceAudioOutOpen(int32_t user_id, int32_t type, int32_t index, uint32_t length, uint32_t frequency,
                         uint32_t param) {
     if (!g_initialized) return kErrorNotInit;
@@ -157,7 +188,7 @@ int32_t sceAudioOutOpen(int32_t user_id, int32_t type, int32_t index, uint32_t l
     g_ports.emplace(handle, std::move(port));
     if (g_device == nullptr) {
         guard.unlock();  // the device thread takes g_lock to pull
-        auto device = std::make_unique<audioout::HostAudio>(&pull);
+        auto device = std::make_unique<audioout::HostAudio>(&pull, &available);
         guard.lock();
         if (g_device == nullptr) g_device = std::move(device);
     }
@@ -197,6 +228,7 @@ int32_t sceAudioOutOutputs(const OutputParam* params, uint32_t count) {
         if (p == nullptr) return kErrorInvalidPort;  // closed while waiting
         if (params[i].samples != nullptr) queue_samples(*p, params[i].samples);
     }
+    if (g_device != nullptr) g_device->wake();
     return PS4_OK;
 }
 

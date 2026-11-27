@@ -6,6 +6,7 @@
 // Constants and error codes are SCE_AUDIO_OUT_* facts; 8-channel format values are the ones
 // titles pass.
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -54,6 +55,20 @@ PS4_API int32_t sceAudioOutOutputs(const OutputParam* params, uint32_t count);
 PS4_API int32_t sceAudioOutOutput(int32_t handle, const void* samples);
 /// Closes a port; closing the last one stops the device. kErrorInvalidPort.
 PS4_API int32_t sceAudioOutClose(int32_t handle);
+
+/// A port as the mixer sees it: the frames it has queued and how long ago it last queued any
+/// (a large value if never).
+struct PortFill {
+    uint32_t queued_frames;
+    int64_t idle_ms;
+};
+/// A port counts as streaming this long after it last queued frames.
+inline constexpr int64_t kActiveMs = 250;
+/// The frames the mixer can hand to the device without a gap: what every streaming port has
+/// queued, so ports stay aligned and one that is merely late is waited for (the device's
+/// buffer covers it) instead of being mixed as silence. Ports that stopped do not hold the
+/// others back; their remaining frames go out with the rest. 0 without ports.
+PS4_API uint32_t mixable_frames(const PortFill* ports, std::size_t count);
 
 /// Frames of `handle` played so far, and what drives playback (for tests and diagnostics).
 PS4_API uint64_t played_frames(int32_t handle);

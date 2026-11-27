@@ -79,6 +79,27 @@ TEST_CASE(sceAudioOutOutputs_paces_at_48kHz_and_mixes) {
     CHECK(ao::backend().empty());  // last port closed: device stopped
 }
 
+TEST_CASE(the_mixer_hands_over_only_what_every_streaming_port_has_queued) {
+    // One port streaming 1024-frame buffers: all of what it queued, and nothing while it is
+    // between buffers (the device's buffer covers that; silence is not mixed in).
+    const ao::PortFill one[] = {{1024, 3}};
+    CHECK_EQ(ao::mixable_frames(one, 1), 1024u);  // mixable_frames
+    const ao::PortFill between[] = {{0, 12}};
+    CHECK_EQ(ao::mixable_frames(between, 1), 0u);
+    // Two streaming ports stay aligned: the one that queued less sets the amount.
+    const ao::PortFill two[] = {{1024, 2}, {256, 5}};
+    CHECK_EQ(ao::mixable_frames(two, 2), 256u);
+    const ao::PortFill late[] = {{1024, 2}, {0, 40}};
+    CHECK_EQ(ao::mixable_frames(late, 2), 0u);
+    // A port that stopped (or never played) does not hold the other back, and what it still
+    // has queued goes out.
+    const ao::PortFill stopped[] = {{1024, 2}, {0, ao::kActiveMs}};
+    CHECK_EQ(ao::mixable_frames(stopped, 2), 1024u);
+    const ao::PortFill tail[] = {{0, 1000}, {300, 900}};
+    CHECK_EQ(ao::mixable_frames(tail, 2), 300u);
+    CHECK_EQ(ao::mixable_frames(nullptr, 0), 0u);
+}
+
 TEST_CASE(real_output_device_plays_or_falls_back_to_the_clock) {
     set_headless(false);
     const int32_t h = ao::sceAudioOutOpen(ao::kUserIdSystem, ao::kPortTypeBgm, 0, 256, 48000, ao::kFormatS16Stereo);

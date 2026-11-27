@@ -28,9 +28,33 @@ bool headless() {
     return v != nullptr && *v != '\0' && std::strcmp(v, "0") != 0;
 }
 
+// PS4RL_MUTE_AUDIO=1: the device plays silence (its timing unchanged), for unattended runs.
+bool muted() {
+    const char* v = std::getenv("PS4RL_MUTE_AUDIO");
+    return v != nullptr && *v != '\0' && std::strcmp(v, "0") != 0;
+}
+
+// PS4RL_DUMP_AUDIO=<file>: the frames handed to the device, as they are before muting: raw
+// 48 kHz stereo 32-bit floats, to look for gaps and clicks without listening.
+std::FILE* dump_file() {
+    static std::FILE* f = [] {
+        const char* v = std::getenv("PS4RL_DUMP_AUDIO");
+        return v != nullptr && *v != '\0' ? std::fopen(v, "wb") : nullptr;
+    }();
+    return f;
+}
+
+void played(float* data, uint32_t frames) {
+    if (std::FILE* f = dump_file()) {
+        std::fwrite(data, sizeof(float) * ps4::audioout::kHostChannels, frames, f);
+        std::fflush(f);
+    }
+    if (muted()) std::memset(data, 0, sizeof(float) * ps4::audioout::kHostChannels * frames);
+}
+
 }  // namespace
 
-HostAudio::HostAudio(Pull pull) : pull_(std::move(pull)) {
+HostAudio::HostAudio(Pull pull, Available available) : pull_(std::move(pull)), available_(std::move(available)) {
     std::mutex ready_lock;
     std::condition_variable ready_cv;
     bool ready = false;
@@ -73,6 +97,13 @@ HostAudio::~HostAudio() {
 }
 
 std::string HostAudio::backend() const { return backend_; }
+
+void HostAudio::wake() {
+#if defined(_WIN32)
+    const std::lock_guard<std::mutex> guard(wake_lock_);
+    if (wake_event_ != nullptr) SetEvent(static_cast<HANDLE>(wake_event_));
+#endif
+}
 
 void HostAudio::run_clock() {
     using clock = std::chrono::steady_clock;
@@ -141,7 +172,7 @@ void HostAudio::run_wasapi(const Announce& announce) {
     fmt.Samples.wValidBitsPerSample = 32;
     fmt.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
     fmt.SubFormat = kSubtypeIeeeFloat;
-    constexpr REFERENCE_TIME kBuffer100ns = 400000;  // 40 ms device buffer
+    constexpr REFERENCE_TIME kBuffer100ns = 600000;  // 60 ms device buffer: the cushion (see the header)
     check(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
                              AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                                  AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -160,17 +191,48 @@ void HostAudio::run_wasapi(const Announce& announce) {
     check(client->GetService(__uuidof(IAudioRenderClient), reinterpret_cast<void**>(render.out())), "GetService");
     check(client->Start(), "starting the stream");
 
+    // Frames arriving wake the loop as well as the device's own period.
+    HANDLE queued = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (queued == nullptr) throw std::runtime_error("CreateEvent failed");
+    {
+        const std::lock_guard<std::mutex> guard(wake_lock_);
+        wake_event_ = queued;
+    }
+    struct CloseQueued {
+        HostAudio* self;
+        HANDLE h;
+        ~CloseQueued() {
+            const std::lock_guard<std::mutex> guard(self->wake_lock_);
+            self->wake_event_ = nullptr;
+            CloseHandle(h);
+        }
+    } close_queued{this, queued};
+
     announce("WASAPI: default output device");
+    bool playing = false;  // frames were written since the buffer last ran dry
     while (!stop_) {
-        WaitForSingleObject(event, 100);
+        const HANDLE events[2] = {event, queued};
+        WaitForMultipleObjects(2, events, FALSE, 100);
         UINT32 padding = 0;
         if (FAILED(client->GetCurrentPadding(&padding))) break;  // device removed: stop playing
-        const UINT32 frames = buffer_frames - padding;
-        if (frames == 0) continue;
+        const UINT32 frames = std::min<UINT32>(buffer_frames - padding, available_());
+        if (frames == 0) {
+            if (padding == 0 && playing) {  // the device has nothing left: it plays silence
+                playing = false;
+                const uint64_t n = ++dry_runs_;
+                if ((n & (n - 1)) == 0) {  // 1, 2, 4, ...: said, but not for every one
+                    std::fprintf(stderr, "[ps4] audio: the output ran dry %llu time(s) (the title fell behind or stopped)\n",
+                                 static_cast<unsigned long long>(n));
+                }
+            }
+            continue;
+        }
         BYTE* data = nullptr;
         if (FAILED(render->GetBuffer(frames, &data))) break;
         pull_(reinterpret_cast<float*>(data), frames);
+        played(reinterpret_cast<float*>(data), frames);
         render->ReleaseBuffer(frames, 0);
+        playing = true;
     }
     client->Stop();
 }
