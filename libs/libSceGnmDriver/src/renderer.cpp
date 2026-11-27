@@ -273,12 +273,28 @@ void trace_reader(uint64_t address, uint64_t program, uint32_t word1) {
 }
 
 // PS4RL_TRACE_TEXTURES=<n>: the first n image bindings and render targets, for diagnosis.
-bool trace_textures() {
+long& trace_textures_budget() {
     static long budget = [] {
         const char* v = std::getenv("PS4RL_TRACE_TEXTURES");
         return v != nullptr ? std::strtol(v, nullptr, 10) : 0L;
     }();
-    return budget > 0 && budget-- > 0;
+    return budget;
+}
+bool trace_textures_on() { return trace_textures_budget() > 0; }
+bool trace_textures() { return trace_textures_budget() > 0 && trace_textures_budget()-- > 0; }
+
+// PS4RL_TRACE_PROGRAM=<hash>: that program's image bindings (each binding, address and outcome
+// once).
+bool traced_program(uint64_t program) {
+    static const uint64_t watched = [] {
+        const char* v = std::getenv("PS4RL_TRACE_PROGRAM");
+        return v != nullptr ? std::strtoull(v, nullptr, 16) : 0ull;
+    }();
+    return watched != 0 && program == watched;
+}
+bool trace_program(std::size_t binding, uint64_t base, const std::string& outcome) {
+    static auto& seen = *new std::set<std::tuple<std::size_t, uint64_t, std::string>>();
+    return seen.size() < 256 && seen.insert({binding, base, outcome}).second;
 }
 
 // PS4RL_DUMP_TEXTURES=<dir>: the raw memory of the first 64 distinct non-linear textures, as
@@ -1261,6 +1277,50 @@ struct Renderer::Impl {
         return pipe;
     }
 
+    // PS4RL_TRACE_FRAME=<n>: the passes of frame n (frames are counted by the display buffer
+    // read-backs) in order: each run of draws with the same shaders and first colour target, with
+    // its draw count and the render state of its first draw, and each run of one compute program.
+    long frames_read = 0;
+    uint64_t pass_a = 0, pass_b = 0, pass_target = 0, pass_draws = 0;
+    std::string pass_state;
+    static long traced_frame() {
+        static const long frame = [] {
+            const char* v = std::getenv("PS4RL_TRACE_FRAME");
+            return v != nullptr ? std::strtol(v, nullptr, 10) : -1L;
+        }();
+        return frame;
+    }
+    bool frame_traced() const { return traced_frame() >= 0 && frames_read == traced_frame(); }
+    void end_pass_trace() {
+        if (pass_draws == 0) return;
+        if (pass_b == 0 && pass_target == 0) {
+            std::fprintf(stderr, "[ps4] frame %ld: %llu dispatches of %016llx\n", traced_frame(),
+                         static_cast<unsigned long long>(pass_draws), static_cast<unsigned long long>(pass_a));
+        } else {
+            std::fprintf(stderr, "[ps4] frame %ld: %llu draws vs %016llx ps %016llx: %s\n", traced_frame(),
+                         static_cast<unsigned long long>(pass_draws), static_cast<unsigned long long>(pass_a),
+                         static_cast<unsigned long long>(pass_b), pass_state.c_str());
+        }
+        pass_draws = 0;
+    }
+    void trace_pass(uint64_t a, uint64_t b, uint64_t target, const RenderState* s) {
+        if (pass_draws != 0 && a == pass_a && b == pass_b && target == pass_target) {
+            ++pass_draws;
+            return;
+        }
+        end_pass_trace();
+        pass_a = a;
+        pass_b = b;
+        pass_target = target;
+        pass_draws = 1;
+        pass_state = s != nullptr ? describe(*s) : std::string();
+    }
+    void count_frame() {
+        if (traced_frame() < 0) return;
+        if (frame_traced()) end_pass_trace();
+        ++frames_read;
+    }
+
     // PS4RL_DUMP_TARGETS_BEFORE=<program hash> (with PS4RL_DUMP_TARGETS=<dir>): the targets as
     // they are when that program is about to run for the PS4RL_DUMP_TARGETS_AT-th time (900) -
     // mid-frame, before later passes reuse them (a G-buffer just before the lighting reads it).
@@ -1282,6 +1342,7 @@ struct Renderer::Impl {
     void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
         if (indirect == 0 && (x == 0 || y == 0 || z == 0)) return;
         dump_before(cs.program, 0);
+        if (frame_traced()) trace_pass(cs.program, 0, 0, nullptr);
         if (ring_used > kRingBytes / 2 || sets_used + 1 > kMaxSets) flush();
         begin();
         struct Guard {
@@ -2092,6 +2153,23 @@ struct Renderer::Impl {
                     const uint32_t stride = (v[1] >> 16) & 0x3FFFu;
                     uint64_t bytes = stride != 0 ? uint64_t{stride} * v[2] : v[2];
                     bytes = (bytes + 3) & ~uint64_t{3};
+                    if (base != 0 && bytes != 0 && traced_program(st.program) && trace_program(i, base, "buffer")) {
+                        std::string line;
+                        char item[40];
+                        for (uint64_t k = 0; k < std::min<uint64_t>(bytes / 4, 96); ++k) {
+                            uint32_t word;
+                            float f;
+                            std::memcpy(&word, reinterpret_cast<const uint8_t*>(base) + k * 4, 4);
+                            std::memcpy(&f, &word, 4);
+                            std::snprintf(item, sizeof item, k % 4 == 0 ? "\n    %02llx: %08x (%g)" : " %08x (%g)",
+                                          static_cast<unsigned long long>(k), word, static_cast<double>(f));
+                            if (k % 4 != 0) std::snprintf(item, sizeof item, " %08x (%g)", word, static_cast<double>(f));
+                            line += item;
+                        }
+                        std::fprintf(stderr, "[ps4] program %016llx buffer %zu: 0x%llx, %llu bytes%s\n",
+                                     static_cast<unsigned long long>(st.program), i, static_cast<unsigned long long>(base),
+                                     static_cast<unsigned long long>(bytes), line.c_str());
+                    }
                     if (base == 0 || bytes == 0) {  // an unbound buffer reads zeros
                         const VkDeviceSize at = alloc(16);
                         std::memset(ring_ptr + at, 0, 16);
@@ -2218,13 +2296,18 @@ struct Renderer::Impl {
                         dump_texture(base, w1, w2, w3, b.descriptor.size() >= 8 ? source_value(st, b.descriptor[4]) : 0);
                         view = placeholder_for(b.view, b.component, b.compare);
                     }
-                    if (trace_textures()) {
+                    const bool traced = traced_program(st.program);
+                    const std::string outcome = !traced && !trace_textures_on() ? std::string()
+                                                : !why.empty() ? why : rt != targets.end() ? "render target"
+                                                : dt != depth_targets.end() ? "depth target" : "uploaded";
+                    if (traced ? trace_program(i, base, outcome) : trace_textures()) {
                         // T#: width [77:64] + 1, height [91:78] + 1, data format [57:52], tiling
                         // index [120:116], type [127:124].
-                        std::fprintf(stderr, "[ps4] texture 0x%llx %ux%u fmt %u tile %u type %u -> %s (target 0x%llx)\n",
-                                     static_cast<unsigned long long>(base), (w2 & 0x3FFFu) + 1, ((w2 >> 14) & 0x3FFFu) + 1,
-                                     (w1 >> 20) & 0x3Fu, (w3 >> 20) & 0x1Fu, w3 >> 28,
-                                     view == placeholder_view ? "placeholder" : rt != targets.end() ? "render target" : "uploaded",
+                        std::fprintf(stderr, "[ps4] program %016llx image %zu: 0x%llx %ux%u fmt %u num %u tile %u type %u -> %s (target 0x%llx)\n",
+                                     static_cast<unsigned long long>(st.program), i, static_cast<unsigned long long>(base),
+                                     (w2 & 0x3FFFu) + 1, ((w2 >> 14) & 0x3FFFu) + 1, (w1 >> 20) & 0x3Fu, (w1 >> 26) & 0xFu,
+                                     (w3 >> 20) & 0x1Fu, w3 >> 28,
+                                     outcome.c_str(),
                                      static_cast<unsigned long long>(drawing_to.empty() ? 0 : drawing_to.front()));
                     }
                     images[i] = {VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
@@ -2266,6 +2349,7 @@ struct Renderer::Impl {
         if (!skipped.empty() && (skipped.count(p.vs.program) != 0 || skipped.count(p.ps.program) != 0)) return;
         dump_before(p.vs.program, p.ps.program);
         const RenderState s = decode_render_state(regs);
+        if (frame_traced()) trace_pass(p.vs.program, p.ps.program, s.targets[0].address, &s);
         // Colour targets the draw writes: a CB_TARGET_MASK nibble, a format and an address.
         Attachments at;
         std::vector<uint64_t> drawing_to;
@@ -2524,8 +2608,11 @@ struct Renderer::Impl {
         for (auto* map : {&targets, &depth_targets}) {
             for (auto& [address, t] : *map) {
                 uint32_t bytes = 0, channels = 0;
-                bool floats = false, halves = false;
+                bool floats = false, halves = false, words = false;
                 switch (t.format) {
+                    case VK_FORMAT_R16_UNORM: bytes = 2; channels = 1; words = true; break;
+                    case VK_FORMAT_R16G16_UNORM: bytes = 4; channels = 2; words = true; break;
+                    case VK_FORMAT_R16G16B16A16_UNORM: bytes = 8; channels = 4; words = true; break;
                     case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_R8G8B8A8_SNORM:
                     case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_A2B10G10R10_UNORM_PACK32: bytes = 4; channels = 4; break;
                     case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_UINT: bytes = 1; channels = 1; break;
@@ -2566,6 +2653,10 @@ struct Renderer::Impl {
                             uint16_t h;
                             std::memcpy(&h, p + 2 * c, 2);
                             x = half(h);
+                        } else if (words) {
+                            uint16_t h;
+                            std::memcpy(&h, p + 2 * c, 2);
+                            x = static_cast<float>(h) / 65535.0f;
                         } else if (floats) {
                             std::memcpy(&x, p + 4 * c, 4);
                         } else if (t.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
@@ -2593,13 +2684,23 @@ struct Renderer::Impl {
                     }
                     if (!(hi > lo)) hi = lo + 1.0f;
                 }
+                // PS4RL_DUMP_TARGETS_WHITE=<value>: float colour targets show that value as white,
+                // square-root encoded (HDR lighting, whose peaks would leave the rest black).
+                static const float white = [] {
+                    const char* w = std::getenv("PS4RL_DUMP_TARGETS_WHITE");
+                    return w != nullptr ? std::strtof(w, nullptr) : 0.0f;
+                }();
+                const bool toned = (floats || halves) && !t.depth && white > 0.0f && channels == 4;
+                if (toned) hi = white;
                 std::vector<uint32_t> rgba(n);
                 for (std::size_t i = 0; i < n; ++i) {
                     uint32_t px[4] = {0, 0, 0, 255};
                     for (uint32_t c = 0; c < channels && c < 4; ++c) {
                         float x = v[i * channels + c];
                         x = std::isfinite(x) ? (x - lo) / (hi - lo) : 1.0f;  // NaN / inf show white
-                        px[c] = static_cast<uint32_t>(std::clamp(x, 0.0f, 1.0f) * 255.0f + 0.5f);
+                        x = std::clamp(x, 0.0f, 1.0f);
+                        if (toned) x = std::sqrt(x);
+                        px[c] = static_cast<uint32_t>(x * 255.0f + 0.5f);
                     }
                     if (channels == 1) px[1] = px[2] = px[0];
                     if (channels == 4 && !t.depth) px[3] = 255;
@@ -2609,7 +2710,7 @@ struct Renderer::Impl {
                 // can be read back from the PNG.
                 char name[128];
                 char range[48] = "";
-                if (floats || halves) std::snprintf(range, sizeof range, "_range%g..%g", lo, hi);
+                if (floats || halves) std::snprintf(range, sizeof range, toned ? "_sqrt%g..%g" : "_range%g..%g", lo, hi);
                 std::snprintf(name, sizeof name, "%s_%llx_f%d_%ux%u%s.png", t.depth ? "depth" : "target",
                               static_cast<unsigned long long>(address), static_cast<int>(t.format), t.width, t.height, range);
                 write_png(dir + "/" + name, rgba, t.width, t.height);
@@ -2714,6 +2815,7 @@ struct Renderer::Impl {
     }
 
     bool read_target_async(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::function<void(std::vector<uint32_t>)> done) {
+        count_frame();
         const auto it = targets.find(address);
         if (it == targets.end()) return false;
         const Target& t = it->second;
@@ -2759,6 +2861,7 @@ struct Renderer::Impl {
     }
 
     bool read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba) {
+        count_frame();
         const auto it = targets.find(address);
         if (it == targets.end()) return false;
         const Target& t = it->second;

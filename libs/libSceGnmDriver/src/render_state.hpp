@@ -63,6 +63,7 @@ struct RenderState {
     uint32_t z_info = 0;
     uint32_t color_control = 0;
     uint32_t col_format = 0;   // SPI_SHADER_COL_FORMAT
+    uint32_t ps_input_ena = 0, ps_input_addr = 0;  // SPI_PS_INPUT_ENA / _ADDR
     uint32_t screen_scissor[2] = {};  // TL, BR
     // Depth: DB_Z_INFO FORMAT [1:0] (Z_16 1, Z_24 2, Z_32_FLOAT 3), bases << 8, DB_DEPTH_SIZE
     // PITCH_TILE_MAX [10:0] and HEIGHT_TILE_MAX [21:11] in 8-pixel units.

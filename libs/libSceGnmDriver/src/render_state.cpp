@@ -34,6 +34,8 @@ RenderState decode_render_state(const std::vector<uint32_t>& regs) {
     s.z_info = regs[reg::kDbZInfo];
     s.color_control = regs[reg::kCbColorControl];
     s.col_format = regs[reg::kSpiShaderColFormat];
+    s.ps_input_ena = regs[reg::kSpiPsInputEna];
+    s.ps_input_addr = regs[reg::kSpiPsInputAddr];
     s.screen_scissor[0] = regs[reg::kPaScScreenScissorTl];
     s.screen_scissor[1] = regs[reg::kPaScScreenScissorBr];
     s.z_format = s.z_info & 3u;
@@ -58,10 +60,10 @@ std::string describe(const RenderState& s) {
     char b[640];
     const ColorTarget& c = s.targets[0];
     std::snprintf(b, sizeof b,
-                  "prim 0x%x mask 0x%x rt0 0x%llx %ux%u fmt %u num %u swap %u tile %u blend 0x%08x col_fmt 0x%x "
+                  "prim 0x%x ps_in 0x%x/0x%x mask 0x%x rt0 0x%llx %ux%u fmt %u num %u swap %u tile %u blend 0x%08x col_fmt 0x%x "
                   "vp [%g %g %g %g %g %g] vte 0x%x mode 0x%x depth 0x%x z_info 0x%x color_ctl 0x%x "
                   "poly_offset fmt 0x%x clamp %g front %g %g back %g %g",
-                  s.primitive, s.target_mask, static_cast<unsigned long long>(c.address), c.pitch, c.height, c.format,
+                  s.primitive, s.ps_input_ena, s.ps_input_addr, s.target_mask, static_cast<unsigned long long>(c.address), c.pitch, c.height, c.format,
                   c.number, c.swap, c.tile_index, c.blend, s.col_format, s.viewport[0], s.viewport[1], s.viewport[2],
                   s.viewport[3], s.viewport[4], s.viewport[5], s.vte, s.mode, s.depth_control, s.z_info, s.color_control,
                   s.poly_offset_format, s.poly_offset[0], s.poly_offset[1], s.poly_offset[2], s.poly_offset[3], s.poly_offset[4]);

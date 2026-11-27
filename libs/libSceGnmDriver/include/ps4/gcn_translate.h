@@ -102,9 +102,24 @@ struct TranslateOptions {
     /// 2 (1, 1, 1, 0), 3 (1, 1, 1, 1).
     int8_t ps_input_default[32] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
                                    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    /// Pixel shaders: SPI_PS_INPUT_ADDR [15:0], the values the rasterizer loads into v0 and up
+    /// before the program runs, in bit order: perspective sample, center and centroid
+    /// barycentrics (bits 0-2, two registers each), the pull model (3, three registers), linear
+    /// sample, center and centroid barycentrics (4-6, two each), line stipple (7), the pixel's
+    /// position x, y, z and w as floats (8-11: the pixel centre, depth and view w), front face
+    /// (12: all ones or 0), ancillary (13), sample coverage (14) and the position in fixed point
+    /// (15: x [15:0], y [31:16]). Position, facing and coverage are provided; barycentrics are
+    /// not (V_INTERP_* reads interpolated inputs instead).
+    uint32_t ps_input_addr = 0;
     /// Pixel shaders: CB_COLORn_INFO.COMP_SWAP of each colour target. Render targets are kept in
     /// memory component order, so an export to a SWAP_ALT target writes (z, y, x, w).
     uint8_t mrt_swap[8] = {};
+    /// Pixel shaders: what a compressed export (two registers of packed 16-bit pairs) to each
+    /// colour target holds, from SPI_SHADER_COL_FORMAT (four bits a target): half floats unless
+    /// the format is UNORM16_ABGR (5: PackedUnorm) or SNORM16_ABGR (6: PackedSnorm), the pairs
+    /// V_CVT_PKNORM_U16 / _I16 make; UINT16_ABGR (7) and SINT16_ABGR (8) are PackedUint / PackedSint.
+    enum class Packed : uint8_t { Half, Unorm, Snorm, Uint, Sint };
+    Packed mrt_packed[8] = {};
     /// Pixel shaders: target 0 blends with a second source (CB_BLEND0_CONTROL factors 15-18,
     /// SRC1_*): the export to MRT 1 is that source, output location 0 index 1.
     bool dual_source = false;

@@ -160,6 +160,19 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
             options.mrt_swap[t] = static_cast<uint8_t>((regs[kCbColor0Info + t * 0xF] >> 11) & 3u);
             key.inputs.push_back(static_cast<int8_t>(options.mrt_swap[t]));
         }
+        if (!cs) {  // the values loaded into the pixel shader's first registers
+            options.ps_input_addr = regs[reg::kSpiPsInputAddr] & 0xFFFFu;
+            key.inputs.push_back(static_cast<int8_t>(options.ps_input_addr));
+            key.inputs.push_back(static_cast<int8_t>(options.ps_input_addr >> 8));
+        }
+        // SPI_SHADER_COL_FORMAT: four bits a target, the form its exports arrive in.
+        const uint32_t col_format = regs[reg::kSpiShaderColFormat];
+        for (uint32_t t = 0; t < 8; ++t) {
+            using Packed = gcn::TranslateOptions::Packed;
+            const uint32_t f = (col_format >> (4 * t)) & 0xFu;
+            options.mrt_packed[t] = f == 5 ? Packed::Unorm : f == 6 ? Packed::Snorm : f == 7 ? Packed::Uint : f == 8 ? Packed::Sint : Packed::Half;
+            key.inputs.push_back(static_cast<int8_t>(options.mrt_packed[t]));
+        }
         // CB_BLEND0_CONTROL: blending on (ENABLE [30]) with a SRC1_* factor (15-18) in COLOR_SRCBLEND
         // [4:0], COLOR_DESTBLEND [12:8], ALPHA_SRCBLEND [20:16] or ALPHA_DESTBLEND [28:24].
         const uint32_t blend0 = regs[kCbBlend0Control];

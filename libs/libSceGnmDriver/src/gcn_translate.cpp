@@ -2072,10 +2072,17 @@ void Translator::export_(const Instruction& in) {
     uint32_t c[4];
     auto vg = [&](unsigned r) { return m_.op(spv::OpLoad, u32_, {vgpr_var(r)}); };
     if (in.exp_compr) {
-        // Two registers, each holding two packed half floats.
+        // Two registers, each holding two packed 16-bit values: half floats, or what the
+        // target's SPI_SHADER_COL_FORMAT says (normalized integers, as V_CVT_PKNORM_* packs).
+        using Packed = TranslateOptions::Packed;
+        const Packed packed = opt_.kind == ShaderKind::Pixel && target <= 7 ? opt_.mrt_packed[target] : Packed::Half;
+        if (packed == Packed::Uint || packed == Packed::Sint) not_translated(in, "compressed export of 16-bit integers");
+        const GLSLstd450 unpack = packed == Packed::Unorm   ? GLSLstd450UnpackUnorm2x16
+                                  : packed == Packed::Snorm ? GLSLstd450UnpackSnorm2x16
+                                                            : GLSLstd450UnpackHalf2x16;
         for (unsigned pair = 0; pair < 2; ++pair) {
             const bool enabled = ((in.exp_en >> (2 * pair)) & 3u) != 0;
-            const uint32_t halves = enabled ? ext(GLSLstd450UnpackHalf2x16, v2f_, {vg(in.exp_src[pair])})
+            const uint32_t halves = enabled ? ext(unpack, v2f_, {vg(in.exp_src[pair])})
                                             : m_.constant_composite(v2f_, {f(0.0f), f(0.0f)});
             c[2 * pair] = m_.op(spv::OpCompositeExtract, f32_, {halves, 0});
             c[2 * pair + 1] = m_.op(spv::OpCompositeExtract, f32_, {halves, 1});
@@ -2448,6 +2455,42 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         m_.decorate(vertex_index_, spv::DecorationBuiltIn, {spv::BuiltInVertexIndex});
         interface_.push_back(vertex_index_);
         write_vgpr(0, to_u(m_.op(spv::OpLoad, i32_, {vertex_index_})));
+    }
+    if (opt_.kind == ShaderKind::Pixel && (opt_.ps_input_addr & 0xFF00u) != 0) {
+        // The rasterizer's values in v0 and up, in SPI_PS_INPUT_ADDR bit order (see the option).
+        static const uint8_t registers[16] = {2, 2, 2, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+        const uint32_t coord_var = m_.variable(m_.type_pointer(spv::StorageClassInput, v4f_), spv::StorageClassInput);
+        m_.decorate(coord_var, spv::DecorationBuiltIn, {spv::BuiltInFragCoord});
+        interface_.push_back(coord_var);
+        const uint32_t coord = m_.op(spv::OpLoad, v4f_, {coord_var});
+        auto part = [&](uint32_t c) { return m_.op(spv::OpCompositeExtract, f32_, {coord, c}); };
+        uint32_t reg = 0;
+        for (uint32_t bit = 0; bit < 16; ++bit) {
+            if ((opt_.ps_input_addr & (1u << bit)) == 0) continue;
+            switch (bit) {
+                case 8: case 9: case 10: write_vgpr(reg, to_u(part(bit - 8))); break;
+                case 11:  // view w: FragCoord.w is its reciprocal
+                    write_vgpr(reg, to_u(m_.op(spv::OpFDiv, f32_, {f(1.0f), part(3)})));
+                    break;
+                case 12: {
+                    const uint32_t facing = m_.variable(m_.type_pointer(spv::StorageClassInput, bool_), spv::StorageClassInput);
+                    m_.decorate(facing, spv::DecorationBuiltIn, {spv::BuiltInFrontFacing});
+                    interface_.push_back(facing);
+                    write_vgpr(reg, select(m_.op(spv::OpLoad, bool_, {facing}), u(0xFFFFFFFFu), u(0), u32_));
+                    break;
+                }
+                case 13: write_vgpr(reg, u(0)); break;  // sample 0, layer 0
+                case 14: write_vgpr(reg, u(1)); break;  // targets are single-sampled
+                case 15: {
+                    const uint32_t x = m_.op(spv::OpConvertFToU, u32_, {part(0)}), y = m_.op(spv::OpConvertFToU, u32_, {part(1)});
+                    write_vgpr(reg, m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {x, u(0xFFFFu)}),
+                                                                 m_.op(spv::OpShiftLeftLogical, u32_, {y, u(16)})}));
+                    break;
+                }
+                default: break;  // barycentrics, line stipple
+            }
+            reg += registers[bit];
+        }
     }
 
     if (const char* e = std::getenv("PS4RL_SHADER_PROBE"); e != nullptr && opt_.kind == ShaderKind::Pixel) {

@@ -722,3 +722,68 @@ TEST_CASE(double_precision_arithmetic_translates) {
     CHECK(has_opcode(t.spirv, 115));  // OpFConvert
     check_valid(t, "ps_f64");
 }
+
+TEST_CASE(compressed_exports_follow_the_targets_export_format) {
+    // exp mrt0, v1, v0 compr: two registers of packed 16-bit pairs. SPI_SHADER_COL_FORMAT says
+    // what they hold: half floats, or the normalized integers V_CVT_PKNORM_* packs.
+    std::vector<uint32_t> w = exp(0, 0xF, true, true, {1, 0, 0, 0});
+    w.push_back(kEndpgm);
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Pixel;
+    using Packed = gcn::TranslateOptions::Packed;
+    const auto halves = gcn::translate(program, o);
+    CHECK(has_ext_inst(halves.spirv, 62));  // GLSL.std.450 UnpackHalf2x16
+    o.mrt_packed[0] = Packed::Unorm;
+    const auto unorm = gcn::translate(program, o);
+    CHECK(has_ext_inst(unorm.spirv, 61));  // UnpackUnorm2x16
+    CHECK(!has_ext_inst(unorm.spirv, 62));
+    check_valid(unorm, "ps_export_unorm16");
+    o.mrt_packed[0] = Packed::Snorm;
+    const auto snorm = gcn::translate(program, o);
+    CHECK(has_ext_inst(snorm.spirv, 60));  // UnpackSnorm2x16
+    check_valid(snorm, "ps_export_snorm16");
+    // Another target's format does not apply.
+    o.mrt_packed[0] = Packed::Half;
+    o.mrt_packed[1] = Packed::Unorm;
+    CHECK(has_ext_inst(gcn::translate(program, o).spirv, 62));
+    o.mrt_packed[0] = Packed::Uint;
+    CHECK_THROWS_WITH(gcn::translate(program, o), "compressed export of 16-bit integers");
+}
+
+namespace {
+// Whether a variable is decorated BuiltIn (OpDecorate 71, decoration 11) `builtin`.
+bool has_builtin(const std::vector<uint32_t>& spirv, uint32_t builtin) {
+    for (std::size_t i = 5; i < spirv.size() && (spirv[i] >> 16) != 0; i += spirv[i] >> 16) {
+        if ((spirv[i] & 0xFFFFu) == 71 && (spirv[i] >> 16) == 4 && spirv[i + 2] == 11 && spirv[i + 3] == builtin) return true;
+    }
+    return false;
+}
+}  // namespace
+
+TEST_CASE(pixel_shaders_start_with_the_rasterizers_values) {
+    // SPI_PS_INPUT_ADDR: perspective center (v0, v1), then position x and y (v2, v3), w (v4)
+    // and front face (v5). The program exports them.
+    std::vector<uint32_t> w = exp(0, 0xF, false, true, {2, 3, 4, 5});
+    w.push_back(kEndpgm);
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Pixel;
+    const auto none = gcn::translate(program, o);
+    CHECK(!has_builtin(none.spirv, 15));  // FragCoord
+    CHECK(!has_builtin(none.spirv, 17));  // FrontFacing
+    o.ps_input_addr = (1u << 1) | (1u << 8) | (1u << 9) | (1u << 11) | (1u << 12);
+    const auto t = gcn::translate(program, o);
+    CHECK(has_builtin(t.spirv, 15));
+    CHECK(has_builtin(t.spirv, 17));
+    CHECK(has_opcode(t.spirv, 136));  // OpFDiv: w is the reciprocal of FragCoord.w
+    check_valid(t, "ps_rasterizer_inputs");
+    // Position only: no facing input, no division.
+    o.ps_input_addr = (1u << 8) | (1u << 9) | (1u << 15);
+    const auto position = gcn::translate(program, o);
+    CHECK(has_builtin(position.spirv, 15));
+    CHECK(!has_builtin(position.spirv, 17));
+    CHECK(!has_opcode(position.spirv, 136));
+    CHECK(has_opcode(position.spirv, 109));  // OpConvertFToU: the fixed-point position
+    check_valid(position, "ps_rasterizer_position");
+}

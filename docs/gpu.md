@@ -100,7 +100,20 @@ treat them as ordinary instructions.
   location N. Pixel shaders: V_INTERP of attribute N reads the location SPI_PS_INPUT_CNTL_N's
   OFFSET [4:0] names - or, with OFFSET bit 5, no vertex output at all: the attribute is then the
   constant DEFAULT_VAL [9:8] names ((0,0,0,0), (0,0,0,1), (1,1,1,0), (1,1,1,1)) and the shader
-  has no input for it. `exp mrtN` = colour location N; compressed exports are unpacked halves.
+  has no input for it. The rasterizer's values are in v0 and up when the program starts, in
+  SPI_PS_INPUT_ADDR bit order: barycentrics (bits 0-2 and 4-6, two registers each; 3, the pull
+  model, three), line stipple (7), the pixel's position x, y, z, w as floats (8-11: FragCoord,
+  w its reciprocal), front face (12: all ones or 0), ancillary (13), sample coverage (14) and
+  the fixed-point position (15: x | y << 16). Position, facing and coverage are provided, the
+  barycentrics not (V_INTERP reads interpolated inputs). Without them every shader that asks
+  where its pixel is read 0: the test title's distance haze averaged one texel into a flat fog
+  colour, its deferred decals painted flat rectangles and its depth-reconstructing passes lit
+  nothing. `exp mrtN` = colour location N; a compressed export holds two registers of packed
+  16-bit pairs, which are what the target's SPI_SHADER_COL_FORMAT nibble says: half floats
+  (FP16_ABGR, 4, and the 32-bit formats), unsigned or signed normalized (UNORM16_ABGR 5,
+  SNORM16_ABGR 6: the pairs V_CVT_PKNORM_U16 / _I16 make; the test title's G-buffer normals,
+  which read as half floats were garbage and left the sun lighting nothing); integer pairs
+  (7, 8) are refused.
 - **Vertex formats narrower than a dword.** A V# base need not be dword-aligned (a 16-bit
   attribute two bytes into a dword of an interleaved vertex). The component's place in its dword
   is that of its byte in the bound buffer (the binding's offset word included), and read-only
@@ -274,7 +287,16 @@ First version:
   writes each fetch shader (`fetch_<vertex program hash>.bin`; append S_ENDPGM, 0xBF810000, to
   disassemble it).
   `PS4RL_TRACE_READERS=<hex address>` names each program that samples or loads the image there
-  (with the T#'s formats). Together they find the pass that misdraws. Float targets are scaled from black to white over the range in their file name
+  (with the T#'s formats). Together they find the pass that misdraws.
+  `PS4RL_TRACE_PROGRAM=<hash>` lists what one program is given: each image binding (address,
+  extent, formats, tiling index, type and what was bound - a target, an uploaded texture or the
+  reason for a stand-in; again when the outcome changes) and the first 96 dwords of each
+  buffer. `PS4RL_TRACE_FRAME=<n>` lists frame n's passes in order: each run of draws with the
+  same shaders and first colour target, with its draw count and render state, and each run of a
+  compute program - the order to pick `PS4RL_DUMP_TARGETS_BEFORE` programs from.
+  `PS4RL_DUMP_TARGETS_WHITE=<value>` shows four-channel float targets with that value as
+  white, square-root encoded (`_sqrt<lo>..<hi>`): HDR lighting, whose peaks would otherwise
+  leave the image black. Float targets are scaled from black to white over the range in their file name
   (`_range<lo>..<hi>`). Dumps are in memory order: a SWAP_ALT target (such as the
   display buffers) shows red and blue exchanged.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
