@@ -114,8 +114,8 @@ TEST_CASE(unimplemented_functions_fail_loudly) {
 TEST_CASE(nid_table_lists_implemented_and_stubbed_functions) {
     std::size_t count = 0;
     CHECK(ps4_libkernel_nid_table(&count) != nullptr);
-    // libkernel + libScePosix NIDs in dynlib.xml (414) + libkernel lines in docs/nids_extra.csv (13)
-    CHECK_EQ(count, std::size_t{427});
+    // libkernel + libScePosix NIDs in dynlib.xml (414) + libkernel lines in docs/nids_extra.csv (45)
+    CHECK_EQ(count, std::size_t{459});
     const ps4::NidEntry* table = ps4_libkernel_nid_table(nullptr);
     std::set<std::string> nids;
     for (std::size_t i = 0; i < count; ++i) {

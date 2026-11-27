@@ -5,6 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 1/1 -->
+<!-- progress: 1/2 -->
 
+- [ ] `Need_sceLibcInternal` `ZT4ODD2Ts9o`
 - [x] `sceLibcHeapGetTraceInfo` `NWtTN10cJzE`

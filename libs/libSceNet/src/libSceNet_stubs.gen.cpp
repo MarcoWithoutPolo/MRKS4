@@ -64,6 +64,9 @@ PS4_REGISTER_STUB("b-bFZvNV59I", "sceNetEtherStrton", sceNetEtherStrton);
 namespace { int64_t impl_sceNetGetMacAddress() { PS4_UNIMPLEMENTED("libSceNet", "sceNetGetMacAddress", "6Oc0bLsIYe0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetGetMacAddress() { return ::ps4::guest_call<&impl_sceNetGetMacAddress>("sceNetGetMacAddress"); }
 PS4_REGISTER_STUB("6Oc0bLsIYe0", "sceNetGetMacAddress", sceNetGetMacAddress);
+namespace { int64_t impl_sceNetGetMemoryPoolStats() { PS4_UNIMPLEMENTED("libSceNet", "sceNetGetMemoryPoolStats", "rMyh97BU5pY"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetGetMemoryPoolStats() { return ::ps4::guest_call<&impl_sceNetGetMemoryPoolStats>("sceNetGetMemoryPoolStats"); }
+PS4_REGISTER_STUB("rMyh97BU5pY", "sceNetGetMemoryPoolStats", sceNetGetMemoryPoolStats);
 namespace { int64_t impl_sceNetGetpeername() { PS4_UNIMPLEMENTED("libSceNet", "sceNetGetpeername", "TCkRD0DWNLg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetGetpeername() { return ::ps4::guest_call<&impl_sceNetGetpeername>("sceNetGetpeername"); }
 PS4_REGISTER_STUB("TCkRD0DWNLg", "sceNetGetpeername", sceNetGetpeername);

@@ -5,9 +5,10 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 7/10 -->
+<!-- progress: 7/13 -->
 
 - [x] `sceNetCtlCheckCallback` `iQw3iQPhvUQ` — noop: the connection state never changes (always disconnected), so no event is ever pending
+- [ ] `sceNetCtlCheckCallbackForNpToolkit` `u5oqtlIP+Fw`
 - [ ] `sceNetCtlGetIfStat` `teuK4QnJTGg`
 - [x] `sceNetCtlGetInfo` `obuxdTiwkF8`
 - [ ] `sceNetCtlGetNatInfo` `JO4yuTuMoKI`
@@ -15,5 +16,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceNetCtlGetState` `uBPlr0lbuiI`
 - [x] `sceNetCtlInit` `gky0+oaNM4k`
 - [x] `sceNetCtlRegisterCallback` `UJ+Z7Q+4ck0`
+- [ ] `sceNetCtlRegisterCallbackForNpToolkit` `wIsKy+TfeLs`
 - [x] `sceNetCtlTerm` `Z4wwCFiBELQ`
 - [x] `sceNetCtlUnregisterCallback` `Rqm2OnZMCz0`
+- [ ] `sceNetCtlUnregisterCallbackForNpToolkit` `2oUqKR5odGc`

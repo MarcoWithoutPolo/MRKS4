@@ -96,29 +96,29 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | Library | Implemented NIDs | Progress |
 |---|---:|---|
 | [libc](docs/debt/libc.md) | 8 / 2092 | `█░░░░░░░░░░░░░░░░░░░` 0.4% |
-| [libkernel](docs/debt/libkernel.md) | 128 / 427 | `██████░░░░░░░░░░░░░░` 30.0% |
-| [libSceAjm](docs/debt/libSceAjm.md) | 6 / 15 | `████████░░░░░░░░░░░░` 40.0% |
-| [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 1 / 14 | `█░░░░░░░░░░░░░░░░░░░` 7.1% |
-| [libSceAudioOut](docs/debt/libSceAudioOut.md) | 6 / 8 | `███████████████░░░░░` 75.0% |
+| [libkernel](docs/debt/libkernel.md) | 128 / 459 | `██████░░░░░░░░░░░░░░` 27.9% |
+| [libSceAjm](docs/debt/libSceAjm.md) | 6 / 16 | `████████░░░░░░░░░░░░` 37.5% |
+| [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 1 / 17 | `█░░░░░░░░░░░░░░░░░░░` 5.9% |
+| [libSceAudioOut](docs/debt/libSceAudioOut.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceCommonDialog](docs/debt/libSceCommonDialog.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceDiscMap](docs/debt/libSceDiscMap.md) | 2 / 2 | `████████████████████` 100.0% |
 | [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 20 / 95 | `████░░░░░░░░░░░░░░░░` 21.1% |
 | [libSceHttp](docs/debt/libSceHttp.md) | 8 / 83 | `██░░░░░░░░░░░░░░░░░░` 9.6% |
-| [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 1 | `████████████████████` 100.0% |
-| [libSceNet](docs/debt/libSceNet.md) | 4 / 63 | `█░░░░░░░░░░░░░░░░░░░` 6.3% |
-| [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 10 | `██████████████░░░░░░` 70.0% |
-| [libSceNpManager](docs/debt/libSceNpManager.md) | 6 / 40 | `███░░░░░░░░░░░░░░░░░` 15.0% |
-| [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 14 | `██████████░░░░░░░░░░` 50.0% |
-| [libScePad](docs/debt/libScePad.md) | 13 / 13 | `████████████████████` 100.0% |
+| [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
+| [libSceNet](docs/debt/libSceNet.md) | 4 / 64 | `█░░░░░░░░░░░░░░░░░░░` 6.2% |
+| [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
+| [libSceNpManager](docs/debt/libSceNpManager.md) | 6 / 46 | `███░░░░░░░░░░░░░░░░░` 13.0% |
+| [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 16 | `█████████░░░░░░░░░░░` 43.8% |
+| [libScePad](docs/debt/libScePad.md) | 13 / 14 | `███████████████████░` 92.9% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
-| [libSceSaveData](docs/debt/libSceSaveData.md) | 8 / 13 | `████████████░░░░░░░░` 61.5% |
+| [libSceSaveData](docs/debt/libSceSaveData.md) | 8 / 18 | `█████████░░░░░░░░░░░` 44.4% |
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
-| [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
-| [libSceSystemService](docs/debt/libSceSystemService.md) | 5 / 12 | `████████░░░░░░░░░░░░` 41.7% |
-| [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
+| [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 5 | `████████░░░░░░░░░░░░` 40.0% |
+| [libSceSystemService](docs/debt/libSceSystemService.md) | 5 / 13 | `████████░░░░░░░░░░░░` 38.5% |
+| [libSceUserService](docs/debt/libSceUserService.md) | 5 / 9 | `███████████░░░░░░░░░` 55.6% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
-| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 35 | `██████░░░░░░░░░░░░░░` 31.4% |
-| **All libraries** | **267 / 2985** | `██░░░░░░░░░░░░░░░░░░` 8.9% |
+| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 36 | `██████░░░░░░░░░░░░░░` 30.6% |
+| **All libraries** | **267 / 3047** | `██░░░░░░░░░░░░░░░░░░` 8.8% |
 <!-- library-progress:end -->
 
 ## Build

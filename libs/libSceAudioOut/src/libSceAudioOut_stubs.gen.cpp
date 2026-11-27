@@ -10,6 +10,9 @@
 namespace { int64_t impl_sceAudioOutGetLastOutputTime() { PS4_UNIMPLEMENTED("libSceAudioOut", "sceAudioOutGetLastOutputTime", "Ptlts326pds"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudioOutGetLastOutputTime() { return ::ps4::guest_call<&impl_sceAudioOutGetLastOutputTime>("sceAudioOutGetLastOutputTime"); }
 PS4_REGISTER_STUB("Ptlts326pds", "sceAudioOutGetLastOutputTime", sceAudioOutGetLastOutputTime);
+namespace { int64_t impl_sceAudioOutGetPortState() { PS4_UNIMPLEMENTED("libSceAudioOut", "sceAudioOutGetPortState", "GrQ9s4IrNaQ"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudioOutGetPortState() { return ::ps4::guest_call<&impl_sceAudioOutGetPortState>("sceAudioOutGetPortState"); }
+PS4_REGISTER_STUB("GrQ9s4IrNaQ", "sceAudioOutGetPortState", sceAudioOutGetPortState);
 namespace { int64_t impl_sceAudioOutSetMixLevelPadSpk() { PS4_UNIMPLEMENTED("libSceAudioOut", "sceAudioOutSetMixLevelPadSpk", "wVwPU50pS1c"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudioOutSetMixLevelPadSpk() { return ::ps4::guest_call<&impl_sceAudioOutSetMixLevelPadSpk>("sceAudioOutSetMixLevelPadSpk"); }
 PS4_REGISTER_STUB("wVwPU50pS1c", "sceAudioOutSetMixLevelPadSpk", sceAudioOutSetMixLevelPadSpk);

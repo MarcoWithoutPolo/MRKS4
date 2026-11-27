@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 5/7 -->
+<!-- progress: 5/9 -->
 
 - [x] `sceUserServiceGetEvent` `yH17Q6NWtVg`
 - [x] `sceUserServiceGetInitialUser` `CdWp0oHWGr0`
@@ -13,4 +13,6 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceUserServiceGetUserColor` `lUoqwTQu4Go`
 - [ ] `sceUserServiceGetUserName` `1xxcMiGu2fo`
 - [x] `sceUserServiceInitialize` `j3YMu1MVNNo`
+- [ ] `sceUserServiceRegisterEventCallback` `wuI7c7UNk0A`
 - [x] `sceUserServiceTerminate` `bwFjS+bX9mA`
+- [ ] `sceUserServiceUnregisterEventCallback` `spW--yoLQ9o`
