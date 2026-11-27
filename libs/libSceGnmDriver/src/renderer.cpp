@@ -1436,7 +1436,12 @@ struct Renderer::Impl {
     VkDeviceSize cache_base = 0;
     std::unordered_map<uint64_t, uint64_t> gpu_written;  // 64 KiB page -> last submission writing it
     bool ring_vram = false;
-    const bool buffer_cache = std::getenv("PS4RL_NO_BUFFER_CACHE") == nullptr;  // (for comparisons)
+    // Off unless PS4RL_BUFFER_CACHE=1 (see docs/gpu.md: slower than reading in place now, and
+    // it left a value stale that in-place reads get right).
+    const bool buffer_cache = [] {
+        const char* v = std::getenv("PS4RL_BUFFER_CACHE");
+        return v != nullptr && *v == '1';
+    }();
     void mark_gpu_written(uint64_t address, uint64_t bytes) {
         if (bytes == 0) return;
         trace_writer(address, "a buffer store or command-processor write (bytes, 0)", bytes, 0, bytes);
