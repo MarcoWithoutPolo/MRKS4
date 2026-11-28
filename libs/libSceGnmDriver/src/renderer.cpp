@@ -8,6 +8,7 @@
 #include "renderer.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <mutex>
 #include <atomic>
 #if defined(_WIN32)
@@ -1386,27 +1387,38 @@ struct Renderer::Impl {
         return pipe;
     }
 
-    // PS4RL_TRACE_FRAME=<n>: the passes of frame n (frames are counted by the display buffer
-    // read-backs) in order: each run of draws with the same shaders and first colour target, with
-    // its draw count and the render state of its first draw, and each run of one compute program.
+    // PS4RL_TRACE_FRAME=<n>[-<m>]: the passes of frame n (to m) (frames are counted by the display
+    // buffer read-backs, as PS4RL_DUMP_FRAMES numbers them) in order: each run of draws with the
+    // same shaders and first colour target, with its draw count and the render state of its
+    // first draw, and each run of one compute program.
     long frames_read = 0;
     uint64_t pass_a = 0, pass_b = 0, pass_target = 0, pass_draws = 0;
     std::string pass_state;
-    static long traced_frame() {
-        static const long frame = [] {
+    static std::pair<long, long> traced_frames() {
+        static const std::pair<long, long> range = [] {
             const char* v = std::getenv("PS4RL_TRACE_FRAME");
-            return v != nullptr ? std::strtol(v, nullptr, 10) : -1L;
+            if (v == nullptr) return std::pair<long, long>{-1L, -1L};
+            // Thousands of lines a frame: stderr is buffered while tracing (unbuffered, the
+            // writes alone slow the title to a few frames a second).
+            std::setvbuf(stderr, nullptr, _IOFBF, 1u << 20);
+            char* end = nullptr;
+            const long first = std::strtol(v, &end, 10);
+            const long last = end != nullptr && *end == '-' ? std::strtol(end + 1, nullptr, 10) : first;
+            return std::pair<long, long>{first, std::max(first, last)};
         }();
-        return frame;
+        return range;
     }
-    bool frame_traced() const { return traced_frame() >= 0 && frames_read == traced_frame(); }
+    static long traced_frame() { return traced_frames().first; }
+    bool frame_traced() const {
+        return traced_frame() >= 0 && frames_read >= traced_frames().first && frames_read <= traced_frames().second;
+    }
     void end_pass_trace() {
         if (pass_draws == 0) return;
         if (pass_b == 0 && pass_target == 0) {
-            std::fprintf(stderr, "[ps4] frame %ld: %llu dispatches of %016llx\n", traced_frame(),
+            std::fprintf(stderr, "[ps4] frame %ld: %llu dispatches of %016llx\n", frames_read,
                          static_cast<unsigned long long>(pass_draws), static_cast<unsigned long long>(pass_a));
         } else {
-            std::fprintf(stderr, "[ps4] frame %ld: %llu draws vs %016llx ps %016llx: %s\n", traced_frame(),
+            std::fprintf(stderr, "[ps4] frame %ld: %llu draws vs %016llx ps %016llx: %s\n", frames_read,
                          static_cast<unsigned long long>(pass_draws), static_cast<unsigned long long>(pass_a),
                          static_cast<unsigned long long>(pass_b), pass_state.c_str());
         }
@@ -1445,7 +1457,25 @@ struct Renderer::Impl {
         }();
         static long runs = 0;
         const char* dir = std::getenv("PS4RL_DUMP_TARGETS");
-        if (++runs == at && dir != nullptr && *dir != '\0') dump_targets(dir);
+        if (dir == nullptr || *dir == '\0') return;
+        // PS4RL_DUMP_TARGETS_FRAMES=<n>-<m>: instead of the AT-th run, the first run in each of
+        // frames n to m (numbered as PS4RL_DUMP_FRAMES numbers them), into <dir>/f<frame>.
+        static const std::pair<long, long> frames = [] {
+            const char* v = std::getenv("PS4RL_DUMP_TARGETS_FRAMES");
+            if (v == nullptr) return std::pair<long, long>{-1L, -1L};
+            char* end = nullptr;
+            const long first = std::strtol(v, &end, 10);
+            const long last = end != nullptr && *end == '-' ? std::strtol(end + 1, nullptr, 10) : first;
+            return std::pair<long, long>{first, last};
+        }();
+        if (frames.first >= 0) {
+            static long dumped = -1;
+            if (frames_read < frames.first || frames_read > frames.second || frames_read == dumped) return;
+            dumped = frames_read;
+            dump_targets(std::string(dir) + "/f" + std::to_string(frames_read));
+            return;
+        }
+        if (++runs == at) dump_targets(dir);
     }
 
     void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
@@ -3019,8 +3049,16 @@ struct Renderer::Impl {
             return sign ? -v : v;
         };
         int written = 0;
+        // PS4RL_DUMP_TARGETS_ONLY=<address>: that target only.
+        static const uint64_t only = [] {
+            const char* v = std::getenv("PS4RL_DUMP_TARGETS_ONLY");
+            return v != nullptr ? std::strtoull(v, nullptr, 16) : 0ull;
+        }();
+        std::error_code made;
+        std::filesystem::create_directories(dir, made);
         for (auto* map : {&targets, &depth_targets}) {
             for (auto& [address, t] : *map) {
+                if (only != 0 && address != only) continue;
                 uint32_t bytes = 0, channels = 0;
                 bool floats = false, halves = false, words = false;
                 switch (t.format) {

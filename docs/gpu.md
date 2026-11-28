@@ -319,7 +319,10 @@ First version:
 - **Diagnostics**: `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
   `PS4RL_DUMP_TARGETS_AT` (900) - or, with `PS4RL_DUMP_TARGETS_BEFORE=<program hash>`, mid-frame:
   just before that program's `PS4RL_DUMP_TARGETS_AT`-th draw or dispatch (a G-buffer as the
-  lighting pass reads it, before later passes reuse the target). `PS4RL_TRACE_WRITERS=<hex
+  lighting pass reads it, before later passes reuse the target); with
+  `PS4RL_DUMP_TARGETS_FRAMES=<n>-<m>`, before that program's first run in each of frames n to m,
+  into `<dir>/f<frame>`, and `PS4RL_DUMP_TARGETS_ONLY=<address>` limits a dump to one target.
+  `PS4RL_TRACE_WRITERS=<hex
   address>` names each program that writes that image, and `<first>..<end>` everything written
   in that address range - targets, stored images, buffer stores and command-processor writes;
   `PS4RL_SKIP_PROGRAMS=<hash,...>` leaves out draws running those programs.
@@ -334,7 +337,8 @@ First version:
   binding (address, extent, formats, tiling index, type, what was bound - a target, an uploaded
   texture or the reason for a stand-in; again when the outcome changes - and the first bytes of
   its memory, all 512 of a texture no larger than 8 x 8), each buffer (stride, records, formats
-  and its first 96 dwords) and each sampler's four words. `PS4RL_TRACE_FRAME=<n>` lists frame n's passes in order: each run of draws with the
+  and its first 96 dwords) and each sampler's four words. `PS4RL_TRACE_FRAME=<n>[-<m>]` lists frame n's (to m's) passes in order (stderr is
+  buffered meanwhile; frames are numbered as frame dumps are): each run of draws with the
   same shaders and first colour target, with its draw count and render state, and each run of a
   compute program - the order to pick `PS4RL_DUMP_TARGETS_BEFORE` programs from.
   `PS4RL_DUMP_TARGETS_WHITE=<value>` shows four-channel float targets with that value as
@@ -444,7 +448,8 @@ First version:
   count as visible and are drawn.
 - **Presenting**: a flip reads back the render target at the display buffer's address and hands
   the RGBA pixels to the VideoOut presenter (black when nothing was drawn there).
-  `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 (`PS4RL_DUMP_FRAMES_EVERY=<n>`: per n) as PNG.
+  `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 (`PS4RL_DUMP_FRAMES_EVERY=<n>`: per n) as PNG,
+  none before `PS4RL_DUMP_FRAMES_FROM=<n>` (with EVERY=1: consecutive frames, to study flicker).
 - **Diagnostics**: `PS4RL_TRACE_DRAWS=<n>` prints the first n distinct render states,
   `PS4RL_TRACE_TEXTURES=<n>` the first n image bindings and render targets.
 

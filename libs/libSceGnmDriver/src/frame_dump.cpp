@@ -92,9 +92,16 @@ void maybe_dump_frame(const std::vector<uint32_t>& rgba, uint32_t width, uint32_
         const long long n = v != nullptr ? std::atoll(v) : 0;
         return n > 0 ? static_cast<uint64_t>(n) : uint64_t{60};
     }();
+    // PS4RL_DUMP_FRAMES_FROM=<n>: none before frame n (with EVERY=1, consecutive frames of
+    // gameplay, to study flicker).
+    static const uint64_t from = [] {
+        const char* v = std::getenv("PS4RL_DUMP_FRAMES_FROM");
+        const long long n = v != nullptr ? std::atoll(v) : 0;
+        return n > 0 ? static_cast<uint64_t>(n) : uint64_t{0};
+    }();
     static std::atomic<uint64_t> frames{0};
     const uint64_t n = frames++;
-    if (n % every != 0) return;
+    if (n < from || n % every != 0) return;
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     char name[64];
