@@ -188,7 +188,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `rmdir` `c7ZnT7V1B98`
 - [ ] `sceCoredumpAttachMemoryRegion` `+YX0z-GUSNw`
 - [ ] `sceCoredumpAttachUserMemoryFile` `DoKHmUw1yiQ`
-- [ ] `sceCoredumpRegisterCoredumpHandler` `8zLSfEfW5AU`
+- [ ] `sceCoredumpRegisterCoredumpHandler` `8zLSfEfW5AU` — claimed: gow-libs-14c234
 - [ ] `sceCoredumpSetUserDataType` `Uxqkdta7wEg`
 - [ ] `sceCoredumpWriteUserData` `Dbbkj6YHWdo`
 - [ ] `sceKernelAddFileEvent` `cG3t15OK4Ow`
