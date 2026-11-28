@@ -355,6 +355,14 @@ TEST_CASE(sceKernelGetSanitizerMallocReplaceExternal_has_no_table) {
     CHECK_EQ(std::string(e->nid), std::string("py6L8jiVAN8"));
 }
 
+TEST_CASE(sceKernelIsAddressSanitizerEnabled_reports_off) {
+    CHECK_EQ(kernel::sceKernelIsAddressSanitizerEnabled(), 0);
+    CHECK_EQ(::sceKernelIsAddressSanitizerEnabled(), 0);  // guest entry, System V
+    const ps4::NidEntry* e = find_entry("sceKernelIsAddressSanitizerEnabled");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("jh+8XiK4LeE"));
+}
+
 // ---- memory -----------------------------------------------------------------------------
 namespace {
 int32_t sce_err(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | static_cast<uint32_t>(err)); }

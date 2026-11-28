@@ -391,6 +391,9 @@ PS4_API int32_t rtld_set_application_heap_api(const void* const* api);
 PS4_API const void* sceKernelGetSanitizerNewReplaceExternal();
 /// sceKernelGetSanitizerMallocReplaceExternal: the same for malloc/free and friends; nullptr.
 PS4_API const void* sceKernelGetSanitizerMallocReplaceExternal();
+/// sceKernelIsAddressSanitizerEnabled: 0, relinked titles run without AddressSanitizer
+/// (1 would make the C library check its mappings against shadow memory).
+PS4_API int32_t sceKernelIsAddressSanitizerEnabled();
 PS4_API const void* const* application_heap_api();
 
 /// The console a relinked title runs as: a base PS4, not a PS4 Pro ("Neo"). Every PS4 title
@@ -525,6 +528,7 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void);
 PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void* const* api);
 PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerNewReplaceExternal(void);
 PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerMallocReplaceExternal(void);
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsAddressSanitizerEnabled(void);
 
 /// __stack_chk_guard: the canary that -fstack-protector code compares on function exit.
 /// Data export; the guest reads it through its GOT. Set once when libkernel loads.

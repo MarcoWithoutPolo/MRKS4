@@ -68,6 +68,7 @@ const void* const* application_heap_api() { return g_app_heap_api.load(); }
 
 const void* sceKernelGetSanitizerNewReplaceExternal() { return nullptr; }  // no AddressSanitizer
 const void* sceKernelGetSanitizerMallocReplaceExternal() { return nullptr; }
+int32_t sceKernelIsAddressSanitizerEnabled() { return 0; }
 
 int32_t sceKernelIsNeoMode() { return kNeoMode ? 1 : 0; }
 
@@ -120,6 +121,11 @@ PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerMallocReplaceExternal(void
 }
 PS4_REGISTER_NID("py6L8jiVAN8", "sceKernelGetSanitizerMallocReplaceExternal",
                  sceKernelGetSanitizerMallocReplaceExternal);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsAddressSanitizerEnabled(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelIsAddressSanitizerEnabled>("sceKernelIsAddressSanitizerEnabled");
+}
+PS4_REGISTER_NID("jh+8XiK4LeE", "sceKernelIsAddressSanitizerEnabled", sceKernelIsAddressSanitizerEnabled);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelIsNeoMode>("sceKernelIsNeoMode");
