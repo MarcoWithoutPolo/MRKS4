@@ -1,6 +1,7 @@
 // Tests for libSceUserService (AGENTS.md §4): native API ps4::libSceUserService::*.
 
 #include <cstring>
+#include <string>
 
 #include "ps4/libSceUserService.h"
 #include "test_framework.hpp"
@@ -26,15 +27,26 @@ TEST_CASE(one_user_is_logged_in_from_the_start) {
 
     us::Event ev{-5, -5};
     CHECK_EQ(us::sceUserServiceGetEvent(&ev), us::kErrorNoEvent);  // sceUserServiceGetEvent: nothing new
+
+    char name[us::kMaxUserNameLength + 1];
+    std::memset(name, 'x', sizeof name);
+    CHECK_EQ(us::sceUserServiceGetUserName(us::kUserId, name, sizeof name), PS4_OK);  // sceUserServiceGetUserName
+    CHECK_EQ(std::string(name), std::string(us::kUserName));
+    CHECK_EQ(us::sceUserServiceGetUserName(us::kUserId, name, 6), us::kErrorBufferTooShort);  // no room for NUL
+    CHECK_EQ(us::sceUserServiceGetUserName(us::kUserId, name, 7), PS4_OK);
+    CHECK_EQ(us::sceUserServiceGetUserName(2, name, sizeof name), us::kErrorNotLoggedIn);
+    CHECK_EQ(us::sceUserServiceGetUserName(-1, name, sizeof name), us::kErrorInvalidArgument);
+    CHECK_EQ(us::sceUserServiceGetUserName(us::kUserId, nullptr, 17), us::kErrorInvalidArgument);
     CHECK_EQ(us::sceUserServiceTerminate(), PS4_OK);  // sceUserServiceTerminate
     CHECK_EQ(us::sceUserServiceTerminate(), us::kErrorNotInitialized);
     CHECK_EQ(us::sceUserServiceGetEvent(&ev), us::kErrorNotInitialized);
+    CHECK_EQ(us::sceUserServiceGetUserName(us::kUserId, name, sizeof name), us::kErrorNotInitialized);
 
     std::size_t count = 0;
     const ps4::NidEntry* table = ps4_libSceUserService_nid_table(&count);
     int implemented = 0;
     for (std::size_t i = 0; i < count; ++i) implemented += table[i].implemented ? 1 : 0;
-    CHECK(implemented >= 5);
+    CHECK(implemented >= 6);
 }
 
 int main() { return tf::run_all(); }

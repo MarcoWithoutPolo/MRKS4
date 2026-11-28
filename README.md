@@ -117,10 +117,10 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 5 | `████████░░░░░░░░░░░░` 40.0% |
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 5 / 13 | `████████░░░░░░░░░░░░` 38.5% |
-| [libSceUserService](docs/debt/libSceUserService.md) | 5 / 9 | `███████████░░░░░░░░░` 55.6% |
+| [libSceUserService](docs/debt/libSceUserService.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 36 | `██████░░░░░░░░░░░░░░` 30.6% |
-| **All libraries** | **308 / 3071** | `██░░░░░░░░░░░░░░░░░░` 10.0% |
+| **All libraries** | **309 / 3071** | `██░░░░░░░░░░░░░░░░░░` 10.1% |
 <!-- library-progress:end -->
 
 ## Build

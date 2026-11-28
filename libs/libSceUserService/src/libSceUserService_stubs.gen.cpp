@@ -10,9 +10,6 @@
 namespace { int64_t impl_sceUserServiceGetUserColor() { PS4_UNIMPLEMENTED("libSceUserService", "sceUserServiceGetUserColor", "lUoqwTQu4Go"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceUserServiceGetUserColor() { return ::ps4::guest_call<&impl_sceUserServiceGetUserColor>("sceUserServiceGetUserColor"); }
 PS4_REGISTER_STUB("lUoqwTQu4Go", "sceUserServiceGetUserColor", sceUserServiceGetUserColor);
-namespace { int64_t impl_sceUserServiceGetUserName() { PS4_UNIMPLEMENTED("libSceUserService", "sceUserServiceGetUserName", "1xxcMiGu2fo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceUserServiceGetUserName() { return ::ps4::guest_call<&impl_sceUserServiceGetUserName>("sceUserServiceGetUserName"); }
-PS4_REGISTER_STUB("1xxcMiGu2fo", "sceUserServiceGetUserName", sceUserServiceGetUserName);
 namespace { int64_t impl_sceUserServiceRegisterEventCallback() { PS4_UNIMPLEMENTED("libSceUserService", "sceUserServiceRegisterEventCallback", "wuI7c7UNk0A"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceUserServiceRegisterEventCallback() { return ::ps4::guest_call<&impl_sceUserServiceRegisterEventCallback>("sceUserServiceRegisterEventCallback"); }
 PS4_REGISTER_STUB("wuI7c7UNk0A", "sceUserServiceRegisterEventCallback", sceUserServiceRegisterEventCallback);

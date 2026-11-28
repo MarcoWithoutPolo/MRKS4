@@ -3,6 +3,7 @@
 #include "ps4/libSceUserService.h"
 
 #include <atomic>
+#include <cstring>
 
 namespace {
 std::atomic<bool> g_initialized{false};
@@ -42,6 +43,17 @@ int32_t sceUserServiceGetEvent(Event* event) {
     return kErrorNoEvent;
 }
 
+int32_t sceUserServiceGetUserName(int32_t user_id, char* name, size_t size) {
+    static_assert(sizeof("Player") - 1 <= kMaxUserNameLength, "user name too long");
+    if (!g_initialized.load()) return kErrorNotInitialized;
+    if (name == nullptr || user_id == kUserIdInvalid) return kErrorInvalidArgument;
+    if (user_id != kUserId) return kErrorNotLoggedIn;
+    const size_t n = std::strlen(kUserName);
+    if (size < n + 1) return kErrorBufferTooShort;
+    std::memcpy(name, kUserName, n + 1);
+    return PS4_OK;
+}
+
 }  // namespace ps4::libSceUserService
 
 // ---- Guest entry points -------------------------------------------------------
@@ -58,6 +70,11 @@ PS4_API int32_t PS4_SYSV_ABI sceUserServiceTerminate(void) {
     return ps4::guest_call<&us::sceUserServiceTerminate>("sceUserServiceTerminate");
 }
 PS4_REGISTER_NID("bwFjS+bX9mA", "sceUserServiceTerminate", sceUserServiceTerminate);
+
+PS4_API int32_t PS4_SYSV_ABI sceUserServiceGetUserName(int32_t user_id, char* name, size_t size) {
+    return ps4::guest_call<&us::sceUserServiceGetUserName>("sceUserServiceGetUserName", user_id, name, size);
+}
+PS4_REGISTER_NID("1xxcMiGu2fo", "sceUserServiceGetUserName", sceUserServiceGetUserName);
 
 PS4_API int32_t PS4_SYSV_ABI sceUserServiceGetInitialUser(int32_t* user_id) {
     return ps4::guest_call<&us::sceUserServiceGetInitialUser>("sceUserServiceGetInitialUser", user_id);
