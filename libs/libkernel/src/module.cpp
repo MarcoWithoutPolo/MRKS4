@@ -3,6 +3,7 @@
 // A relinked executable already contains every module the title ships (linked with
 // ps4-relinker --module, started by ps4_start). Loading one of them again hands back that copy.
 
+#include <atomic>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -20,6 +21,7 @@ struct Linked {
 
 std::mutex g_lock;
 std::vector<Linked> g_modules;
+std::atomic<ps4::libkernel::GuestThreadAtexitCount> g_atexit_count{nullptr};
 
 std::string last_component(const std::string& path) {
     const auto slash = path.find_last_of('/');
@@ -75,9 +77,21 @@ int32_t sceKernelLoadStartModule(const char* path, uint64_t argc, const void* ar
                              " is not linked into this executable; unwrap it and relink with --module");
 }
 
+void set_thread_atexit_count(GuestThreadAtexitCount count) { g_atexit_count.store(count); }
+
+int32_t pending_thread_atexits(int32_t module_handle) {
+    const GuestThreadAtexitCount count = g_atexit_count.load();
+    return count != nullptr ? count(module_handle) : 0;
+}
+
 }  // namespace ps4::libkernel
 
 extern "C" {
+
+PS4_API void PS4_SYSV_ABI ps4__sceKernelSetThreadAtexitCount(ps4::libkernel::GuestThreadAtexitCount count) {
+    ps4::guest_call<&ps4::libkernel::set_thread_atexit_count>("_sceKernelSetThreadAtexitCount", count);
+}
+PS4_REGISTER_NID("pB-yGZ2nQ9o", "_sceKernelSetThreadAtexitCount", ps4__sceKernelSetThreadAtexitCount);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelLoadStartModule(const char* path, uint64_t argc, const void* argv,
                                                       uint32_t flags, const void* opt, int32_t* result) {

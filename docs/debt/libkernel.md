@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 129/459 -->
+<!-- progress: 130/459 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -20,7 +20,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `_sceKernelRtldSetApplicationHeapAPI` `p5EcQeEeJAE`
 - [ ] `_sceKernelRtldThreadAtexitDecrement` `8OnWXlgQlvo`
 - [ ] `_sceKernelRtldThreadAtexitIncrement` `Tz4RNUCBbGI`
-- [ ] `_sceKernelSetThreadAtexitCount` `pB-yGZ2nQ9o` — claimed: gow-libs-14c234
+- [x] `_sceKernelSetThreadAtexitCount` `pB-yGZ2nQ9o`
 - [ ] `_sceKernelSetThreadAtexitReport` `WhCc1w3EhSI`
 - [x] `_sceKernelSetThreadDtors` `rNhWz+lvOMU`
 - [ ] `_sigprocmask` `6xVpy0Fdq+I`

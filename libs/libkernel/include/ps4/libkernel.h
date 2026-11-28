@@ -404,6 +404,16 @@ PS4_API uint64_t sceKernelGetTscFrequency();
 /// (not modelled: the module already started).
 PS4_API int32_t sceKernelLoadStartModule(const char* path, uint64_t argc, const void* argv, uint32_t flags,
                                          const void* opt, int32_t* result);
+
+/// How many thread-exit handlers (__cxa_thread_atexit) the module with this handle still has
+/// pending (guest code, System V).
+using GuestThreadAtexitCount = int32_t(PS4_SYSV_ABI*)(int32_t module_handle);
+/// _sceKernelSetThreadAtexitCount: the C library registers its count routine, which unloading a
+/// module consults (a module with pending handlers must stay mapped). Relinked modules are
+/// never unloaded, so the routine is recorded for that path; nullptr unregisters it.
+/// pending_thread_atexits() asks it, 0 when none is registered.
+PS4_API void set_thread_atexit_count(GuestThreadAtexitCount count);
+PS4_API int32_t pending_thread_atexits(int32_t module_handle);
 /// A fresh stack-protector canary: 64 random bits with the low byte zeroed, so a string
 /// overflow that reaches the canary cannot copy it out (the NUL ends the string first).
 PS4_API uint64_t make_stack_guard();

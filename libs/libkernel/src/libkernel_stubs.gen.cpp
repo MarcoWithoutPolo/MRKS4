@@ -31,9 +31,6 @@ PS4_REGISTER_STUB("8OnWXlgQlvo", "_sceKernelRtldThreadAtexitDecrement", ps4__sce
 namespace { int64_t impl_ps4__sceKernelRtldThreadAtexitIncrement() { PS4_UNIMPLEMENTED("libkernel", "_sceKernelRtldThreadAtexitIncrement", "Tz4RNUCBbGI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4__sceKernelRtldThreadAtexitIncrement() { return ::ps4::guest_call<&impl_ps4__sceKernelRtldThreadAtexitIncrement>("_sceKernelRtldThreadAtexitIncrement"); }
 PS4_REGISTER_STUB("Tz4RNUCBbGI", "_sceKernelRtldThreadAtexitIncrement", ps4__sceKernelRtldThreadAtexitIncrement);
-namespace { int64_t impl_ps4__sceKernelSetThreadAtexitCount() { PS4_UNIMPLEMENTED("libkernel", "_sceKernelSetThreadAtexitCount", "pB-yGZ2nQ9o"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4__sceKernelSetThreadAtexitCount() { return ::ps4::guest_call<&impl_ps4__sceKernelSetThreadAtexitCount>("_sceKernelSetThreadAtexitCount"); }
-PS4_REGISTER_STUB("pB-yGZ2nQ9o", "_sceKernelSetThreadAtexitCount", ps4__sceKernelSetThreadAtexitCount);
 namespace { int64_t impl_ps4__sceKernelSetThreadAtexitReport() { PS4_UNIMPLEMENTED("libkernel", "_sceKernelSetThreadAtexitReport", "WhCc1w3EhSI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4__sceKernelSetThreadAtexitReport() { return ::ps4::guest_call<&impl_ps4__sceKernelSetThreadAtexitReport>("_sceKernelSetThreadAtexitReport"); }
 PS4_REGISTER_STUB("WhCc1w3EhSI", "_sceKernelSetThreadAtexitReport", ps4__sceKernelSetThreadAtexitReport);

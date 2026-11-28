@@ -1204,6 +1204,21 @@ TEST_CASE(sceKernelLoadStartModule_returns_the_linked_copy) {
     rtk::set_linked_modules(nullptr, 0);
 }
 
+namespace {
+int32_t PS4_SYSV_ABI fake_atexit_count(int32_t module_handle) { return module_handle * 10; }
+}  // namespace
+
+TEST_CASE(_sceKernelSetThreadAtexitCount_records_the_count_routine) {
+    CHECK_EQ(kernel::pending_thread_atexits(2), 0);  // nothing registered
+    kernel::set_thread_atexit_count(&fake_atexit_count);
+    CHECK_EQ(kernel::pending_thread_atexits(3), 30);
+    kernel::set_thread_atexit_count(nullptr);
+    CHECK_EQ(kernel::pending_thread_atexits(3), 0);
+    const ps4::NidEntry* e = find_entry("_sceKernelSetThreadAtexitCount");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("pB-yGZ2nQ9o"));
+}
+
 TEST_CASE(sceKernelCreateSema_wait_signal_poll) {
     const int32_t esrch = static_cast<int32_t>(0x80020003u), ebusy = static_cast<int32_t>(0x80020010u),
                   einval = static_cast<int32_t>(0x80020016u), etimedout = static_cast<int32_t>(0x8002003Cu);
