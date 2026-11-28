@@ -14,6 +14,7 @@
 
 #include "ps4/gnm_quads.h"
 #include "ps4/gnm_display.h"
+#include "ps4/fast_lock.h"
 #include "ps4/gnm_raster.h"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
@@ -499,6 +500,38 @@ TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
     CHECK_EQ(cmd[2], lo(buffer));
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, 3), "mode 3");
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
+}
+
+TEST_CASE(fast_locks_exclude_other_threads_and_the_recursive_one_nests) {
+    ps4::gnm::FastRecursiveMutex recursive;  // FastRecursiveMutex
+    ps4::gnm::FastMutex plain;               // FastMutex
+    long counter = 0;
+    auto work = [&] {
+        for (int i = 0; i < 20000; ++i) {
+            const std::lock_guard<ps4::gnm::FastRecursiveMutex> outer(recursive);
+            const std::lock_guard<ps4::gnm::FastRecursiveMutex> inner(recursive);  // (its holder may lock again)
+            const std::lock_guard<ps4::gnm::FastMutex> guard(plain);
+            const long seen = counter;
+            counter = seen + 1;  // (lost updates would show without exclusion)
+        }
+    };
+    std::thread a(work), b(work), c(work);
+    a.join();
+    b.join();
+    c.join();
+    CHECK_EQ(counter, 60000L);
+    // Released as many times as locked, another thread gets it.
+    recursive.lock();
+    recursive.lock();
+    recursive.unlock();
+    recursive.unlock();
+    bool got = false;
+    std::thread other([&] {
+        const std::lock_guard<ps4::gnm::FastRecursiveMutex> guard(recursive);
+        got = true;
+    });
+    other.join();
+    CHECK(got);
 }
 
 TEST_CASE(sampler_anisotropy_follows_the_filters_and_the_forced_minimum) {

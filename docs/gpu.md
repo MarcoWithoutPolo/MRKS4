@@ -459,6 +459,16 @@ First version:
     profile. The clock readings around each draw (three, for the `PS4RL_STATS` times) are
     taken only with `PS4RL_STATS`, and a kept texture's memory is sampled every 64
     submissions. About 32 fps.
+  - A draw sets only the graphics state that differs from the last one set in its command
+    buffer (viewport, scissor, depth bias and bounds, the stencil values, pipeline and index
+    buffer; `SetState`): a dozen driver calls a draw before. 32.5 -> 34.3 fps.
+  - The locks every draw takes (the renderer's, the shader tables') are Windows slim locks
+    (`ps4/fast_lock.h`); this toolchain's standard mutexes cost several times more unheld.
+  - `prepare_stage` remembers each kind of stage's last lookup (`StageMemo`): the same
+    program with the same key registers skips building, hashing and finding the key.
+    34.6 -> 36.2 fps.
+  - Tried and dropped: a small direct-mapped table in front of the buffer copies' hash table
+    (no gain: as many cache misses).
   Next: recording the two queues apart, updating descriptor sets (about 3% of recording).
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of

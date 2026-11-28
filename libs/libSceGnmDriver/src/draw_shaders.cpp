@@ -7,6 +7,7 @@
 
 #include "ps4/guest_watch.h"
 #include "draw_shaders.hpp"
+#include "ps4/fast_lock.h"
 #include "renderer.hpp"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ struct KeyHash {
     }
 };
 
-std::mutex g_lock;  // guards everything below; guest_readable's cache has its own lock
+FastMutex g_lock;  // guards everything below; guest_readable's cache has its own lock
 // Process-lifetime caches (never destroyed, like the GPU queues).
 auto& g_decoded = *new std::unordered_map<uint64_t, std::vector<gcn::Instruction>>();  // program hash -> decoded
 auto& g_fetch = *new std::unordered_map<uint64_t, std::vector<gcn::Instruction>>();    // fetch address -> decoded
@@ -136,12 +137,68 @@ const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_progr
     return &g_fetch.emplace(*address, std::move(program)).first->second;
 }
 
+// The last lookup of each kind of stage (guarded by g_lock): draws mostly come in runs with the
+// same shaders and state, and building the key (some ninety bytes on the heap), hashing it and
+// looking it up for both stages of every draw was most of what preparing a draw cost.
+// `words`: the registers the key is made from, as they were; `fetch_src`: the user-data
+// register holding a vertex shader's fetch program address (-1: it calls none).
+struct StageMemo {
+    bool valid = false;
+    uint64_t address = 0, fetch = 0;
+    uint32_t user_sgprs = 0;
+    int fetch_src = -1;
+    uint32_t words[48] = {};
+    uint32_t count = 0;
+    std::vector<std::unique_ptr<gcn::Translation>>* entries = nullptr;  // (map nodes: they stay where they are)
+};
+StageMemo g_memo[3];
+
+// The registers a stage's key depends on besides its program and user-data count.
+uint32_t key_words(const std::vector<uint32_t>& regs, bool vs, bool cs, uint32_t out[48]) {
+    uint32_t n = 0;
+    if (cs) {
+        out[n++] = regs[kRsrc2Cs];
+        for (uint32_t c = 0; c < 3; ++c) out[n++] = regs[kNumThreadXCs + c];
+    }
+    if (!vs) {
+        for (uint32_t i = 0; i < 32; ++i) out[n++] = regs[kPsInputCntl0 + i];
+        for (uint32_t t = 0; t < 8; ++t) out[n++] = regs[kCbColor0Info + t * 0xF];
+        out[n++] = regs[reg::kSpiPsInputAddr];
+        out[n++] = regs[reg::kSpiShaderColFormat];
+        out[n++] = regs[kCbBlend0Control];
+    }
+    return n;
+}
+
 // Finds or makes the translation of one stage; false (reported once) when it cannot be made.
 bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, const ShaderProgram& program,
                    PreparedStage* out) {
     const bool vs = kind == gcn::ShaderKind::Vertex, cs = kind == gcn::ShaderKind::Compute;
     const uint32_t user_sgprs = (regs[cs ? kRsrc2Cs : vs ? kRsrc2Vs : kRsrc2Ps] >> 1) & 0x1Fu;
     const gcn::DrawValues draw = draw_values(regs, cs ? kUserDataCs : vs ? kUserDataVs : kUserDataPs);
+    StageMemo& memo = g_memo[vs ? 0 : cs ? 2 : 1];
+    uint32_t now_words[48];
+    const uint32_t now_count = key_words(regs, vs, cs, now_words);
+    if (memo.valid && memo.address == program.address && memo.user_sgprs == user_sgprs && memo.count == now_count &&
+        std::memcmp(memo.words, now_words, now_count * 4) == 0) {
+        // The same key as last time, but for the fetch program's address (user data).
+        bool same = true;
+        if (vs && memo.fetch_src >= 0) {
+            const uint32_t src = static_cast<uint32_t>(memo.fetch_src);
+            same = src + 1 < user_sgprs && memo.fetch == ((static_cast<uint64_t>(draw.user_data[src + 1] & 0xFFFFu) << 32) | draw.user_data[src]);
+        }
+        if (same) {
+            std::vector<uint32_t> words;
+            words.reserve(64);
+            for (const auto& t : *memo.entries) {
+                if (gcn::evaluate_loads(*t, draw, words, nullptr) && gcn::matches(*t, draw, words)) {
+                    if (out != nullptr) *out = PreparedStage{t.get(), draw, std::move(words), program.hash};
+                    return true;
+                }
+            }
+        }
+    }
+    memo.valid = false;
     Key key{kind, program.address, 0, user_sgprs, {}};
     key.inputs.reserve(96);
     gcn::TranslateOptions options;
@@ -201,6 +258,19 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
             return false;
         }
         auto& entries = g_translations[key];
+        // (Remembered for the next draw: whichever way this one ends, the key is good.)
+        memo.address = program.address;
+        memo.user_sgprs = user_sgprs;
+        memo.fetch = key.fetch;
+        memo.fetch_src = -1;
+        if (vs) {
+            const auto call = g_vs_calls.find(program.hash);
+            if (call != g_vs_calls.end() && call->second >= 0) memo.fetch_src = static_cast<int>(prog[static_cast<std::size_t>(call->second)].src[0]);
+        }
+        std::memcpy(memo.words, now_words, now_count * 4);
+        memo.count = now_count;
+        memo.entries = &entries;
+        memo.valid = true;
         std::vector<uint32_t> words;
         words.reserve(64);
         for (const auto& t : entries) {
@@ -229,6 +299,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         }
         return true;
     } catch (const std::exception& e) {
+        memo.valid = false;  // (the key fails from now on: the long way says so)
         const std::string reason = e.what();
         if (g_failed.emplace(key, reason).second) ++g_stats.failures;
         // Log each kind of failure once (the part before any detail in parentheses).
@@ -258,7 +329,7 @@ uint64_t coarse_ms() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
 #endif
 }
-std::mutex g_region_lock;
+FastMutex g_region_lock;
 auto& g_regions = *new std::vector<Region>();
 constexpr uint64_t kRegionTtl = 1000;  // ms
 constexpr std::size_t kMaxRegions = 256;
@@ -274,7 +345,7 @@ bool guest_readable(uint64_t address, uint64_t bytes) {
     thread_local Region last_hit{0, 0, 0};
     if (last_hit.begin <= address && end <= last_hit.end && now - last_hit.checked < kRegionTtl) return true;
     {
-        const std::lock_guard<std::mutex> guard(g_region_lock);
+        const std::lock_guard<FastMutex> guard(g_region_lock);
         for (const Region& r : g_regions) {
             if (r.begin <= address && end <= r.end && now - r.checked < kRegionTtl) {
                 last_hit = r;
@@ -308,7 +379,7 @@ bool guest_readable(uint64_t address, uint64_t bytes) {
         last = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
     }
     last_hit = Region{first, last, now};
-    const std::lock_guard<std::mutex> guard(g_region_lock);
+    const std::lock_guard<FastMutex> guard(g_region_lock);
     const auto stale = std::remove_if(g_regions.begin(), g_regions.end(),
                                       [&](const Region& r) { return now - r.checked >= kRegionTtl; });
     g_regions.erase(stale, g_regions.end());
@@ -322,7 +393,7 @@ bool guest_readable(uint64_t address, uint64_t bytes) {
 }
 
 bool prepare_draw_shaders(const std::vector<uint32_t>& regs, PreparedDraw* prepared) {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     const auto start = Clock::now();
     bool ok = true;
     try {
@@ -354,7 +425,7 @@ bool prepare_draw_shaders(const std::vector<uint32_t>& regs, PreparedDraw* prepa
 }
 
 bool prepare_dispatch_shader(const std::vector<uint32_t>& regs, PreparedStage* prepared) {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     try {
         const auto& cs = shader_at(ShaderStage::Compute, shader_address(regs[pm4::kComputePgmLo], regs[pm4::kComputePgmLo + 1]));
         return prepare_stage(regs, gcn::ShaderKind::Compute, cs, prepared);
@@ -364,7 +435,7 @@ bool prepare_dispatch_shader(const std::vector<uint32_t>& regs, PreparedStage* p
 }
 
 DrawShaderStats draw_shader_stats() {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     DrawShaderStats s = g_stats;
     s.top_blockers.assign(g_blocked_by.begin(), g_blocked_by.end());
     std::sort(s.top_blockers.begin(), s.top_blockers.end(), [](const auto& a, const auto& b) { return a.second > b.second; });

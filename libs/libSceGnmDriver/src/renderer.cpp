@@ -3,7 +3,7 @@
 // Register fields (Linux amdgpu gfx_7_2_*): CB_BLEND0_CONTROL colour src [4:0], comb [7:5],
 // dst [12:8], alpha src [20:16], comb [23:21], dst [28:24], separate alpha bit 29, enable bit 30;
 // BlendOp / CombFunc enums; PA_CL_VTE_CNTL scale/offset enables [5:0]. V#: base [47:0], stride
-// [61:48], num_records [95:64] (ISA §8.1).
+// [61:48], num_records [95:64] (ISA Â§8.1).
 
 #include "renderer.hpp"
 
@@ -42,6 +42,7 @@
 #include "ps4/gnm_display.h"
 #include "ps4/guest_watch.h"
 #include "ps4/gnm_raster.h"
+#include "ps4/fast_lock.h"
 #include "frame_dump.hpp"
 #include "gpu.hpp"
 #include "pm4.hpp"
@@ -538,7 +539,7 @@ struct Renderer::Impl {
     std::map<uint64_t, Target> depth_targets;
     std::map<uint64_t, uint64_t> stencil_of;  // stencil base -> its depth target's address
     bool in_draw = false;      // a draw is allocating: the ring must not flush under it
-    std::recursive_mutex lock; // queues on several threads share the renderer
+    FastRecursiveMutex lock;   // queues on several threads share the renderer (ps4/fast_lock.h)
     bool dirty = false;        // work recorded or submitted since the last finish()
     // Guest memory imported into Vulkan (VK_EXT_external_memory_host), by start address: whole
     // host allocations up to 1 GiB, larger ones in 256 MiB windows.
@@ -1240,6 +1241,7 @@ struct Renderer::Impl {
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vk::check(d.vkBeginCommandBuffer(cmd, &bi), "vkBeginCommandBuffer");
+        set_state = SetState{};
         recording = true;
         dirty = true;  // until finish()
         if (profiling) {
@@ -3271,6 +3273,21 @@ struct Renderer::Impl {
     // k.state: [0] topology, [1..10] attachments key, then per colour slot blend and write mask,
     // then DB_DEPTH_CONTROL, then culling, front face and polygon offset enable.
     PipelineKey draw_key;       // draw()'s scratch
+    // What this command buffer's graphics state was last set to: a draw sets only what differs
+    // (a dozen calls a draw otherwise, most of them repeating the draw before). Every pipeline
+    // has the same dynamic state, so values stay set across pipelines; a new command buffer
+    // starts with nothing set (begin()).
+    struct SetState {
+        bool viewport = false, scissor = false, bias = false, bounds = false, stencil[2] = {false, false};
+        VkViewport v{};
+        VkRect2D sc{};
+        float bias_values[3] = {}, bounds_values[2] = {};
+        uint32_t stencil_values[2][3] = {};
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkBuffer index = VK_NULL_HANDLE;
+        VkDeviceSize index_at = 0;
+        VkIndexType index_type = VK_INDEX_TYPE_UINT16;
+    } set_state;
     PipelineKey last_key{};     // the pipeline of the draw before, which the next one mostly uses too
     VkPipeline last_pipeline = VK_NULL_HANDLE;
     VkPipeline pipeline(const PipelineKey& k, const Attachments& at, const RenderState& s, VkPrimitiveTopology topo) {
@@ -4088,17 +4105,38 @@ struct Renderer::Impl {
                 return;
             }
         }
-        d.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+        if (set_state.pipeline != pipe) {
+            d.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+            set_state.pipeline = pipe;
+        }
         d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout(key.vs, key.ps), 0,
                                   p.ps.translation != nullptr ? 2 : 1, sets, 0, nullptr);
-        d.vkCmdSetViewport(cmd, 0, 1, &v);
-        d.vkCmdSetScissor(cmd, 0, 1, &scissor);
+        if (!set_state.viewport || std::memcmp(&set_state.v, &v, sizeof v) != 0) {
+            d.vkCmdSetViewport(cmd, 0, 1, &v);
+            set_state.v = v;
+            set_state.viewport = true;
+        }
+        if (!set_state.scissor || std::memcmp(&set_state.sc, &scissor, sizeof scissor) != 0) {
+            d.vkCmdSetScissor(cmd, 0, 1, &scissor);
+            set_state.sc = scissor;
+            set_state.scissor = true;
+        }
         if (raster.bias) {
-            d.vkCmdSetDepthBias(cmd, raster.bias_constant, d.depth_bias_clamp ? raster.bias_clamp : 0.0f, raster.bias_slope);
+            const float values[3] = {raster.bias_constant, d.depth_bias_clamp ? raster.bias_clamp : 0.0f, raster.bias_slope};
+            if (!set_state.bias || std::memcmp(set_state.bias_values, values, sizeof values) != 0) {
+                d.vkCmdSetDepthBias(cmd, values[0], values[1], values[2]);
+                std::memcpy(set_state.bias_values, values, sizeof values);
+                set_state.bias = true;
+            }
         }
         if (d.depth_bounds) {
             const DepthBounds bounds = depth_bounds(s.depth_bounds[0], s.depth_bounds[1]);
-            d.vkCmdSetDepthBounds(cmd, bounds.min, bounds.max);
+            const float values[2] = {bounds.min, bounds.max};
+            if (!set_state.bounds || std::memcmp(set_state.bounds_values, values, sizeof values) != 0) {
+                d.vkCmdSetDepthBounds(cmd, bounds.min, bounds.max);
+                std::memcpy(set_state.bounds_values, values, sizeof values);
+                set_state.bounds = true;
+            }
         }
         // Stencil reference (the op value when an op replaces with it) and masks, per face.
         for (int face = 0; face < 2; ++face) {
@@ -4106,14 +4144,26 @@ struct Renderer::Impl {
             const uint32_t ops = face == 0 ? s.stencil_control : s.stencil_control >> 12;
             const bool op_value = ((ops & 0xFu) == 4) || (((ops >> 4) & 0xFu) == 4) || (((ops >> 8) & 0xFu) == 4);
             const VkStencilFaceFlags f = face == 0 ? VK_STENCIL_FACE_FRONT_BIT : VK_STENCIL_FACE_BACK_BIT;
-            d.vkCmdSetStencilReference(cmd, f, op_value ? (rm >> 24) & 0xFFu : rm & 0xFFu);
-            d.vkCmdSetStencilCompareMask(cmd, f, (rm >> 8) & 0xFFu);
-            d.vkCmdSetStencilWriteMask(cmd, f, (rm >> 16) & 0xFFu);
+            const uint32_t values[3] = {op_value ? (rm >> 24) & 0xFFu : rm & 0xFFu, (rm >> 8) & 0xFFu, (rm >> 16) & 0xFFu};
+            if (set_state.stencil[face] && std::memcmp(set_state.stencil_values[face], values, sizeof values) == 0) continue;
+            d.vkCmdSetStencilReference(cmd, f, values[0]);
+            d.vkCmdSetStencilCompareMask(cmd, f, values[1]);
+            d.vkCmdSetStencilWriteMask(cmd, f, values[2]);
+            std::memcpy(set_state.stencil_values[face], values, sizeof values);
+            set_state.stencil[face] = true;
         }
         Slot& sl = slots[current];
         const bool timed = profiling && sl.profiled.size() < kProfiledDraws;
         if (timed) d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2));
-        if (indexed) d.vkCmdBindIndexBuffer(cmd, index_buffer, index_at, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+        if (indexed) {
+            const VkIndexType index_type = index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
+            if (set_state.index != index_buffer || set_state.index_at != index_at || set_state.index_type != index_type) {
+                d.vkCmdBindIndexBuffer(cmd, index_buffer, index_at, index_type);
+                set_state.index = index_buffer;
+                set_state.index_at = index_at;
+                set_state.index_type = index_type;
+            }
+        }
         if (gpu_quads) {
             d.vkCmdDrawIndexedIndirect(cmd, ring, quad_arguments, 1, 20);
         } else if (dc.indirect != 0) {  // the arguments, in place (the GPU wrote them)
@@ -4598,7 +4648,7 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
         }
     } timer{timed, t0, impl_->stats.record_ns};
     const char* const behind = impl_->holder;  // (read without the lock: only names who had it)
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     if (timed) {
         const uint64_t waited = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         impl_->stats.lock_ns += waited;
@@ -4621,7 +4671,7 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
 }
 
 void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "dispatch";
     try {
         impl_->dispatch(cs, x, y, z, indirect);
@@ -4634,7 +4684,7 @@ void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_
 }
 
 void Renderer::dump_targets(const std::string& dir) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "dump_targets";
     try {
         impl_->dump_targets(dir);
@@ -4644,7 +4694,7 @@ void Renderer::dump_targets(const std::string& dir) {
 }
 
 void Renderer::flush() {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "flush";
     impl_->flush();
 }
@@ -4675,13 +4725,13 @@ void Renderer::waiting(const std::function<void()>& wait) {
 }
 
 bool Renderer::write_after(uint64_t address, const uint32_t* words, uint32_t count) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "write_after";
     return impl_->write_after(address, words, count);
 }
 
 bool Renderer::fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "fill_after";
     return impl_->fill_after(address, value, bytes);
 }
@@ -4689,7 +4739,7 @@ bool Renderer::fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
 bool Renderer::fetch_owned(uint64_t begin, uint64_t end, void* out) {
     Renderer* r = existing();
     if (r == nullptr) return false;
-    const std::lock_guard<std::recursive_mutex> guard(r->impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(r->impl_->lock);
     const char* was = r->impl_->holder;
     r->impl_->holder = "fetch_owned";
     const bool got = r->impl_->fetch_owned(begin, end, out);
@@ -4698,19 +4748,19 @@ bool Renderer::fetch_owned(uint64_t begin, uint64_t end, void* out) {
 }
 
 bool Renderer::copy_after(uint64_t dst, uint64_t src, uint64_t bytes) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "copy_after";
     return impl_->copy_after(dst, src, bytes);
 }
 
 void Renderer::after_gpu(std::function<void()> done) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "after_gpu";
     impl_->after_gpu(std::move(done));
 }
 
 bool Renderer::pending_write(uint64_t address, uint32_t* value) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "pending_write";
     const auto it = impl_->pending_words.find(address);
     if (it == impl_->pending_words.end()) return false;
@@ -4720,7 +4770,7 @@ bool Renderer::pending_write(uint64_t address, uint32_t* value) {
 
 void Renderer::drain() {
     {
-        const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+        const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "drain";
         impl_->finish();
     }
@@ -4728,7 +4778,7 @@ void Renderer::drain() {
 }
 
 void Renderer::sync(const char* why) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "sync";
     if (impl_->dirty) {
         ++impl_->stats.syncs;
@@ -4740,14 +4790,14 @@ void Renderer::sync(const char* why) {
 uint64_t Renderer::last_completion_ns() { return g_last_completion_ns.load(std::memory_order_relaxed); }
 
 bool Renderer::gpu_busy() {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     if (impl_->recording) return true;
     const auto& last = impl_->slots[(impl_->current + kSlots - 1) % kSlots];  // (submissions finish in order)
     return last.pending && impl_->d.vkWaitForFences(impl_->d.device, 1, &last.fence, VK_TRUE, 0) == VK_TIMEOUT;
 }
 
 std::vector<std::pair<std::string, uint64_t>> Renderer::take_lock_waits() {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     std::vector<std::pair<std::string, uint64_t>> out(impl_->lock_waits.begin(), impl_->lock_waits.end());
     impl_->lock_waits.clear();
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
@@ -4755,7 +4805,7 @@ std::vector<std::pair<std::string, uint64_t>> Renderer::take_lock_waits() {
 }
 
 std::vector<std::pair<std::string, uint64_t>> Renderer::take_standin_reasons(std::size_t count) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "take_standin_reasons";
     std::vector<std::pair<std::string, uint64_t>> out(impl_->standin_reasons.begin(), impl_->standin_reasons.end());
     impl_->standin_reasons.clear();
@@ -4765,7 +4815,7 @@ std::vector<std::pair<std::string, uint64_t>> Renderer::take_standin_reasons(std
 }
 
 std::vector<std::pair<std::string, uint64_t>> Renderer::take_copy_reasons() {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "take_copy_reasons";
     std::vector<std::pair<std::string, uint64_t>> out(impl_->copy_reasons.begin(), impl_->copy_reasons.end());
     impl_->copy_reasons.clear();
@@ -4779,7 +4829,7 @@ bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bo
         uint64_t& sum;
         ~Timer() { sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
     } timer{t0, impl_->stats.readback_ns};
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "read_target";
     try {
         return impl_->read_target(address, width, height, bgra, rgba);
@@ -4791,7 +4841,7 @@ bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bo
 
 bool Renderer::read_target_async(uint64_t address, uint32_t width, uint32_t height, bool bgra,
                                  std::function<void(std::vector<uint32_t>)> done) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "read_target_async";
     try {
         return impl_->read_target_async(address, width, height, bgra, std::move(done));
@@ -4802,7 +4852,7 @@ bool Renderer::read_target_async(uint64_t address, uint32_t width, uint32_t heig
 }
 
 RendererStats Renderer::stats() const {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "stats";
     RendererStats out = impl_->stats;
     out.resident_bytes = impl_->resident_used;
@@ -4823,7 +4873,7 @@ RendererStats Renderer::stats() const {
 
 namespace ps4::gnm {
 std::vector<ProgramTime> Renderer::take_profile(std::size_t count) {
-    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "take_profile";
     std::vector<ProgramTime> out;
     for (const auto& [key, t] : impl_->profile) out.push_back(t);

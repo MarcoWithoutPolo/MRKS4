@@ -2,6 +2,8 @@
 
 #include "shaders.hpp"
 
+#include "ps4/fast_lock.h"
+
 #include "ps4/gcn.h"
 
 #include <cstdio>
@@ -18,7 +20,7 @@
 namespace ps4::gnm {
 namespace {
 
-std::mutex g_lock;
+FastMutex g_lock;
 // Never destroyed (process-lifetime, like the GPU queues).
 struct ProgramKeyHash {
     std::size_t operator()(const std::pair<ShaderStage, uint64_t>& k) const {
@@ -65,7 +67,7 @@ const char* stage_name(ShaderStage stage) {
 }
 
 const ShaderProgram& shader_at(ShaderStage stage, uint64_t address) {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     auto& slot = g_programs[{stage, address}];
     if (slot != nullptr) return *slot;
     if (address == 0 || address % 256 != 0) {
@@ -100,7 +102,7 @@ const ShaderProgram& shader_at(ShaderStage stage, uint64_t address) {
 }
 
 std::size_t shaders_seen() {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     return g_programs.size();
 }
 
