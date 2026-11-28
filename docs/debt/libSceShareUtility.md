@@ -5,9 +5,9 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 0/4 -->
+<!-- progress: 3/4 -->
 
-- [ ] `sceShareUtilityAdvanceInitialize` `u4bCGkqhOB4` — claimed: gow-libs-14c234
-- [ ] `sceShareUtilityAdvanceSetUploadContentData` `karnJhakdKg` — claimed: gow-libs-14c234
-- [ ] `sceShareUtilityInitializeEx2` `j7DlalBzHh8` — claimed: gow-libs-14c234
+- [x] `sceShareUtilityAdvanceInitialize` `u4bCGkqhOB4`
+- [x] `sceShareUtilityAdvanceSetUploadContentData` `karnJhakdKg`
+- [x] `sceShareUtilityInitializeEx2` `j7DlalBzHh8`
 - [ ] `sceShareUtilityOpenShareMenuDefault` `8hZ2EEl2Tto`

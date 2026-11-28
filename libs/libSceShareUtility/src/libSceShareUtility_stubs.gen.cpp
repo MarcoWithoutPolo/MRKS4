@@ -7,15 +7,6 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_sceShareUtilityAdvanceInitialize() { PS4_UNIMPLEMENTED("libSceShareUtility", "sceShareUtilityAdvanceInitialize", "u4bCGkqhOB4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceShareUtilityAdvanceInitialize() { return ::ps4::guest_call<&impl_sceShareUtilityAdvanceInitialize>("sceShareUtilityAdvanceInitialize"); }
-PS4_REGISTER_STUB("u4bCGkqhOB4", "sceShareUtilityAdvanceInitialize", sceShareUtilityAdvanceInitialize);
-namespace { int64_t impl_sceShareUtilityAdvanceSetUploadContentData() { PS4_UNIMPLEMENTED("libSceShareUtility", "sceShareUtilityAdvanceSetUploadContentData", "karnJhakdKg"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceShareUtilityAdvanceSetUploadContentData() { return ::ps4::guest_call<&impl_sceShareUtilityAdvanceSetUploadContentData>("sceShareUtilityAdvanceSetUploadContentData"); }
-PS4_REGISTER_STUB("karnJhakdKg", "sceShareUtilityAdvanceSetUploadContentData", sceShareUtilityAdvanceSetUploadContentData);
-namespace { int64_t impl_sceShareUtilityInitializeEx2() { PS4_UNIMPLEMENTED("libSceShareUtility", "sceShareUtilityInitializeEx2", "j7DlalBzHh8"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceShareUtilityInitializeEx2() { return ::ps4::guest_call<&impl_sceShareUtilityInitializeEx2>("sceShareUtilityInitializeEx2"); }
-PS4_REGISTER_STUB("j7DlalBzHh8", "sceShareUtilityInitializeEx2", sceShareUtilityInitializeEx2);
 namespace { int64_t impl_sceShareUtilityOpenShareMenuDefault() { PS4_UNIMPLEMENTED("libSceShareUtility", "sceShareUtilityOpenShareMenuDefault", "8hZ2EEl2Tto"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceShareUtilityOpenShareMenuDefault() { return ::ps4::guest_call<&impl_sceShareUtilityOpenShareMenuDefault>("sceShareUtilityOpenShareMenuDefault"); }
 PS4_REGISTER_STUB("8hZ2EEl2Tto", "sceShareUtilityOpenShareMenuDefault", sceShareUtilityOpenShareMenuDefault);
