@@ -521,10 +521,17 @@ int32_t sceKernelReserveVirtualRange(void** address, size_t length, int32_t flag
         }
         if (!host_reserve(len, at)) return sce(kENOMEM);
     } else {
-        at = find_free(s, len, align);
-        if (at == 0) return sce(kENOMEM);
-        if (!host_reserve(len, at)) {
-            throw std::runtime_error("sceKernelReserveVirtualRange: host refused a free range at " + hex(at));
+        // The hint is taken when that range is free (as FreeBSD mmap does): titles place GPU
+        // apertures at the address they asked for.
+        uint64_t next = 0;
+        const bool hint_ok = at != 0 && at % align == 0 && at >= kArenaBase && at + len <= kArenaEnd &&
+                             !overlaps_mapping(s, at, len, &next) && host_reserve(len, at);
+        if (!hint_ok) {
+            at = find_free(s, len, align);
+            if (at == 0) return sce(kENOMEM);
+            if (!host_reserve(len, at)) {
+                throw std::runtime_error("sceKernelReserveVirtualRange: host refused a free range at " + hex(at));
+            }
         }
     }
     record(s, at, len, Kind::Reserved, 0, 0);

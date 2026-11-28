@@ -594,6 +594,34 @@ TEST_CASE(sceKernelReserveVirtualRange_holds_space_for_fixed_mappings) {
     CHECK(e != nullptr && e->implemented);
 }
 
+TEST_CASE(sceKernelReserveVirtualRange_takes_a_free_hint) {
+    // Two free spots, the lower first; with both free again, a hint at the upper one must win
+    // over the first fit. (Fixed hints such as God of War's 0x1000000000 are not tested: host
+    // ASLR may already hold part of a 472 GiB range.)
+    constexpr uint64_t kGiB = 0x40000000;
+    void* low = nullptr;
+    void* high = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&low, kGiB, 0, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&high, kGiB, 0, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(low, kGiB), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(high, kGiB), PS4_OK);
+    void* r = high;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, kGiB, kernel::kMapFlagNoOverwrite, 0x4000), PS4_OK);
+    CHECK(r == high);
+    // The same hint again is taken: the second range goes elsewhere.
+    void* r2 = high;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r2, 0x100000, 0, 0), PS4_OK);
+    const auto a = reinterpret_cast<std::uintptr_t>(r2), h = reinterpret_cast<std::uintptr_t>(high);
+    CHECK(a + 0x100000 <= h || a >= h + kGiB);
+    // An unaligned hint is not taken.
+    void* odd = static_cast<char*>(high) + 0x1000;
+    CHECK_EQ(kernel::sceKernelMunmap(r, kGiB), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&odd, 0x100000, 0, 0x10000), PS4_OK);
+    CHECK_EQ(reinterpret_cast<std::uintptr_t>(odd) % 0x10000, 0u);
+    CHECK_EQ(kernel::sceKernelMunmap(odd, 0x100000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(r2, 0x100000), PS4_OK);
+}
+
 TEST_CASE(sceKernelSetVirtualRangeName_names_what_the_range_touches) {
     void* r = nullptr;
     CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, 0x100000, 0, 0), PS4_OK);

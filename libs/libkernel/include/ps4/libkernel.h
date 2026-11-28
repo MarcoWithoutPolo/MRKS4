@@ -421,8 +421,9 @@ PS4_API int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length);
 PS4_API int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection,
                                                 int32_t flags, const char* name);
 /// Reserves `length` bytes of address space with nothing behind them (inaccessible), for the
-/// title to fill with fixed direct or flexible mappings later. *address is a hint, or the exact
-/// address with kMapFlagFixed (ENOMEM there with kMapFlagNoOverwrite when it is taken). A fixed
+/// title to fill with fixed direct or flexible mappings later. *address is a hint (taken when
+/// that range of the arena is free, otherwise the lowest free range), or the exact address with
+/// kMapFlagFixed (ENOMEM there with kMapFlagNoOverwrite when it is taken). A fixed
 /// mapping inside the reserved range takes its part of it. sceKernelMunmap releases a whole
 /// reserved piece.
 PS4_API int32_t sceKernelReserveVirtualRange(void** address, size_t length, int32_t flags, size_t alignment);
