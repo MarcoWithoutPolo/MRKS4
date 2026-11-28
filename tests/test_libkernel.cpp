@@ -1825,6 +1825,18 @@ TEST_CASE(guest_watch_records_cpu_writes_to_watched_memory) {
         CHECK(gw::written_since(a + 0x10000, a + 0x10010, g2));
         kernel::sceKernelClose(fd);
     }
+    // While the OS writes a range (begin_write .. end_write: a file read under way), its units
+    // cannot be watched - a kernel-mode write to a read-only page would fail the read.
+    CHECK(gw::watch(a + 0x10000, a + 0x10010, &g2));
+    gw::begin_write(a + 0x10008, a + 0x10100);  // begin_write
+    CHECK(gw::written_since(a + 0x10000, a + 0x10010, g2));  // (noted, and writable again)
+    const uint64_t refused_writing = gw::stats().refused_writing;
+    CHECK(!gw::watch(a + 0x10000, a + 0x10010, &g2));
+    CHECK_EQ(gw::stats().refused_writing, refused_writing + 1);
+    bytes[0x10008] = 9;  // (no fault: not protected)
+    gw::end_write(a + 0x10008, a + 0x10100);  // end_write
+    CHECK(gw::watch(a + 0x10000, a + 0x10010, &g2));
+    CHECK(!gw::written_since(a + 0x10000, a + 0x10010, g2));
     // A unit written again and again is given up on (hot): it cannot be watched any more.
     uint64_t g3 = 0;
     bool watched = true;

@@ -38,6 +38,13 @@ PS4_API bool written_since(uint64_t begin, uint64_t end, uint64_t generation);
 /// writable (call before the write; the host OS writing into guest memory).
 PS4_API void note_write(uint64_t begin, uint64_t end);
 
+/// A write the host OS makes over some time (a file read into guest memory): begin_write before
+/// it - a note_write, and from then on the range's units cannot be watched or owned - and
+/// end_write with the same range after it. (A kernel-mode write to a page protected meanwhile
+/// would fail the call, with part of the data not read.)
+PS4_API void begin_write(uint64_t begin, uint64_t end);
+PS4_API void end_write(uint64_t begin, uint64_t end);
+
 /// GPU-owned memory: the GPU library keeps the current bytes of some units in video memory.
 /// `fetch` writes a unit's kUnit current bytes to `out` (waiting for the GPU as needed); false
 /// if it holds nothing newer there (guest memory is then left as it is). Called on the thread
@@ -71,6 +78,7 @@ struct Stats {
     uint64_t refused = 0;  // watch and own calls refused: of them
     uint64_t refused_view = 0;  // not guest memory seen only at that address, or not CPU-writable
     uint64_t refused_hot = 0;   // a hot unit (or one being fetched) in the range
+    uint64_t refused_writing = 0;  // the OS is writing there (begin_write)
     uint64_t owned = 0;    // units owned now
     uint64_t fetched = 0;  // owned units given back on a CPU access
 };

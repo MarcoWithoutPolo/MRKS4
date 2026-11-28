@@ -62,7 +62,8 @@ constexpr VkDeviceSize kRingTotal = 512ull << 20;  // shared by the submissions 
 constexpr uint32_t kSlots = 64;
 constexpr VkDeviceSize kRingAlign = 256;
 constexpr VkDeviceSize kMaxBufferBytes = 64ull << 20;
-constexpr uint32_t kMaxSets = 4096;  // per submission
+constexpr uint32_t kMaxSets = 4096;  // a slot's pool; a submission takes at most half (Impl::take_set)
+constexpr uint64_t kTextureCheckEvery = 16;  // submissions between samples of a kept texture's memory
 constexpr uint32_t kDrawsPerSubmission = 512;  // a longer run of draws is submitted in pieces (Renderer::draw)
 
 struct Target {
@@ -479,6 +480,16 @@ struct Renderer::Impl {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         VkDescriptorPool descriptors = VK_NULL_HANDLE;
+        // Its descriptor sets are kept and written again when the slot comes round (allocating
+        // one for every stage of every draw was a twentieth of recording): by layout, the sets
+        // made so far and how many this submission has taken. The pool is reset, and these
+        // forgotten, once it is half used (use_slot).
+        struct Sets {
+            std::vector<VkDescriptorSet> made;
+            uint32_t taken = 0;
+        };
+        HashMap<VkDescriptorSetLayout, Sets> sets;
+        uint32_t sets_made = 0;
         bool pending = false;
         uint64_t epoch = 0;  // the submission it carries
         VkDeviceSize ring_begin = 0, ring_end = 0;    // its part of the upload ring
@@ -561,6 +572,7 @@ struct Renderer::Impl {
         uint64_t epoch = ~0ull;    // submission it was last read from guest memory in
         uint64_t used = 0;         // submission it was last bound in
         uint64_t fingerprint = 0;  // of its guest memory when read (tiled textures)
+        uint64_t sampled = 0;      // submission the fingerprint was last compared in
         uint64_t source_bytes = 0;
         // A layout not read yet: whether its memory is one element repeated (then it is that
         // element in any layout), as of submission `checked`.
@@ -718,8 +730,16 @@ struct Renderer::Impl {
         }
         if (known && !linear && t.epoch != ~0ull) {
             // Tiled textures are kept, but a title may stream another texture of the same
-            // shape into the same memory: a sample of the memory, checked once per
-            // submission, tells (writes that miss every sampled byte are not seen).
+            // shape into the same memory: a sample of the memory tells (writes that miss every
+            // sampled byte are not seen).
+            // (The sample is 64 reads spread over the texture - cache misses - and a frame is
+            // many submissions: a texture is sampled again after kTextureCheckEvery of them,
+            // a fraction of a frame.)
+            if (epoch - t.sampled < kTextureCheckEvery) {
+                t.epoch = epoch;
+                return t.view;
+            }
+            t.sampled = epoch;
             if (fingerprint(base, t.source_bytes) == t.fingerprint) {
                 t.epoch = epoch;
                 return t.view;
@@ -732,6 +752,7 @@ struct Renderer::Impl {
             if (!guest_readable(base, bytes)) throw std::runtime_error("texture memory is not readable");
             t.source_bytes = bytes;
             t.fingerprint = fingerprint(base, bytes);
+            t.sampled = epoch;
             uint64_t ring_bytes = 0;
             for (const auto& level : chain) ring_bytes += uint64_t{level.width} * level.height * tf.element_bytes;
             const VkDeviceSize start = alloc(ring_bytes);
@@ -791,6 +812,7 @@ struct Renderer::Impl {
             if (!guest_readable(base, bytes)) throw std::runtime_error("texture memory is not readable");
             t.source_bytes = bytes;
             t.fingerprint = fingerprint(base, bytes);
+            t.sampled = epoch;
             slice_bytes = uint64_t{ew} * eh * tf.element_bytes;
             at = alloc(slice_bytes * slices);
             std::vector<uint8_t> rows;
@@ -1300,7 +1322,14 @@ struct Renderer::Impl {
         }
         vk::check(d.vkResetCommandBuffer(sl.cmd, 0), "vkResetCommandBuffer");
         if (sl.prologue != VK_NULL_HANDLE) vk::check(d.vkResetCommandBuffer(sl.prologue, 0), "vkResetCommandBuffer");
-        vk::check(d.vkResetDescriptorPool(d.device, sl.descriptors, 0), "vkResetDescriptorPool");
+        if (sl.sets_made > kMaxSets / 2) {
+            // (A submission takes at most kMaxSets / 2 sets, so the pool's kMaxSets hold.)
+            vk::check(d.vkResetDescriptorPool(d.device, sl.descriptors, 0), "vkResetDescriptorPool");
+            sl.sets.clear();
+            sl.sets_made = 0;
+        } else {
+            for (auto& [layout, sets] : sl.sets) sets.taken = 0;
+        }
         current = i;
         cmd = sl.cmd;
         fence = sl.fence;
@@ -1618,7 +1647,7 @@ struct Renderer::Impl {
         if (indirect == 0 && (x == 0 || y == 0 || z == 0)) return;
         dump_before(cs.program, 0);
         if (frame_traced()) trace_pass(cs.program, 0, 0, nullptr);
-        if (ring_used > kRingBytes / 2 || sets_used + 1 > kMaxSets) flush();
+        if (ring_used > kRingBytes / 2 || sets_used + 1 > kMaxSets / 2) flush();
         begin();
         struct Guard {
             bool& flag;
@@ -2514,13 +2543,20 @@ struct Renderer::Impl {
                 done_queue.pop_front();
                 done_running = true;
             }
-            vk::check(d.vkWaitForFences(d.device, 1, &next.first, VK_TRUE, UINT64_MAX), "vkWaitForFences");
-            vk::check(d.vkResetFences(d.device, 1, &next.first), "vkResetFences");
-            {
-                const std::lock_guard<std::mutex> g(done_lock);
-                spare_fences.push_back(next.first);
+            // (Nothing above this thread catches: a failure is said before the process ends.)
+            try {
+                vk::check(d.vkWaitForFences(d.device, 1, &next.first, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+                vk::check(d.vkResetFences(d.device, 1, &next.first), "vkResetFences");
+                {
+                    const std::lock_guard<std::mutex> g(done_lock);
+                    spare_fences.push_back(next.first);
+                }
+                next.second();
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "[ps4] FATAL: GPU completion thread: %s\n", e.what());
+                std::fflush(stderr);
+                std::abort();
             }
-            next.second();
             {
                 const std::lock_guard<std::mutex> g(done_lock);
                 done_running = false;
@@ -3087,24 +3123,37 @@ struct Renderer::Impl {
         vk::check(d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &quad_args_pipeline), "vkCreateComputePipelines");
     }
 
+    // A descriptor set of `layout` for this submission: one the slot made before and no longer
+    // uses, else a new one.
+    VkDescriptorSet take_set(VkDescriptorSetLayout layout) {
+        if (sets_used >= kMaxSets / 2) throw std::runtime_error("descriptor sets exhausted for this submission");
+        Slot& sl = slots[current];
+        Slot::Sets& sets = sl.sets[layout];
+        ++sets_used;
+        if (sets.taken < sets.made.size()) return sets.made[sets.taken++];
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = descriptors;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &layout;
+        VkDescriptorSet ds;
+        vk::check(d.vkAllocateDescriptorSets(d.device, &ai, &ds), "vkAllocateDescriptorSets");
+        sets.made.push_back(ds);
+        ++sets.taken;
+        ++sl.sets_made;
+        return ds;
+    }
+
     // Records the pass that turns the quad list arguments at `indirect` (which the GPU writes)
     // into an indexed draw's, and returns where in the ring they will be.
     VkDeviceSize convert_quad_arguments(uint64_t indirect, bool with_indices, uint32_t max_quads) {
         if (quad_args_pipeline == VK_NULL_HANDLE) make_quad_arguments();
-        if (sets_used >= kMaxSets) throw std::runtime_error("descriptor sets exhausted for this submission");
         const uint64_t arg_bytes = with_indices ? 20 : 16;
         uint64_t bytes = arg_bytes;
         Span args = guest_span(indirect, &bytes);
         if (Span sh; args.buffer != ring && shadow_span(indirect, bytes, false, &sh)) args = sh;
         if (bytes < arg_bytes || args.offset % 4 != 0) throw std::runtime_error("indirect draw arguments not readable");
         const VkDeviceSize out = alloc(20);
-        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        ai.descriptorPool = descriptors;
-        ai.descriptorSetCount = 1;
-        ai.pSetLayouts = &quad_args_set;
-        VkDescriptorSet ds;
-        vk::check(d.vkAllocateDescriptorSets(d.device, &ai, &ds), "vkAllocateDescriptorSets");
-        ++sets_used;
+        const VkDescriptorSet ds = take_set(quad_args_set);
         // Bound from an aligned offset; the push constants say where the dwords are.
         const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 4);
         const VkDeviceSize in_extra = args.offset % align, out_extra = out % align;
@@ -3146,15 +3195,7 @@ struct Renderer::Impl {
     // (placeholder) and samplers.
     VkDescriptorSet stage_set(const PreparedStage& st, uint32_t set, VkShaderStageFlags stage,
                               const std::vector<uint64_t>& drawing_to) {
-        if (sets_used >= kMaxSets) throw std::runtime_error("descriptor sets exhausted for this submission");
-        VkDescriptorSetLayout layout = set_layout(st.translation, set, stage);
-        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        ai.descriptorPool = descriptors;
-        ai.descriptorSetCount = 1;
-        ai.pSetLayouts = &layout;
-        VkDescriptorSet ds;
-        vk::check(d.vkAllocateDescriptorSets(d.device, &ai, &ds), "vkAllocateDescriptorSets");
-        ++sets_used;
+        const VkDescriptorSet ds = take_set(set_layout(st.translation, set, stage));
         const auto& bindings = st.translation->bindings;
         // (Kept between calls: three allocations a stage a draw otherwise, and the writes grew
         // one at a time.)
@@ -3555,7 +3596,7 @@ struct Renderer::Impl {
             std::fprintf(stderr, "[ps4] GPU: a draw clips z from -w (PA_CL_CLIP_CNTL 0x%x): not modelled, clipped from 0\n", s.clip_control);
         }
         // Room for this draw's uploads and sets: flush now, never in the middle of the draw.
-        if (ring_used > kRingBytes / 2 || sets_used + 3 > kMaxSets) flush();
+        if (ring_used > kRingBytes / 2 || sets_used + 3 > kMaxSets / 2) flush();
         begin();
         struct Guard {
             bool& flag;

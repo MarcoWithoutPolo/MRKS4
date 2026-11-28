@@ -403,8 +403,15 @@ First version:
   submitting every 512 draws lets the GPU start meanwhile (`kDrawsPerSubmission`; 150 and
   1000 were slower) - 25.9 fps at the docks. The graphics queue's thread now waits for the
   title about a sixth of the time; draws still wait about 0.55 s per 5 s for the renderer
-  behind the compute queue's batches. Next: descriptor sets (allocation and update are about
-  a tenth of recording), recording the two queues apart.
+  behind the compute queue's batches. Descriptor sets are no longer allocated for every
+  stage of every draw: a submission slot keeps its sets by layout and writes them again when
+  it comes round (its pool is reset once half used; a submission takes at most half). A kept
+  texture's memory is sampled for changes every 16 submissions, not every one. Tried and
+  dropped: watching textures' memory with the guest watch instead of sampling it - the
+  device was lost (VK_ERROR_DEVICE_LOST) as soon as texture memory inside an imported range
+  was made read-only, though buffers' pages there are watched the same way without harm; not
+  understood. (A failure on the completion thread is now said before the process ends.)
+  Next: updating descriptor sets (about 3% of recording), recording the two queues apart.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures
@@ -463,7 +470,9 @@ First version:
   (`ps4/guest_watch.h`): the range's 64 KiB units are made read-only, the first write to a unit
   faults, is recorded and goes through; file reads into guest memory are noted before the OS
   writes; unmapping or re-protecting forgets units; units written again and again ("hot", per
-  frame constants) and aliased direct memory are not watched and stay in place. GPU writes
+  frame constants) and aliased direct memory are not watched and stay in place. A file read
+  holds its buffer's units unwatchable until it returns (`begin_write` / `end_write`): the
+  renderer, on another thread, could otherwise protect them again mid-read. GPU writes
   (written bindings, the command processor's GPU-side writes) drop the copies of the pages
   they touch, and a range with GPU writes in unfinished work is bound in place. Copies are made
   by the GPU in a prologue command buffer ahead of the submission that first binds them, into

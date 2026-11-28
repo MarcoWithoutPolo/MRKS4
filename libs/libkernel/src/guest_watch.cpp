@@ -43,7 +43,16 @@ struct State {
     Stats stats;
     Fetch owner = nullptr;
     bool handler = false;
+    std::vector<std::pair<uint64_t, uint64_t>> os_writes;  // unit ranges [first, last] between begin_write and end_write
 };
+
+// Whether the OS is writing unit `k` (begin_write): it must stay writable.
+bool os_writing(const State& s, uint64_t k) {
+    for (const auto& [first, last] : s.os_writes) {
+        if (k >= first && k <= last) return true;
+    }
+    return false;
+}
 
 State& state() {
     static State* s = new State;  // lives for the whole process (the fault handler uses it)
@@ -159,6 +168,10 @@ bool may_protect(State& s, uint64_t first, uint64_t last) {
             ++s.stats.refused_hot;
             return false;
         }
+        if (os_writing(s, k)) {
+            ++s.stats.refused_writing;
+            return false;
+        }
     }
     return true;
 }
@@ -181,7 +194,8 @@ bool watch(uint64_t begin, uint64_t end, uint64_t* generation) {
     for (uint64_t k = first; k <= last; ++k) {
         Unit& u = s.units[k];
         if (u.watched || u.owned) continue;  // (an owned unit faults on writes as well)
-        if (!region_is(k * kUnit, kUnit, PAGE_READWRITE) || !protect(k, PAGE_READONLY)) {
+        // (An OS write may have begun since may_protect looked.)
+        if (os_writing(s, k) || !region_is(k * kUnit, kUnit, PAGE_READWRITE) || !protect(k, PAGE_READONLY)) {
             ++s.stats.refused;
             return false;  // (units protected so far stay watched: still correct)
         }
@@ -232,7 +246,7 @@ bool own(uint64_t begin, uint64_t end, uint64_t* generation) {
         Unit& u = s.units[k];
         if (u.owned) continue;
         const bool ok = u.watched ? region_is(k * kUnit, kUnit, PAGE_READONLY) : region_is(k * kUnit, kUnit, PAGE_READWRITE);
-        if (!ok || !protect(k, PAGE_NOACCESS)) {
+        if (!ok || os_writing(s, k) || !protect(k, PAGE_NOACCESS)) {
             ++s.stats.refused;
             return false;  // (units owned so far stay owned: still correct)
         }
@@ -264,10 +278,10 @@ bool owned_since(uint64_t begin, uint64_t end, uint64_t generation) {
     return true;
 }
 
-void note_write(uint64_t begin, uint64_t end) {
-    if (end <= begin) return;
-    State& s = state();
-    std::unique_lock<std::mutex> guard(s.lock);
+namespace {
+// note_write with the lock held (given up while an owned unit is fetched).
+void note_locked(State& s, std::unique_lock<std::mutex>& guard, uint64_t begin, uint64_t end) {
+    (void)guard;  // (used where units can be owned)
     if (s.units.empty()) return;
     for (uint64_t k = begin / kUnit; k <= (end - 1) / kUnit; ++k) {
         auto it = s.units.find(k);
@@ -293,6 +307,35 @@ void note_write(uint64_t begin, uint64_t end) {
             ++s.stats.noted;
         }
         bump(s, u);
+    }
+}
+}  // namespace
+
+void note_write(uint64_t begin, uint64_t end) {
+    if (end <= begin) return;
+    State& s = state();
+    std::unique_lock<std::mutex> guard(s.lock);
+    note_locked(s, guard, begin, end);
+}
+
+void begin_write(uint64_t begin, uint64_t end) {
+    if (end <= begin) return;
+    State& s = state();
+    std::unique_lock<std::mutex> guard(s.lock);
+    s.os_writes.emplace_back(begin / kUnit, (end - 1) / kUnit);  // (first: nothing protects it from here on)
+    note_locked(s, guard, begin, end);
+}
+
+void end_write(uint64_t begin, uint64_t end) {
+    if (end <= begin) return;
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    const std::pair<uint64_t, uint64_t> range{begin / kUnit, (end - 1) / kUnit};
+    for (auto it = s.os_writes.begin(); it != s.os_writes.end(); ++it) {
+        if (*it == range) {
+            s.os_writes.erase(it);
+            return;
+        }
     }
 }
 
