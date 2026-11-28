@@ -266,7 +266,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelInternalMemoryGetModuleSegmentInfo` `-YTW+qXc3CQ`
 - [x] `sceKernelIsAddressSanitizerEnabled` `jh+8XiK4LeE` — noop: answers 0 (off); relinked titles run without AddressSanitizer
 - [x] `sceKernelIsNeoMode` `WslcK1FQcGI`
-- [ ] `sceKernelIsProspero` `mpxAdqW7dKY`
+- [ ] `sceKernelIsProspero` `mpxAdqW7dKY` — claimed: gow-libs-14c234
 - [ ] `sceKernelIsStack` `yDBwVAolDgg`
 - [x] `sceKernelLoadStartModule` `wzvqT4UqKX8`
 - [x] `sceKernelLseek` `oib76F-12fk`
