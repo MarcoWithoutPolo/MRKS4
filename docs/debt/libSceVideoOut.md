@@ -7,7 +7,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 <!-- progress: 11/36 -->
 
-- [ ] `sceVideoOutAddFlipEvent` `HXzjK9yI30k`
+- [ ] `sceVideoOutAddFlipEvent` `HXzjK9yI30k` — claimed: gow-libs-14c234
 - [ ] `sceVideoOutAddVblankEvent` `Xru92wHJRmg`
 - [x] `sceVideoOutAdjustColor_` `pv9CI5VC+R0`
 - [x] `sceVideoOutClose` `uquVH4-Du78`
@@ -21,7 +21,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceVideoOutCursorSetImageAddress` `u-9bhWQApq8`
 - [ ] `sceVideoOutCursorSetPosition` `N17AK88NdD0`
 - [ ] `sceVideoOutCursorSetPositionStereo` `735GfVO9v2s`
-- [ ] `sceVideoOutDeleteFlipEvent` `-Ozn0F1AFRg`
+- [ ] `sceVideoOutDeleteFlipEvent` `-Ozn0F1AFRg` — claimed: gow-libs-14c234
 - [ ] `sceVideoOutDeleteVblankEvent` `oNOQn3knW6s`
 - [x] `sceVideoOutGetDeviceCapabilityInfo_` `kGVLc3htQE8`
 - [ ] `sceVideoOutGetEventCount` `Mt4QHHkxkOc`
