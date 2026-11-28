@@ -408,11 +408,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `scePthreadMutexUnlock` `tn3VlD0hG60`
 - [x] `scePthreadOnce` `14bOACANTBo`
 - [ ] `scePthreadRename` `GBUY7ywdULE`
-- [ ] `scePthreadRwlockattrDestroy` `i2ifZ3fS2fo`
+- [ ] `scePthreadRwlockattrDestroy` `i2ifZ3fS2fo` — claimed: gow-libs-14c234
 - [ ] `scePthreadRwlockattrGetpshared` `LcOZBHGqbFk`
-- [ ] `scePthreadRwlockattrInit` `yOfGg-I1ZII`
+- [ ] `scePthreadRwlockattrInit` `yOfGg-I1ZII` — claimed: gow-libs-14c234
 - [ ] `scePthreadRwlockattrSetpshared` `-ZvQH18j10c`
-- [ ] `scePthreadRwlockattrSettype` `h-OifiouBd8`
+- [ ] `scePthreadRwlockattrSettype` `h-OifiouBd8` — claimed: gow-libs-14c234
 - [x] `scePthreadRwlockDestroy` `BB+kb08Tl9A`
 - [x] `scePthreadRwlockInit` `6ULAa0fq4jA`
 - [x] `scePthreadRwlockRdlock` `Ox9i0c7L5w0`
