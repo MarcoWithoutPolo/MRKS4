@@ -109,13 +109,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_cancel` `0D4-FVvEikw`
 - [ ] `pthread_cleanup_pop` `RVxb0Ssa5t0`
 - [ ] `pthread_cleanup_push` `4ZeZWcMsAV0`
-- [ ] `pthread_cond_broadcast` `mkx2fVhNMsg`
+- [ ] `pthread_cond_broadcast` `mkx2fVhNMsg` — claimed: gow-libs-14c234
 - [ ] `pthread_cond_destroy` `RXXqi4CtF8w`
 - [ ] `pthread_cond_init` `0TyVk4MSLt0`
 - [ ] `pthread_cond_signal` `2MOy+rUfuhQ`
 - [ ] `pthread_cond_signalto_np` `CI6Qy73ae10`
 - [ ] `pthread_cond_timedwait` `27bAgiJmOh0`
-- [ ] `pthread_cond_wait` `Op8TBGY5KHg`
+- [ ] `pthread_cond_wait` `Op8TBGY5KHg` — claimed: gow-libs-14c234
 - [ ] `pthread_condattr_destroy` `dJcuQVn6-Iw`
 - [ ] `pthread_condattr_getclock` `cTDYxTUNPhM`
 - [ ] `pthread_condattr_getpshared` `h0qUqSuOmC8`
@@ -156,13 +156,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_once` `Z4QosVuAsA0`
 - [ ] `pthread_rwlock_destroy` `1471ajPzxh0`
 - [ ] `pthread_rwlock_init` `ytQULN-nhL4`
-- [ ] `pthread_rwlock_rdlock` `iGjsr1WAtI0`
+- [ ] `pthread_rwlock_rdlock` `iGjsr1WAtI0` — claimed: gow-libs-14c234
 - [ ] `pthread_rwlock_timedrdlock` `lb8lnYo-o7k`
 - [ ] `pthread_rwlock_timedwrlock` `9zklzAl9CGM`
 - [ ] `pthread_rwlock_tryrdlock` `SFxTMOfuCkE`
 - [ ] `pthread_rwlock_trywrlock` `XhWHn6P5R7U`
-- [ ] `pthread_rwlock_unlock` `EgmLo6EWgso`
-- [ ] `pthread_rwlock_wrlock` `sIlRvQqsN2Y`
+- [ ] `pthread_rwlock_unlock` `EgmLo6EWgso` — claimed: gow-libs-14c234
+- [ ] `pthread_rwlock_wrlock` `sIlRvQqsN2Y` — claimed: gow-libs-14c234
 - [ ] `pthread_rwlockattr_destroy` `qsdmgXjqSgk`
 - [ ] `pthread_rwlockattr_getpshared` `VqEMuCv-qHY`
 - [ ] `pthread_rwlockattr_init` `xFebsA4YsFI`
