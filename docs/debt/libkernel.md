@@ -250,8 +250,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelGetModuleList` `IuxnUuXk6Bg`
 - [ ] `sceKernelGetPageTableStats` `tZ2yplY8MBY`
 - [x] `sceKernelGetProcessTime` `4J2sUJmuHZQ`
-- [ ] `sceKernelGetProcessTimeCounter` `fgxnMeTNUtY`
-- [ ] `sceKernelGetProcessTimeCounterFrequency` `BNowx2l588E`
+- [ ] `sceKernelGetProcessTimeCounter` `fgxnMeTNUtY` — claimed: gow-libs-14c234
+- [ ] `sceKernelGetProcessTimeCounterFrequency` `BNowx2l588E` — claimed: gow-libs-14c234
 - [x] `sceKernelGetProcParam` `959qrazPIrg`
 - [ ] `sceKernelGetPrtAperture` `L0v2Go5jOuM`
 - [x] `sceKernelGetSanitizerMallocReplaceExternal` `py6L8jiVAN8`
