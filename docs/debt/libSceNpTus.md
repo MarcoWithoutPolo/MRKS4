@@ -5,10 +5,10 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 0/89 -->
+<!-- progress: 2/89 -->
 
 - [ ] `sceNpTssCreateNpTitleCtx` `sRVb2Cf0GHg`
-- [ ] `sceNpTssCreateNpTitleCtxA` `lBtrk+7lk14` — claimed: gow-libs-14c234
+- [x] `sceNpTssCreateNpTitleCtxA` `lBtrk+7lk14`
 - [ ] `sceNpTssGetData` `-SUR+UoLS6c`
 - [ ] `sceNpTssGetDataAsync` `DS2yu3Sjj1o`
 - [ ] `sceNpTssGetSmallStorage` `lL+Z3zCKNTs`
@@ -86,7 +86,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpTusSetMultiSlotVariableAsync` `5J9GGMludxY`
 - [ ] `sceNpTusSetMultiSlotVariableVUser` `1Cz0hTJFyh4`
 - [ ] `sceNpTusSetMultiSlotVariableVUserAsync` `CJAxTxQdwHM`
-- [ ] `sceNpTusSetThreadParam` `6GKDdRCFx8c` — claimed: gow-libs-14c234
+- [x] `sceNpTusSetThreadParam` `6GKDdRCFx8c`
 - [ ] `sceNpTusSetTimeout` `KMlHj+tgfdQ`
 - [ ] `sceNpTusTryAndSetVariable` `ukC55HsotJ4`
 - [ ] `sceNpTusTryAndSetVariableA` `0up4MP1wNtc`

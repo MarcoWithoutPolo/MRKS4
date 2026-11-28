@@ -23,7 +23,13 @@ were taken.
 |---|---|---|---|
 | `SCE_NP_ERROR_INVALID_ARGUMENT` | `0x80550003` | invalid argument | libSceNpManager |
 | `SCE_NP_ERROR_SIGNED_OUT` | `0x80550006` | signed out | (not used yet) |
-| `SCE_NP_ERROR_USER_NOT_FOUND` | `0x80550007` | user not found | libSceNpManager |
-| `SCE_NP_ERROR_NOT_SIGNED_UP` | `0x8055000A` | called in the not signed-up state | libSceNpManager |
+| `SCE_NP_ERROR_USER_NOT_FOUND` | `0x80550007` | user not found | libSceNpManager, libSceNpTus |
+| `SCE_NP_ERROR_NOT_SIGNED_UP` | `0x8055000A` | called in the not signed-up state | libSceNpManager, libSceNpTus |
 
 Add a row whenever another code is used, with the library that returns it.
+
+## Seen in titles
+
+- God of War creates its title-small-storage context with `sceNpTssCreateNpTitleCtxA(0, user)`.
+  It treats `SCE_NP_ERROR_NOT_SIGNED_UP` (and `0x80550016`, `SCE_NP_ERROR_NP_TITLE_DAT_NOT_FOUND`)
+  as "no online storage" and carries on, which is what a console without a PSN account answers.

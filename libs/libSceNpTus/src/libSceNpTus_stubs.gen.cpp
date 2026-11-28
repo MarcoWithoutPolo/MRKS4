@@ -10,9 +10,6 @@
 namespace { int64_t impl_sceNpTssCreateNpTitleCtx() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTssCreateNpTitleCtx", "sRVb2Cf0GHg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTssCreateNpTitleCtx() { return ::ps4::guest_call<&impl_sceNpTssCreateNpTitleCtx>("sceNpTssCreateNpTitleCtx"); }
 PS4_REGISTER_STUB("sRVb2Cf0GHg", "sceNpTssCreateNpTitleCtx", sceNpTssCreateNpTitleCtx);
-namespace { int64_t impl_sceNpTssCreateNpTitleCtxA() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTssCreateNpTitleCtxA", "lBtrk+7lk14"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTssCreateNpTitleCtxA() { return ::ps4::guest_call<&impl_sceNpTssCreateNpTitleCtxA>("sceNpTssCreateNpTitleCtxA"); }
-PS4_REGISTER_STUB("lBtrk+7lk14", "sceNpTssCreateNpTitleCtxA", sceNpTssCreateNpTitleCtxA);
 namespace { int64_t impl_sceNpTssGetData() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTssGetData", "-SUR+UoLS6c"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTssGetData() { return ::ps4::guest_call<&impl_sceNpTssGetData>("sceNpTssGetData"); }
 PS4_REGISTER_STUB("-SUR+UoLS6c", "sceNpTssGetData", sceNpTssGetData);
@@ -244,9 +241,6 @@ PS4_REGISTER_STUB("1Cz0hTJFyh4", "sceNpTusSetMultiSlotVariableVUser", sceNpTusSe
 namespace { int64_t impl_sceNpTusSetMultiSlotVariableVUserAsync() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusSetMultiSlotVariableVUserAsync", "CJAxTxQdwHM"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusSetMultiSlotVariableVUserAsync() { return ::ps4::guest_call<&impl_sceNpTusSetMultiSlotVariableVUserAsync>("sceNpTusSetMultiSlotVariableVUserAsync"); }
 PS4_REGISTER_STUB("CJAxTxQdwHM", "sceNpTusSetMultiSlotVariableVUserAsync", sceNpTusSetMultiSlotVariableVUserAsync);
-namespace { int64_t impl_sceNpTusSetThreadParam() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusSetThreadParam", "6GKDdRCFx8c"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusSetThreadParam() { return ::ps4::guest_call<&impl_sceNpTusSetThreadParam>("sceNpTusSetThreadParam"); }
-PS4_REGISTER_STUB("6GKDdRCFx8c", "sceNpTusSetThreadParam", sceNpTusSetThreadParam);
 namespace { int64_t impl_sceNpTusSetTimeout() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusSetTimeout", "KMlHj+tgfdQ"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusSetTimeout() { return ::ps4::guest_call<&impl_sceNpTusSetTimeout>("sceNpTusSetTimeout"); }
 PS4_REGISTER_STUB("KMlHj+tgfdQ", "sceNpTusSetTimeout", sceNpTusSetTimeout);
