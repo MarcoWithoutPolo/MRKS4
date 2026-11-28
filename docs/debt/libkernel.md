@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 149/459 -->
+<!-- progress: 150/459 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -303,7 +303,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelSetEventFlag` `IOnSvHzqu6A`
 - [ ] `sceKernelSetProcessName` `8UVYwy0F2Hk`
 - [ ] `sceKernelSetPrtAperture` `BohYr-F7-is`
-- [ ] `sceKernelSetVirtualRangeName` `DGMG3JshrZU` — claimed: gow-libs-14c234
+- [x] `sceKernelSetVirtualRangeName` `DGMG3JshrZU`
 - [x] `sceKernelSignalSema` `4czppHBiriw`
 - [x] `sceKernelSleep` `-ZR+hG7aDHw`
 - [x] `sceKernelStat` `eV9wAD2riIA`

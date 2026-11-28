@@ -426,6 +426,11 @@ PS4_API int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, i
 /// mapping inside the reserved range takes its part of it. sceKernelMunmap releases a whole
 /// reserved piece.
 PS4_API int32_t sceKernelReserveVirtualRange(void** address, size_t length, int32_t flags, size_t alignment);
+/// Names the mappings and reserved ranges that [address, address+length) touches (31 characters
+/// kept), as sceKernelVirtualQuery reports them. A name belongs to a whole mapping, so naming
+/// part of one renames all of it. EINVAL for a null name or zero length; a range with nothing
+/// mapped or reserved fails loudly (its PS4 error code is not documented).
+PS4_API int32_t sceKernelSetVirtualRangeName(const void* address, size_t length, const char* name);
 /// Describes the protection range of a direct or flexible mapping that contains `address` (or,
 /// with kVirtualQueryFindNext, the first one above it); a reserved range reports protection 0,
 /// not committed. Only mappings made by the functions

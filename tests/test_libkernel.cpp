@@ -594,6 +594,38 @@ TEST_CASE(sceKernelReserveVirtualRange_holds_space_for_fixed_mappings) {
     CHECK(e != nullptr && e->implemented);
 }
 
+TEST_CASE(sceKernelSetVirtualRangeName_names_what_the_range_touches) {
+    void* r = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, 0x100000, 0, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(r, 0x100000, "Game heap"), PS4_OK);
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(r, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("Game heap"));
+    // Carving a mapping out keeps the name on the reserved pieces.
+    void* fm = static_cast<char*>(r) + 0x40000;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&fm, 0x10000, kRW, kernel::kMapFlagFixed, "inner"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(static_cast<char*>(r) + 0x80000, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("Game heap"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("inner"));
+    // A range over all three renames each; part of a mapping renames all of it.
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(static_cast<char*>(r) + 0x3C000, 0x8000, "x"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(r, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("x"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("x"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(static_cast<char*>(r) + 0x80000, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("Game heap"));  // not touched
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(r, 0, "x"), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(r, 0x1000, nullptr), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelMunmap(fm, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(r, 0x40000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(static_cast<char*>(r) + 0x50000, 0xB0000), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelSetVirtualRangeName(r, 0x100000, "gone"), "nothing is mapped or reserved");
+    const ps4::NidEntry* e = find_entry("sceKernelSetVirtualRangeName");
+    CHECK(e != nullptr && e->implemented);
+}
+
 TEST_CASE(sceKernelMapNamedFlexibleMemory_and_sceKernelMunmap) {
     void* p = nullptr;
     CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&p, 0x8000, kRW, 0, "heap"), PS4_OK);

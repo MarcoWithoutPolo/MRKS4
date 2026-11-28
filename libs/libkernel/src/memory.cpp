@@ -532,6 +532,21 @@ int32_t sceKernelReserveVirtualRange(void** address, size_t length, int32_t flag
     return PS4_OK;
 }
 
+int32_t sceKernelSetVirtualRangeName(const void* address, size_t length, const char* name) {
+    if (name == nullptr || length == 0) return sce(kEINVAL);
+    const uint64_t begin = reinterpret_cast<uint64_t>(address);
+    const uint64_t end = begin + length;
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    auto it = mapping_at(s, begin);
+    if (it == s.mappings.end()) it = s.mappings.lower_bound(begin);
+    if (it == s.mappings.end() || it->first >= end) {
+        throw std::runtime_error("sceKernelSetVirtualRangeName: nothing is mapped or reserved at " + hex(begin));
+    }
+    for (; it != s.mappings.end() && it->first < end; ++it) it->second.name.assign(name, strnlen(name, 31));
+    return PS4_OK;
+}
+
 int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtualQueryInfo* info, size_t info_size) {
     if (info == nullptr || (flags & ~kVirtualQueryFindNext) != 0) return sce(kEINVAL);
     const uint64_t addr = reinterpret_cast<uint64_t>(address);
@@ -685,6 +700,11 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelReserveVirtualRange(void** address, size_t
                                                              alignment);
 }
 PS4_REGISTER_NID("7oxv3PPCumo", "sceKernelReserveVirtualRange", sceKernelReserveVirtualRange);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelSetVirtualRangeName(const void* address, size_t length, const char* name) {
+    return ps4::guest_call<&k::sceKernelSetVirtualRangeName>("sceKernelSetVirtualRangeName", address, length, name);
+}
+PS4_REGISTER_NID("DGMG3JshrZU", "sceKernelSetVirtualRangeName", sceKernelSetVirtualRangeName);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelReleaseDirectMemory(int64_t start, size_t length) {
     return ps4::guest_call<&k::sceKernelReleaseDirectMemory>("sceKernelReleaseDirectMemory", start, length);
