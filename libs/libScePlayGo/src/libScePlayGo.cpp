@@ -15,7 +15,7 @@ struct State {
     std::mutex lock;
     bool initialized = false;
     bool open = false;
-    uint64_t language_mask = 0;
+    uint64_t language_mask = ps4::libScePlayGo::kAllLanguages;
     uint64_t app0_bytes = 0;  // cached on first progress query
 };
 
@@ -152,6 +152,15 @@ int32_t scePlayGoSetLanguageMask(uint32_t handle, uint64_t mask) {
     return PS4_OK;
 }
 
+int32_t scePlayGoGetLanguageMask(uint32_t handle, uint64_t* mask) {
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    require_open(s, handle, "scePlayGoGetLanguageMask");
+    if (mask == nullptr) throw std::invalid_argument("scePlayGoGetLanguageMask: null output");
+    *mask = s.language_mask;
+    return PS4_OK;
+}
+
 uint64_t language_mask() {
     State& s = state();
     const std::lock_guard<std::mutex> guard(s.lock);
@@ -220,6 +229,11 @@ PS4_API int32_t PS4_SYSV_ABI scePlayGoSetLanguageMask(uint32_t handle, uint64_t 
     return ps4::guest_call<&pg::scePlayGoSetLanguageMask>("scePlayGoSetLanguageMask", handle, mask);
 }
 PS4_REGISTER_NID("LosLlHOpNqQ", "scePlayGoSetLanguageMask", scePlayGoSetLanguageMask);
+
+PS4_API int32_t PS4_SYSV_ABI scePlayGoGetLanguageMask(uint32_t handle, uint64_t* mask) {
+    return ps4::guest_call<&pg::scePlayGoGetLanguageMask>("scePlayGoGetLanguageMask", handle, mask);
+}
+PS4_REGISTER_NID("3OMbYZBaa50", "scePlayGoGetLanguageMask", scePlayGoGetLanguageMask);
 
 }  // extern "C"
 

@@ -54,6 +54,10 @@ PS4_API int32_t scePlayGoSetToDoList(uint32_t handle, const ToDo* list, uint32_t
 PS4_API int32_t scePlayGoGetToDoList(uint32_t handle, ToDo* list, uint32_t count, uint32_t* entries);
 /// Recorded (language_mask() returns it); every language's chunks are installed anyway.
 PS4_API int32_t scePlayGoSetLanguageMask(uint32_t handle, uint64_t mask);
+/// The recorded mask; until scePlayGoSetLanguageMask, kAllLanguages (every language's chunks
+/// are installed).
+inline constexpr uint64_t kAllLanguages = ~uint64_t{0};
+PS4_API int32_t scePlayGoGetLanguageMask(uint32_t handle, uint64_t* mask);
 PS4_API uint64_t language_mask();
 
 }  // namespace ps4::libScePlayGo
