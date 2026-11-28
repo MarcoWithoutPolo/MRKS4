@@ -61,6 +61,12 @@ int32_t sceSystemServiceHideSplashScreen() {
 
 bool splash_hidden() { return g_splash_hidden; }
 
+int32_t sceSystemServiceGetHdrToneMapLuminance(HdrToneMapLuminance* luminance) {
+    if (luminance == nullptr) throw std::invalid_argument("sceSystemServiceGetHdrToneMapLuminance: null output");
+    *luminance = {kUncalibratedPeakNits, kUncalibratedPeakNits, kUncalibratedMinNits};
+    return PS4_OK;
+}
+
 int32_t sceSystemServiceGetStatus(SystemServiceStatus* status) {
     if (status == nullptr) throw std::invalid_argument("sceSystemServiceGetStatus: null status");
     status->event_count = 0;
@@ -104,6 +110,12 @@ PS4_API int32_t PS4_SYSV_ABI sceSystemServiceHideSplashScreen(void) {
     return ps4::guest_call<&ss::sceSystemServiceHideSplashScreen>("sceSystemServiceHideSplashScreen");
 }
 PS4_REGISTER_NID("Vo5V8KAwCmk", "sceSystemServiceHideSplashScreen", sceSystemServiceHideSplashScreen);
+
+PS4_API int32_t PS4_SYSV_ABI sceSystemServiceGetHdrToneMapLuminance(ss::HdrToneMapLuminance* luminance) {
+    return ps4::guest_call<&ss::sceSystemServiceGetHdrToneMapLuminance>("sceSystemServiceGetHdrToneMapLuminance",
+                                                                        luminance);
+}
+PS4_REGISTER_NID("mPpPxv5CZt4", "sceSystemServiceGetHdrToneMapLuminance", sceSystemServiceGetHdrToneMapLuminance);
 
 }  // extern "C"
 
