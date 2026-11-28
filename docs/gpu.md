@@ -513,8 +513,23 @@ First version:
       WAIT_REG_MEM waits on a label of the title's own (two, alternating: the frame before
       has flipped), so a frame's recording starts only when the one before is through the
       GPU, which is busy two thirds of the time (dispatches more than draws).
-  Next: recording past that wait while the GPU finishes the frame before (submitting only
-  once it is met); the GPU time of the dispatches; sets for stages that sample render targets.
+    - recording past that wait and holding back what is submitted until it is met (the
+      GPU's waits went from 100 ms in 5 s to 3): no gain (43.2 - 43.9 fps with, 43.5 - 44.1
+      without). The wait is under a millisecond a frame at the docks, three frames in four
+      find it met, and a second wait follows it at once. And it is not safe: while the level
+      streamed in, 180 of about 5000 small buffers copied behind the wait had changed by the
+      time it was met - the wait keeps the GPU from memory the title is still writing.
+    - no barrier between dispatches at all (unsafe; to see what finer tracking than pages
+      could win): 45.5 fps at most, and the dispatches' GPU time stays what it is (about
+      10 us each, some 630 a frame).
+  Where it stands at the docks (44 fps, 22 ms a frame): recording is one stream and nearly
+  full - draws two thirds of the time (2.2 us each, 6600 a frame), a compute queue's batches
+  a sixth, the processor's own dispatches and writes most of the rest - and the GPU is busy
+  two thirds of the time with what is timed (draws 7 ms a frame, dispatches 8 ms). Taking a
+  wait out of one side has moved nothing since: the other side takes up the slack.
+  Next: less work a draw (sets for stages that sample render targets or read CPU-owned
+  shadow pages; the key made while the draw is prepared), recording draws on more than one
+  thread, fewer and larger dispatches.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures
