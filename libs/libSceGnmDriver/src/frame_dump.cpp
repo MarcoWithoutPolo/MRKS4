@@ -6,8 +6,19 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
+
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
 
 namespace ps4::gnm {
 namespace {
@@ -83,7 +94,52 @@ bool write_png(const std::string& path, const std::vector<uint32_t>& rgba, uint3
     return static_cast<bool>(f);
 }
 
+namespace {
+// F9 with the title's window in front: the next kCaptureFrames frames, one after the other, as
+// captures/<date>_<time>/frame_<n>.png under the working directory - what a flicker looks like,
+// from where it is seen. (Uncompressed: about 8 MiB a frame at 1080p.)
+constexpr uint32_t kCaptureFrames = 60;
+void capture_on_key(const std::vector<uint32_t>& rgba, uint32_t width, uint32_t height) {
+#if defined(_WIN32)
+    static uint32_t left = 0;
+    static bool was_down = false;
+    static std::filesystem::path dir;
+    bool down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+    if (down) {  // (the key's state is the whole desktop's)
+        DWORD owner = 0;
+        const HWND front = GetForegroundWindow();
+        down = front != nullptr && GetWindowThreadProcessId(front, &owner) != 0 && owner == GetCurrentProcessId();
+    }
+    if (down && !was_down && left == 0) {
+        char stamp[32] = "capture";
+        const std::time_t now = std::time(nullptr);
+        if (const std::tm* tm = std::localtime(&now); tm != nullptr) std::strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", tm);
+        std::error_code ec;
+        dir = std::filesystem::current_path(ec) / "captures" / stamp;
+        std::filesystem::create_directories(dir, ec);
+        left = kCaptureFrames;
+        std::fprintf(stderr, "[ps4] capturing %u frames into %s\n", kCaptureFrames, dir.string().c_str());
+    }
+    was_down = down;
+    if (left == 0) return;
+    char name[64];
+    std::snprintf(name, sizeof name, "frame_%02u.png", kCaptureFrames - left);
+    if (!write_png((dir / name).string(), rgba, width, height)) {
+        std::fprintf(stderr, "[ps4] GPU: cannot write %s\n", (dir / name).string().c_str());
+        left = 0;
+        return;
+    }
+    if (--left == 0) std::fprintf(stderr, "[ps4] captured %u frames into %s\n", kCaptureFrames, dir.string().c_str());
+#else
+    (void)rgba;
+    (void)width;
+    (void)height;
+#endif
+}
+}  // namespace
+
 void maybe_dump_frame(const std::vector<uint32_t>& rgba, uint32_t width, uint32_t height) {
+    capture_on_key(rgba, width, height);
     static const char* dir = std::getenv("PS4RL_DUMP_FRAMES");
     if (dir == nullptr || *dir == '\0') return;
     // PS4RL_DUMP_FRAMES_EVERY=<n>: every n-th frame (60 by default).

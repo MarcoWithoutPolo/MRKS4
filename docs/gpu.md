@@ -662,6 +662,8 @@ First version:
   the RGBA pixels to the VideoOut presenter (black when nothing was drawn there).
   `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 (`PS4RL_DUMP_FRAMES_EVERY=<n>`: per n) as PNG,
   none before `PS4RL_DUMP_FRAMES_FROM=<n>` (with EVERY=1: consecutive frames, to study flicker).
+  F9 in the title's window writes the next 60 frames to `captures/<date>_<time>/` under the
+  working directory (what a flicker looks like, from where it is seen).
 - **Diagnostics**: `PS4RL_TRACE_DRAWS=<n>` prints the first n distinct render states,
   `PS4RL_TRACE_TEXTURES=<n>` the first n image bindings and render targets.
 
