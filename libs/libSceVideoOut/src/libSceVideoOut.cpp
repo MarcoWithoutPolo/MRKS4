@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "presenter.hpp"
+#include "ps4/libkernel.h"
 
 namespace {
 
@@ -36,7 +37,15 @@ struct Port {
     int32_t pending = 0;     // flips submitted and not shown yet
     int32_t flip_rate = 0;   // kFlipRate*: flip at most every flip_rate + 1 vertical blanks
     int64_t last_vblank = -1;  // vertical blank of the last flip
+    std::vector<KernelEqueue*> flip_event_queues;  // sceVideoOutAddFlipEvent
 };
+
+// The key the flip event is posted under in a queue. Never shown to a title (see
+// sceVideoOutAddFlipEvent): the console's flip event id is not documented in our references.
+constexpr uint64_t kFlipEventKey = 0;
+constexpr const char* kFlipEventUnreportable =
+    "a libSceVideoOut flip event fired; its event id and data layout are not documented in our "
+    "references, so waiting for it is not modelled yet";
 
 using VblankClock = std::chrono::steady_clock;
 const VblankClock::time_point g_vblank_epoch = VblankClock::now();
@@ -205,6 +214,32 @@ int32_t sceVideoOutSetFlipRate(int32_t handle, int32_t rate) {
     return PS4_OK;
 }
 
+int32_t sceVideoOutAddFlipEvent(void* equeue, int32_t handle, void* udata) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
+    auto* eq = static_cast<KernelEqueue*>(equeue);
+    if (libkernel::equeue_add_event(eq, libkernel::kEvfiltDisplay, kFlipEventKey, udata, kFlipEventUnreportable) !=
+        PS4_OK) {
+        return kErrorInvalidEventQueue;
+    }
+    auto& queues = g_main.flip_event_queues;
+    if (std::find(queues.begin(), queues.end(), eq) == queues.end()) queues.push_back(eq);
+    return PS4_OK;
+}
+
+int32_t sceVideoOutDeleteFlipEvent(void* equeue, int32_t handle) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
+    auto* eq = static_cast<KernelEqueue*>(equeue);
+    auto& queues = g_main.flip_event_queues;
+    const auto it = std::find(queues.begin(), queues.end(), eq);
+    const int32_t rc = libkernel::equeue_delete_event(eq, libkernel::kEvfiltDisplay, kFlipEventKey);
+    if (it != queues.end()) queues.erase(it);
+    if (rc == PS4_OK) return PS4_OK;
+    const int32_t enoent = static_cast<int32_t>(libkernel::kSceKernelErrorBase | libkernel::kENOENT);
+    return rc == enoent ? kErrorInvalidEvent : kErrorInvalidEventQueue;
+}
+
 int32_t sceVideoOutIsFlipPending(int32_t handle) {
     const std::lock_guard<std::mutex> guard(g_lock);
     if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
@@ -223,6 +258,7 @@ void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg, const uint32_
     const int64_t shown_at = wait_for_vblank(last, interval);
     videoout::Presenter* presenter = nullptr;
     int32_t replaced = -1;
+    std::vector<KernelEqueue*> flip_event_queues;
     {
         const std::lock_guard<std::mutex> guard(g_lock);
         if (handle != kMainHandle || !g_main.open) return;  // closed meanwhile: nothing to show
@@ -233,6 +269,10 @@ void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg, const uint32_
         replaced = g_main.on_screen;
         g_main.on_screen = slot;
         g_main.last_vblank = shown_at;
+        flip_event_queues = g_main.flip_event_queues;
+    }
+    for (KernelEqueue* eq : flip_event_queues) {  // a queue deleted meanwhile is skipped (EBADF)
+        libkernel::equeue_trigger_event(eq, libkernel::kEvfiltDisplay, kFlipEventKey, flip_arg);
     }
     // The rendered frame (stage G3), or black when nothing was drawn into the display buffer.
     if (presenter != nullptr) presenter->present(rgba, rgba != nullptr ? width : 0, rgba != nullptr ? height : 0, width);
@@ -387,6 +427,18 @@ PS4_API int32_t PS4_SYSV_ABI sceVideoOutAdjustColor_(int32_t handle, const ps4::
                                                                           settings, size);
 }
 PS4_REGISTER_NID("pv9CI5VC+R0", "sceVideoOutAdjustColor_", sceVideoOutAdjustColor_);
+
+PS4_API int32_t PS4_SYSV_ABI sceVideoOutAddFlipEvent(void* equeue, int32_t handle, void* udata) {
+    return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutAddFlipEvent>("sceVideoOutAddFlipEvent", equeue, handle,
+                                                                          udata);
+}
+PS4_REGISTER_NID("HXzjK9yI30k", "sceVideoOutAddFlipEvent", sceVideoOutAddFlipEvent);
+
+PS4_API int32_t PS4_SYSV_ABI sceVideoOutDeleteFlipEvent(void* equeue, int32_t handle) {
+    return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutDeleteFlipEvent>("sceVideoOutDeleteFlipEvent", equeue,
+                                                                             handle);
+}
+PS4_REGISTER_NID("-Ozn0F1AFRg", "sceVideoOutDeleteFlipEvent", sceVideoOutDeleteFlipEvent);
 
 PS4_API int32_t PS4_SYSV_ABI sceVideoOutIsFlipPending(int32_t handle) {
     return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutIsFlipPending>("sceVideoOutIsFlipPending", handle);

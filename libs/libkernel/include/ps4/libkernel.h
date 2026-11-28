@@ -553,8 +553,9 @@ PS4_API void report_thread_atexits(int32_t module_handle);
 /// overflow that reaches the canary cannot copy it out (the NUL ends the string first).
 PS4_API uint64_t make_stack_guard();
 
-// ---- Event queues (src/equeue.cpp). Only user events (EVFILT_USER) are modelled. ----
-inline constexpr int16_t kEvfiltUser = -11;  // EVFILT_USER
+// ---- Event queues (src/equeue.cpp): user events and events native libraries post. ----
+inline constexpr int16_t kEvfiltUser = -11;     // EVFILT_USER
+inline constexpr int16_t kEvfiltDisplay = -13;  // EVFILT_DISPLAY (video out: flips, vblanks)
 
 /// SceKernelEvent: FreeBSD's struct kevent (32 bytes).
 struct KernelEvent {
@@ -578,11 +579,25 @@ PS4_API int32_t sceKernelTriggerUserEvent(KernelEqueue* eq, int32_t id, void* ud
 /// Removes user event `id`. EBADF; ENOENT for an event that was not added.
 PS4_API int32_t sceKernelDeleteUserEvent(KernelEqueue* eq, int32_t id);
 /// Waits until at least one event is triggered and reports up to `num` of them, in trigger
-/// order (ident = id, filter = kEvfiltUser, udata; flags / fflags / data are 0). Triggered
+/// order (user events: ident = id, filter = kEvfiltUser, udata; flags / fflags / data are 0;
+/// posted events: their filter, ident, udata and data, see equeue_add_event). Triggered
 /// events stay triggered until deleted. `timeout_us` NULL waits forever; on expiry *out = 0
 /// and ETIMEDOUT. EBADF for a bad or deleted queue. NULL events / out and num < 1 throw.
 PS4_API int32_t sceKernelWaitEqueue(KernelEqueue* eq, KernelEvent* events, int32_t num, int32_t* out,
                                     const uint32_t* timeout_us);
+
+/// Events that native libraries post into a title's queue (filters other than EVFILT_USER,
+/// e.g. libSceVideoOut's flip events). They are edge-triggered, like kqueue EV_CLEAR: a wait
+/// reports a triggered event once, with the data of its last trigger, then clears it.
+/// `unreportable`, if not null, marks an event whose ident / data a title would see are not
+/// documented: posting it works, but a wait that would report it throws with that text, so
+/// a title that waits for it fails loudly instead of receiving made-up values.
+/// Results: PS4_OK, sce EBADF for a handle that is not a live queue, sce ENOENT (trigger /
+/// delete) for an event that was not added. Adding an existing event replaces its udata.
+PS4_API int32_t equeue_add_event(KernelEqueue* eq, int16_t filter, uint64_t ident, void* udata,
+                                 const char* unreportable);
+PS4_API int32_t equeue_trigger_event(KernelEqueue* eq, int16_t filter, uint64_t ident, int64_t data);
+PS4_API int32_t equeue_delete_event(KernelEqueue* eq, int16_t filter, uint64_t ident);
 
 // ---- Event flags (src/event_flag.cpp) ----
 // SCE_KERNEL_EVF_ATTR_* and SCE_KERNEL_EVF_WAITMODE_* bits.

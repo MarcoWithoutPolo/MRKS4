@@ -1624,6 +1624,41 @@ TEST_CASE(sceKernelCreateEqueue_user_events_reach_a_waiting_thread) {
     CHECK_THROWS_WITH(kernel::sceKernelCreateEqueue(nullptr, "x"), "null argument");
 }
 
+TEST_CASE(equeue_posted_events_are_edge_triggered) {
+    KernelEqueue* eq = nullptr;
+    CHECK_EQ(kernel::sceKernelCreateEqueue(&eq, "posted"), PS4_OK);
+    int tag = 0;
+    CHECK_EQ(kernel::equeue_add_event(eq, kernel::kEvfiltDisplay, 5, &tag, nullptr), PS4_OK);  // equeue_add_event
+    CHECK_EQ(kernel::equeue_trigger_event(eq, kernel::kEvfiltDisplay, 5, 1234), PS4_OK);      // equeue_trigger_event
+    CHECK_EQ(kernel::sceKernelAddUserEvent(eq, 9), PS4_OK);
+    CHECK_EQ(kernel::sceKernelTriggerUserEvent(eq, 9, nullptr), PS4_OK);
+    kernel::KernelEvent ev[4]{};
+    int32_t n = 0;
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 4, &n, nullptr), PS4_OK);
+    CHECK_EQ(n, 2);  // trigger order: the posted event first
+    CHECK_EQ(ev[0].filter, kernel::kEvfiltDisplay);
+    CHECK_EQ(ev[0].ident, uint64_t{5});
+    CHECK_EQ(ev[0].data, int64_t{1234});
+    CHECK(ev[0].udata == &tag);
+    CHECK_EQ(ev[1].filter, kernel::kEvfiltUser);
+    // Reported once (EV_CLEAR); the user event stays triggered.
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 4, &n, nullptr), PS4_OK);
+    CHECK_EQ(n, 1);
+    CHECK_EQ(ev[0].filter, kernel::kEvfiltUser);
+    CHECK_EQ(kernel::sceKernelDeleteUserEvent(eq, 9), PS4_OK);
+    // An unreportable event fails the wait loudly.
+    CHECK_EQ(kernel::equeue_add_event(eq, kernel::kEvfiltDisplay, 6, nullptr, "id not documented"), PS4_OK);
+    CHECK_EQ(kernel::equeue_trigger_event(eq, kernel::kEvfiltDisplay, 6, 0), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelWaitEqueue(eq, ev, 4, &n, nullptr), "id not documented");
+    const int32_t enoent = static_cast<int32_t>(kernel::kSceKernelErrorBase | kernel::kENOENT);
+    CHECK_EQ(kernel::equeue_delete_event(eq, kernel::kEvfiltDisplay, 6), PS4_OK);  // equeue_delete_event
+    CHECK_EQ(kernel::equeue_delete_event(eq, kernel::kEvfiltDisplay, 6), enoent);
+    CHECK_EQ(kernel::equeue_trigger_event(eq, kernel::kEvfiltDisplay, 6, 0), enoent);
+    CHECK_EQ(kernel::sceKernelDeleteEqueue(eq), PS4_OK);
+    const int32_t ebadf = static_cast<int32_t>(kernel::kSceKernelErrorBase | kernel::kEBADF);
+    CHECK_EQ(kernel::equeue_add_event(eq, kernel::kEvfiltDisplay, 5, nullptr, nullptr), ebadf);
+}
+
 TEST_CASE(sceKernelCreateEventFlag_wait_set_clear_poll) {
     const int32_t esrch = static_cast<int32_t>(0x80020003u), ebusy = static_cast<int32_t>(0x80020010u),
                   einval = static_cast<int32_t>(0x80020016u), etimedout = static_cast<int32_t>(0x8002003Cu),

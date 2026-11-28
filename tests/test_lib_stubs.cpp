@@ -47,7 +47,8 @@ TEST_CASE(video_out_stubs_fail_loudly) {
                                                                      "sceVideoOutRegisterBuffers", "sceVideoOutModeSetAny_",
                                                                      "sceVideoOutColorSettingsSetGamma_", "sceVideoOutAdjustColor_",
                                                                      "sceVideoOutIsFlipPending", "sceVideoOutSetFlipRate",
-                                                                     "sceVideoOutConfigureOutputMode_"});
+                                                                     "sceVideoOutConfigureOutputMode_",
+                                                                     "sceVideoOutAddFlipEvent", "sceVideoOutDeleteFlipEvent"});
 }
 
 TEST_CASE(gnm_driver_stubs_fail_loudly) {

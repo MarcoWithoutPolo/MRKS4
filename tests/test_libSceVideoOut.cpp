@@ -10,6 +10,7 @@
 #include <string>
 
 #include "ps4/libSceVideoOut.h"
+#include "ps4/libkernel.h"
 #include "test_framework.hpp"
 
 namespace vo = ps4::libSceVideoOut;
@@ -55,6 +56,39 @@ TEST_CASE(sceVideoOutOpen_and_sceVideoOutClose_headless) {
     }
     CHECK_EQ(implemented, 2);
     CHECK(vo::sceVideoOutGetDeviceCapabilityInfo_(h, caps, 8) == vo::kErrorInvalidHandle);  // closed
+}
+
+TEST_CASE(sceVideoOutAddFlipEvent_posts_a_display_event_per_flip) {
+    namespace lk = ps4::libkernel;
+    set_headless(true);
+    const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
+    CHECK_EQ(h, vo::kMainHandle);
+    KernelEqueue* eq = nullptr;
+    CHECK_EQ(lk::sceKernelCreateEqueue(&eq, "flip"), PS4_OK);
+    int tag = 0;
+    CHECK_EQ(vo::sceVideoOutAddFlipEvent(eq, h, &tag), PS4_OK);  // sceVideoOutAddFlipEvent
+    CHECK_EQ(vo::sceVideoOutAddFlipEvent(eq, h, &tag), PS4_OK);  // again: still one event
+    CHECK_EQ(vo::sceVideoOutAddFlipEvent(eq, h + 1, &tag), vo::kErrorInvalidHandle);
+    int not_a_queue = 0;
+    CHECK_EQ(vo::sceVideoOutAddFlipEvent(&not_a_queue, h, &tag), vo::kErrorInvalidEventQueue);
+
+    // No flip yet: nothing to report.
+    lk::KernelEvent ev[2]{};
+    int32_t n = -1;
+    const uint32_t no_wait = 0;
+    CHECK_EQ(lk::sceKernelWaitEqueue(eq, ev, 2, &n, &no_wait),
+             static_cast<int32_t>(lk::kSceKernelErrorBase | lk::kETIMEDOUT));
+    // A flip triggers it; reporting it would need the undocumented event id: loud.
+    vo::complete_flip(h, 0, 77);
+    CHECK_THROWS_WITH(lk::sceKernelWaitEqueue(eq, ev, 2, &n, &no_wait), "not documented");
+
+    CHECK_EQ(vo::sceVideoOutDeleteFlipEvent(eq, h), PS4_OK);  // sceVideoOutDeleteFlipEvent
+    CHECK_EQ(vo::sceVideoOutDeleteFlipEvent(eq, h), vo::kErrorInvalidEvent);
+    vo::complete_flip(h, 1, 78);  // no event any more
+    CHECK_EQ(lk::sceKernelWaitEqueue(eq, ev, 2, &n, &no_wait),
+             static_cast<int32_t>(lk::kSceKernelErrorBase | lk::kETIMEDOUT));
+    CHECK_EQ(lk::sceKernelDeleteEqueue(eq), PS4_OK);
+    CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);
 }
 
 TEST_CASE(sceVideoOutSetBufferAttribute_fills_the_structure) {

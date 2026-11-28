@@ -63,7 +63,7 @@ if(WIN32)
 endif()
 ps4rl_add_test(test_libSceSsl libSceSsl)
 ps4rl_add_test(test_libSceHttp libSceHttp libSceNet libSceSsl)
-ps4rl_add_test(test_libSceVideoOut libSceVideoOut)
+ps4rl_add_test(test_libSceVideoOut libSceVideoOut libkernel)
 ps4rl_add_test(test_lib_stubs libSceVideoOut libSceGnmDriver libSceAudioOut libScePad)
 
 # Guest boundary death test: the process must abort with the FATAL/UNIMPLEMENTED line.
