@@ -622,6 +622,28 @@ TEST_CASE(sceKernelReserveVirtualRange_takes_a_free_hint) {
     CHECK_EQ(kernel::sceKernelMunmap(r2, 0x100000), PS4_OK);
 }
 
+TEST_CASE(sceKernelSetPrtAperture_and_sceKernelGetPrtAperture) {
+    void* a = reinterpret_cast<void*>(1);
+    size_t n = 1;
+    CHECK_EQ(kernel::sceKernelGetPrtAperture(2, &a, &n), PS4_OK);  // initially empty
+    CHECK(a == nullptr && n == 0);
+    // God of War: aperture 0 over its 472 GiB reservation at 64 GiB.
+    void* base = reinterpret_cast<void*>(0x1000000000ull);
+    CHECK_EQ(kernel::sceKernelSetPrtAperture(0, base, 0x7600000000ull), PS4_OK);
+    CHECK_EQ(kernel::sceKernelGetPrtAperture(0, &a, &n), PS4_OK);
+    CHECK(a == base && n == 0x7600000000ull);
+    CHECK_EQ(kernel::sceKernelSetPrtAperture(0, nullptr, 0), PS4_OK);  // cleared
+    CHECK_EQ(kernel::sceKernelGetPrtAperture(0, &a, &n), PS4_OK);
+    CHECK(a == nullptr && n == 0);
+    CHECK_EQ(kernel::sceKernelGetPrtAperture(1, nullptr, &n), sce_err(kernel::kEINVAL));
+    CHECK_THROWS_WITH(kernel::sceKernelSetPrtAperture(3, base, 0x10000), "aperture index 3");
+    CHECK_THROWS_WITH(kernel::sceKernelGetPrtAperture(-1, &a, &n), "aperture index -1");
+    for (const char* name : {"sceKernelSetPrtAperture", "sceKernelGetPrtAperture"}) {
+        const ps4::NidEntry* e = find_entry(name);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(sceKernelSetVirtualRangeName_names_what_the_range_touches) {
     void* r = nullptr;
     CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, 0x100000, 0, 0), PS4_OK);

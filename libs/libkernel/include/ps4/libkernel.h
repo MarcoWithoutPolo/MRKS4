@@ -432,6 +432,15 @@ PS4_API int32_t sceKernelReserveVirtualRange(void** address, size_t length, int3
 /// part of one renames all of it. EINVAL for a null name or zero length; a range with nothing
 /// mapped or reserved fails loudly (its PS4 error code is not documented).
 PS4_API int32_t sceKernelSetVirtualRangeName(const void* address, size_t length, const char* name);
+/// Partially-resident-texture apertures: address ranges where the GPU treats pages with nothing
+/// mapped as resident zeros instead of faulting (titles reserve the range and map texture
+/// tiles into it on demand). libkernel records them; applying them is the GPU library's job
+/// (it reads them back with sceKernelGetPrtAperture). Index outside [0, kPrtApertureCount)
+/// fails loudly (its PS4 error code is not documented). Initially every aperture is empty.
+inline constexpr int32_t kPrtApertureCount = 3;
+PS4_API int32_t sceKernelSetPrtAperture(int32_t index, void* address, size_t size);
+/// EINVAL for null outputs.
+PS4_API int32_t sceKernelGetPrtAperture(int32_t index, void** address, size_t* size);
 /// Describes the protection range of a direct or flexible mapping that contains `address` (or,
 /// with kVirtualQueryFindNext, the first one above it); a reserved range reports protection 0,
 /// not committed. Only mappings made by the functions

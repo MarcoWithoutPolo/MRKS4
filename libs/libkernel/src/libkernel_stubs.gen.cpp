@@ -580,9 +580,6 @@ PS4_REGISTER_STUB("IuxnUuXk6Bg", "sceKernelGetModuleList", sceKernelGetModuleLis
 namespace { int64_t impl_sceKernelGetPageTableStats() { PS4_UNIMPLEMENTED("libkernel", "sceKernelGetPageTableStats", "tZ2yplY8MBY"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelGetPageTableStats() { return ::ps4::guest_call<&impl_sceKernelGetPageTableStats>("sceKernelGetPageTableStats"); }
 PS4_REGISTER_STUB("tZ2yplY8MBY", "sceKernelGetPageTableStats", sceKernelGetPageTableStats);
-namespace { int64_t impl_sceKernelGetPrtAperture() { PS4_UNIMPLEMENTED("libkernel", "sceKernelGetPrtAperture", "L0v2Go5jOuM"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelGetPrtAperture() { return ::ps4::guest_call<&impl_sceKernelGetPrtAperture>("sceKernelGetPrtAperture"); }
-PS4_REGISTER_STUB("L0v2Go5jOuM", "sceKernelGetPrtAperture", sceKernelGetPrtAperture);
 namespace { int64_t impl_sceKernelInternalMemoryGetModuleSegmentInfo() { PS4_UNIMPLEMENTED("libkernel", "sceKernelInternalMemoryGetModuleSegmentInfo", "-YTW+qXc3CQ"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelInternalMemoryGetModuleSegmentInfo() { return ::ps4::guest_call<&impl_sceKernelInternalMemoryGetModuleSegmentInfo>("sceKernelInternalMemoryGetModuleSegmentInfo"); }
 PS4_REGISTER_STUB("-YTW+qXc3CQ", "sceKernelInternalMemoryGetModuleSegmentInfo", sceKernelInternalMemoryGetModuleSegmentInfo);
@@ -640,9 +637,6 @@ PS4_REGISTER_STUB("OfrPlrwzl4U", "sceKernelSetDirectMemoryType", sceKernelSetDir
 namespace { int64_t impl_sceKernelSetProcessName() { PS4_UNIMPLEMENTED("libkernel", "sceKernelSetProcessName", "8UVYwy0F2Hk"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelSetProcessName() { return ::ps4::guest_call<&impl_sceKernelSetProcessName>("sceKernelSetProcessName"); }
 PS4_REGISTER_STUB("8UVYwy0F2Hk", "sceKernelSetProcessName", sceKernelSetProcessName);
-namespace { int64_t impl_sceKernelSetPrtAperture() { PS4_UNIMPLEMENTED("libkernel", "sceKernelSetPrtAperture", "BohYr-F7-is"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelSetPrtAperture() { return ::ps4::guest_call<&impl_sceKernelSetPrtAperture>("sceKernelSetPrtAperture"); }
-PS4_REGISTER_STUB("BohYr-F7-is", "sceKernelSetPrtAperture", sceKernelSetPrtAperture);
 namespace { int64_t impl_sceKernelStopUnloadModule() { PS4_UNIMPLEMENTED("libkernel", "sceKernelStopUnloadModule", "QKd0qM58Qes"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelStopUnloadModule() { return ::ps4::guest_call<&impl_sceKernelStopUnloadModule>("sceKernelStopUnloadModule"); }
 PS4_REGISTER_STUB("QKd0qM58Qes", "sceKernelStopUnloadModule", sceKernelStopUnloadModule);

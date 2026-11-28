@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 150/459 -->
+<!-- progress: 152/459 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -253,7 +253,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelGetProcessTimeCounter` `fgxnMeTNUtY`
 - [x] `sceKernelGetProcessTimeCounterFrequency` `BNowx2l588E`
 - [x] `sceKernelGetProcParam` `959qrazPIrg`
-- [ ] `sceKernelGetPrtAperture` `L0v2Go5jOuM` — claimed: gow-libs-14c234
+- [x] `sceKernelGetPrtAperture` `L0v2Go5jOuM`
 - [x] `sceKernelGetSanitizerMallocReplaceExternal` `py6L8jiVAN8`
 - [x] `sceKernelGetSanitizerNewReplaceExternal` `bnZxYgAFeA0`
 - [x] `sceKernelGettimeofday` `ejekcaNQNq0`
@@ -302,7 +302,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelSetDirectMemoryType` `OfrPlrwzl4U`
 - [x] `sceKernelSetEventFlag` `IOnSvHzqu6A`
 - [ ] `sceKernelSetProcessName` `8UVYwy0F2Hk`
-- [ ] `sceKernelSetPrtAperture` `BohYr-F7-is` — claimed: gow-libs-14c234
+- [x] `sceKernelSetPrtAperture` `BohYr-F7-is`
 - [x] `sceKernelSetVirtualRangeName` `DGMG3JshrZU`
 - [x] `sceKernelSignalSema` `4czppHBiriw`
 - [x] `sceKernelSleep` `-ZR+hG7aDHw`

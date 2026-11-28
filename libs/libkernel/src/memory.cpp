@@ -554,6 +554,38 @@ int32_t sceKernelSetVirtualRangeName(const void* address, size_t length, const c
     return PS4_OK;
 }
 
+namespace {
+struct PrtAperture {
+    uint64_t base = 0;
+    uint64_t size = 0;
+};
+std::mutex g_prt_lock;
+PrtAperture g_prt[kPrtApertureCount];
+
+void check_aperture_index(const char* fn, int32_t index) {
+    if (index < 0 || index >= kPrtApertureCount) {
+        throw std::runtime_error(std::string(fn) + ": aperture index " + std::to_string(index) +
+                                 " (PS4 GPUs have " + std::to_string(kPrtApertureCount) + ")");
+    }
+}
+}  // namespace
+
+int32_t sceKernelSetPrtAperture(int32_t index, void* address, size_t size) {
+    check_aperture_index("sceKernelSetPrtAperture", index);
+    const std::lock_guard<std::mutex> guard(g_prt_lock);
+    g_prt[index] = {reinterpret_cast<uint64_t>(address), size};
+    return PS4_OK;
+}
+
+int32_t sceKernelGetPrtAperture(int32_t index, void** address, size_t* size) {
+    check_aperture_index("sceKernelGetPrtAperture", index);
+    if (address == nullptr || size == nullptr) return sce(kEINVAL);
+    const std::lock_guard<std::mutex> guard(g_prt_lock);
+    *address = reinterpret_cast<void*>(g_prt[index].base);
+    *size = g_prt[index].size;
+    return PS4_OK;
+}
+
 int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtualQueryInfo* info, size_t info_size) {
     if (info == nullptr || (flags & ~kVirtualQueryFindNext) != 0) return sce(kEINVAL);
     const uint64_t addr = reinterpret_cast<uint64_t>(address);
@@ -712,6 +744,16 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelSetVirtualRangeName(const void* address, s
     return ps4::guest_call<&k::sceKernelSetVirtualRangeName>("sceKernelSetVirtualRangeName", address, length, name);
 }
 PS4_REGISTER_NID("DGMG3JshrZU", "sceKernelSetVirtualRangeName", sceKernelSetVirtualRangeName);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelSetPrtAperture(int32_t index, void* address, size_t size) {
+    return ps4::guest_call<&k::sceKernelSetPrtAperture>("sceKernelSetPrtAperture", index, address, size);
+}
+PS4_REGISTER_NID("BohYr-F7-is", "sceKernelSetPrtAperture", sceKernelSetPrtAperture);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelGetPrtAperture(int32_t index, void** address, size_t* size) {
+    return ps4::guest_call<&k::sceKernelGetPrtAperture>("sceKernelGetPrtAperture", index, address, size);
+}
+PS4_REGISTER_NID("L0v2Go5jOuM", "sceKernelGetPrtAperture", sceKernelGetPrtAperture);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelReleaseDirectMemory(int64_t start, size_t length) {
     return ps4::guest_call<&k::sceKernelReleaseDirectMemory>("sceKernelReleaseDirectMemory", start, length);
