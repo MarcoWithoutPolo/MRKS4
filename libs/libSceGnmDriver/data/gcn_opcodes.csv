@@ -3,6 +3,13 @@
 # chapter 13 "Microcode Formats". VOPC rows expand that chapter's compare families
 # (base + operation offset). VOP3 lists only its own opcodes 320-383: VOP3 opcodes 0-255
 # are VOPC, 256-319 are VOP2 + 256 and 384-511 are VOP1 + 384.
+# One correction to that chapter: it numbers IMAGE_GATHER4_L .. IMAGE_GATHER4_C_CL 66 - 71 and
+# calls 72 - 75 reserved. The gather opcodes follow the sample opcodes' order with the
+# derivative forms left out (base + 0, 1, 4 - 9, 12 - 15), as the chapter itself has it for
+# IMAGE_GATHER4_C_L (76) and for the forms with offsets (80, 81, 84 - 89, 92 - 95): so L .. C_CL
+# are 68 - 73 and 66, 67, 74, 75 are the reserved ones. Shaders bear it out: the test title's
+# use 71 on two-channel float images (a gather at level 0; a depth compare has no meaning
+# there) beside 87, IMAGE_GATHER4_LZ_O = 80 + 7.
 # libs/libSceGnmDriver/src/gcn_opcodes.gen.cpp is generated from this file by
 # tools/gcn_opcodes.py.
 format,opcode,name
@@ -807,12 +814,12 @@ MIMG,62,IMAGE_SAMPLE_C_B_CL_O
 MIMG,63,IMAGE_SAMPLE_C_LZ_O
 MIMG,64,IMAGE_GATHER4
 MIMG,65,IMAGE_GATHER4_CL
-MIMG,66,IMAGE_GATHER4_L
-MIMG,67,IMAGE_GATHER4_B
-MIMG,68,IMAGE_GATHER4_B_CL
-MIMG,69,IMAGE_GATHER4_LZ
-MIMG,70,IMAGE_GATHER4_C
-MIMG,71,IMAGE_GATHER4_C_CL
+MIMG,68,IMAGE_GATHER4_L
+MIMG,69,IMAGE_GATHER4_B
+MIMG,70,IMAGE_GATHER4_B_CL
+MIMG,71,IMAGE_GATHER4_LZ
+MIMG,72,IMAGE_GATHER4_C
+MIMG,73,IMAGE_GATHER4_C_CL
 MIMG,76,IMAGE_GATHER4_C_L
 MIMG,77,IMAGE_GATHER4_C_B
 MIMG,78,IMAGE_GATHER4_C_B_CL
