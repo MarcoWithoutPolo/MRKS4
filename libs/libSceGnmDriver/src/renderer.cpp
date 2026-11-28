@@ -63,8 +63,8 @@ constexpr uint32_t kSlots = 64;
 std::atomic<uint64_t> g_last_completion_ns{0};  // when the completion thread last saw work finish (PS4RL_STATS)
 constexpr VkDeviceSize kRingAlign = 256;
 constexpr VkDeviceSize kMaxBufferBytes = 64ull << 20;
-constexpr uint32_t kMaxSets = 4096;  // a slot's pool; a submission takes at most half (Impl::take_set)
-constexpr uint64_t kTextureCheckEvery = 16;  // submissions between samples of a kept texture's memory
+constexpr uint32_t kMaxSets = 4096;  // sets a descriptor pool; a submission takes at most half (Impl::take_set)
+constexpr uint64_t kTextureCheckEvery = 64;  // submissions between samples of a kept texture's memory (a frame or two)
 constexpr uint32_t kDrawsPerSubmission = 512;  // a longer run of draws is submitted in pieces (Renderer::draw)
 
 struct Target {
@@ -480,17 +480,9 @@ struct Renderer::Impl {
     struct Slot {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
-        VkDescriptorPool descriptors = VK_NULL_HANDLE;
-        // Its descriptor sets are kept and written again when the slot comes round (allocating
-        // one for every stage of every draw was a twentieth of recording): by layout, the sets
-        // made so far and how many this submission has taken. The pool is reset, and these
-        // forgotten, once it is half used (use_slot).
-        struct Sets {
-            std::vector<VkDescriptorSet> made;
-            uint32_t taken = 0;
-        };
-        HashMap<VkDescriptorSetLayout, Sets> sets;
-        uint32_t sets_made = 0;
+        // The descriptor sets its submission took: back to the renderer's stock (free_sets)
+        // when the slot comes round, the submission being finished then.
+        std::vector<std::pair<VkDescriptorSetLayout, VkDescriptorSet>> sets;
         bool pending = false;
         uint64_t epoch = 0;  // the submission it carries
         VkDeviceSize ring_begin = 0, ring_end = 0;    // its part of the upload ring
@@ -522,7 +514,12 @@ struct Renderer::Impl {
     VkDeviceSize ring_base = 0;
     VkDeviceSize ring_used = 0;
     HashMap<std::pair<uint64_t, uint64_t>, VkDeviceSize> copies;  // (address, bytes) -> offset this submission
-    VkDescriptorPool descriptors = VK_NULL_HANDLE;
+    // Descriptor sets are made once and used again: by layout, those no unfinished submission
+    // uses. (Allocating one for every stage of every draw was a twentieth of recording; a
+    // stock per slot kept filling its pool, each slot meeting other shaders each time round.)
+    // They come from pools of kMaxSets, added as needed and never reset.
+    HashMap<VkDescriptorSetLayout, std::vector<VkDescriptorSet>> free_sets;
+    std::vector<VkDescriptorPool> set_pools;
     uint32_t sets_used = 0;
     uint32_t draws_unsubmitted = 0;  // draws recorded since the last submission
     std::map<uint64_t, Target> targets;
@@ -735,7 +732,7 @@ struct Renderer::Impl {
             // sampled byte are not seen).
             // (The sample is 64 reads spread over the texture - cache misses - and a frame is
             // many submissions: a texture is sampled again after kTextureCheckEvery of them,
-            // a fraction of a frame.)
+            // a frame or two.)
             if (epoch - t.sampled < kTextureCheckEvery) {
                 t.epoch = epoch;
                 return t.view;
@@ -1348,18 +1345,11 @@ struct Renderer::Impl {
         }
         vk::check(d.vkResetCommandBuffer(sl.cmd, 0), "vkResetCommandBuffer");
         if (sl.prologue != VK_NULL_HANDLE) vk::check(d.vkResetCommandBuffer(sl.prologue, 0), "vkResetCommandBuffer");
-        if (sl.sets_made > kMaxSets / 2) {
-            // (A submission takes at most kMaxSets / 2 sets, so the pool's kMaxSets hold.)
-            vk::check(d.vkResetDescriptorPool(d.device, sl.descriptors, 0), "vkResetDescriptorPool");
-            sl.sets.clear();
-            sl.sets_made = 0;
-        } else {
-            for (auto& [layout, sets] : sl.sets) sets.taken = 0;
-        }
+        for (const auto& [layout, set] : sl.sets) free_sets[layout].push_back(set);
+        sl.sets.clear();
         current = i;
         cmd = sl.cmd;
         fence = sl.fence;
-        descriptors = sl.descriptors;
     }
 
     // Submits what was recorded and waits for every submission.
@@ -3439,19 +3429,39 @@ struct Renderer::Impl {
     // uses, else a new one.
     VkDescriptorSet take_set(VkDescriptorSetLayout layout) {
         if (sets_used >= kMaxSets / 2) throw std::runtime_error("descriptor sets exhausted for this submission");
-        Slot& sl = slots[current];
-        Slot::Sets& sets = sl.sets[layout];
         ++sets_used;
-        if (sets.taken < sets.made.size()) return sets.made[sets.taken++];
-        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        ai.descriptorPool = descriptors;
-        ai.descriptorSetCount = 1;
-        ai.pSetLayouts = &layout;
-        VkDescriptorSet ds;
-        vk::check(d.vkAllocateDescriptorSets(d.device, &ai, &ds), "vkAllocateDescriptorSets");
-        sets.made.push_back(ds);
-        ++sets.taken;
-        ++sl.sets_made;
+        VkDescriptorSet ds = VK_NULL_HANDLE;
+        if (std::vector<VkDescriptorSet>& stock = free_sets[layout]; !stock.empty()) {
+            ds = stock.back();
+            stock.pop_back();
+        } else {
+            VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            ai.descriptorSetCount = 1;
+            ai.pSetLayouts = &layout;
+            VkResult r = VK_ERROR_OUT_OF_POOL_MEMORY;
+            if (!set_pools.empty()) {
+                ai.descriptorPool = set_pools.back();
+                r = d.vkAllocateDescriptorSets(d.device, &ai, &ds);
+            }
+            if (r == VK_ERROR_OUT_OF_POOL_MEMORY || r == VK_ERROR_FRAGMENTED_POOL) {  // the pool is used up: another
+                const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxSets},
+                                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * 8},
+                                                      {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxSets * 8},
+                                                      {VK_DESCRIPTOR_TYPE_SAMPLER, kMaxSets * 8},
+                                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kMaxSets * 2}};
+                VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+                dpi.maxSets = kMaxSets;
+                dpi.poolSizeCount = 5;
+                dpi.pPoolSizes = sizes;
+                VkDescriptorPool pool;
+                vk::check(d.vkCreateDescriptorPool(d.device, &dpi, nullptr, &pool), "vkCreateDescriptorPool");
+                set_pools.push_back(pool);
+                ai.descriptorPool = pool;
+                r = d.vkAllocateDescriptorSets(d.device, &ai, &ds);
+            }
+            vk::check(r, "vkAllocateDescriptorSets");
+        }
+        slots[current].sets.emplace_back(layout, ds);
         return ds;
     }
 
@@ -4498,16 +4508,6 @@ struct Renderer::Impl {
             VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
             vk::check(d.vkCreateFence(d.device, &fci, nullptr, &sl.fence), "vkCreateFence");
             if (buffer_cache || shadows_on) vk::check(d.vkAllocateCommandBuffers(d.device, &cai, &sl.prologue), "vkAllocateCommandBuffers");
-            const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxSets},
-                                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * 8},
-                                                  {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxSets * 8},
-                                                  {VK_DESCRIPTOR_TYPE_SAMPLER, kMaxSets * 8},
-                                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kMaxSets * 2}};
-            VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-            dpi.maxSets = kMaxSets;
-            dpi.poolSizeCount = 5;
-            dpi.pPoolSizes = sizes;
-            vk::check(d.vkCreateDescriptorPool(d.device, &dpi, nullptr, &sl.descriptors), "vkCreateDescriptorPool");
             if (profiling) {
                 VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
                 qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
@@ -4566,17 +4566,28 @@ Renderer* Renderer::get() {
 }
 
 void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepared, const DrawCall& call) {
-    const auto t0 = std::chrono::steady_clock::now();
+    // The recording and lock-wait times are for PS4RL_STATS: three clock readings a draw were
+    // a few percent of recording, so they are taken only then.
+    static const bool timed = [] {
+        const char* v = std::getenv("PS4RL_STATS");
+        return v != nullptr && *v == '1';
+    }();
+    const auto t0 = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     struct Timer {
+        bool on;
         std::chrono::steady_clock::time_point t0;
         uint64_t& sum;
-        ~Timer() { sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()); }
-    } timer{t0, impl_->stats.record_ns};
+        ~Timer() {
+            if (on) sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        }
+    } timer{timed, t0, impl_->stats.record_ns};
     const char* const behind = impl_->holder;  // (read without the lock: only names who had it)
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
-    const uint64_t waited = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
-    impl_->stats.lock_ns += waited;
-    if (waited > 50000) impl_->lock_waits[behind] += waited;
+    if (timed) {
+        const uint64_t waited = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        impl_->stats.lock_ns += waited;
+        if (waited > 50000) impl_->lock_waits[behind] += waited;
+    }
     impl_->holder = "draw";
     try {
         impl_->draw(regs, prepared, call);

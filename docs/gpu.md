@@ -405,8 +405,8 @@ First version:
   title about a sixth of the time; draws still wait about 0.55 s per 5 s for the renderer
   behind the compute queue's batches. Descriptor sets are no longer allocated for every
   stage of every draw: a submission slot keeps its sets by layout and writes them again when
-  it comes round (its pool is reset once half used; a submission takes at most half). A kept
-  texture's memory is sampled for changes every 16 submissions, not every one. Tried and
+  it comes round (later: one stock for all slots, see below). A kept texture's memory is
+  sampled for changes every 16 submissions (later 64), not every one. Tried and
   dropped: watching textures' memory with the guest watch instead of sampling it - the
   device was lost (VK_ERROR_DEVICE_LOST) as soon as texture memory inside an imported range
   was made read-only, though buffers' pages there are watched the same way without harm; not
@@ -447,6 +447,12 @@ First version:
     target and takes back the image stored to before, as draws do, instead of retiring and
     making images: the title uses one address as an 8-bit target and a 16-bit float storage
     image every frame - three full-size images and a copy a frame. 29 -> 31.5 fps.
+  - Descriptor sets come from one stock for the renderer (`free_sets`: a submission's sets go
+    back when its slot comes round) instead of one a slot, whose pools kept filling as each
+    slot met other shaders every time round and were reset: allocation is gone from the
+    profile. The clock readings around each draw (three, for the `PS4RL_STATS` times) are
+    taken only with `PS4RL_STATS`, and a kept texture's memory is sampled every 64
+    submissions. About 32 fps.
   Next: recording the two queues apart, updating descriptor sets (about 3% of recording).
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
