@@ -307,14 +307,15 @@ bool trace_program(uint64_t program, std::size_t binding, uint64_t base, const s
     return seen.size() < 1024 && seen.insert({program, binding, base, outcome}).second;
 }
 
-// PS4RL_DUMP_TEXTURES=<dir>: the raw memory of the first 64 distinct non-linear textures, as
+// PS4RL_DUMP_TEXTURES=<dir>: the raw memory of the first 64 distinct non-linear textures (and
+// of every texture of a traced program, PS4RL_TRACE_PROGRAM), as
 // tex_<base>_<w>x<h>_f<data format>_t<tiling index>_p<pitch>.bin (twice the linear size, for
 // padding), to study the PS4's tiling configuration offline.
-void dump_texture(uint64_t base, uint32_t w1, uint32_t w2, uint32_t w3, uint32_t w4) {
+void dump_texture(uint64_t base, uint32_t w1, uint32_t w2, uint32_t w3, uint32_t w4, bool always = false) {
     static const char* dir = std::getenv("PS4RL_DUMP_TEXTURES");
     if (dir == nullptr || *dir == '\0') return;
     static auto& done = *new std::set<uint64_t>();
-    if (done.size() >= 64 || !done.insert(base).second) return;
+    if ((!always && done.size() >= 64) || !done.insert(base).second) return;
     const uint32_t width = (w2 & 0x3FFFu) + 1, height = ((w2 >> 14) & 0x3FFFu) + 1, pitch = ((w4 >> 13) & 0x3FFFu) + 1;
     const uint32_t dfmt = (w1 >> 20) & 0x3Fu, tile = (w3 >> 20) & 0x1Fu;
     uint64_t bytes = uint64_t{std::max(pitch, width)} * height * 16 * 2;  // up to 16-byte elements
@@ -2665,6 +2666,8 @@ struct Renderer::Impl {
                     const std::string outcome = !traced && !trace_textures_on() ? std::string()
                                                 : !why.empty() ? why : rt != targets.end() ? "render target"
                                                 : dt != depth_targets.end() ? "depth target" : "uploaded";
+                    // (The textures of a traced program are dumped whatever their number.)
+                    if (traced) dump_texture(base, w1, w2, w3, b.descriptor.size() >= 8 ? source_value(st, b.descriptor[4]) : 0, true);
                     if (traced ? trace_program(st.program, i, base, outcome) : trace_textures()) {
                         // T#: width [77:64] + 1, height [91:78] + 1, data format [57:52], tiling
                         // index [120:116], type [127:124].

@@ -2113,6 +2113,7 @@ void Translator::export_(const Instruction& in) {
         if (position_ == 0) {
             position_ = m_.variable(m_.type_pointer(spv::StorageClassOutput, v4f_), spv::StorageClassOutput);
             m_.decorate(position_, spv::DecorationBuiltIn, {spv::BuiltInPosition});
+            m_.decorate(position_, spv::DecorationInvariant);  // see exact_arithmetic in run()
             interface_.push_back(position_);
         }
         var = position_;
@@ -2330,6 +2331,14 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     m_.capability(spv::CapabilityShader);
     glsl_ = m_.ext_inst_import("GLSL.std.450");
     m_.memory_model(spv::AddressingModelLogical, spv::MemoryModelGLSL450);
+    // GCN's V_MAD_F32 / V_MAC_F32 round the product before the add, and a title computes the
+    // same position in several programs (a depth pre-pass, then the G-buffer pass testing
+    // GREATER_EQUAL against it) relying on the results being bit-identical. Left free, the
+    // host compiler fuses multiply-adds differently in each pipeline (straight-line code in
+    // one, the branch dispatch loop in the other), the last bits differ and the second pass
+    // loses the depth test in scattered patches. Vertex shaders therefore get unfused
+    // arithmetic, which is also what the hardware does.
+    m_.exact_arithmetic(opt_.kind == ShaderKind::Vertex);
     void_ = m_.type_void();
     bool_ = m_.type_bool();
     u32_ = m_.type_int(32, false);

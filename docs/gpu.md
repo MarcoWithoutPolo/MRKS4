@@ -136,6 +136,17 @@ treat them as ordinary instructions.
   blocks run by a dispatch loop (`loop { switch (pc) { ... } }`), structured for any branch
   pattern; recognising if / loop shapes is a later optimisation. A program ends at the
   S_ENDPGM no earlier branch jumps past (`decode_program`, and the shader registry).
+- **Unfused arithmetic in vertex shaders.** V_MAD_F32 / V_MAC_F32 round the product before the
+  add (V_FMA_F32 is the fused one). Titles compute the same position in several programs and
+  rely on bit-identical results: the test title draws its characters into depth first with a
+  short skinning shader, then draws their clothes into the G-buffer with a longer one (it
+  pushes cloth out of the body) testing GREATER_EQUAL against that depth. Left free, the host
+  compiler fused multiply-adds differently in the two pipelines (straight-line code in one,
+  the branch dispatch loop in the other), the last bits differed, and the clothes lost the
+  depth test in scattered patches that showed last frame's G-buffer (bright splats on the
+  vest and jeans). Vertex shaders are therefore emitted with every float add, subtract,
+  multiply and divide decorated `NoContraction`, and `Position` is `Invariant`. Pixel and
+  compute shaders keep the driver's freedom (their results are not compared bit for bit).
 - **Vertex formats.** Typed loads convert 8/16/32-bit components and the packed 2_10_10_10.
   NFMT 6 ("snorm_ogl") is OpenGL's legacy signed-normalized mapping (2c + 1) / (2^b − 1); the
   test title stores 16-bit positions that way. 2_10_10_10 is taken as X [9:0], Y [19:10],

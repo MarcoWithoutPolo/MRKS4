@@ -788,6 +788,33 @@ TEST_CASE(pixel_shaders_start_with_the_rasterizers_values) {
     check_valid(position, "ps_rasterizer_position");
 }
 
+namespace {
+// Whether an OpDecorate (71) gives some id `decoration` (no literals).
+bool has_decoration(const std::vector<uint32_t>& spirv, uint32_t decoration) {
+    for (std::size_t i = 5; i < spirv.size() && (spirv[i] >> 16) != 0; i += spirv[i] >> 16) {
+        if ((spirv[i] & 0xFFFFu) == 71 && (spirv[i] >> 16) == 3 && spirv[i + 2] == decoration) return true;
+    }
+    return false;
+}
+}  // namespace
+
+TEST_CASE(vertex_shaders_compute_positions_unfused) {
+    // v_mac_f32 v1, v0, v0; exp pos0, v1, v1, v1, v1. A depth pre-pass and a later pass must
+    // get bit-identical positions: the multiply and the add stay separate (NoContraction, 42)
+    // and the position is Invariant (18). Pixel shaders keep the driver's freedom.
+    std::vector<uint32_t> w{vop2(31, 1, 256, 0)};
+    for (uint32_t x : exp(12, 0xF, false, true, {1, 1, 1, 1})) w.push_back(x);
+    w.push_back(kEndpgm);
+    const auto vs = translate_words(w, gcn::ShaderKind::Vertex);
+    CHECK(has_decoration(vs.spirv, 42));
+    CHECK(has_decoration(vs.spirv, 18));
+    check_valid(vs, "vs_unfused");
+    std::vector<uint32_t> p{vop2(31, 1, 256, 0)};
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) p.push_back(x);
+    p.push_back(kEndpgm);
+    CHECK(!has_decoration(translate_words(p, gcn::ShaderKind::Pixel).spirv, 42));
+}
+
 TEST_CASE(vertex_shaders_start_with_the_vertex_and_instance_index) {
     // v0 is the vertex index and v3 the instance index: programs load per-instance data (each
     // copy's transform) by it. exp pos0, v0, v3, v3, v3.
