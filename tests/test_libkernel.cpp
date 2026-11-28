@@ -100,6 +100,29 @@ TEST_CASE(sceKernelGetProcessTime_is_monotonic_microseconds) {
     CHECK(t1 - t0 < 10'000'000);  // sanity: microseconds, not nanoseconds
 }
 
+TEST_CASE(sceKernelGetProcessTimeCounter_ticks_at_its_frequency) {
+    const uint64_t hz = kernel::sceKernelGetProcessTimeCounterFrequency();
+    CHECK_EQ(hz, kernel::sceKernelGetTscFrequency());
+    CHECK_EQ(::sceKernelGetProcessTimeCounterFrequency(), hz);  // guest entry
+    const uint64_t c0 = ::sceKernelGetProcessTimeCounter();
+    const uint64_t us0 = kernel::sceKernelGetProcessTime();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const uint64_t c1 = kernel::sceKernelGetProcessTimeCounter();
+    const uint64_t us1 = kernel::sceKernelGetProcessTime();
+    CHECK(c1 > c0);
+    // The counter and the microsecond process clock agree to within 10 %.
+    const double counter_us = static_cast<double>(c1 - c0) * 1e6 / static_cast<double>(hz);
+    const double clock_us = static_cast<double>(us1 - us0);
+    CHECK(counter_us > clock_us * 0.9 && counter_us < clock_us * 1.1);
+    // Counted from process start, like sceKernelGetProcessTime.
+    const double since_start_us = static_cast<double>(c1) * 1e6 / static_cast<double>(hz);
+    CHECK(since_start_us > static_cast<double>(us1) * 0.9 && since_start_us < static_cast<double>(us1) * 1.1 + 1000);
+    for (const char* n : {"sceKernelGetProcessTimeCounter", "sceKernelGetProcessTimeCounterFrequency"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(guest_entry_points_forward_through_sysv_abi) {
     CHECK_EQ(::sceKernelUsleep(1000), PS4_OK);
     const uint64_t t0 = ::sceKernelGetProcessTime();

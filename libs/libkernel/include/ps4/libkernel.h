@@ -83,6 +83,11 @@ PS4_API int32_t scePthreadMutexUnlock(ScePthreadMutex* mutex);
 PS4_API int32_t sceKernelUsleep(uint32_t microseconds);
 /// Microseconds elapsed since the process (library) started. Monotonic.
 PS4_API uint64_t sceKernelGetProcessTime();
+/// A high-resolution counter of time since the process started: time-stamp counter ticks
+/// (sceKernelReadTsc) since libkernel loaded. sceKernelGetProcessTimeCounterFrequency gives its
+/// ticks per second (the TSC frequency).
+PS4_API uint64_t sceKernelGetProcessTimeCounter();
+PS4_API uint64_t sceKernelGetProcessTimeCounterFrequency();
 
 // ---- Threads (src/pthread.cpp) ----
 inline constexpr int32_t kThreadDetached = 1;  // SCE_PTHREAD_CREATE_DETACHED (joinable = 0)
@@ -570,6 +575,8 @@ extern "C" {
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelUsleep(uint32_t microseconds);
 PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTime(void);
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTimeCounter(void);
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTimeCounterFrequency(void);
 PS4_API int32_t PS4_SYSV_ABI sceKernelAllocateDirectMemory(int64_t search_start, int64_t search_end,
                                                            size_t length, size_t alignment,
                                                            int32_t memory_type, int64_t* phys_addr_out);

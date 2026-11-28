@@ -14,6 +14,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 const Clock::time_point g_process_start = Clock::now();
+const uint64_t g_process_start_tsc = __rdtsc();
 
 }  // namespace
 
@@ -29,6 +30,9 @@ uint64_t sceKernelGetProcessTime() {
     const auto elapsed = Clock::now() - g_process_start;
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
 }
+
+uint64_t sceKernelGetProcessTimeCounter() { return __rdtsc() - g_process_start_tsc; }
+uint64_t sceKernelGetProcessTimeCounterFrequency() { return sceKernelGetTscFrequency(); }
 
 int32_t sceKernelReportUnpatchedFunctionCall() {
     PS4_UNIMPLEMENTED("libkernel", "sceKernelReportUnpatchedFunctionCall", "M0z6Dr6TNnM");
@@ -92,6 +96,17 @@ PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTime(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelGetProcessTime>("sceKernelGetProcessTime");
 }
 PS4_REGISTER_NID("4J2sUJmuHZQ", "sceKernelGetProcessTime", sceKernelGetProcessTime);
+
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTimeCounter(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelGetProcessTimeCounter>("sceKernelGetProcessTimeCounter");
+}
+PS4_REGISTER_NID("fgxnMeTNUtY", "sceKernelGetProcessTimeCounter", sceKernelGetProcessTimeCounter);
+
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTimeCounterFrequency(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelGetProcessTimeCounterFrequency>(
+        "sceKernelGetProcessTimeCounterFrequency");
+}
+PS4_REGISTER_NID("BNowx2l588E", "sceKernelGetProcessTimeCounterFrequency", sceKernelGetProcessTimeCounterFrequency);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelReportUnpatchedFunctionCall(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelReportUnpatchedFunctionCall>("sceKernelReportUnpatchedFunctionCall");
