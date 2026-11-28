@@ -914,15 +914,29 @@ struct Renderer::Impl {
             if (component_of(tf.format) != comp) throw std::runtime_error("storage image component type differs from its format");
             const uint32_t pitch = w[4] != 0 ? ((w[4] >> 13) & 0x3FFFu) + 1 : 0;  // (a 4-word descriptor has none)
             auto it = targets.find(base);
-            if (it != targets.end()) fit(it->second, width, height, pitch);
+            if (it != targets.end() && it->second.format == tf.format) fit(it->second, width, height, pitch);
             // The target the draws render (its surface is at least this large) is the image.
             if (it != targets.end() && it->second.format == tf.format && it->second.width >= width && it->second.height >= height &&
                 it->second.storage) {
                 return it->second.view;
             }
+            // Another shape there: set aside, as the draws do (park), and the image stored to
+            // before taken back. (The test title uses one address as an 8-bit target, then
+            // stores a 16-bit float image there, every frame: retired and made anew each time,
+            // that was three full-size images and a copy a frame.)
             if (it != targets.end()) {
-                retire_target(it->second);
+                park(base, it->second);
                 targets.erase(it);
+            }
+            for (auto parked_at = parked.lower_bound(ParkKey{base, static_cast<int>(tf.format), 0, 0, false});
+                 parked_at != parked.end() && std::get<0>(parked_at->first) == base && std::get<1>(parked_at->first) == static_cast<int>(tf.format);
+                 ++parked_at) {
+                const Target& c = parked_at->second.target;
+                if (c.depth || !c.storage || c.width < width || c.height < height || (pitch != 0 && c.pitch != pitch)) continue;
+                const Target back = c;
+                parked.erase(parked_at);
+                targets[base] = back;
+                return targets[base].view;
             }
             Target t;
             t.format = tf.format;
@@ -2159,6 +2173,28 @@ struct Renderer::Impl {
         VkDeviceSize source_offset = 0;    // of `base` in it
         std::vector<ShadowPage> pages;
         uint64_t checked = 0;  // guest watch generation all pages were last known valid at
+        // Ranges of pages last found Gpu and owned (those that can be), with the guest watch's
+        // generation then: until it moves no unit was given back, so they still are, and the
+        // guest watch need not be asked page by page (a lock and a lookup each - for the
+        // title's 12 MiB skinning pool, bound by every job and many draws, 200 pages a time).
+        // `all`: no page of the range is one that cannot be owned.
+        struct Verified {
+            std::size_t p0 = 0, p1 = 0;
+            uint64_t generation = 0;
+            bool all = false;
+        };
+        std::array<Verified, 8> verified{};
+        uint32_t verified_next = 0;
+        const Verified* verified_at(std::size_t p0, std::size_t p1, uint64_t now) const {
+            for (const Verified& v : verified) {
+                if (v.generation == now && now != 0 && v.p0 == p0 && v.p1 == p1) return &v;
+            }
+            return nullptr;
+        }
+        void verify(std::size_t p0, std::size_t p1, uint64_t now, bool all) { verified[verified_next++ % verified.size()] = {p0, p1, now, all}; }
+        void unverify() {  // a page left Gpu without the guest watch's generation moving (yet)
+            for (Verified& v : verified) v.generation = 0;
+        }
     };
     std::map<uint64_t, Shadow> shadows;  // by base
     bool shadows_on = false;
@@ -2439,7 +2475,12 @@ struct Renderer::Impl {
         const std::size_t p0 = (address - sh->base) / kShadowPage, p1 = (address + bytes - 1 - sh->base) / kShadowPage;
         if (!write) {
             const uint64_t now = gw::generation();
+            if (const Shadow::Verified* v = sh->verified_at(p0, p1, now); v != nullptr && v->all) {
+                *out = {sh->buffer, address - sh->base};  // (all Gpu: the shadow is current as it is)
+                return true;
+            }
             bool newer = false;
+            std::size_t gpu_pages = 0;
             for (std::size_t p = p0; p <= p1; ++p) {
                 ShadowPage& pg = sh->pages[p];
                 if (pg.state == PageState::Hot) {
@@ -2448,10 +2489,16 @@ struct Renderer::Impl {
                     const uint64_t at = sh->base + p * kShadowPage, end = std::min<uint64_t>(at + kShadowPage, sh->end);
                     if (sh->checked == now || gw::owned_since(at, end, pg.generation)) {
                         newer = true;
+                        ++gpu_pages;
                     } else {
                         pg.state = PageState::Host;  // fetched by the CPU (or unmapped) since
                     }
                 }
+            }
+            if (gpu_pages == p1 - p0 + 1 && gw::generation() == now) {
+                sh->verify(p0, p1, now, true);
+                *out = {sh->buffer, address - sh->base};
+                return true;
             }
             for (std::size_t p = p0; p <= p1; ++p) {
                 if (sh->pages[p].records) {
@@ -2464,7 +2511,14 @@ struct Renderer::Impl {
             *out = {sh->buffer, address - sh->base};
             return true;
         }
-        for (std::size_t p = p0; p <= p1; ++p) {
+        const uint64_t now = gw::generation();
+        const Shadow::Verified* const verified = sh->verified_at(p0, p1, now);
+        if (verified != nullptr && verified->all) {  // (every page Gpu and owned)
+            for (std::size_t p = p0; p <= p1; ++p) sh->pages[p].write_epoch = epoch;
+            *out = {sh->buffer, address - sh->base};
+            return true;
+        }
+        for (std::size_t p = p0; p <= p1 && verified == nullptr; ++p) {
             if (sh->pages[p].state == PageState::Hot) {
                 flush_writebacks();  // (a pending whole-page write-back goes before this write)
                 break;
@@ -2476,10 +2530,10 @@ struct Renderer::Impl {
         // edge; failing that the store stays in guest memory, in place.
         bool any_hot = false;
         for (std::size_t p = p0; p <= p1; ++p) any_hot = any_hot || sh->pages[p].hot;
-        const uint64_t now = gw::generation();
         thread_local std::vector<std::pair<std::size_t, uint64_t>> taken;  // (page, generation) newly owned
         taken.clear();
         auto own_pages = [&] {
+            if (verified != nullptr) return;  // (those that can be owned are)
             for (std::size_t p = p0; p <= p1; ++p) {
                 ShadowPage& pg = sh->pages[p];
                 if (pg.hot) continue;
@@ -2565,6 +2619,7 @@ struct Renderer::Impl {
                 }
             }
             mark_inplace(address, bytes);
+            sh->unverify();
             ++stats.shadow_unowned;
             return false;
         }
@@ -2577,6 +2632,7 @@ struct Renderer::Impl {
         for (std::size_t p = p0; p <= p1; ++p) {
             if (!sh->pages[p].hot) sh->pages[p].write_epoch = epoch;
         }
+        if (verified == nullptr && gw::generation() == now) sh->verify(p0, p1, now, !any_hot);
         *out = {sh->buffer, address - sh->base};
         return true;
     }
@@ -2638,6 +2694,7 @@ struct Renderer::Impl {
         if (sh == nullptr) return false;
         ShadowPage& pg = sh->pages[(begin - sh->base) / kShadowPage];
         if (pg.state != PageState::Gpu) return false;
+        sh->unverify();
         const std::size_t p = (begin - sh->base) / kShadowPage;
         if (pg.write_epoch >= epoch) {
             if (in_draw) {

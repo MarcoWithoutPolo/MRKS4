@@ -440,6 +440,13 @@ First version:
     its job is done. 25.2 -> about 27.5 fps; GPU work 3.3 -> 2.2 s per 5 s (dispatches 1.26 s).
   The command processor is the limit again (recording 3.8 s per 5 s, 0.8 s of it waiting for
   the renderer behind the compute queue).
+  - A range of shadow pages found Gpu and owned stays so until the guest watch's generation
+    moves (`Shadow::verified`): every job and many draws bind the 12 MiB pool, and asked the
+    guest watch about each of its 200 pages (a lock and a lookup). 27.5 -> 29 fps.
+  - A stored image (IMAGE_STORE) taking an address from a target of another format parks that
+    target and takes back the image stored to before, as draws do, instead of retiring and
+    making images: the title uses one address as an 8-bit target and a 16-bit float storage
+    image every frame - three full-size images and a copy a frame. 29 -> 31.5 fps.
   Next: recording the two queues apart, updating descriptor sets (about 3% of recording).
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
