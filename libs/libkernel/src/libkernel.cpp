@@ -92,6 +92,7 @@ const void* sceKernelGetSanitizerMallocReplaceExternal() { return nullptr; }
 int32_t sceKernelIsAddressSanitizerEnabled() { return 0; }
 
 int32_t sceKernelIsNeoMode() { return kNeoMode ? 1 : 0; }
+int32_t sceKernelIsProspero() { return kProspero ? 1 : 0; }
 
 uint64_t make_stack_guard() {
     std::random_device rd;
@@ -170,6 +171,11 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelIsNeoMode>("sceKernelIsNeoMode");
 }
 PS4_REGISTER_NID("WslcK1FQcGI", "sceKernelIsNeoMode", sceKernelIsNeoMode);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsProspero(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelIsProspero>("sceKernelIsProspero");
+}
+PS4_REGISTER_NID("mpxAdqW7dKY", "sceKernelIsProspero", sceKernelIsProspero);
 
 // ---- Data exports ----------------------------------------------------------------
 PS4_API uint64_t ps4___stack_chk_guard = ps4::libkernel::make_stack_guard();

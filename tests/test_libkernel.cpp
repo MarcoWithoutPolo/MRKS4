@@ -74,6 +74,14 @@ TEST_CASE(sceKernelGetTscFrequency_matches_rdtsc_against_wall_time) {
     CHECK(tsc > wall * 0.9 && tsc < wall * 1.1);
 }
 
+TEST_CASE(sceKernelIsProspero_reports_a_ps4) {
+    CHECK_EQ(kernel::sceKernelIsProspero(), 0);
+    CHECK_EQ(::sceKernelIsProspero(), 0);  // guest entry
+    const ps4::NidEntry* e = find_entry("sceKernelIsProspero");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("mpxAdqW7dKY"));
+}
+
 TEST_CASE(sceKernelIsNeoMode_reports_a_base_ps4) {
     CHECK_EQ(kernel::sceKernelIsNeoMode(), 0);
     const ps4::NidEntry* e = find_entry("sceKernelIsNeoMode");

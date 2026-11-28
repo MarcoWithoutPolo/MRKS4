@@ -515,6 +515,10 @@ PS4_API const void* const* application_heap_api();
 inline constexpr bool kNeoMode = false;
 /// 1 in PS4 Pro mode, 0 on a base PS4 (see kNeoMode).
 PS4_API int32_t sceKernelIsNeoMode();
+/// The console is a PS4, not a PS5 ("Prospero"): the relinked code is the PS4 build.
+inline constexpr bool kProspero = false;
+/// 1 on a PS5 running the title in backward compatibility, 0 on a PS4 (see kProspero).
+PS4_API int32_t sceKernelIsProspero();
 
 /// Ticks per second of the time-stamp counter the guest reads with `rdtsc`. Guest code runs
 /// natively, so this is the host CPU's TSC rate, calibrated once against the steady clock.
@@ -641,6 +645,7 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelReportUnpatchedFunctionCall(void);
 PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void);
 PS4_API void* PS4_SYSV_ABI sceKernelGetProcParam(void);
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void);
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsProspero(void);
 PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void* const* api);
 PS4_API int32_t PS4_SYSV_ABI sceCoredumpRegisterCoredumpHandler(ps4::libkernel::GuestCoredumpHandler handler,
                                                                 uint64_t stack_size, void* userdata);
