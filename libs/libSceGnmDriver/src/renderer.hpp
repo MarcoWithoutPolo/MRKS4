@@ -79,8 +79,14 @@ struct RendererStats {
     uint64_t resident_bytes = 0;    // video memory holding such copies now
     uint64_t submissions = 0;       // command buffers submitted (flushes)
     uint64_t pipelines_made = 0;    // pipelines the driver was asked to make
-    uint64_t pipeline_ns = 0;       //   and the time that took (recording waits for it)
+    uint64_t pipeline_ns = 0;       //   and the time that took, summed over the threads making them
     uint64_t pipeline_longest_ns = 0;
+    uint64_t pipelines_ahead = 0;   // of them, asked for before their first draw was recorded
+    uint64_t pipelines_waited = 0;  // pipelines not finished when a draw needed them
+    uint64_t pipeline_wait_ns = 0;  //   and how long recording waited for those
+    uint64_t compute_wait_ns = 0;   // time queues waited for a dispatch's pipeline (without the renderer)
+    uint64_t compute_made = 0;      // of the pipelines made, the compute ones
+    uint64_t compute_ns = 0;        //   and their share of the compiling
     bool ring_in_vram = false;      // upload rings in device-local (host-writable) memory
 };
 
@@ -114,6 +120,9 @@ public:
     /// Records a compute dispatch of x * y * z groups, or with the group counts at guest address
     /// `indirect` (when not 0). Never throws, like draw().
     void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect);
+    /// A dispatch of `cs` is coming (found by a queue's scout in the commands submitted): its
+    /// pipeline is compiled now, on the renderer's compile threads. Any thread.
+    void compile_ahead(const PreparedStage& cs);
     /// Submits what was recorded and waits for it.
     void flush();
     /// Keeps the renderer for the calling thread until release(): a queue running a batch of

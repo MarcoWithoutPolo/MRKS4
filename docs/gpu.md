@@ -522,6 +522,27 @@ First version:
     - no barrier between dispatches at all (unsafe; to see what finer tracking than pages
       could win): 45.5 fps at most, and the dispatches' GPU time stays what it is (about
       10 us each, some 630 a frame).
+  - Pipelines compiled ahead, side by side (`Impl::request_pipeline`, `request_compute`). A
+    pipeline is compiled by the driver when it is made: from its cache in a fraction of a
+    millisecond, the first time some 40 ms for a draw's and 300 ms for a dispatch's (seconds
+    for the largest) - made where first needed, on the recording thread and with the renderer
+    kept, a first playthrough stood still: the test title's first cutscene at 0.2 - 4 fps for
+    two minutes, 1900 pipelines and 170 s of compiling one after the other.
+    `PS4RL_COLD_SHADERS=1` plays that again (each module's generator word is the run's own,
+    so the driver has cached none). Now:
+    - a draw's pipeline is asked for when the command processor has decoded the draw,
+      thousands of draws before it is recorded (its key is a function of the draw's state and
+      shaders: `predict_key`, shared with `draw()`), and made by one of 16 threads; recording
+      waits only for one not finished when its draw comes up;
+    - a queue's scout (`GpuQueue::scout`, `CommandProcessor::scout_only`; `PS4RL_SCOUT=0`) reads
+      the commands a title submits before the queue's own processor gets to them, following
+      the registers only, and asks for the pipeline of every dispatch it finds; a dispatch
+      whose pipeline is still being compiled waits for it without the renderer.
+    The same cutscene, cold: 7 - 20 fps for forty seconds, then as from the cache (recording
+    waited 10 s for pipelines in all, dispatches 27 s). What is left is the size of what is
+    compiled: a compute shader's SPIR-V is 270 KB on average (a vertex shader's 100 KB), most
+    of it the lane masks every compare and branch goes through and, where the GPU's subgroups
+    are smaller than a wave, their emulation with shared memory and barriers.
   Where it stands at the docks (44 fps, 22 ms a frame): recording is one stream and nearly
   full - draws two thirds of the time (2.2 us each, 6600 a frame), a compute queue's batches
   a sixth, the processor's own dispatches and writes most of the rest - and the GPU is busy

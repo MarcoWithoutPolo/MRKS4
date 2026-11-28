@@ -93,6 +93,8 @@ void sceGnmDingDong(uint32_t queue_id, uint32_t next_offset_dw) {
     std::vector<uint32_t> packets;
     for (uint32_t i = q->submitted; i != next_offset_dw; i = (i + 1) & (q->size_dw - 1)) packets.push_back(q->ring[i]);
     q->submitted = next_offset_dw;
+    const auto ahead = std::make_shared<const std::vector<uint32_t>>(packets);
+    q->worker->scout([ahead](gnm::CommandProcessor& cp) { cp.execute(ahead->data(), ahead->size()); });
     q->worker->submit([q, packets = std::move(packets), next_offset_dw](gnm::CommandProcessor& cp) {
         // The batch is recorded in one piece (Renderer::hold): between the graphics queue's
         // draws each dispatch would end the render pass open there.

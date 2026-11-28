@@ -1378,15 +1378,18 @@ struct Renderer::Impl {
     // The driver compiles a pipeline when it is made - milliseconds from its cache, up to seconds
     // the first time a shader is met - and recording stands still meanwhile: how long, for the
     // statistics (a stall in a title's first minutes is mostly this).
+    std::atomic<uint64_t> pipelines_made{0}, pipeline_ns{0}, pipeline_longest_ns{0}, pipelines_ahead{0}, compute_wait_ns{0}, compute_made{0}, compute_ns{0};
     struct PipelineTimer {
-        RendererStats& stats;
+        Impl& impl;
         std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-        explicit PipelineTimer(RendererStats& s) : stats(s) {}
+        explicit PipelineTimer(Impl& i) : impl(i) {}
         ~PipelineTimer() {
             const uint64_t ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
-            ++stats.pipelines_made;
-            stats.pipeline_ns += ns;
-            stats.pipeline_longest_ns = std::max(stats.pipeline_longest_ns, ns);
+            ++impl.pipelines_made;
+            impl.pipeline_ns += ns;
+            uint64_t longest = impl.pipeline_longest_ns.load();
+            while (ns > longest && !impl.pipeline_longest_ns.compare_exchange_weak(longest, ns)) {
+            }
         }
     };
 
@@ -1711,34 +1714,21 @@ struct Renderer::Impl {
     }
 
     VkPipeline compute_pipeline(const gcn::Translation* t, uint64_t program, VkPipelineLayout* layout_out) {
-        auto lit = compute_layouts.find(t);
-        if (lit == compute_layouts.end()) {
-            const VkDescriptorSetLayout set = set_layout(t, 0, VK_SHADER_STAGE_COMPUTE_BIT);
-            VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-            ci.setLayoutCount = 1;
-            ci.pSetLayouts = &set;
-            VkPipelineLayout layout;
-            vk::check(d.vkCreatePipelineLayout(d.device, &ci, nullptr, &layout), "vkCreatePipelineLayout");
-            lit = compute_layouts.emplace(t, layout).first;
-        }
-        *layout_out = lit->second;
+        *layout_out = compute_layout(t);
         const auto it = compute_pipelines.find(t);
         if (it != compute_pipelines.end()) return it->second;
-        VkComputePipelineCreateInfo pci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        pci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-        pci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        pci.stage.module = module(t);
-        pci.stage.pName = "main";
-        pci.layout = lit->second;
-        if (d.pipeline_statistics) pci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
-        VkPipeline pipe;
-        {
-            const PipelineTimer timer(stats);
-            vk::check(d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateComputePipelines");
+        // (Mostly finished by now: Renderer::dispatch waits for it before it takes the renderer.)
+        const std::shared_ptr<Compiled> made = request_compute(t, false);
+        if (!compiled(made)) {
+            const auto t0 = std::chrono::steady_clock::now();
+            wait_compiled(made);
+            stats.pipeline_wait_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+            ++stats.pipelines_waited;
         }
-        compute_pipelines.emplace(t, pipe);
-        if (d.pipeline_statistics) print_statistics(pipe, "cs", program);
-        return pipe;
+        if (!made->error.empty()) throw std::runtime_error(made->error);
+        compute_pipelines.emplace(t, made->pipeline);
+        if (d.pipeline_statistics) print_statistics(made->pipeline, "cs", program);
+        return made->pipeline;
     }
 
     // PS4RL_TRACE_FRAME=<n>[-<m>]: the passes of frame n (to m) (frames are counted by the display
@@ -3176,6 +3166,7 @@ struct Renderer::Impl {
     }
 
     VkRenderPass pass(const Attachments& at) {
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
         const auto key = at.key();
         const auto it = passes_by_key.find(key);
         if (it != passes_by_key.end()) return it->second;
@@ -3439,14 +3430,30 @@ struct Renderer::Impl {
         d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
     }
 
+    // Shader modules, set and pipeline layouts and render passes are made on demand, and asked
+    // for by threads that do not have the renderer too (pipelines compiled ahead: see
+    // request_pipeline): each of their tables is used with this lock.
+    FastRecursiveMutex objects;
     VkDescriptorSetLayout set_layout(const gcn::Translation* t, uint32_t set, VkShaderStageFlags stage) {
         if (t == nullptr) return empty_layout;  // no pixel shader
-        return stage_info(t, set, stage).layout;
+        return stage_info_shared(t, set, stage).layout;
     }
+    // (With the renderer: the last two are remembered.)
     StageInfo& stage_info(const gcn::Translation* t, uint32_t set, VkShaderStageFlags stage) {
         for (int k = 0; k < 2; ++k) {
             if (info_of[k] == t && info_set[k] == set) return *info_memo[k];
         }
+        StageInfo& info = stage_info_shared(t, set, stage);
+        info_memo[1] = info_memo[0];
+        info_of[1] = info_of[0];
+        info_set[1] = info_set[0];
+        info_memo[0] = &info;
+        info_of[0] = t;
+        info_set[0] = set;
+        return info;
+    }
+    StageInfo& stage_info_shared(const gcn::Translation* t, uint32_t set, VkShaderStageFlags stage) {
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
         const auto key = std::make_pair(t, set);
         auto it = stage_infos.find(key);
         if (it == stage_infos.end()) {
@@ -3497,16 +3504,11 @@ struct Renderer::Impl {
             vk::check(d.vkCreateDescriptorSetLayout(d.device, &ci, nullptr, &info.layout), "vkCreateDescriptorSetLayout");
             it = stage_infos.emplace(key, std::move(info)).first;
         }
-        info_memo[1] = info_memo[0];
-        info_of[1] = info_of[0];
-        info_set[1] = info_set[0];
-        info_memo[0] = &it->second;
-        info_of[0] = t;
-        info_set[0] = set;
         return it->second;
     }
 
     VkPipelineLayout pipeline_layout(const gcn::Translation* vs, const gcn::Translation* ps) {
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
         const auto key = std::make_pair(vs, ps);
         const auto it = layouts.find(key);
         if (it != layouts.end()) return it->second;
@@ -3522,11 +3524,26 @@ struct Renderer::Impl {
     }
 
     VkShaderModule module(const gcn::Translation* t) {
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
         const auto it = modules.find(t);
         if (it != modules.end()) return it->second;
         VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         ci.codeSize = t->spirv.size() * 4;
         ci.pCode = t->spirv.data();
+        // PS4RL_COLD_SHADERS=1: every module differs from any the driver has cached (its
+        // generator word, which means nothing to it, is this run's own), so each pipeline is
+        // compiled as on a first playthrough - to measure and test what that costs.
+        static const uint32_t nonce = [] {
+            const char* v = std::getenv("PS4RL_COLD_SHADERS");
+            if (v == nullptr || *v == '0' || *v == 0) return 0u;
+            return static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()) | 1u;
+        }();
+        std::vector<uint32_t> cold;
+        if (nonce != 0 && t->spirv.size() > 2) {
+            cold = t->spirv;
+            cold[2] = nonce;
+            ci.pCode = cold.data();
+        }
         VkShaderModule m;
         vk::check(d.vkCreateShaderModule(d.device, &ci, nullptr, &m), "vkCreateShaderModule");
         modules.emplace(t, m);
@@ -3607,18 +3624,249 @@ struct Renderer::Impl {
         last_pipeline = found;
         return found;
     }
+    // ---- pipelines, compiled ahead and side by side ----
+    // The driver compiles a pipeline when it is made: a fraction of a millisecond from its
+    // cache, some 60 ms (and up to seconds) the first time it meets the shaders. Made where a
+    // draw first needs it, on the thread that records, a scene's first frames stood still for
+    // as long as its pipelines took one after the other: the test title's first cutscene, 1400
+    // pipelines, 84 seconds of it at 0.2 to 4 fps on a first playthrough (PS4RL_COLD_SHADERS=1
+    // plays one again).
+    //
+    // A queue's command processor is thousands of draws ahead of the thread that records them.
+    // So the pipeline a draw will need is asked for as soon as the draw is decoded
+    // (request_ahead, from Renderer::draw: its key is a function of the draw's state and
+    // shaders alone), and made by one of kCompileThreads threads; recording waits only for one
+    // that is not finished when its draw comes up (pipeline_of). A draw that samples its own
+    // targets has another key than foreseen and asks when it is recorded, ahead of the line.
+    struct Recipe {
+        PipelineKey key;
+        Attachments at;
+        RenderState state;
+        VkPrimitiveTopology topo;
+        VkShaderModule vs, ps;  // (ps null: depth only)
+        VkPipelineLayout layout;
+        VkRenderPass pass;
+    };
+    struct Compiled {
+        bool done = false;  // (with compile_lock)
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        std::string error;  // why it could not be made (draws needing it say so)
+    };
+    static constexpr uint32_t kCompileThreads = 16;
+    std::mutex compile_lock;  // `compiling`, `jobs`, Compiled::done
+    std::condition_variable compile_wake, compile_done;
+    HashMap<PipelineKey, std::shared_ptr<Compiled>> compiling;  // every pipeline asked for so far
+    HashMap<const gcn::Translation*, std::shared_ptr<Compiled>> compiling_cs;  // and every compute one
+    std::deque<std::pair<std::function<VkPipeline()>, std::shared_ptr<Compiled>>> jobs;
+    bool compile_started = false;
+
+    void compile_loop() {
+        for (;;) {
+            std::pair<std::function<VkPipeline()>, std::shared_ptr<Compiled>> job;
+            {
+                std::unique_lock<std::mutex> g(compile_lock);
+                compile_wake.wait(g, [&] { return !jobs.empty(); });
+                job = std::move(jobs.front());
+                jobs.pop_front();
+            }
+            try {
+                job.second->pipeline = job.first();
+            } catch (const std::exception& e) {
+                job.second->error = e.what();
+            }
+            {
+                const std::lock_guard<std::mutex> g(compile_lock);
+                job.second->done = true;
+            }
+            compile_done.notify_all();
+        }
+    }
+
+    // Any thread, with or without the renderer. `ahead`: for a draw not recorded yet.
+    std::shared_ptr<Compiled> request_pipeline(const PipelineKey& k, const Attachments& at, const RenderState& s, VkPrimitiveTopology topo, bool ahead) {
+        {
+            const std::lock_guard<std::mutex> g(compile_lock);
+            if (const auto it = compiling.find(k); it != compiling.end()) return it->second;
+        }
+        Recipe recipe{k, at, s, topo, module(k.vs), k.ps != nullptr ? module(k.ps) : VK_NULL_HANDLE, pipeline_layout(k.vs, k.ps), pass(at)};
+        const std::lock_guard<std::mutex> g(compile_lock);
+        const auto [it, fresh] = compiling.try_emplace(k);
+        if (!fresh) return it->second;
+        it->second = std::make_shared<Compiled>();
+        enqueue([this, recipe = std::move(recipe)] { return create_pipeline(recipe); }, it->second, ahead);
+        return it->second;
+    }
+    // (With compile_lock.)
+    void enqueue(std::function<VkPipeline()> make, const std::shared_ptr<Compiled>& out, bool ahead) {
+        if (ahead) {
+            jobs.emplace_back(std::move(make), out);
+            ++pipelines_ahead;
+        } else {
+            jobs.emplace_front(std::move(make), out);  // (its draw or dispatch is waiting for it)
+        }
+        if (!compile_started) {
+            compile_started = true;
+            const uint32_t n = std::clamp<uint32_t>(std::thread::hardware_concurrency(), 6, kCompileThreads + 4) - 4;
+            for (uint32_t i = 0; i < n; ++i) std::thread([this] { compile_loop(); }).detach();  // the renderer lives as long as the process
+        }
+        compile_wake.notify_one();
+    }
+    // A compute program's pipeline: compiled like the others, asked for when a queue's scout
+    // finds its dispatch in the commands submitted (Renderer::compile_ahead), or by the dispatch
+    // itself. The largest take seconds the first time; found one after the other at their
+    // dispatches, each stopped its queue - and everything else, the renderer being kept.
+    std::shared_ptr<Compiled> request_compute(const gcn::Translation* t, bool ahead) {
+        {
+            const std::lock_guard<std::mutex> g(compile_lock);
+            if (const auto it = compiling_cs.find(t); it != compiling_cs.end()) return it->second;
+        }
+        const VkShaderModule shader = module(t);
+        const VkPipelineLayout layout = compute_layout(t);
+        const std::lock_guard<std::mutex> g(compile_lock);
+        const auto [it, fresh] = compiling_cs.try_emplace(t);
+        if (!fresh) return it->second;
+        it->second = std::make_shared<Compiled>();
+        enqueue([this, shader, layout] {
+            VkComputePipelineCreateInfo pci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+            pci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+            pci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+            pci.stage.module = shader;
+            pci.stage.pName = "main";
+            pci.layout = layout;
+            if (d.pipeline_statistics) pci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+            VkPipeline pipe;
+            const PipelineTimer timer(*this);
+            const auto t0 = std::chrono::steady_clock::now();
+            vk::check(d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateComputePipelines");
+            ++compute_made;
+            compute_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+            return pipe;
+        }, it->second, ahead);
+        return it->second;
+    }
+    bool compiled(const std::shared_ptr<Compiled>& made) {
+        const std::lock_guard<std::mutex> g(compile_lock);
+        return made->done;
+    }
+    void wait_compiled(const std::shared_ptr<Compiled>& made) {
+        std::unique_lock<std::mutex> g(compile_lock);
+        compile_done.wait(g, [&] { return made->done; });
+    }
+    VkPipelineLayout compute_layout(const gcn::Translation* t) {
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
+        auto lit = compute_layouts.find(t);
+        if (lit == compute_layouts.end()) {
+            const VkDescriptorSetLayout set = set_layout(t, 0, VK_SHADER_STAGE_COMPUTE_BIT);
+            VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            ci.setLayoutCount = 1;
+            ci.pSetLayouts = &set;
+            VkPipelineLayout layout;
+            vk::check(d.vkCreatePipelineLayout(d.device, &ci, nullptr, &layout), "vkCreatePipelineLayout");
+            lit = compute_layouts.emplace(t, layout).first;
+        }
+        return lit->second;
+    }
+
+    // The targets a draw writes or tests, and its pipeline's key but for the last word (see
+    // draw(), which goes the same way and does what else follows from them). False when it
+    // draws nothing or cannot be drawn: draw() says why.
+    bool predict_key(const RenderState& s, const PreparedDraw& p, Attachments* at, PipelineKey* key, VkPrimitiveTopology* topo) {
+        if (p.vs.translation == nullptr) return false;
+        if (p.ps.translation != nullptr) {
+            for (uint32_t i = 0; i < 8; ++i) {
+                if (((s.target_mask >> (4 * i)) & 0xFu) == 0 || s.targets[i].format == 0 || s.targets[i].address == 0) continue;
+                if ((p.ps.translation->colour_targets & (1u << i)) == 0) continue;
+                at->colour[i] = target_format(s.targets[i]);
+                at->count = i + 1;
+            }
+        }
+        const bool depth_clear = (s.render_control & 1u) != 0;
+        const bool has_stencil = s.stencil_format != 0 && s.stencil_write != 0;
+        const bool stencil_on = has_stencil && (s.depth_control & 1u) != 0;
+        const bool stencil_clear = has_stencil && (s.render_control & 2u) != 0;
+        const bool bounds_on = d.depth_bounds && (s.depth_control & 8u) != 0;
+        const bool depth_used = s.z_format != 0 && ((s.depth_control & 6u) != 0 || bounds_on || depth_clear || stencil_on || stencil_clear);
+        if (depth_used) at->depth = has_stencil ? VK_FORMAT_D32_SFLOAT_S8_UINT : depth_format(s.z_format);
+        if (at->count == 0 && at->depth == VK_FORMAT_UNDEFINED && (p.ps.translation == nullptr || !p.ps.translation->writes_memory)) return false;
+        *topo = s.primitive == kPrimQuadList ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : topology(s.primitive);
+        key->vs = p.vs.translation;
+        key->ps = p.ps.translation;
+        key_state(s, *at, *topo, &key->state);
+        return true;
+    }
+    // A pipeline key's words for a draw's state and targets (all but the last: what the draw
+    // samples of its own targets).
+    void key_state(const RenderState& s, const Attachments& at, VkPrimitiveTopology topo, std::vector<uint32_t>* state) const {
+        state->clear();
+        state->push_back(static_cast<uint32_t>(topo));
+        for (const VkFormat f : at.colour) state->push_back(static_cast<uint32_t>(f));
+        state->push_back(at.count);
+        state->push_back(static_cast<uint32_t>(at.depth));
+        for (uint32_t i = 0; i < at.count; ++i) {
+            state->push_back(s.targets[i].blend);
+            state->push_back((s.target_mask >> (4 * i)) & 0xFu);
+            state->push_back(s.targets[i].number);
+        }
+        state->push_back(at.depth != VK_FORMAT_UNDEFINED ? (s.depth_control & (d.depth_bounds ? 0x7Eu : 0x76u)) : 0);
+        if (at.depth == VK_FORMAT_D32_SFLOAT_S8_UINT) {  // stencil enable, functions, ops
+            state->push_back(s.depth_control & 0x700781u);
+            state->push_back(s.stencil_control & 0xFFFFFFu);
+            state->push_back(((s.stencil_ref >> 24) == (s.stencil_ref & 0xFFu)) ? 0u : 1u);
+        }
+        const RasterState raster = raster_of(s, at);
+        state->push_back((raster.cull_front ? 1u : 0u) | (raster.cull_back ? 2u : 0u) | (raster.front_clockwise ? 4u : 0u) |
+                         (raster.bias ? 8u : 0u) | (d.depth_clamp && depth_clamp(s.clip_control) ? 16u : 0u));
+    }
+    // Without the renderer (the command processor's thread, for a draw it has just decoded).
+    void request_ahead(const RenderState& s, const PreparedDraw& p) {
+        thread_local PipelineKey key, last;
+        Attachments at;
+        VkPrimitiveTopology topo;
+        try {
+            if (!predict_key(s, p, &at, &key, &topo)) return;
+            key.state.push_back(0);  // (sampling none of its own targets)
+            if (key == last) return;
+            last = key;
+            request_pipeline(key, at, s, topo, true);
+        } catch (const std::exception&) {
+            // (Not drawable: recording the draw says why.)
+        }
+    }
+
     VkPipeline pipeline_of(const PipelineKey& k, const Attachments& at, const RenderState& s, VkPrimitiveTopology topo) {
         const auto it = pipelines.find(k);
         if (it != pipelines.end()) return it->second;
+        const std::shared_ptr<Compiled> made = request_pipeline(k, at, s, topo, false);
+        {
+            std::unique_lock<std::mutex> g(compile_lock);
+            if (!made->done) {
+                const auto t0 = std::chrono::steady_clock::now();
+                compile_done.wait(g, [&] { return made->done; });
+                stats.pipeline_wait_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+                ++stats.pipelines_waited;
+            }
+        }
+        if (!made->error.empty()) throw std::runtime_error(made->error);
+        pipelines.emplace(k, made->pipeline);
+        return made->pipeline;
+    }
+
+    // What the driver compiles. Uses nothing of the renderer's but the device: the compile
+    // threads call it.
+    VkPipeline create_pipeline(const Recipe& recipe) {
+        const PipelineKey& k = recipe.key;
+        const Attachments& at = recipe.at;
+        const RenderState& s = recipe.state;
+        const VkPrimitiveTopology topo = recipe.topo;
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-        stages[0].module = module(k.vs);
+        stages[0].module = recipe.vs;
         stages[0].pName = "main";
         if (k.ps != nullptr) {
             stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
             stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-            stages[1].module = module(k.ps);
+            stages[1].module = recipe.ps;
             stages[1].pName = "main";
         }
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
@@ -3708,14 +3956,11 @@ struct Renderer::Impl {
         pci.pColorBlendState = &cb;
         pci.pDepthStencilState = at.depth != VK_FORMAT_UNDEFINED ? &dss : nullptr;
         pci.pDynamicState = &ds;
-        pci.layout = pipeline_layout(k.vs, k.ps);
-        pci.renderPass = pass(at);
+        pci.layout = recipe.layout;
+        pci.renderPass = recipe.pass;
         VkPipeline pipe;
-        {
-            const PipelineTimer timer(stats);
-            vk::check(d.vkCreateGraphicsPipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateGraphicsPipelines");
-        }
-        pipelines.emplace(k, pipe);
+        const PipelineTimer timer(*this);
+        vk::check(d.vkCreateGraphicsPipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateGraphicsPipelines");
         return pipe;
     }
 
@@ -4533,25 +4778,8 @@ struct Renderer::Impl {
         PipelineKey& key = draw_key;  // (kept between draws: no allocation)
         key.vs = p.vs.translation;
         key.ps = p.ps.translation;
-        key.state.clear();
-        key.state.push_back(static_cast<uint32_t>(topo));
-        for (const VkFormat f : at.colour) key.state.push_back(static_cast<uint32_t>(f));
-        key.state.push_back(at.count);
-        key.state.push_back(static_cast<uint32_t>(at.depth));
-        for (uint32_t i = 0; i < at.count; ++i) {
-            key.state.push_back(s.targets[i].blend);
-            key.state.push_back((s.target_mask >> (4 * i)) & 0xFu);
-            key.state.push_back(s.targets[i].number);
-        }
-        key.state.push_back(at.depth != VK_FORMAT_UNDEFINED ? (s.depth_control & (d.depth_bounds ? 0x7Eu : 0x76u)) : 0);
-        if (at.depth == VK_FORMAT_D32_SFLOAT_S8_UINT) {  // stencil enable, functions, ops
-            key.state.push_back(s.depth_control & 0x700781u);
-            key.state.push_back(s.stencil_control & 0xFFFFFFu);
-            key.state.push_back(((s.stencil_ref >> 24) == (s.stencil_ref & 0xFFu)) ? 0u : 1u);
-        }
+        key_state(s, at, topo, &key.state);
         const RasterState raster = raster_of(s, at);
-        key.state.push_back((raster.cull_front ? 1u : 0u) | (raster.cull_back ? 2u : 0u) | (raster.front_clockwise ? 4u : 0u) |
-                            (raster.bias ? 8u : 0u) | (d.depth_clamp && depth_clamp(s.clip_control) ? 16u : 0u));
         // PA_CL_CLIP_CNTL.DX_CLIP_SPACE_DEF (bit 19) clear: clip z from -w (OpenGL's), which is
         // not modelled - said once; the draw is clipped from 0 as Vulkan does.
         if ((s.clip_control & (1u << 19)) == 0 && reasons.size() < 64 &&
@@ -5244,7 +5472,9 @@ void Renderer::draw(const std::vector<uint32_t>& regs, PreparedDraw prepared, co
         }
         t_draws = impl_->draw_queue.get();
     }
-    t_draws->push(QueuedDraw{decode_render_state(regs), std::move(prepared), call});
+    QueuedDraw queued{decode_render_state(regs), std::move(prepared), call};
+    impl_->request_ahead(queued.state, queued.prepared);  // its pipeline is compiled while it waits its turn
+    t_draws->push(std::move(queued));
 }
 
 void Renderer::settle() {
@@ -5296,7 +5526,16 @@ void Renderer::draw_now(const RenderState& state, const PreparedDraw& prepared, 
     if (++impl_->draws_unsubmitted >= kDrawsPerSubmission) impl_->flush();
 }
 
+void Renderer::compile_ahead(const PreparedStage& cs) { impl_->request_compute(cs.translation, true); }
+
 void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
+    // Its pipeline, if it is still being compiled, is waited for without the renderer (a queue
+    // that holds it for a batch gives it up meanwhile): the other queues go on.
+    if (const auto made = impl_->request_compute(cs.translation, false); !impl_->compiled(made)) {
+        const auto t0 = std::chrono::steady_clock::now();
+        waiting([&] { impl_->wait_compiled(made); });
+        impl_->compute_wait_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    }
     settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "dispatch";
@@ -5494,6 +5733,13 @@ RendererStats Renderer::stats() const {
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "stats";
     RendererStats out = impl_->stats;
+    out.pipelines_made = impl_->pipelines_made.load();
+    out.pipeline_ns = impl_->pipeline_ns.load();
+    out.pipeline_longest_ns = impl_->pipeline_longest_ns.load();
+    out.pipelines_ahead = impl_->pipelines_ahead.load();
+    out.compute_wait_ns = impl_->compute_wait_ns.load();
+    out.compute_made = impl_->compute_made.load();
+    out.compute_ns = impl_->compute_ns.load();
     out.resident_bytes = impl_->resident_used;
     out.shadow_bytes = impl_->shadow_bytes;
     for (const auto& [key, t] : impl_->textures) {
