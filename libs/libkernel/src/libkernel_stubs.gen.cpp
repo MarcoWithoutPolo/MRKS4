@@ -493,9 +493,6 @@ PS4_REGISTER_STUB("PZku4ZrXJqg", "sceKernelCancelEventFlag", sceKernelCancelEven
 namespace { int64_t impl_sceKernelCancelSema() { PS4_UNIMPLEMENTED("libkernel", "sceKernelCancelSema", "4DM06U2BNEY"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelCancelSema() { return ::ps4::guest_call<&impl_sceKernelCancelSema>("sceKernelCancelSema"); }
 PS4_REGISTER_STUB("4DM06U2BNEY", "sceKernelCancelSema", sceKernelCancelSema);
-namespace { int64_t impl_sceKernelCheckedReleaseDirectMemory() { PS4_UNIMPLEMENTED("libkernel", "sceKernelCheckedReleaseDirectMemory", "hwVSPCmp5tM"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelCheckedReleaseDirectMemory() { return ::ps4::guest_call<&impl_sceKernelCheckedReleaseDirectMemory>("sceKernelCheckedReleaseDirectMemory"); }
-PS4_REGISTER_STUB("hwVSPCmp5tM", "sceKernelCheckedReleaseDirectMemory", sceKernelCheckedReleaseDirectMemory);
 namespace { int64_t impl_sceKernelChmod() { PS4_UNIMPLEMENTED("libkernel", "sceKernelChmod", "fgIsQ10xYVA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelChmod() { return ::ps4::guest_call<&impl_sceKernelChmod>("sceKernelChmod"); }
 PS4_REGISTER_STUB("fgIsQ10xYVA", "sceKernelChmod", sceKernelChmod);

@@ -418,6 +418,31 @@ TEST_CASE(sceKernelGetDirectMemorySize_and_sceKernelAllocateDirectMemory) {
     CHECK_THROWS_WITH(kernel::sceKernelReleaseDirectMemory(b, 0x8000), "nothing is allocated");
 }
 
+TEST_CASE(sceKernelCheckedReleaseDirectMemory_needs_the_whole_range_allocated) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    const int64_t win = 0x110000000;  // a window of our own
+    int64_t a = -1, b = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(win, size, 0x10000, 0x10000, 0, &a), PS4_OK);
+    CHECK_EQ(a, win);
+    // A gap after the allocation: refused, and nothing is released.
+    CHECK_THROWS_WITH(kernel::sceKernelCheckedReleaseDirectMemory(a, 0x20000), "is not allocated");
+    int32_t type = -1;
+    int64_t lo = 0, hi = 0;
+    CHECK_EQ(kernel::sceKernelGetDirectMemoryType(a, &type, &lo, &hi), PS4_OK);  // still there
+    // Two adjacent allocations covered exactly: released together, mappings with them.
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(win + 0x10000, size, 0x10000, 0x10000, 0, &b), PS4_OK);
+    CHECK_EQ(b, win + 0x10000);
+    void* v = nullptr;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&v, 0x10000, kRW, 0, b, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelCheckedReleaseDirectMemory(a, 0x20000), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelGetDirectMemoryType(b, &type, &lo, &hi), "is not allocated");
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(v, 0, &info, sizeof info), sce_err(kernel::kEACCES));  // unmapped
+    CHECK_EQ(kernel::sceKernelCheckedReleaseDirectMemory(a, 0x1000), sce_err(kernel::kEINVAL));  // not a page
+    const ps4::NidEntry* e = find_entry("sceKernelCheckedReleaseDirectMemory");
+    CHECK(e != nullptr && e->implemented);
+}
+
 TEST_CASE(sceKernelGetPageTableStats_reports_no_limit) {
     int32_t ct = 0, ca = 0, gt = 0, ga = 0;
     CHECK_EQ(kernel::sceKernelGetPageTableStats(&ct, &ca, &gt, &ga), PS4_OK);

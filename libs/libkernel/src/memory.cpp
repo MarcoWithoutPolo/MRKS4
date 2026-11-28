@@ -415,13 +415,24 @@ int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protecti
     return PS4_OK;
 }
 
-int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length) {
+namespace {
+int32_t release_direct(int64_t start, size_t length, bool checked) {
     if (start < 0 || length == 0 || start % static_cast<int64_t>(kPage) != 0 || length % kPage != 0) {
         return sce(kEINVAL);
     }
     const uint64_t begin = static_cast<uint64_t>(start), end = begin + length;
     State& s = state();
     const std::lock_guard<std::mutex> guard(s.lock);
+    if (checked) {  // every byte of the range must be allocated
+        for (uint64_t p = begin; p < end;) {
+            auto it = s.allocations.upper_bound(p);
+            if (it == s.allocations.begin() || p >= std::prev(it)->first + std::prev(it)->second.length) {
+                throw std::runtime_error("sceKernelCheckedReleaseDirectMemory: physical " + hex(p) +
+                                         " in the range is not allocated");
+            }
+            p = std::prev(it)->first + std::prev(it)->second.length;
+        }
+    }
     // Only whole allocations: splitting one is not modelled yet.
     std::vector<uint64_t> doomed;
     for (auto it = s.allocations.lower_bound(begin); it != s.allocations.end() && it->first < end; ++it) {
@@ -458,6 +469,13 @@ int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length) {
     }
     for (uint64_t off : doomed) s.allocations.erase(off);
     return PS4_OK;
+}
+}  // namespace
+
+int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length) { return release_direct(start, length, false); }
+
+int32_t sceKernelCheckedReleaseDirectMemory(int64_t start, size_t length) {
+    return release_direct(start, length, true);
 }
 
 // ---- Flexible memory --------------------------------------------------------------------
@@ -795,6 +813,12 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelGetPrtAperture(int32_t index, void** addre
     return ps4::guest_call<&k::sceKernelGetPrtAperture>("sceKernelGetPrtAperture", index, address, size);
 }
 PS4_REGISTER_NID("L0v2Go5jOuM", "sceKernelGetPrtAperture", sceKernelGetPrtAperture);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelCheckedReleaseDirectMemory(int64_t start, size_t length) {
+    return ps4::guest_call<&k::sceKernelCheckedReleaseDirectMemory>("sceKernelCheckedReleaseDirectMemory", start,
+                                                                    length);
+}
+PS4_REGISTER_NID("hwVSPCmp5tM", "sceKernelCheckedReleaseDirectMemory", sceKernelCheckedReleaseDirectMemory);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelReleaseDirectMemory(int64_t start, size_t length) {
     return ps4::guest_call<&k::sceKernelReleaseDirectMemory>("sceKernelReleaseDirectMemory", start, length);

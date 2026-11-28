@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 154/459 -->
+<!-- progress: 155/459 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -202,7 +202,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelBatchMap` `2SKEx6bSq-4`
 - [ ] `sceKernelCancelEventFlag` `PZku4ZrXJqg`
 - [ ] `sceKernelCancelSema` `4DM06U2BNEY`
-- [ ] `sceKernelCheckedReleaseDirectMemory` `hwVSPCmp5tM` — claimed: gow-libs-14c234
+- [x] `sceKernelCheckedReleaseDirectMemory` `hwVSPCmp5tM`
 - [ ] `sceKernelChmod` `fgIsQ10xYVA`
 - [x] `sceKernelClearEventFlag` `7uhBFWRAS60`
 - [ ] `sceKernelClearGameDirectMemory` `EgJqC+9VmvM`

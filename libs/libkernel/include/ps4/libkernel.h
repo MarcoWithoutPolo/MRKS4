@@ -428,6 +428,9 @@ PS4_API int32_t sceKernelGetDirectMemoryType(int64_t start, int32_t* memory_type
                                              int64_t* region_end);
 /// Frees whole allocations in [start, start+length) and unmaps their mappings.
 PS4_API int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length);
+/// sceKernelReleaseDirectMemory that first checks every byte of the range is allocated; a gap
+/// fails loudly (its PS4 error code is not documented) and nothing is released.
+PS4_API int32_t sceKernelCheckedReleaseDirectMemory(int64_t start, size_t length);
 /// Private anonymous memory (the C library's heap). The name is kept for sceKernelVirtualQuery.
 PS4_API int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection,
                                                 int32_t flags, const char* name);
