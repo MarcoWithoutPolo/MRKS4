@@ -379,6 +379,20 @@ First version:
   memory (GPU-written shadows, below) GPU time is 2.8 s per 5 s (was 3.8; dispatches 1.76 s,
   was 2.54 s - the largest skinning shader's 0.66 s is gone), but the frame rate stays at
   about 21 fps: recording (3.3 s per 5 s) is the limit now.
+  Recording, profiled by line (`PS4RL_PROFILE=3`): ordered maps with tuple and vector keys
+  (pipelines, layouts, textures, framebuffers, the shader translations, whose key vector was
+  also built on the heap every draw) and the high-resolution clock in `guest_readable` were
+  about a tenth; the video-memory copies' node-based hash map about another tenth. Now: hash
+  maps, a coarse clock, an open-addressing table for the copies, a directly indexed page table
+  for GPU-written pages (a hash map entry per 64 KiB page written had cost the compute queue a
+  tenth of its recording), and retired objects freed from the front of their list only. 21 ->
+  23.8 fps. Then the title turned out to wait for the GPU's labels at the end of long runs of
+  draws that were submitted in one piece, so recording and GPU work ran one after the other:
+  submitting every 512 draws lets the GPU start meanwhile (`kDrawsPerSubmission`; 150 and
+  1000 were slower) - 25.9 fps at the docks. The graphics queue's thread now waits for the
+  title about a sixth of the time; draws still wait about 0.55 s per 5 s for the renderer
+  behind the compute queue's batches. Next: descriptor sets (allocation and update are about
+  a tenth of recording), recording the two queues apart.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures

@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 
 #if defined(_WIN32)
 #  define WIN32_LEAN_AND_MEAN
@@ -53,18 +54,24 @@ struct Key {
     uint64_t fetch;
     uint32_t user_sgprs;
     std::vector<int8_t> inputs;  // pixel shaders: SPI_PS_INPUT_CNTL offsets
-    bool operator<(const Key& o) const {
-        return std::tie(kind, program, fetch, user_sgprs, inputs) < std::tie(o.kind, o.program, o.fetch, o.user_sgprs, o.inputs);
+    bool operator==(const Key&) const = default;
+};
+// (Hash maps: every draw looks its two stages up.)
+struct KeyHash {
+    std::size_t operator()(const Key& k) const {
+        uint64_t h = (static_cast<uint64_t>(k.kind) << 32 | k.user_sgprs) ^ k.program * 0x9E3779B97F4A7C15ull ^ k.fetch * 0xC2B2AE3D27D4EB4Full;
+        for (const int8_t v : k.inputs) h = (h ^ static_cast<uint8_t>(v)) * 0x100000001B3ull;
+        return static_cast<std::size_t>(h ^ (h >> 31));
     }
 };
 
 std::mutex g_lock;  // guards everything below; guest_readable's cache has its own lock
 // Process-lifetime caches (never destroyed, like the GPU queues).
-auto& g_decoded = *new std::map<uint64_t, std::vector<gcn::Instruction>>();  // program hash -> decoded
-auto& g_fetch = *new std::map<uint64_t, std::vector<gcn::Instruction>>();    // fetch address -> decoded
-auto& g_vs_calls = *new std::map<uint64_t, int>();                           // VS hash -> S_SWAPPC_B64 index or -1
-auto& g_translations = *new std::map<Key, std::vector<std::unique_ptr<gcn::Translation>>>();
-auto& g_failed = *new std::map<Key, std::string>();
+auto& g_decoded = *new std::unordered_map<uint64_t, std::vector<gcn::Instruction>>();  // program hash -> decoded
+auto& g_fetch = *new std::unordered_map<uint64_t, std::vector<gcn::Instruction>>();    // fetch address -> decoded
+auto& g_vs_calls = *new std::unordered_map<uint64_t, int>();                           // VS hash -> S_SWAPPC_B64 index or -1
+auto& g_translations = *new std::unordered_map<Key, std::vector<std::unique_ptr<gcn::Translation>>, KeyHash>();
+auto& g_failed = *new std::unordered_map<Key, std::string, KeyHash>();
 auto& g_reasons = *new std::set<std::string>();
 auto& g_blocked_by = *new std::map<std::string, uint64_t>();  // reason kind -> draws blocked
 
@@ -136,6 +143,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     const uint32_t user_sgprs = (regs[cs ? kRsrc2Cs : vs ? kRsrc2Vs : kRsrc2Ps] >> 1) & 0x1Fu;
     const gcn::DrawValues draw = draw_values(regs, cs ? kUserDataCs : vs ? kUserDataVs : kUserDataPs);
     Key key{kind, program.address, 0, user_sgprs, {}};
+    key.inputs.reserve(96);
     gcn::TranslateOptions options;
     options.kind = kind;
     options.user_sgprs = std::min<uint32_t>(user_sgprs, 16);
@@ -188,12 +196,13 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     try {
         const auto& prog = decoded(program);
         if (vs) options.fetch_program = fetch_program(program, prog, draw, user_sgprs, &key.fetch);
-        if (const auto failed = g_failed.find(key); failed != g_failed.end()) {
+        if (const auto failed = g_failed.empty() ? g_failed.end() : g_failed.find(key); failed != g_failed.end()) {
             ++g_blocked_by[reason_kind(failed->second)];
             return false;
         }
         auto& entries = g_translations[key];
         std::vector<uint32_t> words;
+        words.reserve(64);
         for (const auto& t : entries) {
             if (gcn::evaluate_loads(*t, draw, words, nullptr) && gcn::matches(*t, draw, words)) {
                 if (out != nullptr) *out = PreparedStage{t.get(), draw, std::move(words), program.hash};
@@ -238,11 +247,20 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
 // relinked title's address space (tens of milliseconds a call), and tables are read every draw.
 struct Region {
     uint64_t begin, end;
-    Clock::time_point checked;
+    uint64_t checked;  // coarse_ms()
 };
+// Milliseconds, cheaply (the high-resolution clock was a few percent of recording: draws ask
+// for every table they read).
+uint64_t coarse_ms() {
+#if defined(_WIN32)
+    return GetTickCount64();
+#else
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+#endif
+}
 std::mutex g_region_lock;
 auto& g_regions = *new std::vector<Region>();
-constexpr auto kRegionTtl = std::chrono::seconds(1);
+constexpr uint64_t kRegionTtl = 1000;  // ms
 constexpr std::size_t kMaxRegions = 256;
 
 }  // namespace
@@ -250,10 +268,10 @@ constexpr std::size_t kMaxRegions = 256;
 bool guest_readable(uint64_t address, uint64_t bytes) {
     if (address == 0 || bytes == 0 || address + bytes < address) return false;
     const uint64_t end = address + bytes;
-    const auto now = Clock::now();
+    const uint64_t now = coarse_ms();
     // Each thread's last hit first (draws read the same tables again and again), then the
     // shared list.
-    thread_local Region last_hit{0, 0, {}};
+    thread_local Region last_hit{0, 0, 0};
     if (last_hit.begin <= address && end <= last_hit.end && now - last_hit.checked < kRegionTtl) return true;
     {
         const std::lock_guard<std::mutex> guard(g_region_lock);

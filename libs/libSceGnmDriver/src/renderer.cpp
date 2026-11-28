@@ -34,6 +34,8 @@
 #include <set>
 #include <stdexcept>
 #include <tuple>
+#include <type_traits>
+#include <cstddef>
 
 #include "ps4/gcn_tiling.h"
 #include "ps4/gnm_quads.h"
@@ -61,6 +63,7 @@ constexpr uint32_t kSlots = 64;
 constexpr VkDeviceSize kRingAlign = 256;
 constexpr VkDeviceSize kMaxBufferBytes = 64ull << 20;
 constexpr uint32_t kMaxSets = 4096;  // per submission
+constexpr uint32_t kDrawsPerSubmission = 512;  // a longer run of draws is submitted in pieces (Renderer::draw)
 
 struct Target {
     VkImage image = VK_NULL_HANDLE;
@@ -146,7 +149,131 @@ struct PipelineKey {
     const gcn::Translation* vs;
     const gcn::Translation* ps;  // null: depth only
     std::vector<uint32_t> state;  // topology, attachments, blends, write masks, depth control
-    bool operator<(const PipelineKey& o) const { return std::tie(vs, ps, state) < std::tie(o.vs, o.ps, o.state); }
+    bool operator==(const PipelineKey&) const = default;
+};
+
+// Hashes for the renderer's lookup tables (hash maps: draws look several up each, and ordered
+// maps' comparisons of tuple and vector keys were a tenth of recording).
+inline uint64_t hash_mix(uint64_t h, uint64_t v) {
+    h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+    return h ^ (h >> 31);
+}
+template <class T>
+    requires(std::is_integral_v<T> || std::is_enum_v<T> || std::is_pointer_v<T>)
+uint64_t hash_value(T v) {
+    if constexpr (std::is_pointer_v<T>) {
+        return hash_mix(0, reinterpret_cast<uintptr_t>(v));
+    } else {
+        return hash_mix(0, static_cast<uint64_t>(v));
+    }
+}
+template <class A, class B>
+uint64_t hash_value(const std::pair<A, B>& v);
+template <class T>
+uint64_t hash_value(const std::vector<T>& v);
+template <class T, std::size_t N>
+uint64_t hash_value(const std::array<T, N>& v);
+template <class... T>
+uint64_t hash_value(const std::tuple<T...>& v);
+template <class A, class B>
+uint64_t hash_value(const std::pair<A, B>& v) {
+    return hash_mix(hash_value(v.first), hash_value(v.second));
+}
+template <class T>
+uint64_t hash_value(const std::vector<T>& v) {
+    uint64_t h = v.size();
+    for (const T& x : v) h = hash_mix(h, hash_value(x));
+    return h;
+}
+template <class T, std::size_t N>
+uint64_t hash_value(const std::array<T, N>& v) {
+    uint64_t h = N;
+    for (const T& x : v) h = hash_mix(h, hash_value(x));
+    return h;
+}
+template <class... T>
+uint64_t hash_value(const std::tuple<T...>& v) {
+    return std::apply([](const auto&... x) {
+        uint64_t h = sizeof...(T);
+        ((h = hash_mix(h, hash_value(x))), ...);
+        return h;
+    }, v);
+}
+inline uint64_t hash_value(const PipelineKey& k) { return hash_mix(hash_mix(hash_value(k.vs), hash_value(k.ps)), hash_value(k.state)); }
+struct Hasher {
+    template <class T>
+    std::size_t operator()(const T& v) const {
+        return static_cast<std::size_t>(hash_value(v));
+    }
+};
+template <class K, class V>
+using HashMap = std::unordered_map<K, V, Hasher>;
+
+// An open-addressing hash table (linear probing, power-of-two size) keeping keys and values
+// inline: for tables looked up for most buffers of most draws, where a node-based map's cache
+// misses and modulo showed in profiles. Values are reached by pointer; erasing leaves a
+// tombstone, and inserting may move everything (pointers do not outlive the next insert).
+template <class K, class V, class H>
+class FlatMap {
+public:
+    V* find(const K& k) {
+        Slot* s = slot_of(k);
+        return s != nullptr ? &s->value : nullptr;
+    }
+    void assign(const K& k, const V& v) {
+        if (V* at = find(k)) {
+            *at = v;
+            return;
+        }
+        if ((used_ + 1) * 4 > slots_.size() * 3) rebuild(count_ * 2 + 1 > slots_.size() / 2 ? slots_.size() * 2 : slots_.size());
+        const std::size_t mask = slots_.size() - 1;
+        std::size_t i = H{}(k) & mask;
+        while (slots_[i].state == kFull) i = (i + 1) & mask;
+        if (slots_[i].state == kEmpty) ++used_;
+        slots_[i] = Slot{k, v, kFull};
+        ++count_;
+    }
+    bool erase(const K& k) {
+        Slot* s = slot_of(k);
+        if (s == nullptr) return false;
+        s->state = kTomb;
+        --count_;
+        return true;
+    }
+    template <class F>
+    void for_each(F f) const {
+        for (const Slot& s : slots_) {
+            if (s.state == kFull) f(s.key, s.value);
+        }
+    }
+    std::size_t size() const { return count_; }
+
+private:
+    static constexpr uint8_t kEmpty = 0, kFull = 1, kTomb = 2;
+    struct Slot {
+        K key{};
+        V value{};
+        uint8_t state = kEmpty;
+    };
+    Slot* slot_of(const K& k) {
+        if (slots_.empty()) return nullptr;
+        const std::size_t mask = slots_.size() - 1;
+        for (std::size_t i = H{}(k) & mask;; i = (i + 1) & mask) {  // (a quarter at least is empty)
+            Slot& s = slots_[i];
+            if (s.state == kEmpty) return nullptr;
+            if (s.state == kFull && s.key == k) return &s;
+        }
+    }
+    void rebuild(std::size_t size) {
+        std::vector<Slot> old = std::move(slots_);
+        slots_.assign(std::max<std::size_t>(size, 64), Slot{});
+        used_ = count_ = 0;
+        for (const Slot& s : old) {
+            if (s.state == kFull) assign(s.key, s.value);
+        }
+    }
+    std::vector<Slot> slots_;
+    std::size_t used_ = 0, count_ = 0;  // full and tombstones; full
 };
 
 VkBlendFactor blend_factor(uint32_t v) {
@@ -382,22 +509,23 @@ struct Renderer::Impl {
     uint8_t* ring_ptr = nullptr;
     VkDeviceSize ring_base = 0;
     VkDeviceSize ring_used = 0;
-    std::map<std::pair<uint64_t, uint64_t>, VkDeviceSize> copies;  // (address, bytes) -> offset this submission
+    HashMap<std::pair<uint64_t, uint64_t>, VkDeviceSize> copies;  // (address, bytes) -> offset this submission
     VkDescriptorPool descriptors = VK_NULL_HANDLE;
     uint32_t sets_used = 0;
+    uint32_t draws_unsubmitted = 0;  // draws recorded since the last submission
     std::map<uint64_t, Target> targets;
-    std::map<VkFormat, VkRenderPass> passes;
-    std::map<const gcn::Translation*, VkShaderModule> modules;
-    std::map<std::pair<const gcn::Translation*, uint32_t>, VkDescriptorSetLayout> set_layouts;
+    HashMap<VkFormat, VkRenderPass> passes;
+    HashMap<const gcn::Translation*, VkShaderModule> modules;
+    HashMap<std::pair<const gcn::Translation*, uint32_t>, VkDescriptorSetLayout> set_layouts;
     VkDescriptorSetLayout empty_layout = VK_NULL_HANDLE;
-    std::map<std::pair<const gcn::Translation*, const gcn::Translation*>, VkPipelineLayout> layouts;
-    std::map<PipelineKey, VkPipeline> pipelines;
+    HashMap<std::pair<const gcn::Translation*, const gcn::Translation*>, VkPipelineLayout> layouts;
+    HashMap<PipelineKey, VkPipeline> pipelines;
     VkImage placeholder = VK_NULL_HANDLE;
     VkImageView placeholder_view = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
     VkFramebuffer open_fb = VK_NULL_HANDLE;  // render pass open on this framebuffer
-    std::map<std::vector<uint32_t>, VkRenderPass> passes_by_key;
-    std::map<std::vector<uint64_t>, VkFramebuffer> framebuffers;  // views + size -> framebuffer
+    HashMap<std::vector<uint32_t>, VkRenderPass> passes_by_key;
+    HashMap<std::vector<uint64_t>, VkFramebuffer> framebuffers;  // views + size -> framebuffer
     std::map<uint64_t, Target> depth_targets;
     std::map<uint64_t, uint64_t> stencil_of;  // stencil base -> its depth target's address
     bool in_draw = false;      // a draw is allocating: the ring must not flush under it
@@ -415,8 +543,8 @@ struct Renderer::Impl {
     std::vector<std::pair<uint64_t, uint64_t>> allocations;     // host allocations found (VirtualQuery is slow)
     std::map<std::string, uint64_t> copy_reasons;               // why buffers were copied
     std::map<std::string, uint64_t> standin_reasons;            // why images bound a stand-in
-    std::map<const gcn::Translation*, VkPipelineLayout> compute_layouts;
-    std::map<const gcn::Translation*, VkPipeline> compute_pipelines;
+    HashMap<const gcn::Translation*, VkPipelineLayout> compute_layouts;
+    HashMap<const gcn::Translation*, VkPipeline> compute_pipelines;
     struct Span {
         VkBuffer buffer;
         VkDeviceSize offset;
@@ -451,11 +579,11 @@ struct Renderer::Impl {
     };
     std::vector<Retired> retired;
     std::map<uint32_t, VkImageView> placeholders;            // view kind, component, depth
-    std::map<std::array<uint32_t, 5>, VkSampler> samplers;   // S# fields, compare
+    HashMap<std::array<uint32_t, 5>, VkSampler> samplers;   // S# fields, compare
     uint64_t finished = 0;          // submissions below this one have finished
     VkDeviceSize texture_budget = 0;  // device memory textures may hold
     uint32_t allocation_budget = 0;   // memory allocations images may hold
-    std::map<std::tuple<uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, Texture> textures;  // base, w, h, format, pitch, tile
+    HashMap<std::tuple<uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t>, Texture> textures;  // base, w, h, format, pitch, tile
     uint64_t epoch = 0;  // submissions flushed
 
     struct TexFormat {
@@ -1039,20 +1167,20 @@ struct Renderer::Impl {
     }
 
     // Destroys what submissions before `finished` were the last to use.
+    // (Appended in submission order: only a prefix can be due.)
     void destroy_retired() {
-        auto keep = retired.begin();
-        for (auto& r : retired) {
-            if (r.epoch >= finished) {
-                *keep++ = r;
-                continue;
-            }
+        auto due = retired.begin();
+        while (due != retired.end() && due->epoch < finished) ++due;
+        if (due == retired.begin()) return;
+        for (auto it = retired.begin(); it != due; ++it) {
+            const Retired& r = *it;
             if (r.framebuffer != VK_NULL_HANDLE) d.vkDestroyFramebuffer(d.device, r.framebuffer, nullptr);
             if (r.view != VK_NULL_HANDLE) d.vkDestroyImageView(d.device, r.view, nullptr);
             if (r.view2 != VK_NULL_HANDLE) d.vkDestroyImageView(d.device, r.view2, nullptr);
             if (r.image != VK_NULL_HANDLE) d.vkDestroyImage(d.device, r.image, nullptr);
             if (r.memory != VK_NULL_HANDLE) d.vkFreeMemory(d.device, r.memory, nullptr);
         }
-        retired.erase(keep, retired.end());
+        retired.erase(retired.begin(), due);
     }
 
     explicit Impl(vk::Device& device) : d(device) {}
@@ -1129,6 +1257,7 @@ struct Renderer::Impl {
         ring_used = 0;
         ++epoch;
         sets_used = 0;
+        draws_unsubmitted = 0;
         copies.clear();
     }
 
@@ -1397,7 +1526,7 @@ struct Renderer::Impl {
     // same shaders and first colour target, with its draw count and the render state of its
     // first draw, and each run of one compute program.
     long frames_read = 0;
-    uint64_t pass_a = 0, pass_b = 0, pass_target = 0, pass_draws = 0;
+    uint64_t pass_a = 0, pass_b = 0, pass_target = 0, pass_draws = 0, pass_indirect = 0;
     std::string pass_state;
     static std::pair<long, long> traced_frames() {
         static const std::pair<long, long> range = [] {
@@ -1423,15 +1552,16 @@ struct Renderer::Impl {
             std::fprintf(stderr, "[ps4] frame %ld: %llu dispatches of %016llx\n", frames_read,
                          static_cast<unsigned long long>(pass_draws), static_cast<unsigned long long>(pass_a));
         } else {
-            std::fprintf(stderr, "[ps4] frame %ld: %llu draws vs %016llx ps %016llx: %s\n", frames_read,
-                         static_cast<unsigned long long>(pass_draws), static_cast<unsigned long long>(pass_a),
-                         static_cast<unsigned long long>(pass_b), pass_state.c_str());
+            std::fprintf(stderr, "[ps4] frame %ld: %llu draws (%llu indirect) vs %016llx ps %016llx: %s\n", frames_read,
+                         static_cast<unsigned long long>(pass_draws), static_cast<unsigned long long>(pass_indirect),
+                         static_cast<unsigned long long>(pass_a), static_cast<unsigned long long>(pass_b), pass_state.c_str());
         }
         pass_draws = 0;
     }
-    void trace_pass(uint64_t a, uint64_t b, uint64_t target, const RenderState* s) {
+    void trace_pass(uint64_t a, uint64_t b, uint64_t target, const RenderState* s, bool indirect = false) {
         if (pass_draws != 0 && a == pass_a && b == pass_b && target == pass_target) {
             ++pass_draws;
+            pass_indirect += indirect ? 1 : 0;
             return;
         }
         end_pass_trace();
@@ -1439,6 +1569,7 @@ struct Renderer::Impl {
         pass_b = b;
         pass_target = target;
         pass_draws = 1;
+        pass_indirect = indirect ? 1 : 0;
         pass_state = s != nullptr ? describe(*s) : std::string();
     }
     void count_frame() {
@@ -1738,7 +1869,33 @@ struct Renderer::Impl {
     static constexpr uint64_t kCachedBufferBytes = 4ull << 20;  // larger buffers stay in place
     static constexpr VkDeviceSize kResidentChunk = 64ull << 20;
     static constexpr uint32_t kResidentClasses = 15;            // 256 B .. 4 MiB blocks
-    std::unordered_map<uint64_t, uint64_t> gpu_written;  // 64 KiB page -> last submission writing it
+    // 64 KiB page -> 1 + the last submission writing it (0: none), directly indexed for guest
+    // addresses (40 bits: 1 GiB blocks made as written) - a hash map here cost a tenth of the
+    // compute queue's recording, written ranges being many pages. Other host addresses (the GDS)
+    // go to a map.
+    struct PageEpochs {
+        static constexpr uint64_t kBlockShift = 14, kBlocks = uint64_t{1} << (40 - 16 - kBlockShift);
+        std::vector<std::unique_ptr<uint64_t[]>> blocks = std::vector<std::unique_ptr<uint64_t[]>>(kBlocks);
+        std::unordered_map<uint64_t, uint64_t> others;
+        uint64_t get(uint64_t page) const {
+            const uint64_t b = page >> kBlockShift;
+            if (b >= kBlocks) {
+                const auto it = others.find(page);
+                return it != others.end() ? it->second : 0;
+            }
+            return blocks[b] ? blocks[b][page & ((uint64_t{1} << kBlockShift) - 1)] : 0;
+        }
+        void set(uint64_t page, uint64_t value) {
+            const uint64_t b = page >> kBlockShift;
+            if (b >= kBlocks) {
+                others[page] = value;
+                return;
+            }
+            if (!blocks[b]) blocks[b] = std::make_unique<uint64_t[]>(uint64_t{1} << kBlockShift);  // (zeroed)
+            blocks[b][page & ((uint64_t{1} << kBlockShift) - 1)] = value;
+        }
+    };
+    PageEpochs gpu_written;
     bool ring_vram = false;
     const bool buffer_cache = [] {
         const char* v = std::getenv("PS4RL_RESIDENT_BUFFERS");
@@ -1773,8 +1930,12 @@ struct Renderer::Impl {
         uint64_t generation = 0;  // guest_watch generation the copy is known clean at
         uint64_t used = 0;        // last submission binding it
     };
-    std::unordered_map<ResidentKey, Resident, ResidentHash> residents;
+    FlatMap<ResidentKey, Resident, ResidentHash> residents;
     std::unordered_map<uint64_t, std::vector<ResidentKey>> resident_pages;  // 64 KiB page -> copies there
+    std::vector<uint64_t> resident_bits = std::vector<uint64_t>((uint64_t{1} << (40 - kPageShift)) / 64, 0);  // pages in it (40 bits)
+    bool may_have_residents(uint64_t p) const {
+        return p >= (uint64_t{1} << (40 - kPageShift)) || ((resident_bits[p >> 6] >> (p & 63)) & 1u) != 0;
+    }
     // 64 KiB pages guest_watch refused (bound in place), one bit each: GPU addresses have 40 bits.
     std::vector<uint64_t> unwatchable = std::vector<uint64_t>((uint64_t{1} << (40 - kPageShift)) / 64, 0);
     bool watchable(uint64_t base, uint64_t bytes) const {
@@ -1789,12 +1950,10 @@ struct Renderer::Impl {
     void mark_gpu_written(uint64_t address, uint64_t bytes) {
         if (bytes == 0) return;
         trace_writer(address, "a buffer store or command-processor write (bytes, 0)", bytes, 0, bytes);
-        if (gpu_written.size() > (1u << 16)) {  // forget pages whose writes are done
-            for (auto it = gpu_written.begin(); it != gpu_written.end();) it = it->second < finished ? gpu_written.erase(it) : std::next(it);
-        }
+        const bool residents_there = !resident_pages.empty();
         for (uint64_t p = address >> kPageShift; p <= (address + bytes - 1) >> kPageShift; ++p) {
-            gpu_written[p] = epoch;
-            if (!resident_pages.empty()) drop_residents(p);
+            gpu_written.set(p, epoch + 1);
+            if (residents_there && may_have_residents(p)) drop_residents(p);
         }
     }
     static uint32_t resident_class(VkDeviceSize bytes) {
@@ -1811,12 +1970,13 @@ struct Renderer::Impl {
         const auto it = resident_pages.find(p);
         if (it == resident_pages.end()) return;
         for (const ResidentKey& k : it->second) {
-            const auto r = residents.find(k);
-            if (r == residents.end()) continue;
-            retire_block(r->second.block, r->second.used);
-            residents.erase(r);
+            const Resident* r = residents.find(k);
+            if (r == nullptr) continue;
+            retire_block(r->block, r->used);
+            residents.erase(k);
         }
         resident_pages.erase(it);  // (other pages' lists keep stale keys: looked up and skipped)
+        if (p < (uint64_t{1} << (40 - kPageShift))) resident_bits[p >> 6] &= ~(uint64_t{1} << (p & 63));
     }
     bool resident_alloc(VkDeviceSize bytes, Block* out) {
         while (!resident_retiring.empty() && resident_retiring.front().first < finished) {
@@ -1829,17 +1989,17 @@ struct Renderer::Impl {
         if (resident_used + size > resident_budget) {
             // Over budget: drop the copies bound longest ago (not by work still running).
             std::vector<std::pair<uint64_t, ResidentKey>> old;
-            for (const auto& [k, r] : residents) {
+            residents.for_each([&](const ResidentKey& k, const Resident& r) {
                 if (r.used < finished) old.emplace_back(r.used, k);
-            }
+            });
             std::sort(old.begin(), old.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
             VkDeviceSize freed = 0;
             for (const auto& [used, k] : old) {
                 if (freed >= std::max(size, resident_budget / 8)) break;
-                const auto r = residents.find(k);
-                freed += VkDeviceSize{256} << r->second.block.cls;
-                retire_block(r->second.block, r->second.used);
-                residents.erase(r);
+                const Resident* r = residents.find(k);
+                freed += VkDeviceSize{256} << r->block.cls;
+                retire_block(r->block, r->used);
+                residents.erase(k);
             }
             if (resident_used + size > resident_budget) return false;
         }
@@ -1876,8 +2036,8 @@ struct Renderer::Impl {
         if (resident_chunks.empty() && resident_budget == 0) return false;
         if (!watchable(base, bytes)) return false;
         const ResidentKey key{base, bytes};
-        if (const auto it = residents.find(key); it != residents.end()) {
-            Resident& r = it->second;
+        if (Resident* found = residents.find(key); found != nullptr) {
+            Resident& r = *found;
             const uint64_t now = gw::generation();
             if (r.generation == now || !gw::written_since(base, base + bytes, r.generation)) {
                 r.generation = now;
@@ -1887,7 +2047,7 @@ struct Renderer::Impl {
                 return true;
             }
             retire_block(r.block, r.used);  // the CPU wrote it: copied again below
-            residents.erase(it);
+            residents.erase(key);
         }
         uint64_t generation = 0;
         if (!gw::watch(base, base + bytes, &generation)) {
@@ -1900,8 +2060,11 @@ struct Renderer::Impl {
         if (!resident_alloc(bytes, &b)) return false;
         const VkBuffer chunk = resident_chunks[b.chunk].buffer;
         cache_regions[{src.buffer, chunk}].push_back(VkBufferCopy{src.offset, b.offset, bytes});
-        residents[key] = Resident{b, generation, epoch};
-        for (uint64_t p = base >> kPageShift; p <= (base + bytes - 1) >> kPageShift; ++p) resident_pages[p].push_back(key);
+        residents.assign(key, Resident{b, generation, epoch});
+        for (uint64_t p = base >> kPageShift; p <= (base + bytes - 1) >> kPageShift; ++p) {
+            resident_pages[p].push_back(key);
+            if (p < (uint64_t{1} << (40 - kPageShift))) resident_bits[p >> 6] |= uint64_t{1} << (p & 63);
+        }
         stats.cached_bytes += bytes;
         *out = {chunk, b.offset};
         return true;
@@ -2223,8 +2386,7 @@ struct Renderer::Impl {
 
     bool gpu_write_pending(uint64_t address, uint64_t bytes) const {
         for (uint64_t p = address >> kPageShift; p <= (address + bytes - 1) >> kPageShift; ++p) {
-            const auto it = gpu_written.find(p);
-            if (it != gpu_written.end() && it->second >= finished) return true;
+            if (gpu_written.get(p) > finished) return true;  // (1 + its submission >= 1 + finished)
         }
         return false;
     }
@@ -3281,7 +3443,7 @@ struct Renderer::Impl {
         if (!skipped.empty() && (skipped.count(p.vs.program) != 0 || skipped.count(p.ps.program) != 0)) return;
         dump_before(p.vs.program, p.ps.program);
         const RenderState s = decode_render_state(regs);
-        if (frame_traced()) trace_pass(p.vs.program, p.ps.program, s.targets[0].address, &s);
+        if (frame_traced()) trace_pass(p.vs.program, p.ps.program, s.targets[0].address, &s, call.indirect != 0);
         // Colour targets the draw writes: a CB_TARGET_MASK nibble, a format and an address.
         Attachments at;
         std::vector<uint64_t>& drawing_to = draw_targets;  // (kept between draws)
@@ -4040,6 +4202,11 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
             std::fprintf(stderr, "[ps4] GPU: draw not rendered: %s\n", e.what());
         }
     }
+    // A long run of draws is submitted in pieces, so the GPU starts on it while the rest is
+    // recorded: titles wait for the GPU's labels at the end of such runs, and with one submission
+    // there recording and GPU work ran one after the other (test title: 23.8 -> 25.9 fps with
+    // 512; 150 and 1000 were slower).
+    if (++impl_->draws_unsubmitted >= kDrawsPerSubmission) impl_->flush();
 }
 
 void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
