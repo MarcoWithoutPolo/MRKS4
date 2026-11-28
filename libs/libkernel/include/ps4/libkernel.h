@@ -482,6 +482,20 @@ PS4_API void* sceKernelGetProcParam();
 /// recorded; application_heap_api() returns it. Throws on a null table. Returns PS4_OK.
 PS4_API int32_t rtld_set_application_heap_api(const void* const* api);
 
+/// A title's crash handler (guest code, System V): on the console it runs on its own stack
+/// when the process crashes, to add the title's data to the core dump.
+using GuestCoredumpHandler = int32_t(PS4_SYSV_ABI*)(void* userdata);
+struct CoredumpHandler {
+    GuestCoredumpHandler handler = nullptr;
+    uint64_t stack_size = 0;
+    void* userdata = nullptr;
+};
+/// sceCoredumpRegisterCoredumpHandler (libSceCoredump, hosted by libkernel): records the
+/// handler. A relinked title writes no core dump (a crash ends in "[ps4] FATAL" and abort), so
+/// it is not called; coredump_handler() returns what was registered (a later call replaces it).
+PS4_API int32_t sceCoredumpRegisterCoredumpHandler(GuestCoredumpHandler handler, uint64_t stack_size, void* userdata);
+PS4_API CoredumpHandler coredump_handler();
+
 /// sceKernelGetSanitizerNewReplaceExternal: the table of operator new/delete replacements an
 /// AddressSanitizer runtime installs, which the C library adopts when it is not NULL. Relinked
 /// titles run without AddressSanitizer, so there is no table: returns nullptr.
@@ -625,6 +639,8 @@ PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void);
 PS4_API void* PS4_SYSV_ABI sceKernelGetProcParam(void);
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void);
 PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void* const* api);
+PS4_API int32_t PS4_SYSV_ABI sceCoredumpRegisterCoredumpHandler(ps4::libkernel::GuestCoredumpHandler handler,
+                                                                uint64_t stack_size, void* userdata);
 PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerNewReplaceExternal(void);
 PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerMallocReplaceExternal(void);
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsAddressSanitizerEnabled(void);

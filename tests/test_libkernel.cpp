@@ -386,6 +386,24 @@ TEST_CASE(sceKernelIsAddressSanitizerEnabled_reports_off) {
     CHECK_EQ(std::string(e->nid), std::string("jh+8XiK4LeE"));
 }
 
+namespace {
+int32_t PS4_SYSV_ABI fake_coredump_handler(void*) { return 0; }
+}  // namespace
+
+TEST_CASE(sceCoredumpRegisterCoredumpHandler_records_the_handler) {
+    int tag = 0;
+    CHECK_EQ(::sceCoredumpRegisterCoredumpHandler(&fake_coredump_handler, 0x10000, &tag), PS4_OK);  // as God of War
+    const kernel::CoredumpHandler h = kernel::coredump_handler();
+    CHECK(h.handler == &fake_coredump_handler);
+    CHECK_EQ(h.stack_size, uint64_t{0x10000});
+    CHECK(h.userdata == &tag);
+    CHECK_EQ(kernel::sceCoredumpRegisterCoredumpHandler(nullptr, 0, nullptr), PS4_OK);  // replaced
+    CHECK(kernel::coredump_handler().handler == nullptr);
+    const ps4::NidEntry* e = find_entry("sceCoredumpRegisterCoredumpHandler");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("8zLSfEfW5AU"));
+}
+
 // ---- memory -----------------------------------------------------------------------------
 namespace {
 int32_t sce_err(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | static_cast<uint32_t>(err)); }

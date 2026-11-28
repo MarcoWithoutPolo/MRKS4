@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 155/464 -->
+<!-- progress: 156/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -188,7 +188,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `rmdir` `c7ZnT7V1B98`
 - [ ] `sceCoredumpAttachMemoryRegion` `+YX0z-GUSNw`
 - [ ] `sceCoredumpAttachUserMemoryFile` `DoKHmUw1yiQ`
-- [ ] `sceCoredumpRegisterCoredumpHandler` `8zLSfEfW5AU` — claimed: gow-libs-14c234
+- [x] `sceCoredumpRegisterCoredumpHandler` `8zLSfEfW5AU`
 - [ ] `sceCoredumpSetUserDataType` `Uxqkdta7wEg`
 - [ ] `sceCoredumpWriteUserData` `Dbbkj6YHWdo`
 - [ ] `sceKernelAddFileEvent` `cG3t15OK4Ow`

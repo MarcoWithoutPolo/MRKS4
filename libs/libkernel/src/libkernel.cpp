@@ -5,6 +5,7 @@
 #include <x86intrin.h>
 
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <random>
 #include <stdexcept>
@@ -69,6 +70,22 @@ int32_t rtld_set_application_heap_api(const void* const* api) {
 }
 
 const void* const* application_heap_api() { return g_app_heap_api.load(); }
+
+namespace {
+std::mutex g_coredump_lock;
+CoredumpHandler g_coredump;
+}  // namespace
+
+int32_t sceCoredumpRegisterCoredumpHandler(GuestCoredumpHandler handler, uint64_t stack_size, void* userdata) {
+    const std::lock_guard<std::mutex> guard(g_coredump_lock);
+    g_coredump = {handler, stack_size, userdata};
+    return PS4_OK;
+}
+
+CoredumpHandler coredump_handler() {
+    const std::lock_guard<std::mutex> guard(g_coredump_lock);
+    return g_coredump;
+}
 
 const void* sceKernelGetSanitizerNewReplaceExternal() { return nullptr; }  // no AddressSanitizer
 const void* sceKernelGetSanitizerMallocReplaceExternal() { return nullptr; }
@@ -141,6 +158,13 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelIsAddressSanitizerEnabled(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelIsAddressSanitizerEnabled>("sceKernelIsAddressSanitizerEnabled");
 }
 PS4_REGISTER_NID("jh+8XiK4LeE", "sceKernelIsAddressSanitizerEnabled", sceKernelIsAddressSanitizerEnabled);
+
+PS4_API int32_t PS4_SYSV_ABI sceCoredumpRegisterCoredumpHandler(ps4::libkernel::GuestCoredumpHandler handler,
+                                                                uint64_t stack_size, void* userdata) {
+    return ps4::guest_call<&ps4::libkernel::sceCoredumpRegisterCoredumpHandler>("sceCoredumpRegisterCoredumpHandler",
+                                                                                handler, stack_size, userdata);
+}
+PS4_REGISTER_NID("8zLSfEfW5AU", "sceCoredumpRegisterCoredumpHandler", sceCoredumpRegisterCoredumpHandler);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelIsNeoMode>("sceKernelIsNeoMode");
