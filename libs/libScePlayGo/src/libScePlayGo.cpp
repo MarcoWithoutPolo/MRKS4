@@ -116,6 +116,15 @@ int32_t scePlayGoGetEta(uint32_t handle, const uint16_t* chunk_ids, uint32_t cou
     return PS4_OK;
 }
 
+int32_t scePlayGoGetInstallSpeed(uint32_t handle, int32_t* speed) {
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    require_open(s, handle, "scePlayGoGetInstallSpeed");
+    if (speed == nullptr) throw std::invalid_argument("scePlayGoGetInstallSpeed: null output");
+    *speed = kInstallSpeedFull;
+    return PS4_OK;
+}
+
 int32_t scePlayGoSetToDoList(uint32_t handle, const ToDo* list, uint32_t count) {
     State& s = state();
     const std::lock_guard<std::mutex> guard(s.lock);
@@ -191,6 +200,11 @@ PS4_API int32_t PS4_SYSV_ABI scePlayGoGetEta(uint32_t handle, const uint16_t* id
     return ps4::guest_call<&pg::scePlayGoGetEta>("scePlayGoGetEta", handle, ids, count, eta);
 }
 PS4_REGISTER_NID("v6EZ-YWRdMs", "scePlayGoGetEta", scePlayGoGetEta);
+
+PS4_API int32_t PS4_SYSV_ABI scePlayGoGetInstallSpeed(uint32_t handle, int32_t* speed) {
+    return ps4::guest_call<&pg::scePlayGoGetInstallSpeed>("scePlayGoGetInstallSpeed", handle, speed);
+}
+PS4_REGISTER_NID("rvBSfTimejE", "scePlayGoGetInstallSpeed", scePlayGoGetInstallSpeed);
 
 PS4_API int32_t PS4_SYSV_ABI scePlayGoSetToDoList(uint32_t handle, const pg::ToDo* list, uint32_t count) {
     return ps4::guest_call<&pg::scePlayGoSetToDoList>("scePlayGoSetToDoList", handle, list, count);

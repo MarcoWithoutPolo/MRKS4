@@ -5,11 +5,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 10/14 -->
+<!-- progress: 11/14 -->
 
 - [x] `scePlayGoClose` `Uco1I0dlDi8`
 - [x] `scePlayGoGetEta` `v6EZ-YWRdMs`
-- [ ] `scePlayGoGetInstallSpeed` `rvBSfTimejE` — claimed: gow-libs-14c234
+- [x] `scePlayGoGetInstallSpeed` `rvBSfTimejE`
 - [ ] `scePlayGoGetLanguageMask` `3OMbYZBaa50`
 - [x] `scePlayGoGetLocus` `uWIYLFkkwqk`
 - [x] `scePlayGoGetProgress` `-RJWNMK3fC8`

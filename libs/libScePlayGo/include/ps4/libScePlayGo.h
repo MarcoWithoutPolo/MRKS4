@@ -15,6 +15,10 @@ namespace ps4::libScePlayGo {
 
 inline constexpr int8_t kLocusLocalFast = 3;
 inline constexpr uint32_t kHandle = 1;  // the one PlayGo handle a process gets
+// Background install speeds (SCE_PLAYGO_INSTALL_SPEED_*).
+inline constexpr int32_t kInstallSpeedSuspended = 0;
+inline constexpr int32_t kInstallSpeedTrickle = 1;
+inline constexpr int32_t kInstallSpeedFull = 2;
 
 struct InitParams {
     const void* buffer;  ///< work memory the title lends PlayGo (unused here)
@@ -43,6 +47,8 @@ PS4_API int32_t scePlayGoGetLocus(uint32_t handle, const uint16_t* chunk_ids, ui
 PS4_API int32_t scePlayGoGetProgress(uint32_t handle, const uint16_t* chunk_ids, uint32_t count, Progress* out);
 /// Nothing left to install: 0 seconds.
 PS4_API int32_t scePlayGoGetEta(uint32_t handle, const uint16_t* chunk_ids, uint32_t count, int64_t* eta);
+/// Nothing installs in the background, so nothing is throttled: kInstallSpeedFull.
+PS4_API int32_t scePlayGoGetInstallSpeed(uint32_t handle, int32_t* speed);
 /// Nothing to schedule: the list is accepted and stays empty.
 PS4_API int32_t scePlayGoSetToDoList(uint32_t handle, const ToDo* list, uint32_t count);
 PS4_API int32_t scePlayGoGetToDoList(uint32_t handle, ToDo* list, uint32_t count, uint32_t* entries);
