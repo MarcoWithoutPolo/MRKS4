@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 20/95 -->
+<!-- progress: 21/95 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -50,7 +50,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmGetProtectionFaultTimeStamp` `fzJdEihTFV4`
 - [ ] `sceGnmGetShaderProgramBaseAddress` `nEyFbYUloIM`
 - [ ] `sceGnmGetShaderStatus` `k7iGTvDQPLQ`
-- [ ] `sceGnmGetTheTessellationFactorRingBufferBaseAddress` `ln33zjBrfjk`
+- [x] `sceGnmGetTheTessellationFactorRingBufferBaseAddress` `ln33zjBrfjk`
 - [ ] `sceGnmInsertDingDongMarker` `NfvOrNzy6sk`
 - [ ] `sceGnmInsertPopMarker` `7qZVNgEu+SY`
 - [ ] `sceGnmInsertPushColorMarker` `aPIZJTXC+cU`

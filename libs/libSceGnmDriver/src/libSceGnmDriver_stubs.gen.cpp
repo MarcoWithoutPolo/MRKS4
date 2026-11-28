@@ -109,9 +109,6 @@ PS4_REGISTER_STUB("nEyFbYUloIM", "sceGnmGetShaderProgramBaseAddress", sceGnmGetS
 namespace { int64_t impl_sceGnmGetShaderStatus() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmGetShaderStatus", "k7iGTvDQPLQ"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmGetShaderStatus() { return ::ps4::guest_call<&impl_sceGnmGetShaderStatus>("sceGnmGetShaderStatus"); }
 PS4_REGISTER_STUB("k7iGTvDQPLQ", "sceGnmGetShaderStatus", sceGnmGetShaderStatus);
-namespace { int64_t impl_sceGnmGetTheTessellationFactorRingBufferBaseAddress() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmGetTheTessellationFactorRingBufferBaseAddress", "ln33zjBrfjk"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmGetTheTessellationFactorRingBufferBaseAddress() { return ::ps4::guest_call<&impl_sceGnmGetTheTessellationFactorRingBufferBaseAddress>("sceGnmGetTheTessellationFactorRingBufferBaseAddress"); }
-PS4_REGISTER_STUB("ln33zjBrfjk", "sceGnmGetTheTessellationFactorRingBufferBaseAddress", sceGnmGetTheTessellationFactorRingBufferBaseAddress);
 namespace { int64_t impl_sceGnmInsertDingDongMarker() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmInsertDingDongMarker", "NfvOrNzy6sk"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmInsertDingDongMarker() { return ::ps4::guest_call<&impl_sceGnmInsertDingDongMarker>("sceGnmInsertDingDongMarker"); }
 PS4_REGISTER_STUB("NfvOrNzy6sk", "sceGnmInsertDingDongMarker", sceGnmInsertDingDongMarker);

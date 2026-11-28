@@ -33,6 +33,14 @@ PS4_API uint64_t shaders_seen();
 PS4_API uint64_t draws_with_shaders_ready();
 PS4_API uint64_t draws_with_shaders_blocked();
 
+/// Where the tessellation-factor ring buffer lives. Titles map the ring there themselves (God
+/// of War maps 0x20000 bytes at it, 64 KiB aligned, as direct memory). The PS4's value is not
+/// documented in our references; this one is our choice: 64 KiB aligned, near the top of the
+/// guest arena (below 1 TiB, so it is a valid 40-bit GPU address) where libkernel's
+/// lowest-first placement of other mappings does not reach.
+inline constexpr uint64_t kTessellationFactorRingBase = 0xFF00000000ull;
+PS4_API uint64_t sceGnmGetTheTessellationFactorRingBufferBaseAddress();
+
 // ---- Command builders (src/command_builder.cpp): write packets, return dwords written ----
 /// Resets the compute (dispatch) register state. Writes a 3-dword driver packet; throws for a
 /// NULL buffer or less than 3 dwords of space.
@@ -157,6 +165,7 @@ PS4_API uint64_t gpu_interrupts(uint32_t source);
 extern "C" {
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitDone(void);
+PS4_API uint64_t PS4_SYSV_ABI sceGnmGetTheTessellationFactorRingBufferBaseAddress(void);
 
 }  // extern "C"
 
