@@ -296,7 +296,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelReleaseFlexibleMemory` `teiItL2boFw`
 - [x] `sceKernelRename` `52NcYU9+lEo`
 - [ ] `sceKernelReportUnpatchedFunctionCall` `M0z6Dr6TNnM`
-- [ ] `sceKernelReserveVirtualRange` `7oxv3PPCumo`
+- [ ] `sceKernelReserveVirtualRange` `7oxv3PPCumo` — claimed: gow-libs-14c234
 - [x] `sceKernelRmdir` `naInUjYt3so`
 - [ ] `sceKernelSendNotificationRequest` `zl7hupSO0C0`
 - [ ] `sceKernelSetDirectMemoryType` `OfrPlrwzl4U`
