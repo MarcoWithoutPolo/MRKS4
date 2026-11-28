@@ -250,21 +250,40 @@ bool guest_readable(uint64_t address, uint64_t bytes) {
     if (address == 0 || bytes == 0 || address + bytes < address) return false;
     const uint64_t end = address + bytes;
     const auto now = Clock::now();
+    // Each thread's last hit first (draws read the same tables again and again), then the
+    // shared list.
+    thread_local Region last_hit{0, 0, {}};
+    if (last_hit.begin <= address && end <= last_hit.end && now - last_hit.checked < kRegionTtl) return true;
     {
         const std::lock_guard<std::mutex> guard(g_region_lock);
         for (const Region& r : g_regions) {
-            if (r.begin <= address && end <= r.end && now - r.checked < kRegionTtl) return true;
+            if (r.begin <= address && end <= r.end && now - r.checked < kRegionTtl) {
+                last_hit = r;
+                return true;
+            }
         }
     }
 #if defined(_WIN32)
+    // (Regions of one allocation differ in protection where the guest watch made units
+    // read-only; the next few readable regions are taken in too (up to 64 MiB on), so one entry
+    // covers more than one unit.)
+    auto readable = [](const MEMORY_BASIC_INFORMATION& m) {
+        return m.State == MEM_COMMIT && (m.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0;
+    };
     uint64_t at = address, first = 0, last = 0;
     while (at < end) {
         MEMORY_BASIC_INFORMATION mbi;
         if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(at)), &mbi, sizeof mbi) == 0) return false;
-        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) return false;
+        if (!readable(mbi)) return false;
         if (first == 0) first = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
         at = last = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
     }
+    for (int more = 0; more < 4 && last < end + (64ull << 20); ++more) {  // (a few: VirtualQuery can be slow)
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(last)), &mbi, sizeof mbi) == 0 || !readable(mbi)) break;
+        last = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    }
+    last_hit = Region{first, last, now};
     const std::lock_guard<std::mutex> guard(g_region_lock);
     const auto stale = std::remove_if(g_regions.begin(), g_regions.end(),
                                       [&](const Region& r) { return now - r.checked >= kRegionTtl; });
