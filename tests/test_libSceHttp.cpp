@@ -34,12 +34,18 @@ TEST_CASE(templates_timeouts_and_certificates) {
     CHECK_EQ(http::sceHttpSetConnectTimeOut(t, 30000000), PS4_OK);  // sceHttpSetConnectTimeOut
     CHECK_EQ(http::sceHttpSetRecvTimeOut(t, 30000000), PS4_OK);     // sceHttpSetRecvTimeOut
     CHECK_EQ(http::sceHttpSetSendTimeOut(t, 20000000), PS4_OK);     // sceHttpSetSendTimeOut
+    CHECK_EQ(http::sceHttpSetResolveTimeOut(t, 5000000), PS4_OK);   // sceHttpSetResolveTimeOut
+    CHECK_EQ(http::sceHttpSetResolveRetry(t, 2), PS4_OK);           // sceHttpSetResolveRetry
     const http::TemplateInfo info = http::template_info(t);
     CHECK_EQ(info.user_agent, std::string("agent/1.0"));
     CHECK_EQ(info.version, 2);
     CHECK(info.auto_proxy);
     CHECK_EQ(info.connect_timeout_us, 30000000u);
     CHECK_EQ(info.send_timeout_us, 20000000u);
+    CHECK_EQ(info.resolve_timeout_us, 5000000u);
+    CHECK_EQ(info.resolve_retry, 2);
+    CHECK_THROWS_WITH(http::sceHttpSetResolveTimeOut(ctx, 1), "not a template");
+    CHECK_THROWS_WITH(http::sceHttpSetResolveRetry(t, -1), "negative retry");
     CHECK_THROWS_WITH(http::sceHttpSetConnectTimeOut(ctx, 1), "not a template");
     CHECK_THROWS_WITH(http::sceHttpCreateTemplate(ctx, "a", 3, 0), "HTTP version 3");
 

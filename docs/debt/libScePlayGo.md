@@ -5,12 +5,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 10/14 -->
+<!-- progress: 12/14 -->
 
 - [x] `scePlayGoClose` `Uco1I0dlDi8`
 - [x] `scePlayGoGetEta` `v6EZ-YWRdMs`
-- [ ] `scePlayGoGetInstallSpeed` `rvBSfTimejE`
-- [ ] `scePlayGoGetLanguageMask` `3OMbYZBaa50`
+- [x] `scePlayGoGetInstallSpeed` `rvBSfTimejE`
+- [x] `scePlayGoGetLanguageMask` `3OMbYZBaa50`
 - [x] `scePlayGoGetLocus` `uWIYLFkkwqk`
 - [x] `scePlayGoGetProgress` `-RJWNMK3fC8`
 - [x] `scePlayGoGetToDoList` `Nn7zKwnA5q0`

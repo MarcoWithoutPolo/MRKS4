@@ -5,11 +5,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 6/15 -->
+<!-- progress: 6/16 -->
 
 - [ ] `sceAjmBatchCancel` `NVDXiUesSbA`
 - [ ] `sceAjmBatchErrorDump` `WfAiBW8Wcek`
 - [ ] `sceAjmBatchJobControlBufferRa` `dmDybN--Fn8`
+- [ ] `sceAjmBatchJobInlineBuffer` `stlghnic3Jc`
 - [ ] `sceAjmBatchJobRunBufferRa` `ElslOCpOIns`
 - [ ] `sceAjmBatchJobRunSplitBufferRa` `7jdAXK+2fMo`
 - [ ] `sceAjmBatchStartBuffer` `fFFkk0xfGWs`

@@ -7,6 +7,12 @@
 
 #include <cstdint>
 
+namespace { int64_t impl_sceSysmoduleGetModuleInfoForUnwind() { PS4_UNIMPLEMENTED("libSceSysmodule", "sceSysmoduleGetModuleInfoForUnwind", "4fU5yvOkVG4"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceSysmoduleGetModuleInfoForUnwind() { return ::ps4::guest_call<&impl_sceSysmoduleGetModuleInfoForUnwind>("sceSysmoduleGetModuleInfoForUnwind"); }
+PS4_REGISTER_STUB("4fU5yvOkVG4", "sceSysmoduleGetModuleInfoForUnwind", sceSysmoduleGetModuleInfoForUnwind);
 namespace { int64_t impl_sceSysmoduleIsLoaded() { PS4_UNIMPLEMENTED("libSceSysmodule", "sceSysmoduleIsLoaded", "fMP5NHUOaMk"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSysmoduleIsLoaded() { return ::ps4::guest_call<&impl_sceSysmoduleIsLoaded>("sceSysmoduleIsLoaded"); }
 PS4_REGISTER_STUB("fMP5NHUOaMk", "sceSysmoduleIsLoaded", sceSysmoduleIsLoaded);
+namespace { int64_t impl_sceSysmoduleLoadModuleInternalWithArg() { PS4_UNIMPLEMENTED("libSceSysmodule", "sceSysmoduleLoadModuleInternalWithArg", "hHrGoGoNf+s"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceSysmoduleLoadModuleInternalWithArg() { return ::ps4::guest_call<&impl_sceSysmoduleLoadModuleInternalWithArg>("sceSysmoduleLoadModuleInternalWithArg"); }
+PS4_REGISTER_STUB("hHrGoGoNf+s", "sceSysmoduleLoadModuleInternalWithArg", sceSysmoduleLoadModuleInternalWithArg);

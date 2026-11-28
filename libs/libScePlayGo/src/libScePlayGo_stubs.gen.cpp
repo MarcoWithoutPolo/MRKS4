@@ -7,12 +7,6 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_scePlayGoGetInstallSpeed() { PS4_UNIMPLEMENTED("libScePlayGo", "scePlayGoGetInstallSpeed", "rvBSfTimejE"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePlayGoGetInstallSpeed() { return ::ps4::guest_call<&impl_scePlayGoGetInstallSpeed>("scePlayGoGetInstallSpeed"); }
-PS4_REGISTER_STUB("rvBSfTimejE", "scePlayGoGetInstallSpeed", scePlayGoGetInstallSpeed);
-namespace { int64_t impl_scePlayGoGetLanguageMask() { PS4_UNIMPLEMENTED("libScePlayGo", "scePlayGoGetLanguageMask", "3OMbYZBaa50"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePlayGoGetLanguageMask() { return ::ps4::guest_call<&impl_scePlayGoGetLanguageMask>("scePlayGoGetLanguageMask"); }
-PS4_REGISTER_STUB("3OMbYZBaa50", "scePlayGoGetLanguageMask", scePlayGoGetLanguageMask);
 namespace { int64_t impl_scePlayGoPrefetch() { PS4_UNIMPLEMENTED("libScePlayGo", "scePlayGoPrefetch", "-Q1-u1a7p0g"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePlayGoPrefetch() { return ::ps4::guest_call<&impl_scePlayGoPrefetch>("scePlayGoPrefetch"); }
 PS4_REGISTER_STUB("-Q1-u1a7p0g", "scePlayGoPrefetch", scePlayGoPrefetch);

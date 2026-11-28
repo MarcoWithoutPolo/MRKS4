@@ -14,6 +14,7 @@ struct PthreadThread;     // opaque, libs/libkernel/src/pthread.cpp
 struct PthreadAttr;
 struct PthreadCond;
 struct PthreadRwlock;
+struct PthreadRwlockattr;
 struct KernelEqueue;
 struct KernelEventFlag;
 struct KernelSema;  // opaque, libs/libkernel/src/semaphore.cpp (SceKernelSema)  // opaque, libs/libkernel/src/event_flag.cpp (SceKernelEventFlag)  // opaque, libs/libkernel/src/equeue.cpp (SceKernelEqueue)
@@ -33,6 +34,7 @@ inline constexpr int32_t kETIMEDOUT = 60;
 inline constexpr int32_t kEFAULT = 14;
 inline constexpr int32_t kENOENT = 2;
 inline constexpr int32_t kEBADF = 9;
+inline constexpr int32_t kEACCES = 13;
 /// sce* functions return kSceKernelErrorBase | errno (SCE_KERNEL_ERROR_E*).
 inline constexpr uint32_t kSceKernelErrorBase = 0x80020000u;
 
@@ -81,6 +83,11 @@ PS4_API int32_t scePthreadMutexUnlock(ScePthreadMutex* mutex);
 PS4_API int32_t sceKernelUsleep(uint32_t microseconds);
 /// Microseconds elapsed since the process (library) started. Monotonic.
 PS4_API uint64_t sceKernelGetProcessTime();
+/// A high-resolution counter of time since the process started: time-stamp counter ticks
+/// (sceKernelReadTsc) since libkernel loaded. sceKernelGetProcessTimeCounterFrequency gives its
+/// ticks per second (the TSC frequency).
+PS4_API uint64_t sceKernelGetProcessTimeCounter();
+PS4_API uint64_t sceKernelGetProcessTimeCounterFrequency();
 
 // ---- Threads (src/pthread.cpp) ----
 inline constexpr int32_t kThreadDetached = 1;  // SCE_PTHREAD_CREATE_DETACHED (joinable = 0)
@@ -101,7 +108,7 @@ using ScePthreadAttr = PthreadAttr*;
 using ScePthreadCond = PthreadCond*;
 using ScePthreadCondattr = void*;    // contents not modelled (clock / process-shared)
 using ScePthreadRwlock = PthreadRwlock*;
-using ScePthreadRwlockattr = void*;  // contents not modelled
+using ScePthreadRwlockattr = PthreadRwlockattr*;
 using ScePthreadKey = int32_t;       // 1..kKeysMax; 0 never names a key
 /// pthread_once_t: state word first (0 = needs init, 1 = done).
 struct ScePthreadOnce {
@@ -115,6 +122,16 @@ struct SceSchedParam {
 using GuestThreadEntry = void*(PS4_SYSV_ABI*)(void*);
 using GuestKeyDestructor = void(PS4_SYSV_ABI*)(void*);
 using GuestOnceRoutine = void(PS4_SYSV_ABI*)();
+/// Runs the calling thread's C++ thread_local destructors (guest code, System V).
+using GuestThreadDtors = void(PS4_SYSV_ABI*)();
+
+/// _sceKernelSetThreadDtors: the C library registers the routine that runs a thread's
+/// thread_local destructors. A guest thread that ends (returns from its entry or calls
+/// pthread_exit) calls it on its own stack before the pthread key destructors run. nullptr
+/// unregisters it. The main thread is not covered: its destructors run from the C library's
+/// exit().
+PS4_API void set_thread_dtors(GuestThreadDtors dtors);
+PS4_API GuestThreadDtors thread_dtors();
 
 // POSIX layer (FreeBSD errno results). Priority/policy/affinity are recorded, not applied.
 PS4_API int32_t pthread_attr_init(ScePthreadAttr* attr);
@@ -154,6 +171,13 @@ PS4_API int32_t pthread_key_delete(ScePthreadKey key);
 PS4_API void* pthread_getspecific(ScePthreadKey key);
 PS4_API int32_t pthread_setspecific(ScePthreadKey key, const void* value);
 PS4_API int32_t pthread_once(ScePthreadOnce* once, GuestOnceRoutine routine);
+/// Rwlock attributes record the type (reader/writer preference) a title asks for. It is not
+/// applied: the lock is a host shared mutex, which has no preference control. The type value
+/// is stored as given (no documented range to validate against).
+PS4_API int32_t pthread_rwlockattr_init(ScePthreadRwlockattr* attr);
+PS4_API int32_t pthread_rwlockattr_destroy(ScePthreadRwlockattr* attr);
+PS4_API int32_t pthread_rwlockattr_settype_np(ScePthreadRwlockattr* attr, int32_t type);
+PS4_API int32_t pthread_rwlockattr_gettype_np(const ScePthreadRwlockattr* attr, int32_t* type);
 PS4_API int32_t pthread_rwlock_init(ScePthreadRwlock* rw, const ScePthreadRwlockattr* attr, const char* name);
 PS4_API int32_t pthread_rwlock_destroy(ScePthreadRwlock* rw);
 PS4_API int32_t pthread_rwlock_rdlock(ScePthreadRwlock* rw);
@@ -198,6 +222,9 @@ PS4_API int32_t scePthreadKeyDelete(ScePthreadKey key);
 PS4_API void* scePthreadGetspecific(ScePthreadKey key);
 PS4_API int32_t scePthreadSetspecific(ScePthreadKey key, const void* value);
 PS4_API int32_t scePthreadOnce(ScePthreadOnce* once, GuestOnceRoutine routine);
+PS4_API int32_t scePthreadRwlockattrInit(ScePthreadRwlockattr* attr);
+PS4_API int32_t scePthreadRwlockattrDestroy(ScePthreadRwlockattr* attr);
+PS4_API int32_t scePthreadRwlockattrSettype(ScePthreadRwlockattr* attr, int32_t type);
 PS4_API int32_t scePthreadRwlockInit(ScePthreadRwlock* rw, const ScePthreadRwlockattr* attr, const char* name);
 PS4_API int32_t scePthreadRwlockDestroy(ScePthreadRwlock* rw);
 PS4_API int32_t scePthreadRwlockRdlock(ScePthreadRwlock* rw);
@@ -326,6 +353,21 @@ PS4_API int32_t sceKernelSleep(uint32_t seconds);
 /// The time-stamp counter (see sceKernelGetTscFrequency).
 PS4_API uint64_t sceKernelReadTsc();
 
+/// The 16-byte zone record the time conversions fill. The C library reads its second half
+/// (DST state and offset); the layout is not documented, so it is kept opaque.
+struct KernelTimezoneInfo {
+    uint8_t bytes[16];
+};
+/// Local time <-> UTC. A relinked title's console clock is in UTC: no zone offset and no
+/// daylight saving (time zones are not modelled), so local time equals UTC, *tz is all zeros
+/// and *dst_sec (seconds of DST in effect) is 0. tz and dst_sec may be nullptr; a null result
+/// pointer is EINVAL.
+PS4_API int32_t sceKernelConvertUtcToLocaltime(int64_t utc, int64_t* local, KernelTimezoneInfo* tz,
+                                               int32_t* dst_sec);
+/// `is_dst` is the caller's struct tm daylight-saving hint (ignored: there is no DST).
+PS4_API int32_t sceKernelConvertLocaltimeToUtc(int64_t local, int32_t is_dst, int64_t* utc,
+                                               KernelTimezoneInfo* tz, int32_t* dst_sec);
+
 // ---- Memory (src/memory.cpp) ----
 /// Size of the direct-memory pool (SCE_KERNEL_MAIN_DMEM_SIZE).
 inline constexpr uint64_t kDirectMemorySize = 0x180000000ull;
@@ -340,6 +382,24 @@ inline constexpr int32_t kMapFlagShared = 0x0001;
 inline constexpr int32_t kMapFlagFixed = 0x0010;
 inline constexpr int32_t kMapFlagNoOverwrite = 0x0080;
 inline constexpr int32_t kMapFlagNoCoalesce = 0x400000;
+/// sceKernelVirtualQuery flag: an unmapped address reports the next mapping above it.
+inline constexpr int32_t kVirtualQueryFindNext = 0x1;
+
+/// SceKernelVirtualQueryInfo (72 bytes).
+struct SceKernelVirtualQueryInfo {
+    void* start;     // first byte of the range (one protection range of a mapping)
+    void* end;       // one past its last byte
+    int64_t offset;  // direct memory: physical offset of `start`; flexible: 0
+    int32_t protection;
+    int32_t memory_type;  // direct memory: the allocation's type; flexible: 0
+    uint32_t is_flexible : 1;
+    uint32_t is_direct : 1;
+    uint32_t is_stack : 1;
+    uint32_t is_pooled : 1;
+    uint32_t is_committed : 1;
+    char name[32];  // the name given to sceKernelMapNamed*Memory, NUL-terminated
+};
+static_assert(sizeof(SceKernelVirtualQueryInfo) == 72, "SceKernelVirtualQueryInfo layout");
 
 PS4_API uint64_t sceKernelGetDirectMemorySize();
 /// First-fit allocation of `length` bytes of direct memory inside [search_start, search_end)
@@ -351,12 +411,62 @@ PS4_API int32_t sceKernelAllocateDirectMemory(int64_t search_start, int64_t sear
 /// Mapping one physical range twice aliases the same bytes.
 PS4_API int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protection,
                                          int32_t flags, int64_t direct_memory_start, size_t alignment);
+/// sceKernelMapDirectMemory with a name for the mapping (may be nullptr); the name labels the
+/// range for sceKernelVirtualQuery (up to 31 characters are kept).
+PS4_API int32_t sceKernelMapNamedDirectMemory(void** address, size_t length, int32_t protection, int32_t flags,
+                                              int64_t direct_memory_start, size_t alignment, const char* name);
+/// sceKernelGetPageTableStats: the console's pools of CPU and GPU page-table pages (total and
+/// still available). The host maps memory without such a pool, so nothing is ever used and
+/// there is no limit: every count is kPageTablePoolUnlimited. EINVAL for a null output.
+inline constexpr int32_t kPageTablePoolUnlimited = 0x7FFFFFFF;
+PS4_API int32_t sceKernelGetPageTableStats(int32_t* cpu_total, int32_t* cpu_available, int32_t* gpu_total,
+                                           int32_t* gpu_available);
+/// The memory type of the direct-memory allocation containing physical offset `start`, and that
+/// allocation's range [*region_start, *region_end). EINVAL for null outputs; an offset that is
+/// not allocated fails loudly (its PS4 error code is not documented).
+PS4_API int32_t sceKernelGetDirectMemoryType(int64_t start, int32_t* memory_type, int64_t* region_start,
+                                             int64_t* region_end);
 /// Frees whole allocations in [start, start+length) and unmaps their mappings.
 PS4_API int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length);
-/// Private anonymous memory (the C library's heap). The name is advisory.
+/// sceKernelReleaseDirectMemory that first checks every byte of the range is allocated; a gap
+/// fails loudly (its PS4 error code is not documented) and nothing is released.
+PS4_API int32_t sceKernelCheckedReleaseDirectMemory(int64_t start, size_t length);
+/// Private anonymous memory (the C library's heap). The name is kept for sceKernelVirtualQuery.
+/// A fixed mapping inside a reserved range is committed in place at 16 KiB granularity; other
+/// fixed mappings must be 64 KiB aligned (host granularity).
 PS4_API int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection,
                                                 int32_t flags, const char* name);
-/// Unmaps a whole mapping made by the functions above (nothing mapped there: success).
+/// Reserves `length` bytes of address space with nothing behind them (inaccessible), for the
+/// title to fill with fixed direct or flexible mappings later. *address is a hint (taken when
+/// that range of the arena is free, otherwise the lowest free range), or the exact address with
+/// kMapFlagFixed (ENOMEM there with kMapFlagNoOverwrite when it is taken). A fixed
+/// mapping inside the reserved range takes its part of it. sceKernelMunmap releases a whole
+/// reserved piece.
+PS4_API int32_t sceKernelReserveVirtualRange(void** address, size_t length, int32_t flags, size_t alignment);
+/// Names the mappings and reserved ranges that [address, address+length) touches (31 characters
+/// kept), as sceKernelVirtualQuery reports them. A name belongs to a whole mapping, so naming
+/// part of one renames all of it. EINVAL for a null name or zero length; a range with nothing
+/// mapped or reserved fails loudly (its PS4 error code is not documented).
+PS4_API int32_t sceKernelSetVirtualRangeName(const void* address, size_t length, const char* name);
+/// Partially-resident-texture apertures: address ranges where the GPU treats pages with nothing
+/// mapped as resident zeros instead of faulting (titles reserve the range and map texture
+/// tiles into it on demand). libkernel records them; applying them is the GPU library's job
+/// (it reads them back with sceKernelGetPrtAperture). Index outside [0, kPrtApertureCount)
+/// fails loudly (its PS4 error code is not documented). Initially every aperture is empty.
+inline constexpr int32_t kPrtApertureCount = 3;
+PS4_API int32_t sceKernelSetPrtAperture(int32_t index, void* address, size_t size);
+/// EINVAL for null outputs.
+PS4_API int32_t sceKernelGetPrtAperture(int32_t index, void** address, size_t* size);
+/// Describes the protection range of a direct or flexible mapping that contains `address` (or,
+/// with kVirtualQueryFindNext, the first one above it); a reserved range reports protection 0,
+/// not committed. Only mappings made by the functions
+/// above are known: the executable's own segments and thread stacks are not reported. EACCES
+/// when there is no such range, EINVAL for unknown flags or a null `info`. Copies at most
+/// `info_size` bytes of the 72-byte record.
+PS4_API int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtualQueryInfo* info,
+                                      size_t info_size);
+/// Unmaps every mapping or reserved piece inside [address, address+length); each one it touches
+/// must lie inside the range (part of one fails loudly). Nothing mapped there: success.
 PS4_API int32_t sceKernelMunmap(void* address, size_t length);
 PS4_API int32_t sceKernelMprotect(const void* address, size_t length, int32_t protection);
 /// Protection range containing `address`: *start = first byte, *end = last byte.
@@ -374,6 +484,30 @@ PS4_API void* sceKernelGetProcParam();
 /// from the application heap. Our native modules use the host heap, so the table is only
 /// recorded; application_heap_api() returns it. Throws on a null table. Returns PS4_OK.
 PS4_API int32_t rtld_set_application_heap_api(const void* const* api);
+
+/// A title's crash handler (guest code, System V): on the console it runs on its own stack
+/// when the process crashes, to add the title's data to the core dump.
+using GuestCoredumpHandler = int32_t(PS4_SYSV_ABI*)(void* userdata);
+struct CoredumpHandler {
+    GuestCoredumpHandler handler = nullptr;
+    uint64_t stack_size = 0;
+    void* userdata = nullptr;
+};
+/// sceCoredumpRegisterCoredumpHandler (libSceCoredump, hosted by libkernel): records the
+/// handler. A relinked title writes no core dump (a crash ends in "[ps4] FATAL" and abort), so
+/// it is not called; coredump_handler() returns what was registered (a later call replaces it).
+PS4_API int32_t sceCoredumpRegisterCoredumpHandler(GuestCoredumpHandler handler, uint64_t stack_size, void* userdata);
+PS4_API CoredumpHandler coredump_handler();
+
+/// sceKernelGetSanitizerNewReplaceExternal: the table of operator new/delete replacements an
+/// AddressSanitizer runtime installs, which the C library adopts when it is not NULL. Relinked
+/// titles run without AddressSanitizer, so there is no table: returns nullptr.
+PS4_API const void* sceKernelGetSanitizerNewReplaceExternal();
+/// sceKernelGetSanitizerMallocReplaceExternal: the same for malloc/free and friends; nullptr.
+PS4_API const void* sceKernelGetSanitizerMallocReplaceExternal();
+/// sceKernelIsAddressSanitizerEnabled: 0, relinked titles run without AddressSanitizer
+/// (1 would make the C library check its mappings against shadow memory).
+PS4_API int32_t sceKernelIsAddressSanitizerEnabled();
 PS4_API const void* const* application_heap_api();
 
 /// The console a relinked title runs as: a base PS4, not a PS4 Pro ("Neo"). Every PS4 title
@@ -381,6 +515,10 @@ PS4_API const void* const* application_heap_api();
 inline constexpr bool kNeoMode = false;
 /// 1 in PS4 Pro mode, 0 on a base PS4 (see kNeoMode).
 PS4_API int32_t sceKernelIsNeoMode();
+/// The console is a PS4, not a PS5 ("Prospero"): the relinked code is the PS4 build.
+inline constexpr bool kProspero = false;
+/// 1 on a PS5 running the title in backward compatibility, 0 on a PS4 (see kProspero).
+PS4_API int32_t sceKernelIsProspero();
 
 /// Ticks per second of the time-stamp counter the guest reads with `rdtsc`. Guest code runs
 /// natively, so this is the host CPU's TSC rate, calibrated once against the steady clock.
@@ -394,12 +532,30 @@ PS4_API uint64_t sceKernelGetTscFrequency();
 /// (not modelled: the module already started).
 PS4_API int32_t sceKernelLoadStartModule(const char* path, uint64_t argc, const void* argv, uint32_t flags,
                                          const void* opt, int32_t* result);
+
+/// How many thread-exit handlers (__cxa_thread_atexit) the module with this handle still has
+/// pending (guest code, System V).
+using GuestThreadAtexitCount = int32_t(PS4_SYSV_ABI*)(int32_t module_handle);
+/// _sceKernelSetThreadAtexitCount: the C library registers its count routine, which unloading a
+/// module consults (a module with pending handlers must stay mapped). Relinked modules are
+/// never unloaded, so the routine is recorded for that path; nullptr unregisters it.
+/// pending_thread_atexits() asks it, 0 when none is registered.
+PS4_API void set_thread_atexit_count(GuestThreadAtexitCount count);
+PS4_API int32_t pending_thread_atexits(int32_t module_handle);
+/// Prints the module's pending thread-exit handlers (guest code, System V).
+using GuestThreadAtexitReport = void(PS4_SYSV_ABI*)(int32_t module_handle);
+/// _sceKernelSetThreadAtexitReport: the C library registers its report routine, which an
+/// unload that is refused because of pending handlers uses to list them. Recorded like the
+/// count routine; report_thread_atexits() calls it (nothing happens when none is registered).
+PS4_API void set_thread_atexit_report(GuestThreadAtexitReport report);
+PS4_API void report_thread_atexits(int32_t module_handle);
 /// A fresh stack-protector canary: 64 random bits with the low byte zeroed, so a string
 /// overflow that reaches the canary cannot copy it out (the NUL ends the string first).
 PS4_API uint64_t make_stack_guard();
 
-// ---- Event queues (src/equeue.cpp). Only user events (EVFILT_USER) are modelled. ----
-inline constexpr int16_t kEvfiltUser = -11;  // EVFILT_USER
+// ---- Event queues (src/equeue.cpp): user events and events native libraries post. ----
+inline constexpr int16_t kEvfiltUser = -11;     // EVFILT_USER
+inline constexpr int16_t kEvfiltDisplay = -13;  // EVFILT_DISPLAY (video out: flips, vblanks)
 
 /// SceKernelEvent: FreeBSD's struct kevent (32 bytes).
 struct KernelEvent {
@@ -423,11 +579,25 @@ PS4_API int32_t sceKernelTriggerUserEvent(KernelEqueue* eq, int32_t id, void* ud
 /// Removes user event `id`. EBADF; ENOENT for an event that was not added.
 PS4_API int32_t sceKernelDeleteUserEvent(KernelEqueue* eq, int32_t id);
 /// Waits until at least one event is triggered and reports up to `num` of them, in trigger
-/// order (ident = id, filter = kEvfiltUser, udata; flags / fflags / data are 0). Triggered
+/// order (user events: ident = id, filter = kEvfiltUser, udata; flags / fflags / data are 0;
+/// posted events: their filter, ident, udata and data, see equeue_add_event). Triggered
 /// events stay triggered until deleted. `timeout_us` NULL waits forever; on expiry *out = 0
 /// and ETIMEDOUT. EBADF for a bad or deleted queue. NULL events / out and num < 1 throw.
 PS4_API int32_t sceKernelWaitEqueue(KernelEqueue* eq, KernelEvent* events, int32_t num, int32_t* out,
                                     const uint32_t* timeout_us);
+
+/// Events that native libraries post into a title's queue (filters other than EVFILT_USER,
+/// e.g. libSceVideoOut's flip events). They are edge-triggered, like kqueue EV_CLEAR: a wait
+/// reports a triggered event once, with the data of its last trigger, then clears it.
+/// `unreportable`, if not null, marks an event whose ident / data a title would see are not
+/// documented: posting it works, but a wait that would report it throws with that text, so
+/// a title that waits for it fails loudly instead of receiving made-up values.
+/// Results: PS4_OK, sce EBADF for a handle that is not a live queue, sce ENOENT (trigger /
+/// delete) for an event that was not added. Adding an existing event replaces its udata.
+PS4_API int32_t equeue_add_event(KernelEqueue* eq, int16_t filter, uint64_t ident, void* udata,
+                                 const char* unreportable);
+PS4_API int32_t equeue_trigger_event(KernelEqueue* eq, int16_t filter, uint64_t ident, int64_t data);
+PS4_API int32_t equeue_delete_event(KernelEqueue* eq, int16_t filter, uint64_t ident);
 
 // ---- Event flags (src/event_flag.cpp) ----
 // SCE_KERNEL_EVF_ATTR_* and SCE_KERNEL_EVF_WAITMODE_* bits.
@@ -477,6 +647,8 @@ extern "C" {
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelUsleep(uint32_t microseconds);
 PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTime(void);
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTimeCounter(void);
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTimeCounterFrequency(void);
 PS4_API int32_t PS4_SYSV_ABI sceKernelAllocateDirectMemory(int64_t search_start, int64_t search_end,
                                                            size_t length, size_t alignment,
                                                            int32_t memory_type, int64_t* phys_addr_out);
@@ -488,7 +660,13 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelReportUnpatchedFunctionCall(void);
 PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void);
 PS4_API void* PS4_SYSV_ABI sceKernelGetProcParam(void);
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void);
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsProspero(void);
 PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void* const* api);
+PS4_API int32_t PS4_SYSV_ABI sceCoredumpRegisterCoredumpHandler(ps4::libkernel::GuestCoredumpHandler handler,
+                                                                uint64_t stack_size, void* userdata);
+PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerNewReplaceExternal(void);
+PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerMallocReplaceExternal(void);
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsAddressSanitizerEnabled(void);
 
 /// __stack_chk_guard: the canary that -fstack-protector code compares on function exit.
 /// Data export; the guest reads it through its GOT. Set once when libkernel loads.

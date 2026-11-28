@@ -75,6 +75,14 @@ TEST_CASE(sceKernelGetTscFrequency_matches_rdtsc_against_wall_time) {
     CHECK(tsc > wall * 0.9 && tsc < wall * 1.1);
 }
 
+TEST_CASE(sceKernelIsProspero_reports_a_ps4) {
+    CHECK_EQ(kernel::sceKernelIsProspero(), 0);
+    CHECK_EQ(::sceKernelIsProspero(), 0);  // guest entry
+    const ps4::NidEntry* e = find_entry("sceKernelIsProspero");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("mpxAdqW7dKY"));
+}
+
 TEST_CASE(sceKernelIsNeoMode_reports_a_base_ps4) {
     CHECK_EQ(kernel::sceKernelIsNeoMode(), 0);
     const ps4::NidEntry* e = find_entry("sceKernelIsNeoMode");
@@ -101,6 +109,29 @@ TEST_CASE(sceKernelGetProcessTime_is_monotonic_microseconds) {
     CHECK(t1 - t0 < 10'000'000);  // sanity: microseconds, not nanoseconds
 }
 
+TEST_CASE(sceKernelGetProcessTimeCounter_ticks_at_its_frequency) {
+    const uint64_t hz = kernel::sceKernelGetProcessTimeCounterFrequency();
+    CHECK_EQ(hz, kernel::sceKernelGetTscFrequency());
+    CHECK_EQ(::sceKernelGetProcessTimeCounterFrequency(), hz);  // guest entry
+    const uint64_t c0 = ::sceKernelGetProcessTimeCounter();
+    const uint64_t us0 = kernel::sceKernelGetProcessTime();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const uint64_t c1 = kernel::sceKernelGetProcessTimeCounter();
+    const uint64_t us1 = kernel::sceKernelGetProcessTime();
+    CHECK(c1 > c0);
+    // The counter and the microsecond process clock agree to within 10 %.
+    const double counter_us = static_cast<double>(c1 - c0) * 1e6 / static_cast<double>(hz);
+    const double clock_us = static_cast<double>(us1 - us0);
+    CHECK(counter_us > clock_us * 0.9 && counter_us < clock_us * 1.1);
+    // Counted from process start, like sceKernelGetProcessTime.
+    const double since_start_us = static_cast<double>(c1) * 1e6 / static_cast<double>(hz);
+    CHECK(since_start_us > static_cast<double>(us1) * 0.9 && since_start_us < static_cast<double>(us1) * 1.1 + 1000);
+    for (const char* n : {"sceKernelGetProcessTimeCounter", "sceKernelGetProcessTimeCounterFrequency"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(guest_entry_points_forward_through_sysv_abi) {
     CHECK_EQ(::sceKernelUsleep(1000), PS4_OK);
     const uint64_t t0 = ::sceKernelGetProcessTime();
@@ -115,8 +146,8 @@ TEST_CASE(unimplemented_functions_fail_loudly) {
 TEST_CASE(nid_table_lists_implemented_and_stubbed_functions) {
     std::size_t count = 0;
     CHECK(ps4_libkernel_nid_table(&count) != nullptr);
-    // libkernel + libScePosix NIDs in dynlib.xml (414) + libkernel lines in docs/nids_extra.csv (13)
-    CHECK_EQ(count, std::size_t{427});
+    // libkernel + libScePosix NIDs in dynlib.xml (414) + libkernel lines in docs/nids_extra.csv (50)
+    CHECK_EQ(count, std::size_t{464});
     const ps4::NidEntry* table = ps4_libkernel_nid_table(nullptr);
     std::set<std::string> nids;
     for (std::size_t i = 0; i < count; ++i) {
@@ -340,6 +371,48 @@ TEST_CASE(_sceKernelRtldSetApplicationHeapAPI_records_the_table) {
     CHECK_EQ(std::string(e->nid), std::string("p5EcQeEeJAE"));
 }
 
+TEST_CASE(sceKernelGetSanitizerNewReplaceExternal_has_no_table) {
+    CHECK(kernel::sceKernelGetSanitizerNewReplaceExternal() == nullptr);
+    CHECK(::sceKernelGetSanitizerNewReplaceExternal() == nullptr);  // guest entry, System V
+    const ps4::NidEntry* e = find_entry("sceKernelGetSanitizerNewReplaceExternal");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("bnZxYgAFeA0"));
+}
+
+TEST_CASE(sceKernelGetSanitizerMallocReplaceExternal_has_no_table) {
+    CHECK(kernel::sceKernelGetSanitizerMallocReplaceExternal() == nullptr);
+    CHECK(::sceKernelGetSanitizerMallocReplaceExternal() == nullptr);  // guest entry, System V
+    const ps4::NidEntry* e = find_entry("sceKernelGetSanitizerMallocReplaceExternal");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("py6L8jiVAN8"));
+}
+
+TEST_CASE(sceKernelIsAddressSanitizerEnabled_reports_off) {
+    CHECK_EQ(kernel::sceKernelIsAddressSanitizerEnabled(), 0);
+    CHECK_EQ(::sceKernelIsAddressSanitizerEnabled(), 0);  // guest entry, System V
+    const ps4::NidEntry* e = find_entry("sceKernelIsAddressSanitizerEnabled");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("jh+8XiK4LeE"));
+}
+
+namespace {
+int32_t PS4_SYSV_ABI fake_coredump_handler(void*) { return 0; }
+}  // namespace
+
+TEST_CASE(sceCoredumpRegisterCoredumpHandler_records_the_handler) {
+    int tag = 0;
+    CHECK_EQ(::sceCoredumpRegisterCoredumpHandler(&fake_coredump_handler, 0x10000, &tag), PS4_OK);  // as God of War
+    const kernel::CoredumpHandler h = kernel::coredump_handler();
+    CHECK(h.handler == &fake_coredump_handler);
+    CHECK_EQ(h.stack_size, uint64_t{0x10000});
+    CHECK(h.userdata == &tag);
+    CHECK_EQ(kernel::sceCoredumpRegisterCoredumpHandler(nullptr, 0, nullptr), PS4_OK);  // replaced
+    CHECK(kernel::coredump_handler().handler == nullptr);
+    const ps4::NidEntry* e = find_entry("sceCoredumpRegisterCoredumpHandler");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("8zLSfEfW5AU"));
+}
+
 // ---- memory -----------------------------------------------------------------------------
 namespace {
 int32_t sce_err(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | static_cast<uint32_t>(err)); }
@@ -370,6 +443,64 @@ TEST_CASE(sceKernelGetDirectMemorySize_and_sceKernelAllocateDirectMemory) {
     CHECK_EQ(kernel::sceKernelReleaseDirectMemory(a, 0x4000), PS4_OK);
     CHECK_EQ(kernel::sceKernelReleaseDirectMemory(b, 0x8000), PS4_OK);
     CHECK_THROWS_WITH(kernel::sceKernelReleaseDirectMemory(b, 0x8000), "nothing is allocated");
+}
+
+TEST_CASE(sceKernelCheckedReleaseDirectMemory_needs_the_whole_range_allocated) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    const int64_t win = 0x110000000;  // a window of our own
+    int64_t a = -1, b = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(win, size, 0x10000, 0x10000, 0, &a), PS4_OK);
+    CHECK_EQ(a, win);
+    // A gap after the allocation: refused, and nothing is released.
+    CHECK_THROWS_WITH(kernel::sceKernelCheckedReleaseDirectMemory(a, 0x20000), "is not allocated");
+    int32_t type = -1;
+    int64_t lo = 0, hi = 0;
+    CHECK_EQ(kernel::sceKernelGetDirectMemoryType(a, &type, &lo, &hi), PS4_OK);  // still there
+    // Two adjacent allocations covered exactly: released together, mappings with them.
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(win + 0x10000, size, 0x10000, 0x10000, 0, &b), PS4_OK);
+    CHECK_EQ(b, win + 0x10000);
+    void* v = nullptr;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&v, 0x10000, kRW, 0, b, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelCheckedReleaseDirectMemory(a, 0x20000), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelGetDirectMemoryType(b, &type, &lo, &hi), "is not allocated");
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(v, 0, &info, sizeof info), sce_err(kernel::kEACCES));  // unmapped
+    CHECK_EQ(kernel::sceKernelCheckedReleaseDirectMemory(a, 0x1000), sce_err(kernel::kEINVAL));  // not a page
+    const ps4::NidEntry* e = find_entry("sceKernelCheckedReleaseDirectMemory");
+    CHECK(e != nullptr && e->implemented);
+}
+
+TEST_CASE(sceKernelGetPageTableStats_reports_no_limit) {
+    int32_t ct = 0, ca = 0, gt = 0, ga = 0;
+    CHECK_EQ(kernel::sceKernelGetPageTableStats(&ct, &ca, &gt, &ga), PS4_OK);
+    CHECK(ct == kernel::kPageTablePoolUnlimited && ca == ct);
+    CHECK(gt == kernel::kPageTablePoolUnlimited && ga == gt);
+    CHECK_EQ(kernel::sceKernelGetPageTableStats(&ct, nullptr, &gt, &ga), sce_err(kernel::kEINVAL));
+    const ps4::NidEntry* e = find_entry("sceKernelGetPageTableStats");
+    CHECK(e != nullptr && e->implemented);
+}
+
+TEST_CASE(sceKernelGetDirectMemoryType_reports_the_allocation) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t a = -1, b = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x20000, 0x10000, 3, &a), PS4_OK);
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x10000, 0x10000, 1, &b), PS4_OK);
+    int32_t type = -1;
+    int64_t lo = -1, hi = -1;
+    CHECK_EQ(kernel::sceKernelGetDirectMemoryType(a + 0x14000, &type, &lo, &hi), PS4_OK);
+    CHECK_EQ(type, 3);
+    CHECK_EQ(lo, a);
+    CHECK_EQ(hi, a + 0x20000);
+    CHECK_EQ(kernel::sceKernelGetDirectMemoryType(b, &type, &lo, &hi), PS4_OK);
+    CHECK_EQ(type, 1);
+    CHECK(lo == b && hi == b + 0x10000);
+    CHECK_EQ(kernel::sceKernelGetDirectMemoryType(a, nullptr, &lo, &hi), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(a, 0x20000), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelGetDirectMemoryType(a, &type, &lo, &hi), "is not allocated");
+    CHECK_THROWS_WITH(kernel::sceKernelGetDirectMemoryType(-1, &type, &lo, &hi), "is not allocated");
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(b, 0x10000), PS4_OK);
+    const ps4::NidEntry* e = find_entry("sceKernelGetDirectMemoryType");
+    CHECK(e != nullptr && e->implemented);
 }
 
 TEST_CASE(sceKernelMapDirectMemory_aliases_and_sceKernelQueryMemoryProtection) {
@@ -416,6 +547,271 @@ TEST_CASE(sceKernelMapDirectMemory_aliases_and_sceKernelQueryMemoryProtection) {
     CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x20000), PS4_OK);
     CHECK_THROWS_WITH(kernel::sceKernelQueryMemoryProtection(v1, &start, &end, &prot), "is not in a mapping");
     CHECK_THROWS_WITH(kernel::sceKernelQueryMemoryProtection(v2, &start, &end, &prot), "is not in a mapping");
+}
+
+TEST_CASE(sceKernelMapNamedDirectMemory_maps_like_sceKernelMapDirectMemory) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x10000, 0x10000, 0, &phys), PS4_OK);
+    void* named = nullptr;
+    void* plain = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedDirectMemory(&named, 0x10000, kRW, 0, phys, 0x10000, "gow heap"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&plain, 0x10000, kRW, 0, phys, 0), PS4_OK);
+    CHECK(named != nullptr && named != plain);
+    static_cast<volatile std::uint32_t*>(named)[4] = 0xFACE;  // aliases the same physical bytes
+    CHECK_EQ(static_cast<volatile std::uint32_t*>(plain)[4], std::uint32_t{0xFACE});
+    void* unnamed = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedDirectMemory(&unnamed, 0x10000, kRW, 0, phys, 0, nullptr), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMapNamedDirectMemory(&unnamed, 0, kRW, 0, phys, 0, "x"),
+             kernel::sceKernelMapDirectMemory(&unnamed, 0, kRW, 0, phys, 0));  // same argument checks
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x10000), PS4_OK);
+    const ps4::NidEntry* e = find_entry("sceKernelMapNamedDirectMemory");
+    CHECK(e != nullptr && e->implemented);
+}
+
+TEST_CASE(sceKernelVirtualQuery_describes_direct_and_flexible_mappings) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x20000, 0x10000, 3, &phys), PS4_OK);
+    void* dm = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedDirectMemory(&dm, 0x20000, kRW, 0, phys, 0, "pool"), PS4_OK);
+    char* base = static_cast<char*>(dm);
+    CHECK_EQ(kernel::sceKernelMprotect(base + 0x10000, 0x10000, kernel::kProtCpuRead), PS4_OK);
+
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x14000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x10000);  // the read-only half
+    CHECK(info.end == base + 0x20000);
+    CHECK_EQ(info.offset, phys + 0x10000);
+    CHECK_EQ(info.protection, kernel::kProtCpuRead);
+    CHECK_EQ(info.memory_type, 3);
+    CHECK(info.is_direct && !info.is_flexible && info.is_committed && !info.is_stack);
+    CHECK_EQ(std::string(info.name), std::string("pool"));
+
+    void* fm = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&fm, 0x10000, kRW, 0, "a_rather_long_name_of_more_than_31_chars"),
+             PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == fm && info.is_flexible && !info.is_direct);
+    CHECK_EQ(info.offset, 0);
+    CHECK_EQ(std::string(info.name), std::string("a_rather_long_name_of_more_than"));  // 31 kept
+
+    // Unmapped: EACCES, or with FIND_NEXT the next mapping above.
+    CHECK_EQ(kernel::sceKernelMunmap(fm, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    void* below = reinterpret_cast<void*>(0x100000);  // under the arena: dm is above it
+    CHECK_EQ(kernel::sceKernelVirtualQuery(below, kernel::kVirtualQueryFindNext, &info, sizeof info), PS4_OK);
+    CHECK(reinterpret_cast<std::uintptr_t>(info.start) > 0x100000);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 2, &info, sizeof info), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 0, nullptr, sizeof info), sce_err(kernel::kEINVAL));
+    kernel::SceKernelVirtualQueryInfo partial{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 0, &partial, 16), PS4_OK);  // only start/end copied
+    CHECK(partial.start == base && partial.protection == 0);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x20000), PS4_OK);
+    const ps4::NidEntry* e = find_entry("sceKernelVirtualQuery");
+    CHECK(e != nullptr && e->implemented);
+}
+
+TEST_CASE(sceKernelReserveVirtualRange_holds_space_for_fixed_mappings) {
+    constexpr uint64_t kGiB = 0x40000000;
+    void* r = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, kGiB, kernel::kMapFlagNoOverwrite, 0x4000), PS4_OK);
+    char* base = static_cast<char*>(r);
+    CHECK(reinterpret_cast<std::uintptr_t>(base) >= 0x200000000ull);
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x100000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base && info.end == base + kGiB);
+    CHECK(!info.is_committed && !info.is_direct && !info.is_flexible);
+    CHECK_EQ(info.protection, 0);
+
+    // A non-fixed mapping lands outside the reserved range.
+    void* other = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&other, 0x10000, kRW, 0, "outside"), PS4_OK);
+    const auto o = reinterpret_cast<std::uintptr_t>(other), b = reinterpret_cast<std::uintptr_t>(base);
+    CHECK(o + 0x10000 <= b || o >= b + kGiB);
+
+    // Fixed direct memory in the middle, fixed flexible memory at the start.
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x20000, 0x10000, 0, &phys), PS4_OK);
+    void* dm = base + 0x200000;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&dm, 0x20000, kRW, kernel::kMapFlagFixed | kernel::kMapFlagNoOverwrite,
+                                              phys, 0),
+             PS4_OK);
+    CHECK(dm == base + 0x200000);
+    static_cast<volatile std::uint32_t*>(dm)[0] = 0x600D;
+    CHECK_EQ(static_cast<volatile std::uint32_t*>(dm)[0], std::uint32_t{0x600D});
+    void* fm = base;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&fm, 0x10000, kRW, kernel::kMapFlagFixed, "head"), PS4_OK);
+    CHECK(fm == base);
+    static_cast<volatile char*>(fm)[1] = 7;
+
+    // What is left stays reserved, in pieces around the mappings.
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x100000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x10000 && info.end == base + 0x200000 && !info.is_committed);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x300000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x220000 && info.end == base + kGiB && !info.is_committed);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(dm, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.is_direct && info.is_committed);
+
+    // An existing mapping inside is not a reservation: NO_OVERWRITE refuses it.
+    void* again = base + 0x200000;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&again, 0x10000, kRW, kernel::kMapFlagFixed | kernel::kMapFlagNoOverwrite,
+                                              phys, 0),
+             sce_err(kernel::kENOMEM));
+    // A fixed reservation over taken space: ENOMEM with NO_OVERWRITE.
+    void* over = base;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&over, 0x10000, kernel::kMapFlagFixed | kernel::kMapFlagNoOverwrite, 0),
+             sce_err(kernel::kENOMEM));
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&over, 0x1000, 0, 0), sce_err(kernel::kEINVAL));  // not a page
+
+    CHECK_EQ(kernel::sceKernelMunmap(fm, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(other, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x20000), PS4_OK);  // unmaps dm
+    CHECK_EQ(kernel::sceKernelMunmap(base + 0x10000, 0x200000 - 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(base + 0x220000, kGiB - 0x220000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x300000, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    // The space is free again: a fixed reservation there succeeds.
+    void* back = base;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&back, kGiB, kernel::kMapFlagFixed, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(back, kGiB), PS4_OK);
+    const ps4::NidEntry* e = find_entry("sceKernelReserveVirtualRange");
+    CHECK(e != nullptr && e->implemented);
+}
+
+TEST_CASE(flexible_memory_commits_in_place_inside_a_reservation) {
+    // God of War's guard-paged block: reserve 0x24000, name it, map 0x1C000 of flexible memory
+    // at +0x4000 (16 KiB aligned, not 64 KiB), leaving guard pages on both sides.
+    void* r = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, 0x24000, 0, 0x4000), PS4_OK);
+    char* base = static_cast<char*>(r);
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(base, 0x4000, "guard"), PS4_OK);
+    void* fm = base + 0x4000;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&fm, 0x1C000, kRW, kernel::kMapFlagFixed, "stack"), PS4_OK);
+    CHECK(fm == base + 0x4000);
+    static_cast<volatile char*>(fm)[0] = 1;
+    static_cast<volatile char*>(fm)[0x1C000 - 1] = 2;
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x4000 && info.end == base + 0x20000);
+    CHECK(info.is_flexible && info.is_committed);
+    CHECK_EQ(std::string(info.name), std::string("stack"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 0, &info, sizeof info), PS4_OK);  // the leading guard
+    CHECK(info.start == base && info.end == base + 0x4000 && !info.is_committed);
+    CHECK_EQ(std::string(info.name), std::string("guard"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x20000, 0, &info, sizeof info), PS4_OK);  // the trailing one
+    CHECK(info.start == base + 0x20000 && !info.is_committed);
+    // mprotect works at page granularity inside it.
+    CHECK_EQ(kernel::sceKernelMprotect(base + 0x4000, 0x4000, kernel::kProtCpuRead), PS4_OK);
+    // Direct memory cannot be carved out of a region that already holds committed memory.
+    void* dm = base;
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x10000, 0x10000, 0, &phys), PS4_OK);
+    void* r2 = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r2, 0x40000, 0, 0), PS4_OK);
+    void* f2 = static_cast<char*>(r2) + 0x4000;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&f2, 0x4000, kRW, kernel::kMapFlagFixed, nullptr), PS4_OK);
+    dm = static_cast<char*>(r2) + 0x20000;
+    CHECK_THROWS_WITH(kernel::sceKernelMapDirectMemory(&dm, 0x10000, kRW, kernel::kMapFlagFixed, phys, 0),
+                      "already holds flexible memory");
+    // One munmap over all pieces releases the block; the host space is free again.
+    CHECK_EQ(kernel::sceKernelMunmap(base, 0x24000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    void* again = base;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&again, 0x24000, kernel::kMapFlagFixed, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(again, 0x24000), PS4_OK);
+    // Unmapping the flexible piece alone frees it; the reserved rest is released with the last piece.
+    CHECK_EQ(kernel::sceKernelMunmap(f2, 0x4000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(f2, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    CHECK_EQ(kernel::sceKernelMunmap(r2, 0x4000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(static_cast<char*>(r2) + 0x8000, 0x38000), PS4_OK);
+    void* again2 = r2;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&again2, 0x40000, kernel::kMapFlagFixed, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(again2, 0x40000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x10000), PS4_OK);
+}
+
+TEST_CASE(sceKernelReserveVirtualRange_takes_a_free_hint) {
+    // Two free spots, the lower first; with both free again, a hint at the upper one must win
+    // over the first fit. (Fixed hints such as God of War's 0x1000000000 are not tested: host
+    // ASLR may already hold part of a 472 GiB range.)
+    constexpr uint64_t kGiB = 0x40000000;
+    void* low = nullptr;
+    void* high = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&low, kGiB, 0, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&high, kGiB, 0, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(low, kGiB), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(high, kGiB), PS4_OK);
+    void* r = high;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, kGiB, kernel::kMapFlagNoOverwrite, 0x4000), PS4_OK);
+    CHECK(r == high);
+    // The same hint again is taken: the second range goes elsewhere.
+    void* r2 = high;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r2, 0x100000, 0, 0), PS4_OK);
+    const auto a = reinterpret_cast<std::uintptr_t>(r2), h = reinterpret_cast<std::uintptr_t>(high);
+    CHECK(a + 0x100000 <= h || a >= h + kGiB);
+    // An unaligned hint is not taken.
+    void* odd = static_cast<char*>(high) + 0x1000;
+    CHECK_EQ(kernel::sceKernelMunmap(r, kGiB), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&odd, 0x100000, 0, 0x10000), PS4_OK);
+    CHECK_EQ(reinterpret_cast<std::uintptr_t>(odd) % 0x10000, 0u);
+    CHECK_EQ(kernel::sceKernelMunmap(odd, 0x100000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(r2, 0x100000), PS4_OK);
+}
+
+TEST_CASE(sceKernelSetPrtAperture_and_sceKernelGetPrtAperture) {
+    void* a = reinterpret_cast<void*>(1);
+    size_t n = 1;
+    CHECK_EQ(kernel::sceKernelGetPrtAperture(2, &a, &n), PS4_OK);  // initially empty
+    CHECK(a == nullptr && n == 0);
+    // God of War: aperture 0 over its 472 GiB reservation at 64 GiB.
+    void* base = reinterpret_cast<void*>(0x1000000000ull);
+    CHECK_EQ(kernel::sceKernelSetPrtAperture(0, base, 0x7600000000ull), PS4_OK);
+    CHECK_EQ(kernel::sceKernelGetPrtAperture(0, &a, &n), PS4_OK);
+    CHECK(a == base && n == 0x7600000000ull);
+    CHECK_EQ(kernel::sceKernelSetPrtAperture(0, nullptr, 0), PS4_OK);  // cleared
+    CHECK_EQ(kernel::sceKernelGetPrtAperture(0, &a, &n), PS4_OK);
+    CHECK(a == nullptr && n == 0);
+    CHECK_EQ(kernel::sceKernelGetPrtAperture(1, nullptr, &n), sce_err(kernel::kEINVAL));
+    CHECK_THROWS_WITH(kernel::sceKernelSetPrtAperture(3, base, 0x10000), "aperture index 3");
+    CHECK_THROWS_WITH(kernel::sceKernelGetPrtAperture(-1, &a, &n), "aperture index -1");
+    for (const char* name : {"sceKernelSetPrtAperture", "sceKernelGetPrtAperture"}) {
+        const ps4::NidEntry* e = find_entry(name);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
+TEST_CASE(sceKernelSetVirtualRangeName_names_what_the_range_touches) {
+    void* r = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, 0x100000, 0, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(r, 0x100000, "Game heap"), PS4_OK);
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(r, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("Game heap"));
+    // Carving a mapping out keeps the name on the reserved pieces.
+    void* fm = static_cast<char*>(r) + 0x40000;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&fm, 0x10000, kRW, kernel::kMapFlagFixed, "inner"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(static_cast<char*>(r) + 0x80000, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("Game heap"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("inner"));
+    // A range over all three renames each; part of a mapping renames all of it.
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(static_cast<char*>(r) + 0x3C000, 0x8000, "x"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(r, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("x"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("x"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(static_cast<char*>(r) + 0x80000, 0, &info, sizeof info), PS4_OK);
+    CHECK_EQ(std::string(info.name), std::string("Game heap"));  // not touched
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(r, 0, "x"), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(r, 0x1000, nullptr), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelMunmap(fm, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(r, 0x40000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(static_cast<char*>(r) + 0x50000, 0xB0000), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelSetVirtualRangeName(r, 0x100000, "gone"), "nothing is mapped or reserved");
+    const ps4::NidEntry* e = find_entry("sceKernelSetVirtualRangeName");
+    CHECK(e != nullptr && e->implemented);
 }
 
 TEST_CASE(sceKernelMapNamedFlexibleMemory_and_sceKernelMunmap) {
@@ -536,6 +932,31 @@ TEST_CASE(scePthreadExit_and_detached_threads) {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 
+namespace {
+std::atomic<int> g_dtor_runs{0};
+void PS4_SYSV_ABI count_thread_dtors() { ++g_dtor_runs; }
+}  // namespace
+
+TEST_CASE(_sceKernelSetThreadDtors_runs_when_a_guest_thread_ends) {
+    kernel::set_thread_dtors(&count_thread_dtors);
+    CHECK(kernel::thread_dtors() == &count_thread_dtors);
+    kernel::ScePthread t = nullptr;
+    void* result = nullptr;
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &double_it, reinterpret_cast<void*>(3), nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadJoin(t, &result), PS4_OK);
+    CHECK_EQ(g_dtor_runs.load(), 1);  // returned from its entry
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &exits_early, reinterpret_cast<void*>(7), nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadJoin(t, &result), PS4_OK);
+    CHECK_EQ(g_dtor_runs.load(), 2);  // scePthreadExit
+    kernel::set_thread_dtors(nullptr);
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &double_it, nullptr, nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadJoin(t, &result), PS4_OK);
+    CHECK_EQ(g_dtor_runs.load(), 2);  // unregistered
+    const ps4::NidEntry* e = find_entry("_sceKernelSetThreadDtors");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("rNhWz+lvOMU"));
+}
+
 TEST_CASE(scePthreadAttr_priority_and_affinity_are_recorded) {
     kernel::ScePthreadAttr attr = nullptr;
     CHECK_EQ(kernel::scePthreadAttrInit(&attr), PS4_OK);
@@ -630,6 +1051,30 @@ TEST_CASE(scePthreadCond_wait_signal_and_timeout) {
     CHECK_EQ(kernel::scePthreadMutexDestroy(&g_cv_mutex), PS4_OK);
 }
 
+TEST_CASE(scePthreadRwlockattrInit_Settype_Destroy) {
+    kernel::ScePthreadRwlockattr attr = nullptr;
+    CHECK_EQ(kernel::scePthreadRwlockattrInit(&attr), PS4_OK);
+    CHECK(attr != nullptr);
+    CHECK_EQ(kernel::scePthreadRwlockattrSettype(&attr, 1), PS4_OK);  // as God of War does
+    int32_t type = -1;
+    CHECK_EQ(kernel::pthread_rwlockattr_gettype_np(&attr, &type), 0);
+    CHECK_EQ(type, 1);
+    kernel::ScePthreadRwlock rw = nullptr;
+    CHECK_EQ(kernel::scePthreadRwlockInit(&rw, &attr, "typed"), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockWrlock(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockUnlock(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockDestroy(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockattrDestroy(&attr), PS4_OK);
+    CHECK(attr == nullptr);
+    CHECK_EQ(kernel::scePthreadRwlockattrDestroy(&attr), sce_t(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadRwlockattrSettype(&attr, 1), sce_t(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadRwlockattrInit(nullptr), sce_t(kernel::kEINVAL));
+    for (const char* name : {"scePthreadRwlockattrInit", "scePthreadRwlockattrSettype", "scePthreadRwlockattrDestroy"}) {
+        const ps4::NidEntry* e = find_entry(name);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(scePthreadRwlock_readers_share_writers_exclude) {
     kernel::ScePthreadRwlock rw = nullptr;
     CHECK_EQ(kernel::scePthreadRwlockInit(&rw, nullptr, "rw"), PS4_OK);
@@ -649,6 +1094,52 @@ TEST_CASE(scePthreadRwlock_readers_share_writers_exclude) {
     CHECK_EQ(kernel::scePthreadRwlockWrlock(&lazy), PS4_OK);
     CHECK_EQ(kernel::scePthreadRwlockUnlock(&lazy), PS4_OK);
     CHECK_EQ(kernel::scePthreadRwlockDestroy(&lazy), PS4_OK);
+}
+
+namespace {
+kernel::ScePthreadMutex g_posix_mutex = nullptr;
+kernel::ScePthreadCond g_posix_cond = nullptr;
+bool g_posix_ready = false;
+void* PS4_SYSV_ABI posix_waiter(void*) {
+    kernel::pthread_mutex_lock(&g_posix_mutex);
+    while (!g_posix_ready) kernel::pthread_cond_wait(&g_posix_cond, &g_posix_mutex);
+    kernel::pthread_mutex_unlock(&g_posix_mutex);
+    return reinterpret_cast<void*>(1);
+}
+}  // namespace
+
+TEST_CASE(posix_pthread_cond_and_rwlock_entries_return_errno) {
+    // pthread_cond_wait / pthread_cond_broadcast: two waiters both wake on one broadcast.
+    kernel::ScePthread a = nullptr, b = nullptr;
+    CHECK_EQ(kernel::pthread_create(&a, nullptr, &posix_waiter, nullptr, "wa"), 0);
+    CHECK_EQ(kernel::pthread_create(&b, nullptr, &posix_waiter, nullptr, "wb"), 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(kernel::pthread_mutex_lock(&g_posix_mutex), 0);
+    g_posix_ready = true;
+    CHECK_EQ(kernel::pthread_cond_broadcast(&g_posix_cond), 0);
+    CHECK_EQ(kernel::pthread_mutex_unlock(&g_posix_mutex), 0);
+    void* ra = nullptr;
+    void* rb = nullptr;
+    CHECK_EQ(kernel::pthread_join(a, &ra), 0);
+    CHECK_EQ(kernel::pthread_join(b, &rb), 0);
+    CHECK(ra == reinterpret_cast<void*>(1) && rb == reinterpret_cast<void*>(1));
+    CHECK_EQ(kernel::pthread_cond_broadcast(nullptr), kernel::kEINVAL);  // errno, not 0x8002xxxx
+
+    // pthread_rwlock_rdlock / pthread_rwlock_wrlock / pthread_rwlock_unlock (static initializer).
+    kernel::ScePthreadRwlock rw = nullptr;
+    CHECK_EQ(kernel::pthread_rwlock_rdlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_rdlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_unlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_unlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_wrlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_wrlock(&rw), kernel::kEDEADLK);
+    CHECK_EQ(kernel::pthread_rwlock_unlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_destroy(&rw), 0);
+    for (const char* n : {"pthread_cond_broadcast", "pthread_cond_wait", "pthread_rwlock_rdlock",
+                          "pthread_rwlock_wrlock", "pthread_rwlock_unlock"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
 }
 
 TEST_CASE(thread_functions_are_registered_as_implemented) {
@@ -840,6 +1331,33 @@ TEST_CASE(_write_and__read_set_errno_and_reach_the_std_streams) {
     std::thread([&] { other_thread_errno = *kernel::errno_location(); }).join();
     CHECK_EQ(other_thread_errno, 0);  // errno is per thread
     for (const char* n : {"__error", "_read", "_write"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
+TEST_CASE(sceKernelConvertUtcToLocaltime_and_back_in_utc) {
+    kernel::KernelTimezoneInfo tz;
+    std::memset(&tz, 0xAB, sizeof tz);
+    int64_t local = 0;
+    int32_t dst = -1;
+    CHECK_EQ(kernel::sceKernelConvertUtcToLocaltime(1700000000, &local, &tz, &dst), PS4_OK);
+    CHECK_EQ(local, int64_t{1700000000});
+    CHECK_EQ(dst, 0);
+    for (uint8_t b : tz.bytes) CHECK_EQ(b, uint8_t{0});  // no offset, no DST
+    int64_t utc = 0;
+    std::memset(&tz, 0xAB, sizeof tz);
+    dst = -1;
+    CHECK_EQ(kernel::sceKernelConvertLocaltimeToUtc(local, 1, &utc, &tz, &dst), PS4_OK);
+    CHECK_EQ(utc, int64_t{1700000000});
+    CHECK_EQ(dst, 0);
+    for (uint8_t b : tz.bytes) CHECK_EQ(b, uint8_t{0});
+    CHECK_EQ(kernel::sceKernelConvertUtcToLocaltime(5, &local, nullptr, nullptr), PS4_OK);  // optional outputs
+    CHECK_EQ(local, int64_t{5});
+    const int32_t einval = static_cast<int32_t>(kernel::kSceKernelErrorBase | kernel::kEINVAL);
+    CHECK_EQ(kernel::sceKernelConvertUtcToLocaltime(5, nullptr, &tz, &dst), einval);
+    CHECK_EQ(kernel::sceKernelConvertLocaltimeToUtc(5, 0, nullptr, &tz, &dst), einval);
+    for (const char* n : {"sceKernelConvertUtcToLocaltime", "sceKernelConvertLocaltimeToUtc"}) {
         const ps4::NidEntry* e = find_entry(n);
         CHECK(e != nullptr && e->implemented);
     }
@@ -1107,6 +1625,41 @@ TEST_CASE(sceKernelCreateEqueue_user_events_reach_a_waiting_thread) {
     CHECK_THROWS_WITH(kernel::sceKernelCreateEqueue(nullptr, "x"), "null argument");
 }
 
+TEST_CASE(equeue_posted_events_are_edge_triggered) {
+    KernelEqueue* eq = nullptr;
+    CHECK_EQ(kernel::sceKernelCreateEqueue(&eq, "posted"), PS4_OK);
+    int tag = 0;
+    CHECK_EQ(kernel::equeue_add_event(eq, kernel::kEvfiltDisplay, 5, &tag, nullptr), PS4_OK);  // equeue_add_event
+    CHECK_EQ(kernel::equeue_trigger_event(eq, kernel::kEvfiltDisplay, 5, 1234), PS4_OK);      // equeue_trigger_event
+    CHECK_EQ(kernel::sceKernelAddUserEvent(eq, 9), PS4_OK);
+    CHECK_EQ(kernel::sceKernelTriggerUserEvent(eq, 9, nullptr), PS4_OK);
+    kernel::KernelEvent ev[4]{};
+    int32_t n = 0;
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 4, &n, nullptr), PS4_OK);
+    CHECK_EQ(n, 2);  // trigger order: the posted event first
+    CHECK_EQ(ev[0].filter, kernel::kEvfiltDisplay);
+    CHECK_EQ(ev[0].ident, uint64_t{5});
+    CHECK_EQ(ev[0].data, int64_t{1234});
+    CHECK(ev[0].udata == &tag);
+    CHECK_EQ(ev[1].filter, kernel::kEvfiltUser);
+    // Reported once (EV_CLEAR); the user event stays triggered.
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 4, &n, nullptr), PS4_OK);
+    CHECK_EQ(n, 1);
+    CHECK_EQ(ev[0].filter, kernel::kEvfiltUser);
+    CHECK_EQ(kernel::sceKernelDeleteUserEvent(eq, 9), PS4_OK);
+    // An unreportable event fails the wait loudly.
+    CHECK_EQ(kernel::equeue_add_event(eq, kernel::kEvfiltDisplay, 6, nullptr, "id not documented"), PS4_OK);
+    CHECK_EQ(kernel::equeue_trigger_event(eq, kernel::kEvfiltDisplay, 6, 0), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelWaitEqueue(eq, ev, 4, &n, nullptr), "id not documented");
+    const int32_t enoent = static_cast<int32_t>(kernel::kSceKernelErrorBase | kernel::kENOENT);
+    CHECK_EQ(kernel::equeue_delete_event(eq, kernel::kEvfiltDisplay, 6), PS4_OK);  // equeue_delete_event
+    CHECK_EQ(kernel::equeue_delete_event(eq, kernel::kEvfiltDisplay, 6), enoent);
+    CHECK_EQ(kernel::equeue_trigger_event(eq, kernel::kEvfiltDisplay, 6, 0), enoent);
+    CHECK_EQ(kernel::sceKernelDeleteEqueue(eq), PS4_OK);
+    const int32_t ebadf = static_cast<int32_t>(kernel::kSceKernelErrorBase | kernel::kEBADF);
+    CHECK_EQ(kernel::equeue_add_event(eq, kernel::kEvfiltDisplay, 5, nullptr, nullptr), ebadf);
+}
+
 TEST_CASE(sceKernelCreateEventFlag_wait_set_clear_poll) {
     const int32_t esrch = static_cast<int32_t>(0x80020003u), ebusy = static_cast<int32_t>(0x80020010u),
                   einval = static_cast<int32_t>(0x80020016u), etimedout = static_cast<int32_t>(0x8002003Cu),
@@ -1178,6 +1731,40 @@ TEST_CASE(sceKernelLoadStartModule_returns_the_linked_copy) {
     CHECK_THROWS_WITH(kernel::sceKernelLoadStartModule("/app0/dlcldr.prx", 0, nullptr, 0, nullptr, &res),
                       "not modelled");
     rtk::set_linked_modules(nullptr, 0);
+}
+
+namespace {
+int32_t PS4_SYSV_ABI fake_atexit_count(int32_t module_handle) { return module_handle * 10; }
+}  // namespace
+
+TEST_CASE(_sceKernelSetThreadAtexitCount_records_the_count_routine) {
+    CHECK_EQ(kernel::pending_thread_atexits(2), 0);  // nothing registered
+    kernel::set_thread_atexit_count(&fake_atexit_count);
+    CHECK_EQ(kernel::pending_thread_atexits(3), 30);
+    kernel::set_thread_atexit_count(nullptr);
+    CHECK_EQ(kernel::pending_thread_atexits(3), 0);
+    const ps4::NidEntry* e = find_entry("_sceKernelSetThreadAtexitCount");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("pB-yGZ2nQ9o"));
+}
+
+namespace {
+std::atomic<int32_t> g_reported_module{0};
+void PS4_SYSV_ABI fake_atexit_report(int32_t module_handle) { g_reported_module = module_handle; }
+}  // namespace
+
+TEST_CASE(_sceKernelSetThreadAtexitReport_records_the_report_routine) {
+    kernel::report_thread_atexits(4);  // nothing registered: no call
+    CHECK_EQ(g_reported_module.load(), 0);
+    kernel::set_thread_atexit_report(&fake_atexit_report);
+    kernel::report_thread_atexits(5);
+    CHECK_EQ(g_reported_module.load(), 5);
+    kernel::set_thread_atexit_report(nullptr);
+    kernel::report_thread_atexits(6);
+    CHECK_EQ(g_reported_module.load(), 5);
+    const ps4::NidEntry* e = find_entry("_sceKernelSetThreadAtexitReport");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("WhCc1w3EhSI"));
 }
 
 TEST_CASE(sceKernelCreateSema_wait_signal_poll) {

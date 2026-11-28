@@ -132,6 +132,29 @@ int32_t sceKernelSleep(uint32_t seconds_) {
 }
 uint64_t sceKernelReadTsc() { return __rdtsc(); }
 
+namespace {
+/// The console clock is UTC: no offset, no DST.
+void utc_zone(KernelTimezoneInfo* tz, int32_t* dst_sec) {
+    if (tz != nullptr) *tz = KernelTimezoneInfo{};
+    if (dst_sec != nullptr) *dst_sec = 0;
+}
+}  // namespace
+
+int32_t sceKernelConvertUtcToLocaltime(int64_t utc, int64_t* local, KernelTimezoneInfo* tz, int32_t* dst_sec) {
+    if (local == nullptr) return sce(kEINVAL);
+    *local = utc;
+    utc_zone(tz, dst_sec);
+    return PS4_OK;
+}
+
+int32_t sceKernelConvertLocaltimeToUtc(int64_t local, int32_t /*is_dst*/, int64_t* utc, KernelTimezoneInfo* tz,
+                                       int32_t* dst_sec) {
+    if (utc == nullptr) return sce(kEINVAL);
+    *utc = local;
+    utc_zone(tz, dst_sec);
+    return PS4_OK;
+}
+
 }  // namespace ps4::libkernel
 
 // ---- Guest entry points -------------------------------------------------------------------------
@@ -163,6 +186,20 @@ PS4_API int32_t PS4_SYSV_ABI ps4_gettimeofday(k::KernelTimeval* tv, k::KernelTim
     return ps4::guest_call<&k::gettimeofday>("gettimeofday", tv, tz);
 }
 PS4_REGISTER_NID("n88vx3C5nW8", "gettimeofday", ps4_gettimeofday);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelConvertUtcToLocaltime(int64_t utc, int64_t* local, k::KernelTimezoneInfo* tz,
+                                                            int32_t* dst_sec) {
+    return ps4::guest_call<&k::sceKernelConvertUtcToLocaltime>("sceKernelConvertUtcToLocaltime", utc, local, tz,
+                                                               dst_sec);
+}
+PS4_REGISTER_NID("-o5uEDpN+oY", "sceKernelConvertUtcToLocaltime", sceKernelConvertUtcToLocaltime);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc(int64_t local, int32_t is_dst, int64_t* utc,
+                                                            k::KernelTimezoneInfo* tz, int32_t* dst_sec) {
+    return ps4::guest_call<&k::sceKernelConvertLocaltimeToUtc>("sceKernelConvertLocaltimeToUtc", local, is_dst, utc,
+                                                               tz, dst_sec);
+}
+PS4_REGISTER_NID("0NTHN1NKONI", "sceKernelConvertLocaltimeToUtc", sceKernelConvertLocaltimeToUtc);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelGettimeofday(k::KernelTimeval* tv) {
     return ps4::guest_call<&k::sceKernelGettimeofday>("sceKernelGettimeofday", tv);

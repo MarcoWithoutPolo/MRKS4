@@ -46,6 +46,24 @@ PS4_API int32_t sceNpSetContentRestriction(const ContentRestriction* restriction
 /// The default age rating recorded (-1 before).
 PS4_API int32_t content_default_age();
 
+/// The local user has no PSN account (owner decision; docs/np_offline.md lists the error codes
+/// and their source).
+inline constexpr int32_t kErrorInvalidArgument = static_cast<int32_t>(0x80550003u);  // SCE_NP_ERROR_INVALID_ARGUMENT
+inline constexpr int32_t kErrorUserNotFound = static_cast<int32_t>(0x80550007u);     // SCE_NP_ERROR_USER_NOT_FOUND
+inline constexpr int32_t kErrorNotSignedUp = static_cast<int32_t>(0x8055000Au);      // SCE_NP_ERROR_NOT_SIGNED_UP
+
+/// SceNpOnlineId: the PSN user name (up to 16 characters), its terminator, padding.
+struct NpOnlineId {
+    char data[16];
+    char term;
+    uint8_t reserved[3];
+};
+static_assert(sizeof(NpOnlineId) == 20);
+/// The local user has no PSN account, so there is no online ID: kErrorNotSignedUp for the
+/// logged-in user, kErrorUserNotFound for any other id, kErrorInvalidArgument for a NULL
+/// output. The output is never written.
+PS4_API int32_t sceNpGetOnlineId(int32_t user_id, NpOnlineId* online_id);
+
 /// SceNpState: titles treat kStateSignedIn as "online".
 inline constexpr int32_t kStateUnknown = 0, kStateSignedOut = 1, kStateSignedIn = 2;
 /// PSN sign-in state of a user: always kStateSignedOut (relinked titles are offline). Throws

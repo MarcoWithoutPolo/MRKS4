@@ -96,29 +96,32 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | Library | Implemented NIDs | Progress |
 |---|---:|---|
 | [libc](docs/debt/libc.md) | 8 / 2092 | `█░░░░░░░░░░░░░░░░░░░` 0.4% |
-| [libkernel](docs/debt/libkernel.md) | 128 / 427 | `██████░░░░░░░░░░░░░░` 30.0% |
-| [libSceAjm](docs/debt/libSceAjm.md) | 6 / 15 | `████████░░░░░░░░░░░░` 40.0% |
-| [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 1 / 14 | `█░░░░░░░░░░░░░░░░░░░` 7.1% |
-| [libSceAudioOut](docs/debt/libSceAudioOut.md) | 6 / 8 | `███████████████░░░░░` 75.0% |
+| [libkernel](docs/debt/libkernel.md) | 157 / 464 | `███████░░░░░░░░░░░░░` 33.8% |
+| [libSceAjm](docs/debt/libSceAjm.md) | 6 / 16 | `████████░░░░░░░░░░░░` 37.5% |
+| [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 1 / 17 | `█░░░░░░░░░░░░░░░░░░░` 5.9% |
+| [libSceAudioOut](docs/debt/libSceAudioOut.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceCommonDialog](docs/debt/libSceCommonDialog.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceDiscMap](docs/debt/libSceDiscMap.md) | 2 / 2 | `████████████████████` 100.0% |
+| [libSceFiber](docs/debt/libSceFiber.md) | 6 / 15 | `████████░░░░░░░░░░░░` 40.0% |
 | [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 21 / 95 | `████░░░░░░░░░░░░░░░░` 22.1% |
-| [libSceHttp](docs/debt/libSceHttp.md) | 8 / 83 | `██░░░░░░░░░░░░░░░░░░` 9.6% |
-| [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 1 | `████████████████████` 100.0% |
-| [libSceNet](docs/debt/libSceNet.md) | 4 / 63 | `█░░░░░░░░░░░░░░░░░░░` 6.3% |
-| [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 10 | `██████████████░░░░░░` 70.0% |
-| [libSceNpManager](docs/debt/libSceNpManager.md) | 6 / 40 | `███░░░░░░░░░░░░░░░░░` 15.0% |
-| [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 14 | `██████████░░░░░░░░░░` 50.0% |
-| [libScePad](docs/debt/libScePad.md) | 13 / 13 | `████████████████████` 100.0% |
-| [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 14 | `██████████████░░░░░░` 71.4% |
-| [libSceSaveData](docs/debt/libSceSaveData.md) | 8 / 13 | `████████████░░░░░░░░` 61.5% |
+| [libSceHttp](docs/debt/libSceHttp.md) | 10 / 83 | `██░░░░░░░░░░░░░░░░░░` 12.0% |
+| [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
+| [libSceNet](docs/debt/libSceNet.md) | 4 / 64 | `█░░░░░░░░░░░░░░░░░░░` 6.2% |
+| [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
+| [libSceNpManager](docs/debt/libSceNpManager.md) | 7 / 46 | `███░░░░░░░░░░░░░░░░░` 15.2% |
+| [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 16 | `█████████░░░░░░░░░░░` 43.8% |
+| [libSceNpTus](docs/debt/libSceNpTus.md) | 2 / 89 | `█░░░░░░░░░░░░░░░░░░░` 2.2% |
+| [libScePad](docs/debt/libScePad.md) | 13 / 14 | `███████████████████░` 92.9% |
+| [libScePlayGo](docs/debt/libScePlayGo.md) | 12 / 14 | `█████████████████░░░` 85.7% |
+| [libSceSaveData](docs/debt/libSceSaveData.md) | 8 / 18 | `█████████░░░░░░░░░░░` 44.4% |
+| [libSceShareUtility](docs/debt/libSceShareUtility.md) | 3 / 4 | `███████████████░░░░░` 75.0% |
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
-| [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 3 | `█████████████░░░░░░░` 66.7% |
-| [libSceSystemService](docs/debt/libSceSystemService.md) | 5 / 12 | `████████░░░░░░░░░░░░` 41.7% |
-| [libSceUserService](docs/debt/libSceUserService.md) | 5 / 7 | `██████████████░░░░░░` 71.4% |
+| [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 5 | `████████░░░░░░░░░░░░` 40.0% |
+| [libSceSystemService](docs/debt/libSceSystemService.md) | 6 / 13 | `█████████░░░░░░░░░░░` 46.2% |
+| [libSceUserService](docs/debt/libSceUserService.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
-| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 11 / 35 | `██████░░░░░░░░░░░░░░` 31.4% |
-| **All libraries** | **268 / 2985** | `██░░░░░░░░░░░░░░░░░░` 9.0% |
+| [libSceVideoOut](docs/debt/libSceVideoOut.md) | 13 / 36 | `███████░░░░░░░░░░░░░` 36.1% |
+| **All libraries** | **317 / 3160** | `██░░░░░░░░░░░░░░░░░░` 10.0% |
 <!-- library-progress:end -->
 
 ## Build

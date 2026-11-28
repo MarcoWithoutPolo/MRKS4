@@ -7,9 +7,6 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_sceVideoOutAddFlipEvent() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutAddFlipEvent", "HXzjK9yI30k"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutAddFlipEvent() { return ::ps4::guest_call<&impl_sceVideoOutAddFlipEvent>("sceVideoOutAddFlipEvent"); }
-PS4_REGISTER_STUB("HXzjK9yI30k", "sceVideoOutAddFlipEvent", sceVideoOutAddFlipEvent);
 namespace { int64_t impl_sceVideoOutAddVblankEvent() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutAddVblankEvent", "Xru92wHJRmg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutAddVblankEvent() { return ::ps4::guest_call<&impl_sceVideoOutAddVblankEvent>("sceVideoOutAddVblankEvent"); }
 PS4_REGISTER_STUB("Xru92wHJRmg", "sceVideoOutAddVblankEvent", sceVideoOutAddVblankEvent);
@@ -37,9 +34,6 @@ PS4_REGISTER_STUB("N17AK88NdD0", "sceVideoOutCursorSetPosition", sceVideoOutCurs
 namespace { int64_t impl_sceVideoOutCursorSetPositionStereo() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutCursorSetPositionStereo", "735GfVO9v2s"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutCursorSetPositionStereo() { return ::ps4::guest_call<&impl_sceVideoOutCursorSetPositionStereo>("sceVideoOutCursorSetPositionStereo"); }
 PS4_REGISTER_STUB("735GfVO9v2s", "sceVideoOutCursorSetPositionStereo", sceVideoOutCursorSetPositionStereo);
-namespace { int64_t impl_sceVideoOutDeleteFlipEvent() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutDeleteFlipEvent", "-Ozn0F1AFRg"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutDeleteFlipEvent() { return ::ps4::guest_call<&impl_sceVideoOutDeleteFlipEvent>("sceVideoOutDeleteFlipEvent"); }
-PS4_REGISTER_STUB("-Ozn0F1AFRg", "sceVideoOutDeleteFlipEvent", sceVideoOutDeleteFlipEvent);
 namespace { int64_t impl_sceVideoOutDeleteVblankEvent() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutDeleteVblankEvent", "oNOQn3knW6s"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutDeleteVblankEvent() { return ::ps4::guest_call<&impl_sceVideoOutDeleteVblankEvent>("sceVideoOutDeleteVblankEvent"); }
 PS4_REGISTER_STUB("oNOQn3knW6s", "sceVideoOutDeleteVblankEvent", sceVideoOutDeleteVblankEvent);
@@ -67,6 +61,9 @@ PS4_REGISTER_STUB("lCTCOogRbk0", "sceVideoOutRegisterStereoBuffers", sceVideoOut
 namespace { int64_t impl_sceVideoOutSetWindowModeMargins() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutSetWindowModeMargins", "MTxxrOCeSig"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutSetWindowModeMargins() { return ::ps4::guest_call<&impl_sceVideoOutSetWindowModeMargins>("sceVideoOutSetWindowModeMargins"); }
 PS4_REGISTER_STUB("MTxxrOCeSig", "sceVideoOutSetWindowModeMargins", sceVideoOutSetWindowModeMargins);
+namespace { int64_t impl_sceVideoOutSubmitChangeBufferAttribute() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutSubmitChangeBufferAttribute", "IOdgHlCGU-k"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutSubmitChangeBufferAttribute() { return ::ps4::guest_call<&impl_sceVideoOutSubmitChangeBufferAttribute>("sceVideoOutSubmitChangeBufferAttribute"); }
+PS4_REGISTER_STUB("IOdgHlCGU-k", "sceVideoOutSubmitChangeBufferAttribute", sceVideoOutSubmitChangeBufferAttribute);
 namespace { int64_t impl_sceVideoOutSysAddVblankEvent() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutSysAddVblankEvent", "Ek+VR4lcJQI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutSysAddVblankEvent() { return ::ps4::guest_call<&impl_sceVideoOutSysAddVblankEvent>("sceVideoOutSysAddVblankEvent"); }
 PS4_REGISTER_STUB("Ek+VR4lcJQI", "sceVideoOutSysAddVblankEvent", sceVideoOutSysAddVblankEvent);

@@ -69,6 +69,21 @@ PS4_API int32_t sceSystemServiceGetStatus(SystemServiceStatus* status);
 PS4_API int32_t sceSystemServiceHideSplashScreen();
 PS4_API bool splash_hidden();
 
+/// The HDR tone-mapping calibration of the display: three luminance values in nits (12 bytes;
+/// the order of the two peak values is not documented in our references, so they are kept
+/// equal). The window is an SDR output and nobody calibrates it, so the answer is the
+/// uncalibrated profile: 250 nits peak, 0 nits black (the values God of War itself assumes
+/// when no calibration is available). Throws for a NULL output.
+struct HdrToneMapLuminance {
+    float peak_a;
+    float peak_b;
+    float min;
+};
+static_assert(sizeof(HdrToneMapLuminance) == 12);
+inline constexpr float kUncalibratedPeakNits = 250.0f;
+inline constexpr float kUncalibratedMinNits = 0.0f;
+PS4_API int32_t sceSystemServiceGetHdrToneMapLuminance(HdrToneMapLuminance* luminance);
+
 }  // namespace ps4::libSceSystemService
 
 PS4_DECLARE_NID_TABLE(libSceSystemService);

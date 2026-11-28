@@ -10,6 +10,9 @@
 namespace { int64_t impl_sceNpTrophyAbortHandle() { PS4_UNIMPLEMENTED("libSceNpTrophy", "sceNpTrophyAbortHandle", "aTnHs7W-9Uk"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTrophyAbortHandle() { return ::ps4::guest_call<&impl_sceNpTrophyAbortHandle>("sceNpTrophyAbortHandle"); }
 PS4_REGISTER_STUB("aTnHs7W-9Uk", "sceNpTrophyAbortHandle", sceNpTrophyAbortHandle);
+namespace { int64_t impl_sceNpTrophyCaptureScreenshot() { PS4_UNIMPLEMENTED("libSceNpTrophy", "sceNpTrophyCaptureScreenshot", "cqGkYAN-gRw"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTrophyCaptureScreenshot() { return ::ps4::guest_call<&impl_sceNpTrophyCaptureScreenshot>("sceNpTrophyCaptureScreenshot"); }
+PS4_REGISTER_STUB("cqGkYAN-gRw", "sceNpTrophyCaptureScreenshot", sceNpTrophyCaptureScreenshot);
 namespace { int64_t impl_sceNpTrophyGetGameIcon() { PS4_UNIMPLEMENTED("libSceNpTrophy", "sceNpTrophyGetGameIcon", "HLwz1fRIycA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTrophyGetGameIcon() { return ::ps4::guest_call<&impl_sceNpTrophyGetGameIcon>("sceNpTrophyGetGameIcon"); }
 PS4_REGISTER_STUB("HLwz1fRIycA", "sceNpTrophyGetGameIcon", sceNpTrophyGetGameIcon);
@@ -28,3 +31,6 @@ PS4_REGISTER_STUB("eBL+l6HG9xk", "sceNpTrophyGetTrophyIcon", sceNpTrophyGetTroph
 namespace { int64_t impl_sceNpTrophyGetTrophyInfo() { PS4_UNIMPLEMENTED("libSceNpTrophy", "sceNpTrophyGetTrophyInfo", "qqUVGDgQBm0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTrophyGetTrophyInfo() { return ::ps4::guest_call<&impl_sceNpTrophyGetTrophyInfo>("sceNpTrophyGetTrophyInfo"); }
 PS4_REGISTER_STUB("qqUVGDgQBm0", "sceNpTrophyGetTrophyInfo", sceNpTrophyGetTrophyInfo);
+namespace { int64_t impl_sceNpTrophyShowTrophyList() { PS4_UNIMPLEMENTED("libSceNpTrophy", "sceNpTrophyShowTrophyList", "d9jpdPz5f-8"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTrophyShowTrophyList() { return ::ps4::guest_call<&impl_sceNpTrophyShowTrophyList>("sceNpTrophyShowTrophyList"); }
+PS4_REGISTER_STUB("d9jpdPz5f-8", "sceNpTrophyShowTrophyList", sceNpTrophyShowTrophyList);

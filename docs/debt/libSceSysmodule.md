@@ -5,8 +5,10 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 2/3 -->
+<!-- progress: 2/5 -->
 
+- [ ] `sceSysmoduleGetModuleInfoForUnwind` `4fU5yvOkVG4`
 - [ ] `sceSysmoduleIsLoaded` `fMP5NHUOaMk`
 - [x] `sceSysmoduleLoadModule` `g8cM39EUZ6o`
+- [ ] `sceSysmoduleLoadModuleInternalWithArg` `hHrGoGoNf+s`
 - [x] `sceSysmoduleUnloadModule` `eR2bZFAAU0Q`

@@ -81,6 +81,12 @@ int32_t sceNpGetState(int32_t user_id, int32_t* out) {
     return PS4_OK;
 }
 
+int32_t sceNpGetOnlineId(int32_t user_id, NpOnlineId* online_id) {
+    if (online_id == nullptr) return kErrorInvalidArgument;
+    if (user_id != libSceUserService::kUserId) return kErrorUserNotFound;
+    return kErrorNotSignedUp;  // no PSN account: no online ID
+}
+
 namespace {
 int32_t register_callback(const char* fn, NpCallback callback, void* arg) {
     if (callback == nullptr) throw std::invalid_argument(std::string(fn) + ": null callback");
@@ -129,6 +135,11 @@ PS4_API int32_t PS4_SYSV_ABI sceNpGetState(int32_t user_id, int32_t* out) {
     return ps4::guest_call<&np::sceNpGetState>("sceNpGetState", user_id, out);
 }
 PS4_REGISTER_NID("eQH7nWPcAgc", "sceNpGetState", sceNpGetState);
+
+PS4_API int32_t PS4_SYSV_ABI sceNpGetOnlineId(int32_t user_id, np::NpOnlineId* online_id) {
+    return ps4::guest_call<&np::sceNpGetOnlineId>("sceNpGetOnlineId", user_id, online_id);
+}
+PS4_REGISTER_NID("XDncXQIJUSk", "sceNpGetOnlineId", sceNpGetOnlineId);
 
 PS4_API int32_t PS4_SYSV_ABI sceNpRegisterStateCallbackA(np::NpCallback callback, void* arg) {
     return ps4::guest_call<&np::sceNpRegisterStateCallbackA>("sceNpRegisterStateCallbackA", callback, arg);

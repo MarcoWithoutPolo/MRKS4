@@ -71,4 +71,11 @@ TEST_CASE(sceSystemServiceHideSplashScreen_is_recorded) {
     CHECK(ss::splash_hidden());
 }
 
+TEST_CASE(sceSystemServiceGetHdrToneMapLuminance_is_uncalibrated) {
+    ss::HdrToneMapLuminance l{-1.0f, -1.0f, -1.0f};
+    CHECK_EQ(ss::sceSystemServiceGetHdrToneMapLuminance(&l), PS4_OK);  // sceSystemServiceGetHdrToneMapLuminance
+    CHECK(l.peak_a == 250.0f && l.peak_b == 250.0f && l.min == 0.0f);
+    CHECK_THROWS_WITH(ss::sceSystemServiceGetHdrToneMapLuminance(nullptr), "null output");
+}
+
 int main() { return tf::run_all(); }

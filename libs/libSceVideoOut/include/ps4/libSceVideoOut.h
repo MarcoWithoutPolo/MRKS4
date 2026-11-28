@@ -27,6 +27,8 @@ inline constexpr int32_t kErrorResourceBusy = static_cast<int32_t>(0x80290009u);
 inline constexpr int32_t kErrorInvalidIndex = static_cast<int32_t>(0x8029000Au);
 inline constexpr int32_t kErrorSlotOccupied = static_cast<int32_t>(0x80290010u);
 inline constexpr int32_t kErrorInvalidHandle = static_cast<int32_t>(0x8029000Bu);
+inline constexpr int32_t kErrorInvalidEventQueue = static_cast<int32_t>(0x8029000Cu);
+inline constexpr int32_t kErrorInvalidEvent = static_cast<int32_t>(0x8029000Du);
 inline constexpr int32_t kMainHandle = 1;  // the one port a title can open
 inline constexpr uint32_t kWindowWidth = 1280, kWindowHeight = 720;
 
@@ -43,6 +45,11 @@ PS4_API int32_t sceVideoOutGetDeviceCapabilityInfo_(int32_t handle, void* info, 
 // SCE_VIDEO_OUT_PIXEL_FORMAT_* / TILING_MODE_* / ASPECT_RATIO_* values.
 inline constexpr uint32_t kPixelFormatA8R8G8B8Srgb = 0x80000000u;
 inline constexpr uint32_t kPixelFormatA8B8G8R8Srgb = 0x80002200u;
+/// 10-bit 2:10:10:10 SDR display buffers (the format God of War registers on an SDR display;
+/// the GPU library's flip read-back converts them).
+inline constexpr uint32_t kPixelFormatA2R10G10B10 = 0x88000000u;
+/// HDR (BT.2020 primaries, PQ transfer). Registering it fails loudly: the window is an SDR
+/// display (the device reports no HDR) and the flip read-back does no PQ conversion.
 inline constexpr uint32_t kPixelFormatA2R10G10B10Bt2020Pq = 0x88740000u;
 inline constexpr uint32_t kTilingModeTile = 0, kTilingModeLinear = 1;
 inline constexpr uint32_t kAspectRatio16x9 = 0;
@@ -128,6 +135,16 @@ inline constexpr int32_t kFlipRate60Hz = 0, kFlipRate30Hz = 1, kFlipRate20Hz = 2
 /// Sets the port's flip rate: each flip waits for the vertical blank at least rate + 1 blanks
 /// after the previous flip. kErrorInvalidHandle; other rates return kErrorInvalidValue.
 PS4_API int32_t sceVideoOutSetFlipRate(int32_t handle, int32_t rate);
+
+/// Flip events: every completed flip on the port triggers the event in each queue it was
+/// added to (filter EVFILT_DISPLAY, edge-triggered, data = the flip argument). The event's id
+/// and the packing of its data on the console are not documented in our references, so a
+/// sceKernelWaitEqueue that would report it fails loudly (libkernel equeue_add_event) instead
+/// of handing the title made-up values; titles that only add the event (God of War) run.
+/// Adding it to the same queue again keeps one event (new udata). Errors: kErrorInvalidHandle,
+/// kErrorInvalidEventQueue (not a live queue), kErrorInvalidEvent (delete: not added).
+PS4_API int32_t sceVideoOutAddFlipEvent(void* equeue, int32_t handle, void* udata);
+PS4_API int32_t sceVideoOutDeleteFlipEvent(void* equeue, int32_t handle);
 
 /// The GPU side of a flip (libSceGnmDriver's SubmitAndFlip). queue_flip runs when the title
 /// submits and checks the request: kErrorInvalidHandle; a slot without a registered buffer

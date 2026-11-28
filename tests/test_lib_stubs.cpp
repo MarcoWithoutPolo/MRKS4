@@ -42,12 +42,13 @@ TEST_CASE(video_out_stubs_fail_loudly) {
                       "UNIMPLEMENTED: libSceVideoOut::sceVideoOutSubmitFlip (U46NwOiJpys)");
     std::size_t n = 0;
     const auto* t = ps4_libSceVideoOut_nid_table(&n);
-    check_all_stubs(t, n, 35, "sceVideoOutSubmitFlip", "U46NwOiJpys", {"sceVideoOutOpen", "sceVideoOutClose", "sceVideoOutGetDeviceCapabilityInfo_",
+    check_all_stubs(t, n, 36, "sceVideoOutSubmitFlip", "U46NwOiJpys", {"sceVideoOutOpen", "sceVideoOutClose", "sceVideoOutGetDeviceCapabilityInfo_",
                                                                      "sceVideoOutSetBufferAttribute",
                                                                      "sceVideoOutRegisterBuffers", "sceVideoOutModeSetAny_",
                                                                      "sceVideoOutColorSettingsSetGamma_", "sceVideoOutAdjustColor_",
                                                                      "sceVideoOutIsFlipPending", "sceVideoOutSetFlipRate",
-                                                                     "sceVideoOutConfigureOutputMode_"});
+                                                                     "sceVideoOutConfigureOutputMode_",
+                                                                     "sceVideoOutAddFlipEvent", "sceVideoOutDeleteFlipEvent"});
 }
 
 TEST_CASE(gnm_driver_stubs_fail_loudly) {
@@ -68,15 +69,16 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
 TEST_CASE(audio_out_stubs_fail_loudly) {
     std::size_t n = 0;
     const auto* t = ps4_libSceAudioOut_nid_table(&n);
-    check_all_stubs(t, n, 8, "sceAudioOutOutput", "QOQtbeDqsT4",
+    check_all_stubs(t, n, 9, "sceAudioOutOutput", "QOQtbeDqsT4",
                     {"sceAudioOutInit", "sceAudioOutOpen", "sceAudioOutSetVolume", "sceAudioOutOutput",
                      "sceAudioOutOutputs", "sceAudioOutClose"});
 }
 
-TEST_CASE(pad_functions_are_all_implemented) {
+TEST_CASE(pad_nid_table_lists_implemented_and_stubbed_functions) {
     std::size_t n = 0;
     const auto* t = ps4_libScePad_nid_table(&n);
-    check_all_stubs(t, n, 13, "scePadReadState", "YndgXqQVV7c",
+    // 13 NIDs from the reference database plus scePadGetHandle from docs/nids_extra.csv (a stub).
+    check_all_stubs(t, n, 14, "scePadReadState", "YndgXqQVV7c",
                     {"scePadInit", "scePadOpen", "scePadClose", "scePadSetLightBar", "scePadReadState", "scePadSetVibration",
                      "scePadGetControllerInformation", "scePadRead", "scePadResetLightBar", "scePadResetOrientation",
                      "scePadSetAngularVelocityDeadbandState", "scePadSetMotionSensorState", "scePadSetTiltCorrectionState"});

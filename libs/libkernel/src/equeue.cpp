@@ -1,10 +1,11 @@
 // libkernel: event queues (sceKernelCreateEqueue / WaitEqueue) and user events.
 //
-// An event queue is FreeBSD's kqueue as the PS4 exposes it. Only user events (EVFILT_USER)
-// are modelled: a thread adds an event with an id, triggers it with a user-data pointer, and
-// a waiter receives it. Events added with sceKernelAddUserEvent are level-triggered: once
-// triggered they are reported by every wait until they are deleted. sce functions return
-// 0x80020000 | errno.
+// An event queue is FreeBSD's kqueue as the PS4 exposes it. User events (EVFILT_USER): a
+// thread adds an event with an id, triggers it with a user-data pointer, and a waiter
+// receives it. Events added with sceKernelAddUserEvent are level-triggered: once triggered
+// they are reported by every wait until they are deleted. Native libraries post their own
+// events (equeue_add_event: flips from libSceVideoOut, ...); those are edge-triggered.
+// sce functions return 0x80020000 | errno.
 
 #include <algorithm>
 #include <chrono>
@@ -29,6 +30,14 @@ struct KernelEqueue {
     std::mutex lock;
     std::condition_variable changed;
     std::map<int32_t, UserEvent> user_events;
+    struct PostedEvent {
+        bool triggered = false;
+        void* udata = nullptr;
+        int64_t data = 0;
+        uint64_t order = 0;
+        std::string unreportable;  // non-empty: reporting it throws this text
+    };
+    std::map<std::pair<int16_t, uint64_t>, PostedEvent> posted_events;  // (filter, ident)
     uint64_t next_order = 0;
     bool deleted = false;
 };
@@ -115,8 +124,11 @@ int32_t sceKernelWaitEqueue(KernelEqueue* eq, KernelEvent* events, int32_t num, 
     }
     std::unique_lock<std::mutex> guard(queue->lock);
     auto ready = [&] {
-        return queue->deleted || std::any_of(queue->user_events.begin(), queue->user_events.end(),
-                                             [](const auto& e) { return e.second.triggered; });
+        return queue->deleted ||
+               std::any_of(queue->user_events.begin(), queue->user_events.end(),
+                           [](const auto& e) { return e.second.triggered; }) ||
+               std::any_of(queue->posted_events.begin(), queue->posted_events.end(),
+                           [](const auto& e) { return e.second.triggered; });
     };
     if (timeout_us == nullptr) {
         queue->changed.wait(guard, ready);
@@ -126,20 +138,70 @@ int32_t sceKernelWaitEqueue(KernelEqueue* eq, KernelEvent* events, int32_t num, 
     }
     if (queue->deleted) return sce(kEBADF);
 
-    std::vector<std::pair<uint64_t, int32_t>> fired;  // (trigger order, id)
+    struct Fired {
+        uint64_t order;
+        bool user;
+        int32_t id;                        // user event
+        std::pair<int16_t, uint64_t> key;  // posted event
+    };
+    std::vector<Fired> fired;
     for (const auto& [id, e] : queue->user_events) {
-        if (e.triggered) fired.emplace_back(e.order, id);
+        if (e.triggered) fired.push_back({e.order, true, id, {}});
     }
-    std::sort(fired.begin(), fired.end());
+    for (const auto& [key, e] : queue->posted_events) {
+        if (e.triggered) fired.push_back({e.order, false, 0, key});
+    }
+    std::sort(fired.begin(), fired.end(), [](const Fired& a, const Fired& b) { return a.order < b.order; });
     const auto n = std::min<std::size_t>(fired.size(), static_cast<std::size_t>(num));
     for (std::size_t i = 0; i < n; ++i) {
-        const auto& e = queue->user_events.at(fired[i].second);
         events[i] = KernelEvent{};
-        events[i].ident = static_cast<uint64_t>(static_cast<uint32_t>(fired[i].second));
-        events[i].filter = kEvfiltUser;
+        if (fired[i].user) {
+            const auto& e = queue->user_events.at(fired[i].id);
+            events[i].ident = static_cast<uint64_t>(static_cast<uint32_t>(fired[i].id));
+            events[i].filter = kEvfiltUser;
+            events[i].udata = e.udata;
+            continue;
+        }
+        auto& e = queue->posted_events.at(fired[i].key);
+        if (!e.unreportable.empty()) throw std::runtime_error("sceKernelWaitEqueue: " + e.unreportable);
+        events[i].ident = fired[i].key.second;
+        events[i].filter = fired[i].key.first;
+        events[i].data = e.data;
         events[i].udata = e.udata;
+        e.triggered = false;  // edge-triggered (EV_CLEAR)
     }
     *out = static_cast<int32_t>(n);
+    return PS4_OK;
+}
+
+int32_t equeue_add_event(KernelEqueue* eq, int16_t filter, uint64_t ident, void* udata, const char* unreportable) {
+    const auto queue = find_queue(eq);
+    if (queue == nullptr) return sce(kEBADF);
+    const std::lock_guard<std::mutex> guard(queue->lock);
+    auto& e = queue->posted_events[{filter, ident}];
+    e.udata = udata;
+    e.unreportable = unreportable != nullptr ? unreportable : "";
+    return PS4_OK;
+}
+
+int32_t equeue_trigger_event(KernelEqueue* eq, int16_t filter, uint64_t ident, int64_t data) {
+    const auto queue = find_queue(eq);
+    if (queue == nullptr) return sce(kEBADF);
+    const std::lock_guard<std::mutex> guard(queue->lock);
+    const auto it = queue->posted_events.find({filter, ident});
+    if (it == queue->posted_events.end()) return sce(kENOENT);
+    if (!it->second.triggered) it->second.order = queue->next_order++;
+    it->second.triggered = true;
+    it->second.data = data;
+    queue->changed.notify_all();
+    return PS4_OK;
+}
+
+int32_t equeue_delete_event(KernelEqueue* eq, int16_t filter, uint64_t ident) {
+    const auto queue = find_queue(eq);
+    if (queue == nullptr) return sce(kEBADF);
+    const std::lock_guard<std::mutex> guard(queue->lock);
+    if (queue->posted_events.erase({filter, ident}) == 0) return sce(kENOENT);
     return PS4_OK;
 }
 

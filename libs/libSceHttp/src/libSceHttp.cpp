@@ -27,6 +27,8 @@ struct Template {
     int32_t version = 0;
     bool auto_proxy = false;
     uint32_t connect_timeout_us = 0, send_timeout_us = 0, recv_timeout_us = 0;
+    uint32_t resolve_timeout_us = 0;
+    int32_t resolve_retry = 0;
 };
 
 std::mutex g_lock;
@@ -115,6 +117,19 @@ int32_t sceHttpSetRecvTimeOut(int32_t id, uint32_t usec) {
     return PS4_OK;
 }
 
+int32_t sceHttpSetResolveTimeOut(int32_t id, uint32_t usec) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    template_of("sceHttpSetResolveTimeOut", id).resolve_timeout_us = usec;
+    return PS4_OK;
+}
+
+int32_t sceHttpSetResolveRetry(int32_t id, int32_t retry) {
+    if (retry < 0) throw std::invalid_argument("sceHttpSetResolveRetry: negative retry count");
+    const std::lock_guard<std::mutex> guard(g_lock);
+    template_of("sceHttpSetResolveRetry", id).resolve_retry = retry;
+    return PS4_OK;
+}
+
 int32_t sceHttpsLoadCert(int32_t context, int32_t ca_count, const SslData* const* ca_list, const SslData* cert,
                          const SslData* private_key) {
     if (cert != nullptr || private_key != nullptr) {
@@ -142,7 +157,7 @@ TemplateInfo template_info(int32_t id) {
     const std::lock_guard<std::mutex> guard(g_lock);
     const Template& t = template_of("template_info", id);
     return TemplateInfo{t.context, t.user_agent, t.version, t.auto_proxy, t.connect_timeout_us, t.send_timeout_us,
-                        t.recv_timeout_us};
+                        t.recv_timeout_us, t.resolve_timeout_us, t.resolve_retry};
 }
 
 int32_t ca_certificates(int32_t context) {
@@ -177,6 +192,16 @@ PS4_API int32_t PS4_SYSV_ABI sceHttpDeleteTemplate(int32_t id) {
     return ps4::guest_call<&http::sceHttpDeleteTemplate>("sceHttpDeleteTemplate", id);
 }
 PS4_REGISTER_NID("4I8vEpuEhZ8", "sceHttpDeleteTemplate", sceHttpDeleteTemplate);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpSetResolveTimeOut(int32_t id, uint32_t usec) {
+    return ps4::guest_call<&http::sceHttpSetResolveTimeOut>("sceHttpSetResolveTimeOut", id, usec);
+}
+PS4_REGISTER_NID("Tc-hAYDKtQc", "sceHttpSetResolveTimeOut", sceHttpSetResolveTimeOut);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpSetResolveRetry(int32_t id, int32_t retry) {
+    return ps4::guest_call<&http::sceHttpSetResolveRetry>("sceHttpSetResolveRetry", id, retry);
+}
+PS4_REGISTER_NID("K1d1LqZRQHQ", "sceHttpSetResolveRetry", sceHttpSetResolveRetry);
 
 PS4_API int32_t PS4_SYSV_ABI sceHttpSetConnectTimeOut(int32_t id, uint32_t usec) {
     return ps4::guest_call<&http::sceHttpSetConnectTimeOut>("sceHttpSetConnectTimeOut", id, usec);

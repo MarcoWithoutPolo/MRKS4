@@ -77,6 +77,10 @@ struct PthreadCond {
     std::string name;
 };
 
+struct PthreadRwlockattr {
+    int32_t type = 0;  // recorded only (see pthread_rwlockattr_settype_np)
+};
+
 struct PthreadRwlock {
     std::shared_mutex lock;
     std::mutex state;  // guards writer
@@ -147,6 +151,8 @@ void run_key_destructors() {
 }
 
 // ---- thread lifetime ------------------------------------------------------------------------
+std::atomic<GuestThreadDtors> g_thread_dtors{nullptr};  // _sceKernelSetThreadDtors
+
 void close_handle(PthreadThread* t) {
 #if defined(_WIN32)
     if (t->handle != nullptr) CloseHandle(t->handle);
@@ -158,6 +164,7 @@ void close_handle(PthreadThread* t) {
 
 /// Records the result and releases the thread object if nobody will join it.
 void finish(PthreadThread* t, void* result) {
+    if (const GuestThreadDtors dtors = g_thread_dtors.load()) dtors();  // thread_local objects first
     run_key_destructors();
     bool free_now = false;
     {
@@ -341,6 +348,9 @@ int32_t pthread_detach(ScePthread thread) {
 }
 
 ScePthread pthread_self() { return current(); }
+
+void set_thread_dtors(GuestThreadDtors dtors) { g_thread_dtors.store(dtors); }
+GuestThreadDtors thread_dtors() { return g_thread_dtors.load(); }
 
 void pthread_exit(void* value) {
     PthreadThread* t = current();
@@ -526,7 +536,28 @@ int32_t pthread_once(ScePthreadOnce* once, GuestOnceRoutine routine) {
 }
 
 // ---- rwlocks ------------------------------------------------------------------------------------
-int32_t pthread_rwlock_init(ScePthreadRwlock* rw, const ScePthreadRwlockattr* /*attr: not modelled*/,
+int32_t pthread_rwlockattr_init(ScePthreadRwlockattr* attr) {
+    if (attr == nullptr) return kEINVAL;
+    *attr = new PthreadRwlockattr;
+    return 0;
+}
+int32_t pthread_rwlockattr_destroy(ScePthreadRwlockattr* attr) {
+    if (attr == nullptr || *attr == nullptr) return kEINVAL;
+    delete *attr;
+    *attr = nullptr;
+    return 0;
+}
+int32_t pthread_rwlockattr_settype_np(ScePthreadRwlockattr* attr, int32_t type) {
+    if (attr == nullptr || *attr == nullptr) return kEINVAL;
+    (*attr)->type = type;
+    return 0;
+}
+int32_t pthread_rwlockattr_gettype_np(const ScePthreadRwlockattr* attr, int32_t* type) {
+    if (attr == nullptr || *attr == nullptr || type == nullptr) return kEINVAL;
+    *type = (*attr)->type;
+    return 0;
+}
+int32_t pthread_rwlock_init(ScePthreadRwlock* rw, const ScePthreadRwlockattr* /*attr: type not applied*/,
                             const char* name) {
     if (rw == nullptr) return kEINVAL;
     auto* r = new PthreadRwlock;
@@ -646,6 +677,11 @@ int32_t scePthreadKeyDelete(ScePthreadKey key) { return sce_error(pthread_key_de
 void* scePthreadGetspecific(ScePthreadKey key) { return pthread_getspecific(key); }
 int32_t scePthreadSetspecific(ScePthreadKey key, const void* v) { return sce_error(pthread_setspecific(key, v)); }
 int32_t scePthreadOnce(ScePthreadOnce* once, GuestOnceRoutine r) { return sce_error(pthread_once(once, r)); }
+int32_t scePthreadRwlockattrInit(ScePthreadRwlockattr* a) { return sce_error(pthread_rwlockattr_init(a)); }
+int32_t scePthreadRwlockattrDestroy(ScePthreadRwlockattr* a) { return sce_error(pthread_rwlockattr_destroy(a)); }
+int32_t scePthreadRwlockattrSettype(ScePthreadRwlockattr* a, int32_t t) {
+    return sce_error(pthread_rwlockattr_settype_np(a, t));
+}
 int32_t scePthreadRwlockInit(ScePthreadRwlock* r, const ScePthreadRwlockattr* a, const char* n) {
     return sce_error(pthread_rwlock_init(r, a, n));
 }
@@ -828,6 +864,21 @@ PS4_API int32_t PS4_SYSV_ABI scePthreadOnce(k::ScePthreadOnce* once, k::GuestOnc
 }
 PS4_REGISTER_NID("14bOACANTBo", "scePthreadOnce", scePthreadOnce);
 
+PS4_API int32_t PS4_SYSV_ABI scePthreadRwlockattrInit(k::ScePthreadRwlockattr* a) {
+    return ps4::guest_call<&k::scePthreadRwlockattrInit>("scePthreadRwlockattrInit", a);
+}
+PS4_REGISTER_NID("yOfGg-I1ZII", "scePthreadRwlockattrInit", scePthreadRwlockattrInit);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadRwlockattrDestroy(k::ScePthreadRwlockattr* a) {
+    return ps4::guest_call<&k::scePthreadRwlockattrDestroy>("scePthreadRwlockattrDestroy", a);
+}
+PS4_REGISTER_NID("i2ifZ3fS2fo", "scePthreadRwlockattrDestroy", scePthreadRwlockattrDestroy);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadRwlockattrSettype(k::ScePthreadRwlockattr* a, int32_t t) {
+    return ps4::guest_call<&k::scePthreadRwlockattrSettype>("scePthreadRwlockattrSettype", a, t);
+}
+PS4_REGISTER_NID("h-OifiouBd8", "scePthreadRwlockattrSettype", scePthreadRwlockattrSettype);
+
 PS4_API int32_t PS4_SYSV_ABI scePthreadRwlockInit(k::ScePthreadRwlock* r, const k::ScePthreadRwlockattr* a,
                                                   const char* n) {
     return ps4::guest_call<&k::scePthreadRwlockInit>("scePthreadRwlockInit", r, a, n);
@@ -885,6 +936,36 @@ PS4_API int32_t PS4_SYSV_ABI ps4_pthread_join(k::ScePthread t, void** v) {
     return ps4::guest_call<&k::pthread_join>("pthread_join", t, v);
 }
 PS4_REGISTER_NID("h9CcP3J0oVM", "pthread_join", ps4_pthread_join);
+
+PS4_API void PS4_SYSV_ABI ps4__sceKernelSetThreadDtors(k::GuestThreadDtors dtors) {
+    ps4::guest_call<&k::set_thread_dtors>("_sceKernelSetThreadDtors", dtors);
+}
+PS4_REGISTER_NID("rNhWz+lvOMU", "_sceKernelSetThreadDtors", ps4__sceKernelSetThreadDtors);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_cond_broadcast(k::ScePthreadCond* c) {
+    return ps4::guest_call<&k::pthread_cond_broadcast>("pthread_cond_broadcast", c);
+}
+PS4_REGISTER_NID("mkx2fVhNMsg", "pthread_cond_broadcast", ps4_pthread_cond_broadcast);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_cond_wait(k::ScePthreadCond* c, k::ScePthreadMutex* m) {
+    return ps4::guest_call<&k::pthread_cond_wait>("pthread_cond_wait", c, m);
+}
+PS4_REGISTER_NID("Op8TBGY5KHg", "pthread_cond_wait", ps4_pthread_cond_wait);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_rwlock_rdlock(k::ScePthreadRwlock* r) {
+    return ps4::guest_call<&k::pthread_rwlock_rdlock>("pthread_rwlock_rdlock", r);
+}
+PS4_REGISTER_NID("iGjsr1WAtI0", "pthread_rwlock_rdlock", ps4_pthread_rwlock_rdlock);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_rwlock_wrlock(k::ScePthreadRwlock* r) {
+    return ps4::guest_call<&k::pthread_rwlock_wrlock>("pthread_rwlock_wrlock", r);
+}
+PS4_REGISTER_NID("sIlRvQqsN2Y", "pthread_rwlock_wrlock", ps4_pthread_rwlock_wrlock);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_rwlock_unlock(k::ScePthreadRwlock* r) {
+    return ps4::guest_call<&k::pthread_rwlock_unlock>("pthread_rwlock_unlock", r);
+}
+PS4_REGISTER_NID("EgmLo6EWgso", "pthread_rwlock_unlock", ps4_pthread_rwlock_unlock);
 
 PS4_API k::ScePthread PS4_SYSV_ABI ps4_pthread_self(void) {
     return ps4::guest_call<&k::pthread_self>("pthread_self");

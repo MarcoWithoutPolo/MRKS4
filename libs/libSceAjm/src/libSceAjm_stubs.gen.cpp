@@ -16,6 +16,9 @@ PS4_REGISTER_STUB("WfAiBW8Wcek", "sceAjmBatchErrorDump", sceAjmBatchErrorDump);
 namespace { int64_t impl_sceAjmBatchJobControlBufferRa() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchJobControlBufferRa", "dmDybN--Fn8"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchJobControlBufferRa() { return ::ps4::guest_call<&impl_sceAjmBatchJobControlBufferRa>("sceAjmBatchJobControlBufferRa"); }
 PS4_REGISTER_STUB("dmDybN--Fn8", "sceAjmBatchJobControlBufferRa", sceAjmBatchJobControlBufferRa);
+namespace { int64_t impl_sceAjmBatchJobInlineBuffer() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchJobInlineBuffer", "stlghnic3Jc"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchJobInlineBuffer() { return ::ps4::guest_call<&impl_sceAjmBatchJobInlineBuffer>("sceAjmBatchJobInlineBuffer"); }
+PS4_REGISTER_STUB("stlghnic3Jc", "sceAjmBatchJobInlineBuffer", sceAjmBatchJobInlineBuffer);
 namespace { int64_t impl_sceAjmBatchJobRunBufferRa() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchJobRunBufferRa", "ElslOCpOIns"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchJobRunBufferRa() { return ::ps4::guest_call<&impl_sceAjmBatchJobRunBufferRa>("sceAjmBatchJobRunBufferRa"); }
 PS4_REGISTER_STUB("ElslOCpOIns", "sceAjmBatchJobRunBufferRa", sceAjmBatchJobRunBufferRa);

@@ -5,9 +5,9 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 11/35 -->
+<!-- progress: 13/36 -->
 
-- [ ] `sceVideoOutAddFlipEvent` `HXzjK9yI30k`
+- [x] `sceVideoOutAddFlipEvent` `HXzjK9yI30k`
 - [ ] `sceVideoOutAddVblankEvent` `Xru92wHJRmg`
 - [x] `sceVideoOutAdjustColor_` `pv9CI5VC+R0`
 - [x] `sceVideoOutClose` `uquVH4-Du78`
@@ -21,7 +21,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceVideoOutCursorSetImageAddress` `u-9bhWQApq8`
 - [ ] `sceVideoOutCursorSetPosition` `N17AK88NdD0`
 - [ ] `sceVideoOutCursorSetPositionStereo` `735GfVO9v2s`
-- [ ] `sceVideoOutDeleteFlipEvent` `-Ozn0F1AFRg`
+- [x] `sceVideoOutDeleteFlipEvent` `-Ozn0F1AFRg`
 - [ ] `sceVideoOutDeleteVblankEvent` `oNOQn3knW6s`
 - [x] `sceVideoOutGetDeviceCapabilityInfo_` `kGVLc3htQE8`
 - [ ] `sceVideoOutGetEventCount` `Mt4QHHkxkOc`
@@ -38,6 +38,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceVideoOutSetBufferAttribute` `i6-sR91Wt-4`
 - [x] `sceVideoOutSetFlipRate` `CBiu4mCE1DA`
 - [ ] `sceVideoOutSetWindowModeMargins` `MTxxrOCeSig`
+- [ ] `sceVideoOutSubmitChangeBufferAttribute` `IOdgHlCGU-k`
 - [ ] `sceVideoOutSubmitFlip` `U46NwOiJpys`
 - [ ] `sceVideoOutSysAddVblankEvent` `Ek+VR4lcJQI`
 - [ ] `sceVideoOutUnregisterBuffers` `N5KDtkIjjJ4`

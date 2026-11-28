@@ -51,6 +51,10 @@ TEST_CASE(scePlayGo_reports_a_fully_installed_title) {
     int64_t eta = -1;
     CHECK_EQ(pg::scePlayGoGetEta(handle, ids, 3, &eta), PS4_OK);  // scePlayGoGetEta
     CHECK_EQ(eta, int64_t{0});
+    int32_t speed = -1;
+    CHECK_EQ(pg::scePlayGoGetInstallSpeed(handle, &speed), PS4_OK);  // scePlayGoGetInstallSpeed
+    CHECK_EQ(speed, pg::kInstallSpeedFull);
+    CHECK_THROWS_WITH(pg::scePlayGoGetInstallSpeed(handle, nullptr), "null output");
 
     const pg::ToDo todo[1] = {{7, 0, 0}};
     CHECK_EQ(pg::scePlayGoSetToDoList(handle, todo, 1), PS4_OK);  // scePlayGoSetToDoList
@@ -58,8 +62,14 @@ TEST_CASE(scePlayGo_reports_a_fully_installed_title) {
     uint32_t entries = 99;
     CHECK_EQ(pg::scePlayGoGetToDoList(handle, out, 4, &entries), PS4_OK);  // scePlayGoGetToDoList
     CHECK_EQ(entries, 0u);
+    uint64_t mask = 0;
+    CHECK_EQ(pg::scePlayGoGetLanguageMask(handle, &mask), PS4_OK);  // scePlayGoGetLanguageMask
+    CHECK_EQ(mask, pg::kAllLanguages);  // before any set: every language
     CHECK_EQ(pg::scePlayGoSetLanguageMask(handle, 0x3), PS4_OK);  // scePlayGoSetLanguageMask
     CHECK_EQ(pg::language_mask(), uint64_t{0x3});
+    CHECK_EQ(pg::scePlayGoGetLanguageMask(handle, &mask), PS4_OK);
+    CHECK_EQ(mask, uint64_t{0x3});
+    CHECK_THROWS_WITH(pg::scePlayGoGetLanguageMask(handle, nullptr), "null output");
 
     CHECK_THROWS_WITH(pg::scePlayGoGetLocus(5, ids, 3, loci), "is not open");
     CHECK_EQ(pg::scePlayGoClose(handle), PS4_OK);  // scePlayGoClose
@@ -68,7 +78,8 @@ TEST_CASE(scePlayGo_reports_a_fully_installed_title) {
 
     for (const char* n : {"scePlayGoInitialize", "scePlayGoTerminate", "scePlayGoOpen", "scePlayGoClose",
                           "scePlayGoGetLocus", "scePlayGoGetProgress", "scePlayGoGetEta", "scePlayGoSetToDoList",
-                          "scePlayGoGetToDoList", "scePlayGoSetLanguageMask"}) {
+                          "scePlayGoGetToDoList", "scePlayGoSetLanguageMask", "scePlayGoGetInstallSpeed",
+                          "scePlayGoGetLanguageMask"}) {
         const ps4::NidEntry* e = find_entry(n);
         CHECK(e != nullptr && e->implemented);
     }

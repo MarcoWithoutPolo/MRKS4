@@ -5,17 +5,24 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 128/427 -->
+<!-- progress: 157/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
+- [ ] `__progname` `djxxOmW6-aw`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
 - [ ] `__pthread_cleanup_push_imp` `1xvtUVx1-Sg`
 - [ ] `__stack_chk_fail` `Ou3iL1abvng`
 - [x] `__stack_chk_guard` `f7uOxY9mM1U`
 - [x] `__tls_get_addr` `vNe1w4diLCs`
 - [ ] `_exit` `6Z83sYWFlA8`
+- [ ] `_nanosleep` `NhpspxdjEKU`
 - [x] `_read` `DRuBt2pvICk`
 - [x] `_sceKernelRtldSetApplicationHeapAPI` `p5EcQeEeJAE`
+- [ ] `_sceKernelRtldThreadAtexitDecrement` `8OnWXlgQlvo`
+- [ ] `_sceKernelRtldThreadAtexitIncrement` `Tz4RNUCBbGI`
+- [x] `_sceKernelSetThreadAtexitCount` `pB-yGZ2nQ9o`
+- [x] `_sceKernelSetThreadAtexitReport` `WhCc1w3EhSI`
+- [x] `_sceKernelSetThreadDtors` `rNhWz+lvOMU`
 - [ ] `_sigprocmask` `6xVpy0Fdq+I`
 - [x] `_write` `FxVZqBAA7ks`
 - [ ] `accept` `3e+4Iv7IJ8U`
@@ -102,13 +109,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_cancel` `0D4-FVvEikw`
 - [ ] `pthread_cleanup_pop` `RVxb0Ssa5t0`
 - [ ] `pthread_cleanup_push` `4ZeZWcMsAV0`
-- [ ] `pthread_cond_broadcast` `mkx2fVhNMsg`
+- [x] `pthread_cond_broadcast` `mkx2fVhNMsg`
 - [ ] `pthread_cond_destroy` `RXXqi4CtF8w`
 - [ ] `pthread_cond_init` `0TyVk4MSLt0`
 - [ ] `pthread_cond_signal` `2MOy+rUfuhQ`
 - [ ] `pthread_cond_signalto_np` `CI6Qy73ae10`
 - [ ] `pthread_cond_timedwait` `27bAgiJmOh0`
-- [ ] `pthread_cond_wait` `Op8TBGY5KHg`
+- [x] `pthread_cond_wait` `Op8TBGY5KHg`
 - [ ] `pthread_condattr_destroy` `dJcuQVn6-Iw`
 - [ ] `pthread_condattr_getclock` `cTDYxTUNPhM`
 - [ ] `pthread_condattr_getpshared` `h0qUqSuOmC8`
@@ -149,13 +156,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_once` `Z4QosVuAsA0`
 - [ ] `pthread_rwlock_destroy` `1471ajPzxh0`
 - [ ] `pthread_rwlock_init` `ytQULN-nhL4`
-- [ ] `pthread_rwlock_rdlock` `iGjsr1WAtI0`
+- [x] `pthread_rwlock_rdlock` `iGjsr1WAtI0`
 - [ ] `pthread_rwlock_timedrdlock` `lb8lnYo-o7k`
 - [ ] `pthread_rwlock_timedwrlock` `9zklzAl9CGM`
 - [ ] `pthread_rwlock_tryrdlock` `SFxTMOfuCkE`
 - [ ] `pthread_rwlock_trywrlock` `XhWHn6P5R7U`
-- [ ] `pthread_rwlock_unlock` `EgmLo6EWgso`
-- [ ] `pthread_rwlock_wrlock` `sIlRvQqsN2Y`
+- [x] `pthread_rwlock_unlock` `EgmLo6EWgso`
+- [x] `pthread_rwlock_wrlock` `sIlRvQqsN2Y`
 - [ ] `pthread_rwlockattr_destroy` `qsdmgXjqSgk`
 - [ ] `pthread_rwlockattr_getpshared` `VqEMuCv-qHY`
 - [ ] `pthread_rwlockattr_init` `xFebsA4YsFI`
@@ -179,24 +186,41 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `recvmsg` `hI7oVeOluPM`
 - [ ] `rename` `NN01qLRhiqU`
 - [ ] `rmdir` `c7ZnT7V1B98`
+- [ ] `sceCoredumpAttachMemoryRegion` `+YX0z-GUSNw`
+- [ ] `sceCoredumpAttachUserMemoryFile` `DoKHmUw1yiQ`
+- [x] `sceCoredumpRegisterCoredumpHandler` `8zLSfEfW5AU`
+- [ ] `sceCoredumpSetUserDataType` `Uxqkdta7wEg`
+- [ ] `sceCoredumpWriteUserData` `Dbbkj6YHWdo`
 - [ ] `sceKernelAddFileEvent` `cG3t15OK4Ow`
+- [ ] `sceKernelAddHRTimerEvent` `R74tt43xP6k`
 - [ ] `sceKernelAddReadEvent` `VHCS3rCd0PM`
 - [ ] `sceKernelAddTimerEvent` `57ZK+ODEXWY`
 - [x] `sceKernelAddUserEvent` `4R6-OvI2cEA`
 - [ ] `sceKernelAddWriteEvent` `R-tyYMpYaxY`
+- [ ] `sceKernelAioCancelRequest` `fR521KIGgb8`
+- [ ] `sceKernelAioDeleteRequest` `5TgME6AYty4`
+- [ ] `sceKernelAioPollRequest` `2pOuoWoCxdk`
+- [ ] `sceKernelAioSubmitReadCommands` `HgX7+AORI58`
+- [ ] `sceKernelAioWaitRequest` `KOF-oJbQVvc`
 - [x] `sceKernelAllocateDirectMemory` `rTXw65xmLIA`
+- [ ] `sceKernelAvailableFlexibleMemorySize` `aNz11fnnzi4`
 - [ ] `sceKernelBatchMap` `2SKEx6bSq-4`
 - [ ] `sceKernelCancelEventFlag` `PZku4ZrXJqg`
 - [ ] `sceKernelCancelSema` `4DM06U2BNEY`
+- [x] `sceKernelCheckedReleaseDirectMemory` `hwVSPCmp5tM`
 - [ ] `sceKernelChmod` `fgIsQ10xYVA`
 - [x] `sceKernelClearEventFlag` `7uhBFWRAS60`
 - [ ] `sceKernelClearGameDirectMemory` `EgJqC+9VmvM`
 - [x] `sceKernelClockGetres` `wRYVA5Zolso`
 - [x] `sceKernelClockGettime` `QBi7HCK03hw`
 - [x] `sceKernelClose` `UK2Tl2DWUns`
+- [x] `sceKernelConvertLocaltimeToUtc` `0NTHN1NKONI`
+- [x] `sceKernelConvertUtcToLocaltime` `-o5uEDpN+oY`
 - [x] `sceKernelCreateEqueue` `D0OdFMjp46I`
 - [x] `sceKernelCreateEventFlag` `BpFoboUJoZU`
 - [x] `sceKernelCreateSema` `188x57JYp0g`
+- [ ] `sceKernelDebugRaiseException` `OMDRKKAZ8I4`
+- [ ] `sceKernelDebugRaiseExceptionOnReleaseMode` `zE-wXIZjLoM`
 - [x] `sceKernelDeleteEqueue` `jpFjmgAC5AE`
 - [x] `sceKernelDeleteEventFlag` `8mql9OcQnd4`
 - [ ] `sceKernelDeleteFileEvent` `UmXngHKB6is`
@@ -216,7 +240,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelGetCurrentCpu` `g0VTBxfJyu0`
 - [ ] `sceKernelGetdents` `j2AIqSqJP0w`
 - [x] `sceKernelGetDirectMemorySize` `pO96TwzOm5E`
-- [ ] `sceKernelGetDirectMemoryType` `BC+OG5m9+bw`
+- [x] `sceKernelGetDirectMemoryType` `BC+OG5m9+bw`
 - [x] `sceKernelGetdirentries` `taRWhTJFTgE`
 - [ ] `sceKernelGetEventData` `kwGyyjohI50`
 - [ ] `sceKernelGetEventError` `Uu-iDFC9aUc`
@@ -224,23 +248,31 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelGetEventFilter` `23CPPI1tyBY`
 - [ ] `sceKernelGetEventId` `mJ7aghmgvfc`
 - [ ] `sceKernelGetEventUserData` `vz+pg2zdopI`
+- [ ] `sceKernelGetGPI` `4oXYe9Xmk0Q`
 - [ ] `sceKernelGetModuleInfo` `kUpgrXIrz7Q`
 - [ ] `sceKernelGetModuleInfoForUnwind` `RpQJJVKTiFM`
 - [ ] `sceKernelGetModuleInfoFromAddr` `f7KBOafysXo`
 - [ ] `sceKernelGetModuleList` `IuxnUuXk6Bg`
+- [x] `sceKernelGetPageTableStats` `tZ2yplY8MBY`
 - [x] `sceKernelGetProcessTime` `4J2sUJmuHZQ`
+- [x] `sceKernelGetProcessTimeCounter` `fgxnMeTNUtY`
+- [x] `sceKernelGetProcessTimeCounterFrequency` `BNowx2l588E`
 - [x] `sceKernelGetProcParam` `959qrazPIrg`
-- [ ] `sceKernelGetPrtAperture` `L0v2Go5jOuM`
+- [x] `sceKernelGetPrtAperture` `L0v2Go5jOuM`
+- [x] `sceKernelGetSanitizerMallocReplaceExternal` `py6L8jiVAN8`
+- [x] `sceKernelGetSanitizerNewReplaceExternal` `bnZxYgAFeA0`
 - [x] `sceKernelGettimeofday` `ejekcaNQNq0`
 - [x] `sceKernelGetTscFrequency` `1j3S3n-tTW4`
 - [ ] `sceKernelInternalMemoryGetModuleSegmentInfo` `-YTW+qXc3CQ`
+- [x] `sceKernelIsAddressSanitizerEnabled` `jh+8XiK4LeE` — noop: answers 0 (off); relinked titles run without AddressSanitizer
 - [x] `sceKernelIsNeoMode` `WslcK1FQcGI`
+- [x] `sceKernelIsProspero` `mpxAdqW7dKY`
 - [ ] `sceKernelIsStack` `yDBwVAolDgg`
 - [x] `sceKernelLoadStartModule` `wzvqT4UqKX8`
 - [x] `sceKernelLseek` `oib76F-12fk`
 - [x] `sceKernelMapDirectMemory` `L-Q3LEjIbgA`
 - [ ] `sceKernelMapFlexibleMemory` `IWIBBdTHit4`
-- [ ] `sceKernelMapNamedDirectMemory` `NcaWUxfMNIQ`
+- [x] `sceKernelMapNamedDirectMemory` `NcaWUxfMNIQ`
 - [x] `sceKernelMapNamedFlexibleMemory` `mL8NDH86iQI`
 - [x] `sceKernelMkdir` `1-LFLmRFxxM`
 - [ ] `sceKernelMlock` `3k6kx-zOOSQ`
@@ -248,6 +280,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelMmap` `PGhQHd-dzv8`
 - [x] `sceKernelMprotect` `vSMAm3cxYTY`
 - [ ] `sceKernelMsync` `DkNebxmJyVI`
+- [ ] `sceKernelMtypeprotect` `9bfdLIyuwCY`
 - [ ] `sceKernelMunlock` `xQIIfJ860sk`
 - [ ] `sceKernelMunlockall` `lvD71jP2Mnk`
 - [x] `sceKernelMunmap` `cQke9UuBQOk`
@@ -257,6 +290,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelPollSema` `12wOHk8ywb0`
 - [x] `sceKernelPread` `+r3rMFwItV4`
 - [ ] `sceKernelPreadv` `yTj62I7kw4s`
+- [ ] `sceKernelPrintBacktraceWithModuleInfo` `Wl2o5hOVZdw`
 - [x] `sceKernelPwrite` `nKWi-N2HBV4`
 - [ ] `sceKernelPwritev` `mBd4AfLP+u8`
 - [x] `sceKernelQueryMemoryProtection` `WFcfL2lzido`
@@ -267,14 +301,14 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelReleaseFlexibleMemory` `teiItL2boFw`
 - [x] `sceKernelRename` `52NcYU9+lEo`
 - [ ] `sceKernelReportUnpatchedFunctionCall` `M0z6Dr6TNnM`
-- [ ] `sceKernelReserveVirtualRange` `7oxv3PPCumo`
+- [x] `sceKernelReserveVirtualRange` `7oxv3PPCumo`
 - [x] `sceKernelRmdir` `naInUjYt3so`
 - [ ] `sceKernelSendNotificationRequest` `zl7hupSO0C0`
 - [ ] `sceKernelSetDirectMemoryType` `OfrPlrwzl4U`
 - [x] `sceKernelSetEventFlag` `IOnSvHzqu6A`
 - [ ] `sceKernelSetProcessName` `8UVYwy0F2Hk`
-- [ ] `sceKernelSetPrtAperture` `BohYr-F7-is`
-- [ ] `sceKernelSetVirtualRangeName` `DGMG3JshrZU`
+- [x] `sceKernelSetPrtAperture` `BohYr-F7-is`
+- [x] `sceKernelSetVirtualRangeName` `DGMG3JshrZU`
 - [x] `sceKernelSignalSema` `4czppHBiriw`
 - [x] `sceKernelSleep` `-ZR+hG7aDHw`
 - [x] `sceKernelStat` `eV9wAD2riIA`
@@ -285,7 +319,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelUnlink` `AUXVxWeJU-A`
 - [x] `sceKernelUsleep` `1jfXLRVzisc`
 - [ ] `sceKernelUtimes` `0Cq8ipKr9n0`
-- [ ] `sceKernelVirtualQuery` `rVjRvHJ0X6c`
+- [ ] `sceKernelUuidCreate` `Xjoosiw+XPI`
+- [x] `sceKernelVirtualQuery` `rVjRvHJ0X6c`
 - [x] `sceKernelWaitEqueue` `fzyMKs9kim0`
 - [x] `sceKernelWaitEventFlag` `JTvBflhYazQ`
 - [x] `sceKernelWaitSema` `Zxa0VhQVTsk`
@@ -343,6 +378,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `scePthreadGetaffinity` `rcrVFJsQWRY`
 - [ ] `scePthreadGetconcurrency` `zLlLc3h2Prk`
 - [ ] `scePthreadGetcpuclockid` `tWFPPuAJxks`
+- [ ] `scePthreadGetname` `How7B8Oet6k`
 - [x] `scePthreadGetprio` `1tKyG7RlMJo`
 - [ ] `scePthreadGetschedparam` `P41kTWUS3EI`
 - [x] `scePthreadGetspecific` `eoht7mQOCmo`
@@ -377,10 +413,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `scePthreadMutexUnlock` `tn3VlD0hG60`
 - [x] `scePthreadOnce` `14bOACANTBo`
 - [ ] `scePthreadRename` `GBUY7ywdULE`
-- [ ] `scePthreadRwlockattrDestroy` `i2ifZ3fS2fo`
+- [x] `scePthreadRwlockattrDestroy` `i2ifZ3fS2fo`
 - [ ] `scePthreadRwlockattrGetpshared` `LcOZBHGqbFk`
-- [ ] `scePthreadRwlockattrInit` `yOfGg-I1ZII`
+- [x] `scePthreadRwlockattrInit` `yOfGg-I1ZII`
 - [ ] `scePthreadRwlockattrSetpshared` `-ZvQH18j10c`
+- [x] `scePthreadRwlockattrSettype` `h-OifiouBd8`
 - [x] `scePthreadRwlockDestroy` `BB+kb08Tl9A`
 - [x] `scePthreadRwlockInit` `6ULAa0fq4jA`
 - [x] `scePthreadRwlockRdlock` `Ox9i0c7L5w0`

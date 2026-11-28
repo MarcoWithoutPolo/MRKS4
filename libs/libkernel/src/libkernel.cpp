@@ -5,6 +5,7 @@
 #include <x86intrin.h>
 
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <random>
 #include <stdexcept>
@@ -14,6 +15,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 const Clock::time_point g_process_start = Clock::now();
+const uint64_t g_process_start_tsc = __rdtsc();
 
 }  // namespace
 
@@ -29,6 +31,9 @@ uint64_t sceKernelGetProcessTime() {
     const auto elapsed = Clock::now() - g_process_start;
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
 }
+
+uint64_t sceKernelGetProcessTimeCounter() { return __rdtsc() - g_process_start_tsc; }
+uint64_t sceKernelGetProcessTimeCounterFrequency() { return sceKernelGetTscFrequency(); }
 
 int32_t sceKernelReportUnpatchedFunctionCall() {
     PS4_UNIMPLEMENTED("libkernel", "sceKernelReportUnpatchedFunctionCall", "M0z6Dr6TNnM");
@@ -66,7 +71,28 @@ int32_t rtld_set_application_heap_api(const void* const* api) {
 
 const void* const* application_heap_api() { return g_app_heap_api.load(); }
 
+namespace {
+std::mutex g_coredump_lock;
+CoredumpHandler g_coredump;
+}  // namespace
+
+int32_t sceCoredumpRegisterCoredumpHandler(GuestCoredumpHandler handler, uint64_t stack_size, void* userdata) {
+    const std::lock_guard<std::mutex> guard(g_coredump_lock);
+    g_coredump = {handler, stack_size, userdata};
+    return PS4_OK;
+}
+
+CoredumpHandler coredump_handler() {
+    const std::lock_guard<std::mutex> guard(g_coredump_lock);
+    return g_coredump;
+}
+
+const void* sceKernelGetSanitizerNewReplaceExternal() { return nullptr; }  // no AddressSanitizer
+const void* sceKernelGetSanitizerMallocReplaceExternal() { return nullptr; }
+int32_t sceKernelIsAddressSanitizerEnabled() { return 0; }
+
 int32_t sceKernelIsNeoMode() { return kNeoMode ? 1 : 0; }
+int32_t sceKernelIsProspero() { return kProspero ? 1 : 0; }
 
 uint64_t make_stack_guard() {
     std::random_device rd;
@@ -89,6 +115,17 @@ PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTime(void) {
 }
 PS4_REGISTER_NID("4J2sUJmuHZQ", "sceKernelGetProcessTime", sceKernelGetProcessTime);
 
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTimeCounter(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelGetProcessTimeCounter>("sceKernelGetProcessTimeCounter");
+}
+PS4_REGISTER_NID("fgxnMeTNUtY", "sceKernelGetProcessTimeCounter", sceKernelGetProcessTimeCounter);
+
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetProcessTimeCounterFrequency(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelGetProcessTimeCounterFrequency>(
+        "sceKernelGetProcessTimeCounterFrequency");
+}
+PS4_REGISTER_NID("BNowx2l588E", "sceKernelGetProcessTimeCounterFrequency", sceKernelGetProcessTimeCounterFrequency);
+
 PS4_API int32_t PS4_SYSV_ABI sceKernelReportUnpatchedFunctionCall(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelReportUnpatchedFunctionCall>("sceKernelReportUnpatchedFunctionCall");
 }
@@ -105,10 +142,40 @@ PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void*
 }
 PS4_REGISTER_NID("p5EcQeEeJAE", "_sceKernelRtldSetApplicationHeapAPI", ps4__sceKernelRtldSetApplicationHeapAPI);
 
+PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerNewReplaceExternal(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelGetSanitizerNewReplaceExternal>(
+        "sceKernelGetSanitizerNewReplaceExternal");
+}
+PS4_REGISTER_NID("bnZxYgAFeA0", "sceKernelGetSanitizerNewReplaceExternal", sceKernelGetSanitizerNewReplaceExternal);
+
+PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerMallocReplaceExternal(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelGetSanitizerMallocReplaceExternal>(
+        "sceKernelGetSanitizerMallocReplaceExternal");
+}
+PS4_REGISTER_NID("py6L8jiVAN8", "sceKernelGetSanitizerMallocReplaceExternal",
+                 sceKernelGetSanitizerMallocReplaceExternal);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsAddressSanitizerEnabled(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelIsAddressSanitizerEnabled>("sceKernelIsAddressSanitizerEnabled");
+}
+PS4_REGISTER_NID("jh+8XiK4LeE", "sceKernelIsAddressSanitizerEnabled", sceKernelIsAddressSanitizerEnabled);
+
+PS4_API int32_t PS4_SYSV_ABI sceCoredumpRegisterCoredumpHandler(ps4::libkernel::GuestCoredumpHandler handler,
+                                                                uint64_t stack_size, void* userdata) {
+    return ps4::guest_call<&ps4::libkernel::sceCoredumpRegisterCoredumpHandler>("sceCoredumpRegisterCoredumpHandler",
+                                                                                handler, stack_size, userdata);
+}
+PS4_REGISTER_NID("8zLSfEfW5AU", "sceCoredumpRegisterCoredumpHandler", sceCoredumpRegisterCoredumpHandler);
+
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelIsNeoMode>("sceKernelIsNeoMode");
 }
 PS4_REGISTER_NID("WslcK1FQcGI", "sceKernelIsNeoMode", sceKernelIsNeoMode);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelIsProspero(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelIsProspero>("sceKernelIsProspero");
+}
+PS4_REGISTER_NID("mpxAdqW7dKY", "sceKernelIsProspero", sceKernelIsProspero);
 
 // ---- Data exports ----------------------------------------------------------------
 PS4_API uint64_t ps4___stack_chk_guard = ps4::libkernel::make_stack_guard();
