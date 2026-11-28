@@ -22,6 +22,7 @@
 #include <condition_variable>
 #include <deque>
 #include <unordered_map>
+#include <unordered_set>
 #include <functional>
 #include <thread>
 #include <cmath>
@@ -37,6 +38,7 @@
 #include "ps4/gcn_tiling.h"
 #include "ps4/gnm_quads.h"
 #include "ps4/gnm_display.h"
+#include "ps4/guest_watch.h"
 #include "ps4/gnm_raster.h"
 #include "frame_dump.hpp"
 #include "gpu.hpp"
@@ -50,8 +52,8 @@ namespace {
 
 // Submissions in flight. A frame submits many times (every end-of-pipe interrupt and compute
 // doorbell: tens of times in the test title), so there are enough slots for recording to stay
-// a frame or more ahead of the GPU. They share one upload ring and one buffer cache, each
-// submission taking the next part (at most kRingBytes / kCacheBytes): recording waits for an
+// a frame or more ahead of the GPU. They share one upload ring, each
+// submission taking the next part (at most kRingBytes): recording waits for an
 // old submission only when the part it needs is still in use - or its slot comes round again.
 constexpr VkDeviceSize kRingBytes = 64ull << 20;   // per submission (the largest single upload)
 constexpr VkDeviceSize kRingTotal = 512ull << 20;  // shared by the submissions in flight
@@ -344,7 +346,7 @@ struct Renderer::Impl {
     vk::Device& d;
     VkCommandPool pool = VK_NULL_HANDLE;
     // Submissions in flight: each slot has its own command buffer, fence and descriptor pool,
-    // and notes the parts of the shared ring and cache its submission uses; a slot is waited for
+    // and notes the part of the shared ring its submission uses; a slot is waited for
     // when it comes round again, when a new submission needs those parts, or for read-back.
     struct Slot {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -353,7 +355,6 @@ struct Renderer::Impl {
         bool pending = false;
         uint64_t epoch = 0;  // the submission it carries
         VkDeviceSize ring_begin = 0, ring_end = 0;    // its part of the upload ring
-        VkDeviceSize cache_begin = 0, cache_end = 0;  // and of the buffer cache
         VkQueryPool queries = VK_NULL_HANDLE;                   // PS4RL_GPU_PROFILE
         // Read-only buffer copies (see buffer_copy) are made by `prologue`, which runs before
         // `cmd` in the same submission.
@@ -1089,8 +1090,8 @@ struct Renderer::Impl {
             VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vk::check(d.vkBeginCommandBuffer(sl.prologue, &bi), "vkBeginCommandBuffer");
-            for (const auto& [source, regions] : cache_regions) {
-                d.vkCmdCopyBuffer(sl.prologue, source, cache, static_cast<uint32_t>(regions.size()), regions.data());
+            for (const auto& [pair, regions] : cache_regions) {
+                d.vkCmdCopyBuffer(sl.prologue, pair.first, pair.second, static_cast<uint32_t>(regions.size()), regions.data());
             }
             cache_regions.clear();
             VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -1110,12 +1111,7 @@ struct Renderer::Impl {
         Slot& done = slots[current];
         done.ring_begin = ring_base;
         done.ring_end = ring_base + ring_used;
-        done.cache_begin = cache_base;
-        done.cache_end = cache_base + cache_used;
         ring_base = (done.ring_end + kRingAlign - 1) / kRingAlign * kRingAlign;
-        cache_base = (done.cache_end + kRingAlign - 1) / kRingAlign * kRingAlign;
-        cache_used = 0;
-        cache_copies.clear();
         done.pending = true;
         done.epoch = epoch;
         use_slot((current + 1) % kSlots);
@@ -1153,18 +1149,15 @@ struct Renderer::Impl {
     }
 
     // Makes slot `i` current, once its previous submission finished, and the next parts of the
-    // ring and cache free for it (starting over at the beginning when the end is too near).
+    // ring free for it (starting over at the beginning when the end is too near).
     void use_slot(uint32_t i) {
         Slot& sl = slots[i];
         wait_slot(sl);
         if (ring_base + kRingBytes > kRingTotal) ring_base = 0;
-        if (cache_base + kCacheBytes > kCacheTotal) cache_base = 0;
         for (Slot& other : slots) {
             if (!other.pending) continue;
             const bool ring_overlap = other.ring_end > other.ring_begin && other.ring_begin < ring_base + kRingBytes && ring_base < other.ring_end;
-            const bool cache_overlap =
-                other.cache_end > other.cache_begin && other.cache_begin < cache_base + kCacheBytes && cache_base < other.cache_end;
-            if (ring_overlap || cache_overlap) wait_slot(other);
+            if (ring_overlap) wait_slot(other);
         }
         vk::check(d.vkResetCommandBuffer(sl.cmd, 0), "vkResetCommandBuffer");
         if (sl.prologue != VK_NULL_HANDLE) vk::check(d.vkResetCommandBuffer(sl.prologue, 0), "vkResetCommandBuffer");
@@ -1556,7 +1549,8 @@ struct Renderer::Impl {
         return at;
     }
 
-    void make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags, VkBuffer* buf, void** mapped) {
+    void make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags, VkBuffer* buf, void** mapped,
+                     VkDeviceMemory* memory_out = nullptr) {
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.size = size;
         bci.usage = usage;
@@ -1570,6 +1564,7 @@ struct Renderer::Impl {
         vk::check(d.vkAllocateMemory(d.device, &mai, nullptr, &mem), "vkAllocateMemory");
         vk::check(d.vkBindBufferMemory(d.device, *buf, mem, 0), "vkBindBufferMemory");
         if (mapped != nullptr) vk::check(d.vkMapMemory(d.device, mem, 0, size, 0, mapped), "vkMapMemory");
+        if (memory_out != nullptr) *memory_out = mem;
     }
 
     VkImage make_image(VkFormat format, uint32_t w, uint32_t h, VkImageUsageFlags usage, VkImageView* view,
@@ -1720,67 +1715,173 @@ struct Renderer::Impl {
     }
 
     // ---- video-memory copies of read-only buffers ----
-    // Guest memory is host memory the GPU reads over the bus. A buffer a shader only reads is
-    // copied into the submission's upload ring instead (device-local where the device lets the
-    // host write it), once per submission. The copy is taken when the work is recorded, so a
-    // range the GPU writes in work not finished yet (a shader's stores, the command
-    // processor's GPU-side writes) is bound in place: the copy would miss those writes.
+    // Guest memory is host memory the GPU reads over the bus. A buffer a shader only reads (and
+    // an index buffer) is copied into video memory once and bound from there while nothing has
+    // written it since: CPU writes are caught by libkernel's guest_watch (the range is made
+    // read-only until a write), GPU writes (shader stores, the command processor's GPU-side
+    // writes) drop the copies of the pages they touch (mark_gpu_written). A range the GPU writes
+    // in work not finished yet is bound in place (gpu_write_pending). Copies are made by the
+    // GPU at the start of the submission that first binds them (the slot's prologue).
+    // PS4RL_RESIDENT_BUFFERS=0 binds everything in place.
     static constexpr uint64_t kPageShift = 16;
     static constexpr uint64_t kCachedBufferBytes = 4ull << 20;  // larger buffers stay in place
-    static constexpr VkDeviceSize kCacheBytes = 64ull << 20;    // per submission
-    static constexpr VkDeviceSize kCacheTotal = 512ull << 20;   // shared by the submissions in flight
-    VkBuffer cache = VK_NULL_HANDLE;                             // device-local
-    VkDeviceSize cache_base = 0;
+    static constexpr VkDeviceSize kResidentChunk = 64ull << 20;
+    static constexpr uint32_t kResidentClasses = 15;            // 256 B .. 4 MiB blocks
     std::unordered_map<uint64_t, uint64_t> gpu_written;  // 64 KiB page -> last submission writing it
     bool ring_vram = false;
-    // Off unless PS4RL_BUFFER_CACHE=1 (see docs/gpu.md: slower than reading in place now, and
-    // it left a value stale that in-place reads get right).
     const bool buffer_cache = [] {
-        const char* v = std::getenv("PS4RL_BUFFER_CACHE");
-        return v != nullptr && *v == '1';
+        const char* v = std::getenv("PS4RL_RESIDENT_BUFFERS");
+        return v == nullptr || *v != '0';
     }();
+    VkDeviceSize resident_budget = 0;  // set in init()
+    struct ResidentChunk {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize used = 0;
+    };
+    std::vector<ResidentChunk> resident_chunks;
+    struct Block {
+        uint32_t chunk = 0;
+        VkDeviceSize offset = 0;
+        uint32_t cls = 0;
+    };
+    std::vector<Block> resident_free[kResidentClasses];
+    std::deque<std::pair<uint64_t, Block>> resident_retiring;  // free once their last user finished
+    struct ResidentKey {
+        uint64_t base, bytes;
+        bool operator==(const ResidentKey& o) const { return base == o.base && bytes == o.bytes; }
+    };
+    struct ResidentHash {
+        std::size_t operator()(const ResidentKey& k) const { return std::hash<uint64_t>()(k.base * 0x9E3779B97F4A7C15ull ^ k.bytes); }
+    };
+    struct Resident {
+        Block block;
+        uint64_t generation = 0;  // guest_watch generation the copy is known clean at
+        uint64_t used = 0;        // last submission binding it
+    };
+    std::unordered_map<ResidentKey, Resident, ResidentHash> residents;
+    std::unordered_map<uint64_t, std::vector<ResidentKey>> resident_pages;  // 64 KiB page -> copies there
+    std::unordered_set<uint64_t> unwatchable;  // 64 KiB pages guest_watch refused (bound in place)
+    VkDeviceSize resident_used = 0;
+    std::map<std::pair<VkBuffer, VkBuffer>, std::vector<VkBufferCopy>> cache_regions;  // (source, chunk) -> copies, at flush
     void mark_gpu_written(uint64_t address, uint64_t bytes) {
         if (bytes == 0) return;
         trace_writer(address, "a buffer store or command-processor write (bytes, 0)", bytes, 0, bytes);
         if (gpu_written.size() > (1u << 16)) {  // forget pages whose writes are done
             for (auto it = gpu_written.begin(); it != gpu_written.end();) it = it->second < finished ? gpu_written.erase(it) : std::next(it);
         }
-        for (uint64_t p = address >> kPageShift; p <= (address + bytes - 1) >> kPageShift; ++p) gpu_written[p] = epoch;
-    }
-    VkDeviceSize cache_used = 0;
-    struct CacheCopy {
-        VkDeviceSize at, bytes;
-    };
-    struct SourceKey {
-        VkBuffer buffer;
-        VkDeviceSize offset;
-        bool operator==(const SourceKey& o) const { return buffer == o.buffer && offset == o.offset; }
-    };
-    struct SourceHash {
-        std::size_t operator()(const SourceKey& k) const {
-            return std::hash<uint64_t>()(reinterpret_cast<uint64_t>(k.buffer) * 0x9E3779B97F4A7C15ull ^ k.offset);
+        for (uint64_t p = address >> kPageShift; p <= (address + bytes - 1) >> kPageShift; ++p) {
+            gpu_written[p] = epoch;
+            if (!resident_pages.empty()) drop_residents(p);
         }
-    };
-    std::unordered_map<SourceKey, CacheCopy, SourceHash> cache_copies;          // this submission's copies
-    std::unordered_map<VkBuffer, std::vector<VkBufferCopy>> cache_regions;      // recorded at submit, per source
-    // A device-local copy of `bytes` at the imported `src`, made by the GPU at the start of this
-    // submission (its memory is final when recorded: no GPU write to it is pending). False when
-    // the submission's cache is full.
-    bool buffer_copy(const Span& src, VkDeviceSize bytes, Span* out) {
-        if (cache == VK_NULL_HANDLE) return false;
-        const SourceKey key{src.buffer, src.offset};
-        if (const auto it = cache_copies.find(key); it != cache_copies.end() && it->second.bytes >= bytes) {
-            *out = {cache, cache_base + it->second.at};
+    }
+    static uint32_t resident_class(VkDeviceSize bytes) {
+        uint32_t cls = 0;
+        while ((VkDeviceSize{256} << cls) < bytes) ++cls;
+        return cls;
+    }
+    void retire_block(const Block& b, uint64_t last_use) {
+        resident_used -= VkDeviceSize{256} << b.cls;
+        resident_retiring.emplace_back(last_use, b);
+    }
+    // The copies with bytes in 64 KiB page `p` are stale (the GPU writes there).
+    void drop_residents(uint64_t p) {
+        const auto it = resident_pages.find(p);
+        if (it == resident_pages.end()) return;
+        for (const ResidentKey& k : it->second) {
+            const auto r = residents.find(k);
+            if (r == residents.end()) continue;
+            retire_block(r->second.block, r->second.used);
+            residents.erase(r);
+        }
+        resident_pages.erase(it);  // (other pages' lists keep stale keys: looked up and skipped)
+    }
+    bool resident_alloc(VkDeviceSize bytes, Block* out) {
+        while (!resident_retiring.empty() && resident_retiring.front().first < finished) {
+            const Block& b = resident_retiring.front().second;
+            resident_free[b.cls].push_back(b);
+            resident_retiring.pop_front();
+        }
+        const uint32_t cls = resident_class(bytes);
+        const VkDeviceSize size = VkDeviceSize{256} << cls;
+        if (resident_used + size > resident_budget) {
+            // Over budget: drop the copies bound longest ago (not by work still running).
+            std::vector<std::pair<uint64_t, ResidentKey>> old;
+            for (const auto& [k, r] : residents) {
+                if (r.used < finished) old.emplace_back(r.used, k);
+            }
+            std::sort(old.begin(), old.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+            VkDeviceSize freed = 0;
+            for (const auto& [used, k] : old) {
+                if (freed >= std::max(size, resident_budget / 8)) break;
+                const auto r = residents.find(k);
+                freed += VkDeviceSize{256} << r->second.block.cls;
+                retire_block(r->second.block, r->second.used);
+                residents.erase(r);
+            }
+            if (resident_used + size > resident_budget) return false;
+        }
+        if (!resident_free[cls].empty()) {
+            *out = resident_free[cls].back();
+            resident_free[cls].pop_back();
+            resident_used += size;
             return true;
         }
-        const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 256);
-        const VkDeviceSize at = (cache_used + align - 1) / align * align;
-        if (at + bytes > kCacheBytes) return false;
-        cache_regions[src.buffer].push_back(VkBufferCopy{src.offset, cache_base + at, bytes});
-        cache_used = at + bytes;
-        cache_copies[key] = CacheCopy{at, bytes};
+        for (uint32_t c = 0; c < resident_chunks.size(); ++c) {
+            ResidentChunk& ch = resident_chunks[c];
+            const VkDeviceSize at = (ch.used + size - 1) / size * size;  // blocks aligned to their size
+            if (at + size > kResidentChunk) continue;
+            ch.used = at + size;
+            *out = Block{c, at, cls};
+            resident_used += size;
+            return true;
+        }
+        if (VkDeviceSize{resident_chunks.size() + 1} * kResidentChunk > resident_budget + kResidentChunk) return false;
+        ResidentChunk ch;
+        make_buffer(kResidentChunk, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &ch.buffer, nullptr, &ch.memory);
+        ch.used = size;
+        resident_chunks.push_back(ch);
+        *out = Block{static_cast<uint32_t>(resident_chunks.size() - 1), 0, cls};
+        resident_used += size;
+        return true;
+    }
+    // A video-memory copy of the `bytes` of guest memory at `base` (imported as `src`): the one
+    // made before if nothing wrote the range since, else a new one, copied by this submission's
+    // prologue. False when the range cannot be watched or the budget is used up (bound in place).
+    bool buffer_copy(uint64_t base, const Span& src, VkDeviceSize bytes, Span* out) {
+        namespace gw = ps4::libkernel::guest_watch;
+        if (resident_chunks.empty() && resident_budget == 0) return false;
+        for (uint64_t p = base >> kPageShift; p <= (base + bytes - 1) >> kPageShift; ++p) {
+            if (unwatchable.count(p) != 0) return false;
+        }
+        const ResidentKey key{base, bytes};
+        if (const auto it = residents.find(key); it != residents.end()) {
+            Resident& r = it->second;
+            const uint64_t now = gw::generation();
+            if (r.generation == now || !gw::written_since(base, base + bytes, r.generation)) {
+                r.generation = now;
+                r.used = epoch;
+                *out = {resident_chunks[r.block.chunk].buffer, r.block.offset};
+                ++stats.resident_hits;
+                return true;
+            }
+            retire_block(r.block, r.used);  // the CPU wrote it: copied again below
+            residents.erase(it);
+        }
+        uint64_t generation = 0;
+        if (!gw::watch(base, base + bytes, &generation)) {
+            for (uint64_t p = base >> kPageShift; p <= (base + bytes - 1) >> kPageShift; ++p) unwatchable.insert(p);
+            return false;
+        }
+        Block b;
+        if (!resident_alloc(bytes, &b)) return false;
+        const VkBuffer chunk = resident_chunks[b.chunk].buffer;
+        cache_regions[{src.buffer, chunk}].push_back(VkBufferCopy{src.offset, b.offset, bytes});
+        residents[key] = Resident{b, generation, epoch};
+        for (uint64_t p = base >> kPageShift; p <= (base + bytes - 1) >> kPageShift; ++p) resident_pages[p].push_back(key);
         stats.cached_bytes += bytes;
-        *out = {cache, cache_base + at};
+        *out = {chunk, b.offset};
         return true;
     }
 
@@ -2568,13 +2669,12 @@ struct Renderer::Impl {
                         // offset word in the constants block).
                         bytes = std::min<uint64_t>(bytes, d.properties.limits.maxStorageBufferRange & ~uint64_t{3});
                         Span span = guest_span(base, &bytes);
-                        if (buffer_cache && stage == VK_SHADER_STAGE_VERTEX_BIT && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !gpu_write_pending(base, bytes)) {
-                            // Read-only vertex data: a video-memory copy. It starts at the base, so a
-                            // base that is not dword-aligned in memory is in the copy, and dword loads
-                            // from it do not straddle two words. (Pixel and compute shaders read their
-                            // buffers in place: copying their constant buffers cost more than it saved.)
+                        if (buffer_cache && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !gpu_write_pending(base, bytes)) {
+                            // Read only: a video-memory copy. It starts at the base, so a base that
+                            // is not dword-aligned in memory is in the copy, and dword loads from it
+                            // do not straddle two words.
                             Span copy;
-                            if (buffer_copy(span, (bytes + 3) & ~VkDeviceSize{3}, &copy)) span = copy;
+                            if (buffer_copy(base, span, (bytes + 3) & ~VkDeviceSize{3}, &copy)) span = copy;
                         } else if (b.written) {
                             mark_gpu_written(base, bytes);
                         }
@@ -2932,7 +3032,12 @@ struct Renderer::Impl {
         } else if (dc.indexed) {
             // (An indirect draw without INDEX_BUFFER_SIZE may index up to its allocation's end.)
             uint64_t index_bytes = dc.indirect != 0 && dc.count == 0 ? kMaxBufferBytes : uint64_t{dc.count} * (dc.index_type ? 4 : 2);
-            const Span span = guest_span(dc.index_address, &index_bytes);
+            Span span = guest_span(dc.index_address, &index_bytes);
+            if (buffer_cache && dc.indirect == 0 && index_bytes <= kCachedBufferBytes && span.buffer != ring &&
+                !gpu_write_pending(dc.index_address, index_bytes)) {
+                Span copy;
+                if (buffer_copy(dc.index_address, span, (index_bytes + 3) & ~uint64_t{3}, &copy)) span = copy;
+            }
             index_buffer = span.buffer;
             index_at = span.offset;
         }
@@ -3399,9 +3504,12 @@ struct Renderer::Impl {
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | (ring_vram ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0u),
                     &ring, &mapped);
         ring_ptr = static_cast<uint8_t*>(mapped);
+        // Video-memory copies of read-only buffers: up to 1.5 GiB, a quarter of the largest
+        // device-local heap at most (PS4RL_RESIDENT_MB overrides).
         if (buffer_cache) {
-            make_buffer(kCacheTotal, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &cache, nullptr);
+            resident_budget = std::min<VkDeviceSize>(heap / 4, 1536ull << 20);
+            if (const char* v = std::getenv("PS4RL_RESIDENT_MB")) resident_budget = std::strtoull(v, nullptr, 10) << 20;
+            resident_budget = std::max<VkDeviceSize>(resident_budget, kResidentChunk);
         }
         for (Slot& sl : slots) {
             VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -3667,6 +3775,7 @@ RendererStats Renderer::stats() const {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
     impl_->holder = "stats";
     RendererStats out = impl_->stats;
+    out.resident_bytes = impl_->resident_used;
     for (const auto& [key, t] : impl_->textures) {
         if (t.image == VK_NULL_HANDLE || t.used + 256 < impl_->epoch) continue;
         const uint32_t side = std::max(std::get<1>(key), std::get<2>(key));

@@ -24,6 +24,7 @@
 #include "renderer.hpp"
 #include "pm4.hpp"
 #include "profiler.hpp"
+#include "ps4/guest_watch.h"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
 
@@ -148,8 +149,17 @@ void report_stats(const gnm::CommandProcessor& cp) {
                      rs.imported_bytes / 1048576.0, static_cast<unsigned long long>(rs.copied_buffers),
                      static_cast<unsigned long long>(rs.syncs), static_cast<unsigned long long>(rs.syncs - last_r.syncs),
                      static_cast<unsigned long long>(rs.gpu_writes), static_cast<unsigned long long>(rs.gpu_writes - last_r.gpu_writes));
-        out.add("[ps4]   renderer: %.1f MiB of read-only buffers copied to %s memory (+%.1f)\n", rs.cached_bytes / 1048576.0,
-                     rs.ring_in_vram ? "video" : "host", (rs.cached_bytes - last_r.cached_bytes) / 1048576.0);
+        out.add("[ps4]   renderer: read-only buffers in video memory: %.1f MiB held, %.1f MiB copied (+%.1f), %llu bindings served (+%llu); upload ring in %s memory\n",
+                rs.resident_bytes / 1048576.0, rs.cached_bytes / 1048576.0, (rs.cached_bytes - last_r.cached_bytes) / 1048576.0,
+                static_cast<unsigned long long>(rs.resident_hits), static_cast<unsigned long long>(rs.resident_hits - last_r.resident_hits),
+                rs.ring_in_vram ? "video" : "host");
+        {
+            const auto ws = ps4::libkernel::guest_watch::stats();
+            out.add("[ps4]   guest watch: %llu units watched, %llu CPU writes caught, %llu noted, %llu hot units, %llu ranges refused\n",
+                    static_cast<unsigned long long>(ws.watched), static_cast<unsigned long long>(ws.faults),
+                    static_cast<unsigned long long>(ws.noted), static_cast<unsigned long long>(ws.hot),
+                    static_cast<unsigned long long>(ws.refused));
+        }
         out.add("[ps4]   renderer: %llu render passes, %llu target copies for draws sampling what they write (%.0f megatexels), %llu dispatches without a barrier\n",
                 static_cast<unsigned long long>(rs.passes - last_r.passes), static_cast<unsigned long long>(rs.snapshots - last_r.snapshots),
                 static_cast<double>(rs.snapshot_texels - last_r.snapshot_texels) / 1e6,

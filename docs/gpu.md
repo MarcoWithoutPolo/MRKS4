@@ -369,11 +369,11 @@ First version:
   new images are not tracked and end the run.
 - **Where the time goes** (test title, 2026-11): the title submits about 30 times a frame and
   spins on a GPU-written label after each, so a frame is the sum of what recording and the GPU
-  take for each piece, with little overlap. The GPU is busy most of the frame at low power:
-  it reads the title's buffers from system memory in place. `PS4RL_BUFFER_CACHE=1` (copies in
-  video memory) cuts the GPU time of draws by a third but costs as much on the CPU, copying
-  the same buffers every submission, and left a value stale; copies that persist while the
-  memory is unchanged are the next step.
+  take for each piece, with little overlap. With read-only buffers in video memory (below) the
+  docks run at about 20 fps: GPU about 41 ms a frame (the skinning compute shaders' output,
+  which the GPU writes to system memory and reads back in several passes, is the largest part
+  left), recording about 32 ms a frame (about 5 us a draw) - the command processor's thread
+  is now the limit.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures
@@ -421,23 +421,26 @@ First version:
   mostly compute doorbells): with 8, recording waited for the GPU at almost every doorbell -
   holding the renderer's lock, so the graphics queue waited too - and recording and GPU work
   ran one after the other (8 frames a second in the fish cannery, about 21 with 64). The
-  submissions share one upload ring and one buffer cache (512 MiB each), each taking the next
-  part of up to 64 MiB; recording waits for an old submission when the part it needs is still
-  in use or its slot comes round again.
-- **Video-memory copies of read-only buffers** (off; `PS4RL_BUFFER_CACHE=1` turns them on):
-  imported guest memory is host memory the GPU reads over the bus, and a vertex shader's buffer
-  binding it only reads (`ShaderBinding::written` false) of up to 4 MiB can be copied into a
-  device-local cache of the submission (up to 64 MiB of a shared 512 MiB) by the GPU, in a
-  prologue command buffer submitted ahead of the submission's commands, and bound from there;
-  copies are batched per source buffer. Memory the GPU writes in work not finished yet
-  (written bindings, the command processor's GPU-side writes; tracked by 64 KiB page and
-  submission) stays bound in place. When recording waited for the GPU at almost every
-  submission this paid (GPU time -24%, 16 -> 18 fps); with 64 submissions in flight the
-  command processor's thread is the bottleneck, and the copies cost more there than they save
-  (test title's docks: 13.5 fps with vertex data copied, 15.5 in place; copying the pixel and
-  compute shaders' constant buffers as well held them at 7). They also left something stale
-  that in-place reads get right: the test title's faces rendered black and its water without
-  reflections at the fish cannery with the copies on (which binding is not known yet).
+  submissions share one upload ring (512 MiB), each taking the next part of up to 64 MiB;
+  recording waits for an old submission when the part it needs is still in use or its slot
+  comes round again.
+- **Video-memory copies of read-only buffers** (on; `PS4RL_RESIDENT_BUFFERS=0` binds everything
+  in place): imported guest memory is host memory the GPU reads over the bus. A buffer binding
+  any stage only reads (`ShaderBinding::written` false) of up to 4 MiB, and a direct draw's
+  index buffer, is copied into video memory once and bound from there while nothing has
+  written the range since. CPU writes are caught by libkernel's guest watch
+  (`ps4/guest_watch.h`): the range's 64 KiB units are made read-only, the first write to a unit
+  faults, is recorded and goes through; file reads into guest memory are noted before the OS
+  writes; unmapping or re-protecting forgets units; units written again and again ("hot", per
+  frame constants) and aliased direct memory are not watched and stay in place. GPU writes
+  (written bindings, the command processor's GPU-side writes) drop the copies of the pages
+  they touch, and a range with GPU writes in unfinished work is bound in place. Copies are made
+  by the GPU in a prologue command buffer ahead of the submission that first binds them, into
+  64 MiB device-local chunks (power-of-two blocks; up to 1.5 GiB or a quarter of the largest
+  device-local heap, `PS4RL_RESIDENT_MB`; the copies bound longest ago are dropped when full).
+  Test title's docks: 13 -> 20 fps, GPU time per frame 61 -> 41 ms, about 200 MiB held and
+  nothing copied again once warm. (The earlier per-submission copies, without write tracking,
+  re-copied about 1 GB/s and cost the CPU as much as they saved the GPU.)
   Upload rings (constants) are in host-writable video memory when the device has at least
   1 GiB of it (resizable BAR; `PS4RL_RING_IN_HOST=1` keeps them in host memory).
 - **Compute**: dispatches (direct and indirect, every queue) run as Vulkan compute pipelines.

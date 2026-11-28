@@ -56,6 +56,8 @@ struct RendererStats {
     uint64_t syncs = 0;             // waits for the GPU at command-processor memory operations
     uint64_t gpu_writes = 0;        // command-processor memory writes done on the GPU instead
     uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
+    uint64_t resident_hits = 0;     // bindings served by a video-memory copy made before
+    uint64_t resident_bytes = 0;    // video memory holding such copies now
     uint64_t submissions = 0;       // command buffers submitted (flushes)
     bool ring_in_vram = false;      // upload rings in device-local (host-writable) memory
 };
