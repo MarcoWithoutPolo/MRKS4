@@ -36,6 +36,7 @@
 
 #include "ps4/gcn_tiling.h"
 #include "ps4/gnm_quads.h"
+#include "ps4/gnm_display.h"
 #include "ps4/gnm_raster.h"
 #include "frame_dump.hpp"
 #include "gpu.hpp"
@@ -76,6 +77,7 @@ struct Target {
     bool stencil = false;  // a depth target with stencil (D32_SFLOAT_S8_UINT)
     VkImageView stencil_view = VK_NULL_HANDLE;  // its stencil, sampled (as uint)
     bool storage = false;  // made for IMAGE_STORE (usable as a storage image)
+    uint32_t swap = 0;     // CB_COLOR_INFO.COMP_SWAP it was last drawn with (memory channel order)
     // A copy for draws that sample the target while writing it, taken when the target changed.
     VkImage snap = VK_NULL_HANDLE;
     VkImageView snap_view = VK_NULL_HANDLE;
@@ -2038,7 +2040,10 @@ struct Renderer::Impl {
     Target& target(const ColorTarget& c) {
         const VkFormat format = target_format(c);
         auto it = targets.find(c.address);
-        if (it != targets.end() && it->second.format == format && same_surface(it->second, c.pitch, c.height)) return it->second;
+        if (it != targets.end() && it->second.format == format && same_surface(it->second, c.pitch, c.height)) {
+            it->second.swap = c.swap;
+            return it->second;
+        }
         // A target changing shape at the same address replaces the old image.
         if (it != targets.end()) {
             retire_target(it->second);
@@ -2048,6 +2053,7 @@ struct Renderer::Impl {
         t.format = format;
         t.width = t.pitch = c.pitch;
         t.height = t.rows = c.height;
+        t.swap = c.swap;
         make_colour_image(t);
         if (trace_textures()) {
             std::fprintf(stderr, "[ps4] render target 0x%llx %ux%u format %d\n", static_cast<unsigned long long>(c.address),
@@ -3262,17 +3268,23 @@ struct Renderer::Impl {
         return h;
     }
 
-    // RGBA8 display pixels from `t.width`-pitched read-back words (opaque; B and R swapped
-    // for BGRA buffers).
+    // RGBA8 display pixels from `t.width`-pitched read-back words (opaque). 8-bit targets: B and
+    // R swapped for BGRA buffers (the VideoOut pixel format says). 2_10_10_10 targets: channel
+    // order from the swap the title drew them with (gnm::display_pixel_10).
     static void to_display(const uint8_t* words, uint32_t pitch, uint32_t w, uint32_t h, uint32_t width, uint32_t height, bool bgra,
-                           std::vector<uint32_t>& rgba) {
+                           VkFormat format, uint32_t swap, std::vector<uint32_t>& rgba) {
         rgba.assign(std::size_t{width} * height, 0xFF000000u);
+        const bool ten = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
         for (uint32_t y = 0; y < h; ++y) {
             const auto* src = reinterpret_cast<const uint32_t*>(words) + std::size_t{y} * pitch;
             uint32_t* dst = rgba.data() + std::size_t{y} * width;
             for (uint32_t x = 0; x < w; ++x) {
                 const uint32_t p = src[x];
-                dst[x] = (bgra ? ((p & 0x0000FF00u) | ((p >> 16) & 0xFFu) | ((p & 0xFFu) << 16)) : (p & 0x00FFFFFFu)) | 0xFF000000u;
+                if (ten) {
+                    dst[x] = display_pixel_10(p, swap == 1);
+                } else {
+                    dst[x] = (bgra ? ((p & 0x0000FF00u) | ((p >> 16) & 0xFFu) | ((p & 0xFFu) << 16)) : (p & 0x00FFFFFFu)) | 0xFF000000u;
+                }
             }
         }
     }
@@ -3305,7 +3317,9 @@ struct Renderer::Impl {
         copy.imageExtent = {w, h, 1};
         d.vkCmdCopyImageToBuffer(cmd, t.image, VK_IMAGE_LAYOUT_GENERAL, hb.buffer, 1, &copy);
         after_transfer();
-        after_gpu([this, hb, pitch, w, h, width, height, bgra, done = std::move(done)] {
+        const VkFormat format = t.format;
+        const uint32_t swap = t.swap;
+        after_gpu([this, hb, pitch, w, h, width, height, bgra, format, swap, done = std::move(done)] {
             if (!hb.coherent) {
                 VkMappedMemoryRange range{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
                 range.memory = hb.memory;
@@ -3313,7 +3327,7 @@ struct Renderer::Impl {
                 d.vkInvalidateMappedMemoryRanges(d.device, 1, &range);
             }
             std::vector<uint32_t> rgba;
-            to_display(hb.ptr, pitch, w, h, width, height, bgra, rgba);
+            to_display(hb.ptr, pitch, w, h, width, height, bgra, format, swap, rgba);
             {
                 const std::lock_guard<std::mutex> g(done_lock);
                 spare_readbacks.push_back(hb);
@@ -3348,7 +3362,7 @@ struct Renderer::Impl {
             range.size = VK_WHOLE_SIZE;
             vk::check(d.vkInvalidateMappedMemoryRanges(d.device, 1, &range), "vkInvalidateMappedMemoryRanges");
         }
-        to_display(readback_ptr + at, t.width, w, h, width, height, bgra, rgba);
+        to_display(readback_ptr + at, t.width, w, h, width, height, bgra, t.format, t.swap, rgba);
         return true;
     }
 

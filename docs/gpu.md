@@ -412,7 +412,10 @@ First version:
   it waits for the recorded work (`Renderer::sync`), as does memory that is not imported.
   Flips do not wait either: the display buffer is copied to a host buffer on the GPU, and the
   completion thread hands the pixels to a flip thread, which completes the flip (vertical blank
-  included) while the command processor records the next frame (`read_target_async`).
+  included) while the command processor records the next frame (`read_target_async`). The
+  read-back turns 8-bit buffers into display pixels by the VideoOut pixel format (RGBA or BGRA)
+  and 2_10_10_10 targets by the swap the title drew them with (red in the high bits with
+  SWAP_ALT, `gnm::display_pixel_10`), keeping each channel's top 8 bits.
   PS4RL_DUMP_TARGETS makes the flip it dumps at synchronous. 64 submissions may be in flight,
   since every interrupt and doorbell submits (about 30 a frame in the test title's open areas,
   mostly compute doorbells): with 8, recording waited for the GPU at almost every doorbell -

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "ps4/gnm_quads.h"
+#include "ps4/gnm_display.h"
 #include "ps4/gnm_raster.h"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
@@ -650,6 +651,16 @@ TEST_CASE(depth_bounds_are_clamped_for_vulkan) {
     b = ps4::gnm::depth_bounds(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity());
     CHECK_EQ(b.min, 0.0f);
     CHECK_EQ(b.max, 1.0f);
+}
+
+TEST_CASE(ten_bit_display_buffers_convert_by_swap) {
+    // Channels 0x3FF (bits 9:0), 0x200 (19:10), 0x004 (29:20), alpha 3.
+    const uint32_t texel = 0x3FFu | (0x200u << 10) | (0x004u << 20) | (3u << 30);
+    // SWAP_STD: red first.
+    CHECK_EQ(ps4::gnm::display_pixel_10(texel, false), 0xFF0180FFu);  // display_pixel_10
+    // SWAP_ALT: blue first, red in the high bits.
+    CHECK_EQ(ps4::gnm::display_pixel_10(texel, true), 0xFFFF8001u);
+    CHECK_EQ(ps4::gnm::display_pixel_10(0, true), 0xFF000000u);
 }
 
 int main() { return tf::run_all(); }
