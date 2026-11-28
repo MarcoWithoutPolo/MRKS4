@@ -411,7 +411,23 @@ First version:
   device was lost (VK_ERROR_DEVICE_LOST) as soon as texture memory inside an imported range
   was made read-only, though buffers' pages there are watched the same way without harm; not
   understood. (A failure on the completion thread is now said before the process ends.)
-  Next: updating descriptor sets (about 3% of recording), recording the two queues apart.
+  With `PS4RL_STATS`, the graphics queue's idle time is told apart ("queues idle": until the
+  GPU finished, the title's own time after that, or with the GPU still busy): all of it was
+  with the GPU still busy - about 3.4 s of GPU work per 5 s, 2.2 s of it some 600 small compute
+  dispatches a frame (skinning jobs, 20-30 us each). Each job reads and stores two small
+  records and reads a few small tables on pages the CPU rewrites every frame, which can be
+  neither copied to video memory nor owned by a shadow: in place, in system memory.
+  - Small read-only buffers (up to 4 KiB) on such pages are copied into the upload ring when
+    bound (`ring_copies`; about 18000 a frame, most of them draws' constants): 23.5 -> 25.2 fps.
+  - A barrier between two dispatches is now needed only when one reads what the other writes
+    (`ShaderBinding::read`): the jobs all bind the same output pools for writing. It spared
+    few (their records, read and written, share 64 KiB pages) and did not change GPU time -
+    nor did recording no dispatch barriers at all, as an experiment: barriers are not the cost.
+  - Letting shadows own pages too hot to watch cut the dispatches' GPU time by a third, but
+    the pages went back and forth about 19 times a frame, each fetch waiting for the GPU:
+    13 fps. Dropped. What is left to try: shadowing just a job's own records (copied in by
+    the CPU when bound, copied back in one transfer before the next label).
+  Next: that, updating descriptor sets (about 3% of recording), recording the two queues apart.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures

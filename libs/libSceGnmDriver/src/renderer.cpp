@@ -60,6 +60,7 @@ namespace {
 constexpr VkDeviceSize kRingBytes = 64ull << 20;   // per submission (the largest single upload)
 constexpr VkDeviceSize kRingTotal = 512ull << 20;  // shared by the submissions in flight
 constexpr uint32_t kSlots = 64;
+std::atomic<uint64_t> g_last_completion_ns{0};  // when the completion thread last saw work finish (PS4RL_STATS)
 constexpr VkDeviceSize kRingAlign = 256;
 constexpr VkDeviceSize kMaxBufferBytes = 64ull << 20;
 constexpr uint32_t kMaxSets = 4096;  // a slot's pool; a submission takes at most half (Impl::take_set)
@@ -1663,7 +1664,7 @@ struct Renderer::Impl {
             args = guest_span(indirect, &n);
             if (Span sh; args.buffer != ring && shadow_span(indirect, 12, false, &sh)) args = sh;
             if (n < 12) throw std::runtime_error("indirect dispatch arguments past mapped memory");
-            access_buffer(indirect, 12, false);
+            access_buffer(indirect, 12, true, false);
         }
         end_pass();
         // Earlier work's writes must be visible to this dispatch, and its own must not race
@@ -1797,9 +1798,13 @@ struct Renderer::Impl {
     // Every image stays in GENERAL layout; a full barrier orders transfers and render passes.
     // ---- which dispatches need a barrier before them ----
     // A barrier orders everything before it against everything after. Between two dispatches
-    // it is only needed when one writes what the other reads or writes; a title's compute
-    // queue runs hundreds of small independent ones a frame (one a skinned mesh), and a
-    // barrier each made the GPU finish one before starting the next.
+    // it is only needed when one reads what the other writes; a title's compute queue runs
+    // hundreds of small independent ones a frame (one a skinned mesh), and a barrier each made
+    // the GPU finish one before starting the next (20-30 us each: half the GPU's time).
+    // Two dispatches that both only store to a range need none: the test title's skinning jobs
+    // all bind the same output pools for writing and take their part of them with an atomic
+    // counter on the GDS, so by ranges every one of them "wrote what the last one wrote".
+    // (Stores of two such dispatches to the very same bytes are then not ordered.)
     //
     // run_reads / run_writes: what the dispatches recorded since the last barrier touch -
     // buffers as 64 KiB pages of guest memory, images by their guest address. They are valid
@@ -1840,13 +1845,14 @@ struct Renderer::Impl {
     static constexpr uint64_t kImageKey = 1ull << 63, kGdsKey = (1ull << 62) | 1;
     struct Access {
         uint64_t first, last;  // keys first..last
-        bool write;
+        bool read, write;      // loads (or samples); stores or atomic updates
     };
     std::vector<Access> set_accesses;  // what stage_set bound for the stage being recorded
-    void access_buffer(uint64_t address, uint64_t bytes, bool write) {
-        if (bytes != 0) set_accesses.push_back({address >> kPageShift, (address + bytes - 1) >> kPageShift, write});
+    void access_buffer(uint64_t address, uint64_t bytes, bool read, bool write) {
+        if (bytes != 0) set_accesses.push_back({address >> kPageShift, (address + bytes - 1) >> kPageShift, read, write});
     }
-    void access_image(uint64_t address, bool write) { set_accesses.push_back({kImageKey | address, kImageKey | address, write}); }
+    // (A stored image may be loaded by the same shader: counted as read too.)
+    void access_image(uint64_t address, bool write) { set_accesses.push_back({kImageKey | address, kImageKey | address, true, write}); }
     void end_run() {
         run_known = false;
         run_reads.clear();
@@ -1857,7 +1863,7 @@ struct Renderer::Impl {
         for (const Access& a : set_accesses) {
             if (a.last - a.first > 4096) return true;  // (too large to look up page by page)
             for (uint64_t k = a.first; k <= a.last; ++k) {
-                if (run_writes.has(k) || (a.write && run_reads.has(k))) return true;
+                if ((a.read && run_writes.has(k)) || (a.write && run_reads.has(k))) return true;
             }
         }
         return false;
@@ -1867,7 +1873,9 @@ struct Renderer::Impl {
         bool fits = true;
         for (const Access& a : set_accesses) {
             if (a.last - a.first > 4096) fits = false;
-            for (uint64_t k = a.first; fits && k <= a.last; ++k) fits = (a.write ? run_writes : run_reads).add(k);
+            for (uint64_t k = a.first; fits && k <= a.last; ++k) {
+                fits = (!a.read || run_reads.add(k)) && (!a.write || run_writes.add(k));
+            }
         }
         if (fits) {
             run_known = true;
@@ -1896,6 +1904,7 @@ struct Renderer::Impl {
     // PS4RL_RESIDENT_BUFFERS=0 binds everything in place.
     static constexpr uint64_t kPageShift = 16;
     static constexpr uint64_t kCachedBufferBytes = 4ull << 20;  // larger buffers stay in place
+    static constexpr uint64_t kRingCopyBytes = 4096;            // unwatchable ones up to this go into the upload ring
     static constexpr VkDeviceSize kResidentChunk = 64ull << 20;
     static constexpr uint32_t kResidentClasses = 15;            // 256 B .. 4 MiB blocks
     // 64 KiB page -> 1 + the last submission writing it (0: none), directly indexed for guest
@@ -2546,6 +2555,9 @@ struct Renderer::Impl {
             // (Nothing above this thread catches: a failure is said before the process ends.)
             try {
                 vk::check(d.vkWaitForFences(d.device, 1, &next.first, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+                g_last_completion_ns.store(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::steady_clock::now().time_since_epoch()).count()),
+                                           std::memory_order_relaxed);
                 vk::check(d.vkResetFences(d.device, 1, &next.first), "vkResetFences");
                 {
                     const std::lock_guard<std::mutex> g(done_lock);
@@ -3287,11 +3299,24 @@ struct Renderer::Impl {
                             // is not dword-aligned in memory is in the copy, and dword loads from it
                             // do not straddle two words.
                             Span copy;
-                            if (buffer_copy(base, span, (bytes + 3) & ~VkDeviceSize{3}, &copy)) span = copy;
+                            if (buffer_copy(base, span, (bytes + 3) & ~VkDeviceSize{3}, &copy)) {
+                                span = copy;
+                            } else if (ring_vram && bytes <= kRingCopyBytes) {
+                                // On pages that cannot be watched (the CPU writes them every
+                                // frame: a job's parameters, a draw's constants): small ones
+                                // are copied into the upload ring now. In place the GPU read
+                                // each from system memory - several a compute job, hundreds of
+                                // jobs a frame. (The bytes are the CPU's as of recording; GPU
+                                // writes there are not pending, checked above.)
+                                const VkDeviceSize at = alloc((bytes + 3) & ~VkDeviceSize{3});
+                                std::memcpy(ring_ptr + at, reinterpret_cast<const void*>(static_cast<uintptr_t>(base)), bytes);
+                                span = {ring, at};
+                                ++stats.ring_copies;
+                            }
                         } else if (b.written) {
                             mark_gpu_written(base, bytes);
                         }
-                        access_buffer(base, bytes, b.written);
+                        access_buffer(base, bytes, b.read || !b.written, b.written);
                         const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 4);
                         const VkDeviceSize extra = span.offset % align;
                         buffers[i] = {span.buffer, span.offset - extra, bytes + extra};
@@ -3316,7 +3341,7 @@ struct Renderer::Impl {
                 case gcn::ShaderBinding::Kind::Gds: {
                     uint64_t gds_bytes = pm4::kGdsBytes;
                     const Span span = guest_span(reinterpret_cast<uintptr_t>(gds()), &gds_bytes);
-                    set_accesses.push_back({kGdsKey, kGdsKey, true});
+                    set_accesses.push_back({kGdsKey, kGdsKey, false, true});  // (appends and consumes: atomic)
                     buffers[i] = {span.buffer, span.offset, pm4::kGdsBytes};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                     w.pBufferInfo = &buffers[i];
@@ -4382,6 +4407,15 @@ void Renderer::sync(const char* why) {
         ++impl_->copy_reasons[std::string("sync at ") + why];
         impl_->finish();
     }
+}
+
+uint64_t Renderer::last_completion_ns() { return g_last_completion_ns.load(std::memory_order_relaxed); }
+
+bool Renderer::gpu_busy() {
+    const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
+    if (impl_->recording) return true;
+    const auto& last = impl_->slots[(impl_->current + kSlots - 1) % kSlots];  // (submissions finish in order)
+    return last.pending && impl_->d.vkWaitForFences(impl_->d.device, 1, &last.fence, VK_TRUE, 0) == VK_TIMEOUT;
 }
 
 std::vector<std::pair<std::string, uint64_t>> Renderer::take_lock_waits() {

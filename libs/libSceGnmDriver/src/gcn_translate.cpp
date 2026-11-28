@@ -924,6 +924,7 @@ void Translator::smrd(const Instruction& in) {
         return;
     }
     const uint32_t buffer = buffer_var(in, in.sbase);
+    if (const auto it = buffer_bindings_.find(buffer); it != buffer_bindings_.end()) out_.bindings[it->second].read = true;
     // Immediate offsets count dwords, SGPR offsets bytes.
     const uint32_t base = in.imm ? u(in.offset * 4) : read(in, in.offset);
     for (unsigned i = 0; i < count; ++i) {
@@ -1390,6 +1391,7 @@ void Translator::buffer_load(const Instruction& in, const std::string& name) {
         buffer_store(in, name, buffer, address);
         return;
     }
+    if (const auto it = buffer_bindings_.find(buffer); it != buffer_bindings_.end()) out_.bindings[it->second].read = true;
     if (in.format == Format::MTBUF) {
         if (name.rfind("TBUFFER_LOAD_FORMAT_", 0) != 0) not_translated(in);
         const unsigned count = static_cast<unsigned>(name.size() - std::string("TBUFFER_LOAD_FORMAT_").size());

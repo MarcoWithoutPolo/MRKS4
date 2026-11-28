@@ -161,6 +161,7 @@ struct ShaderBinding {
     bool compare = false;                  // samplers: depth compare (S# DEPTH_COMPARE_FUNC); images: depth
     uint32_t offset_slot = 0;              // buffers: constant word holding the base's extra offset
     bool written = false;                  // buffers: the shader stores to or atomically updates it
+    bool read = false;                     // buffers: the shader loads from it (an atomic update is not a load)
 };
 
 struct Translation {

@@ -57,6 +57,7 @@ struct RendererStats {
     uint64_t gpu_writes = 0;        // command-processor memory writes done on the GPU instead
     uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
     uint64_t resident_hits = 0;     // bindings served by a video-memory copy made before
+    uint64_t ring_copies = 0;       // small read-only buffers on unwatchable pages copied into the upload ring
     uint64_t targets_parked = 0;    // targets set aside when their memory took another shape
     uint64_t shadows = 0;           // windows of GPU-written guest memory shadowed in video memory
     uint64_t shadow_bytes = 0;      // their size
@@ -152,6 +153,10 @@ public:
     /// Nanoseconds draws waited for the renderer since the last call, by the entry point that
     /// held it (the largest first).
     std::vector<std::pair<std::string, uint64_t>> take_lock_waits();
+    /// For PS4RL_STATS: whether recorded or submitted work is not finished yet, and when the
+    /// completion thread last saw submitted work finish (steady clock, ns since its epoch).
+    bool gpu_busy();
+    static uint64_t last_completion_ns();
 
     struct Impl;
     ~Renderer();

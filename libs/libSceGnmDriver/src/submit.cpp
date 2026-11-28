@@ -157,9 +157,10 @@ void report_stats(const gnm::CommandProcessor& cp) {
                      rs.imported_bytes / 1048576.0, static_cast<unsigned long long>(rs.copied_buffers),
                      static_cast<unsigned long long>(rs.syncs), static_cast<unsigned long long>(rs.syncs - last_r.syncs),
                      static_cast<unsigned long long>(rs.gpu_writes), static_cast<unsigned long long>(rs.gpu_writes - last_r.gpu_writes));
-        out.add("[ps4]   renderer: read-only buffers in video memory: %.1f MiB held, %.1f MiB copied (+%.1f), %llu bindings served (+%llu); upload ring in %s memory\n",
+        out.add("[ps4]   renderer: read-only buffers in video memory: %.1f MiB held, %.1f MiB copied (+%.1f), %llu bindings served (+%llu), %llu small ones copied into the ring (+%llu); upload ring in %s memory\n",
                 rs.resident_bytes / 1048576.0, rs.cached_bytes / 1048576.0, (rs.cached_bytes - last_r.cached_bytes) / 1048576.0,
                 static_cast<unsigned long long>(rs.resident_hits), static_cast<unsigned long long>(rs.resident_hits - last_r.resident_hits),
+                static_cast<unsigned long long>(rs.ring_copies), static_cast<unsigned long long>(rs.ring_copies - last_r.ring_copies),
                 rs.ring_in_vram ? "video" : "host");
         out.add("[ps4]   renderer: GPU-written memory shadowed: %llu windows, %.0f MiB; %.1f MiB uploaded (+%.1f), %llu pages fetched back (+%llu, %llu early), %llu writes left in place (hot pages)\n",
                 static_cast<unsigned long long>(rs.shadows), rs.shadow_bytes / 1048576.0, rs.shadow_uploaded / 1048576.0,
@@ -179,6 +180,11 @@ void report_stats(const gnm::CommandProcessor& cp) {
                 static_cast<unsigned long long>(rs.passes - last_r.passes), static_cast<unsigned long long>(rs.snapshots - last_r.snapshots),
                 static_cast<double>(rs.snapshot_texels - last_r.snapshot_texels) / 1e6,
                 static_cast<unsigned long long>(rs.barriers_spared - last_r.barriers_spared));
+        {
+            const gnm::QueueIdle idle = gnm::take_queue_idle();
+            out.add("[ps4]   queues idle: %.0f ms until the GPU finished, %.0f ms after it (the title's own time), %.0f ms with the GPU still busy\n",
+                    static_cast<double>(idle.gpu) / 1e6, static_cast<double>(idle.title) / 1e6, static_cast<double>(idle.overlap) / 1e6);
+        }
         for (const auto& [who, ns] : r->take_lock_waits()) {
             if (ns >= 1000000) out.add("[ps4]   draws waited %.0f ms for the renderer behind %s\n", static_cast<double>(ns) / 1e6, who.c_str());
         }

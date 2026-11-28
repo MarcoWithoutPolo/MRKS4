@@ -99,6 +99,14 @@ private:
     std::thread thread_;
 };
 
+/// PS4RL_STATS: the time the queues had nothing to run since the last call, in nanoseconds:
+/// until submitted GPU work finished (the title waited for the GPU), after that (the title was
+/// busy itself), and while the GPU still worked.
+struct QueueIdle {
+    uint64_t gpu, title, overlap;
+};
+QueueIdle take_queue_idle();
+
 /// End-of-pipe interrupts. A queue raises its source id when a packet asks for an
 /// interrupt; listeners registered for that id (sceGnmAddEqEvent) are told. With no listener
 /// an interrupt has no effect, as on the hardware. Counted per source for tests.

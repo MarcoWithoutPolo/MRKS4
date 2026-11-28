@@ -610,13 +610,45 @@ void GpuQueue::wait_idle() {
     }
 }
 
+// PS4RL_STATS: what a queue's idle time was (see GpuQueue::run).
+std::atomic<uint64_t> g_idle_gpu_ns{0}, g_idle_title_ns{0}, g_idle_overlap_ns{0};
+
+QueueIdle take_queue_idle() {
+    return {g_idle_gpu_ns.exchange(0), g_idle_title_ns.exchange(0), g_idle_overlap_ns.exchange(0)};
+}
+
 void GpuQueue::run() {
     profiler::sample_this_thread(name_);  // PS4RL_PROFILE=1
+    static const bool stats = [] {
+        const char* v = std::getenv("PS4RL_STATS");
+        return v != nullptr && *v == '1';
+    }();
+    auto now_ns = [] {
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    };
     for (;;) {
         Job job;
         {
             std::unique_lock<std::mutex> guard(lock_);
+            const bool idle = stats && jobs_.empty() && name_ == "graphics";
+            const uint64_t t0 = idle ? now_ns() : 0;
             changed_.wait(guard, [&] { return stop_ || (!jobs_.empty() && error_ == nullptr); });
+            if (idle && !stop_) {
+                // With PS4RL_STATS, the time this queue had nothing to run is told apart: the
+                // title waiting for the GPU (new work came once submitted work finished), the
+                // title busy itself after that, or busy while the GPU still worked.
+                guard.unlock();
+                const uint64_t t1 = now_ns();
+                Renderer* r = Renderer::existing();
+                if (r != nullptr && r->gpu_busy()) {
+                    g_idle_overlap_ns += t1 - t0;
+                } else {
+                    const uint64_t done = std::clamp(Renderer::last_completion_ns(), t0, t1);
+                    g_idle_gpu_ns += done - t0;
+                    g_idle_title_ns += t1 - done;
+                }
+                guard.lock();
+            }
             if (stop_) return;
             job = std::move(jobs_.front());
             jobs_.pop_front();
