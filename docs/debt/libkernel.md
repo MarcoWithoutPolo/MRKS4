@@ -259,7 +259,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelGettimeofday` `ejekcaNQNq0`
 - [x] `sceKernelGetTscFrequency` `1j3S3n-tTW4`
 - [ ] `sceKernelInternalMemoryGetModuleSegmentInfo` `-YTW+qXc3CQ`
-- [ ] `sceKernelIsAddressSanitizerEnabled` `jh+8XiK4LeE`
+- [ ] `sceKernelIsAddressSanitizerEnabled` `jh+8XiK4LeE` — claimed: gow-libs-14c234
 - [x] `sceKernelIsNeoMode` `WslcK1FQcGI`
 - [ ] `sceKernelIsProspero` `mpxAdqW7dKY`
 - [ ] `sceKernelIsStack` `yDBwVAolDgg`
