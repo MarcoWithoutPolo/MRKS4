@@ -418,6 +418,16 @@ TEST_CASE(sceKernelGetDirectMemorySize_and_sceKernelAllocateDirectMemory) {
     CHECK_THROWS_WITH(kernel::sceKernelReleaseDirectMemory(b, 0x8000), "nothing is allocated");
 }
 
+TEST_CASE(sceKernelGetPageTableStats_reports_no_limit) {
+    int32_t ct = 0, ca = 0, gt = 0, ga = 0;
+    CHECK_EQ(kernel::sceKernelGetPageTableStats(&ct, &ca, &gt, &ga), PS4_OK);
+    CHECK(ct == kernel::kPageTablePoolUnlimited && ca == ct);
+    CHECK(gt == kernel::kPageTablePoolUnlimited && ga == gt);
+    CHECK_EQ(kernel::sceKernelGetPageTableStats(&ct, nullptr, &gt, &ga), sce_err(kernel::kEINVAL));
+    const ps4::NidEntry* e = find_entry("sceKernelGetPageTableStats");
+    CHECK(e != nullptr && e->implemented);
+}
+
 TEST_CASE(sceKernelGetDirectMemoryType_reports_the_allocation) {
     const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
     int64_t a = -1, b = -1;

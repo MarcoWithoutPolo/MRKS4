@@ -603,6 +603,16 @@ int32_t sceKernelGetDirectMemoryType(int64_t start, int32_t* memory_type, int64_
     return PS4_OK;
 }
 
+int32_t sceKernelGetPageTableStats(int32_t* cpu_total, int32_t* cpu_available, int32_t* gpu_total,
+                                   int32_t* gpu_available) {
+    if (cpu_total == nullptr || cpu_available == nullptr || gpu_total == nullptr || gpu_available == nullptr) {
+        return sce(kEINVAL);
+    }
+    *cpu_total = *cpu_available = kPageTablePoolUnlimited;
+    *gpu_total = *gpu_available = kPageTablePoolUnlimited;
+    return PS4_OK;
+}
+
 int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtualQueryInfo* info, size_t info_size) {
     if (info == nullptr || (flags & ~kVirtualQueryFindNext) != 0) return sce(kEINVAL);
     const uint64_t addr = reinterpret_cast<uint64_t>(address);
@@ -749,6 +759,13 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelVirtualQuery(const void* address, int32_t 
     return ps4::guest_call<&k::sceKernelVirtualQuery>("sceKernelVirtualQuery", address, flags, info, info_size);
 }
 PS4_REGISTER_NID("rVjRvHJ0X6c", "sceKernelVirtualQuery", sceKernelVirtualQuery);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelGetPageTableStats(int32_t* cpu_total, int32_t* cpu_available, int32_t* gpu_total,
+                                                        int32_t* gpu_available) {
+    return ps4::guest_call<&k::sceKernelGetPageTableStats>("sceKernelGetPageTableStats", cpu_total, cpu_available,
+                                                           gpu_total, gpu_available);
+}
+PS4_REGISTER_NID("tZ2yplY8MBY", "sceKernelGetPageTableStats", sceKernelGetPageTableStats);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelGetDirectMemoryType(int64_t start, int32_t* memory_type, int64_t* region_start,
                                                           int64_t* region_end) {

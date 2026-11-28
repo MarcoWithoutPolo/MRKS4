@@ -415,6 +415,12 @@ PS4_API int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t 
 /// range for sceKernelVirtualQuery (up to 31 characters are kept).
 PS4_API int32_t sceKernelMapNamedDirectMemory(void** address, size_t length, int32_t protection, int32_t flags,
                                               int64_t direct_memory_start, size_t alignment, const char* name);
+/// sceKernelGetPageTableStats: the console's pools of CPU and GPU page-table pages (total and
+/// still available). The host maps memory without such a pool, so nothing is ever used and
+/// there is no limit: every count is kPageTablePoolUnlimited. EINVAL for a null output.
+inline constexpr int32_t kPageTablePoolUnlimited = 0x7FFFFFFF;
+PS4_API int32_t sceKernelGetPageTableStats(int32_t* cpu_total, int32_t* cpu_available, int32_t* gpu_total,
+                                           int32_t* gpu_available);
 /// The memory type of the direct-memory allocation containing physical offset `start`, and that
 /// allocation's range [*region_start, *region_end). EINVAL for null outputs; an offset that is
 /// not allocated fails loudly (its PS4 error code is not documented).

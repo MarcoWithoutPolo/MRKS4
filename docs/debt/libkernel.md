@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 153/459 -->
+<!-- progress: 154/459 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -248,7 +248,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelGetModuleInfoForUnwind` `RpQJJVKTiFM`
 - [ ] `sceKernelGetModuleInfoFromAddr` `f7KBOafysXo`
 - [ ] `sceKernelGetModuleList` `IuxnUuXk6Bg`
-- [ ] `sceKernelGetPageTableStats` `tZ2yplY8MBY` — claimed: gow-libs-14c234
+- [x] `sceKernelGetPageTableStats` `tZ2yplY8MBY`
 - [x] `sceKernelGetProcessTime` `4J2sUJmuHZQ`
 - [x] `sceKernelGetProcessTimeCounter` `fgxnMeTNUtY`
 - [x] `sceKernelGetProcessTimeCounterFrequency` `BNowx2l588E`
