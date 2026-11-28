@@ -5,20 +5,20 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 0/15 -->
+<!-- progress: 6/15 -->
 
 - [ ] `_sceFiberAttachContextAndRun` `avfGJ94g36Q`
 - [ ] `_sceFiberAttachContextAndSwitch` `ZqhZFuzKT6U`
 - [ ] `_sceFiberGetThreadFramePointerAddress` `0dy4JtMUcMQ`
-- [ ] `_sceFiberInitializeImpl` `hVYD7Ou2pCQ` — claimed: gow-libs-14c234
+- [x] `_sceFiberInitializeImpl` `hVYD7Ou2pCQ`
 - [ ] `_sceFiberInitializeWithInternalOptionImpl` `7+OJIpko9RY`
 - [ ] `pTlsThreadContext` `ujiJ7W6roc8`
-- [ ] `sceFiberFinalize` `JeNX5F-NzQU` — claimed: gow-libs-14c234
+- [x] `sceFiberFinalize` `JeNX5F-NzQU`
 - [ ] `sceFiberGetInfo` `uq2Y5BFz0PE`
-- [ ] `sceFiberGetSelf` `p+zLIOg27zU` — claimed: gow-libs-14c234
+- [x] `sceFiberGetSelf` `p+zLIOg27zU`
 - [ ] `sceFiberOptParamInitialize` `asjUJJ+aa8s`
-- [ ] `sceFiberReturnToThread` `B0ZX2hx9DMw` — claimed: gow-libs-14c234
-- [ ] `sceFiberRun` `a0LLrZWac0M` — claimed: gow-libs-14c234
+- [x] `sceFiberReturnToThread` `B0ZX2hx9DMw`
+- [x] `sceFiberRun` `a0LLrZWac0M`
 - [ ] `sceFiberStartContextSizeCheck` `Lcqty+QNWFc`
 - [ ] `sceFiberStopContextSizeCheck` `Kj4nXMpnM8Y`
-- [ ] `sceFiberSwitch` `PFT2S-tJ7Uk` — claimed: gow-libs-14c234
+- [x] `sceFiberSwitch` `PFT2S-tJ7Uk`
