@@ -303,7 +303,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelSetEventFlag` `IOnSvHzqu6A`
 - [ ] `sceKernelSetProcessName` `8UVYwy0F2Hk`
 - [ ] `sceKernelSetPrtAperture` `BohYr-F7-is`
-- [ ] `sceKernelSetVirtualRangeName` `DGMG3JshrZU`
+- [ ] `sceKernelSetVirtualRangeName` `DGMG3JshrZU` — claimed: gow-libs-14c234
 - [x] `sceKernelSignalSema` `4czppHBiriw`
 - [x] `sceKernelSleep` `-ZR+hG7aDHw`
 - [x] `sceKernelStat` `eV9wAD2riIA`
