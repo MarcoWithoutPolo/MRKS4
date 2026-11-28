@@ -78,6 +78,9 @@ struct RendererStats {
     uint64_t shadow_records = 0;    // of those, small ranges written in the shadow and copied back (records)
     uint64_t resident_bytes = 0;    // video memory holding such copies now
     uint64_t submissions = 0;       // command buffers submitted (flushes)
+    uint64_t pipelines_made = 0;    // pipelines the driver was asked to make
+    uint64_t pipeline_ns = 0;       //   and the time that took (recording waits for it)
+    uint64_t pipeline_longest_ns = 0;
     bool ring_in_vram = false;      // upload rings in device-local (host-writable) memory
 };
 

@@ -586,6 +586,21 @@ TEST_CASE(fast_locks_exclude_other_threads_and_the_recursive_one_nests) {
     });
     other.join();
     CHECK(got);
+    // try_lock: its holder gets it again, another thread does not until it is free.
+    CHECK(recursive.try_lock());
+    CHECK(recursive.try_lock());
+    bool taken = true;
+    std::thread trying([&] { taken = recursive.try_lock(); });
+    trying.join();
+    CHECK(!taken);
+    recursive.unlock();
+    recursive.unlock();
+    std::thread again([&] {
+        taken = recursive.try_lock();
+        if (taken) recursive.unlock();
+    });
+    again.join();
+    CHECK(taken);
 }
 
 TEST_CASE(sampler_anisotropy_follows_the_filters_and_the_forced_minimum) {

@@ -545,6 +545,13 @@ First version:
   samples were in - by their own samples, anywhere on the stack, and with the system calls
   each function of the GPU library makes counted as its own, with its callers - as
   `<module>+0x<offset>` (resolve with `nm` against the module's image base, `objdump -p`).
+  The stats also say how many pipelines the driver was asked to make and how long that took
+  (the longest one too): recording stands still while it compiles one. From its cache that
+  is a fraction of a millisecond each (the test title: 1900 in 0.4 s over its first two
+  minutes); the first time a shader is met it is tens of milliseconds or more, and a scene
+  bringing a thousand new pipelines stalls for seconds - the 0.3 fps stretches of a first
+  playthrough. And they name who held the renderer when a draw had to wait for it (asked once
+  the lock is found taken; before, the name was read first and mostly said "draw").
   `PS4RL_GPU_PROFILE=1` adds the GPU time of draws and dispatches and the most
   expensive (vertex, pixel) program pairs and compute programs to the stats, named by the
   programs' hashes as in `PS4RL_DUMP_SHADERS`, and, where the driver has

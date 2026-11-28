@@ -162,6 +162,10 @@ void report_stats(const gnm::CommandProcessor& cp) {
                 static_cast<unsigned long long>(rs.resident_hits), static_cast<unsigned long long>(rs.resident_hits - last_r.resident_hits),
                 static_cast<unsigned long long>(rs.ring_copies), static_cast<unsigned long long>(rs.ring_copies - last_r.ring_copies),
                 rs.ring_in_vram ? "video" : "host");
+        out.add("[ps4]   renderer: %llu pipelines made (+%llu) in %.0f ms (+%.0f), the longest %.0f ms\n",
+                static_cast<unsigned long long>(rs.pipelines_made), static_cast<unsigned long long>(rs.pipelines_made - last_r.pipelines_made),
+                static_cast<double>(rs.pipeline_ns) / 1e6, static_cast<double>(rs.pipeline_ns - last_r.pipeline_ns) / 1e6,
+                static_cast<double>(rs.pipeline_longest_ns) / 1e6);
         out.add("[ps4]   renderer: GPU-written memory shadowed: %llu windows, %.0f MiB; %.1f MiB uploaded (+%.1f), %llu pages fetched back (+%llu, %llu early), %llu writes left in place (hot pages), %llu records, %llu wide reads made in place (+%llu), %llu pages copied back (+%llu), %llu kept in guest memory after bouncing\n",
                 static_cast<unsigned long long>(rs.shadows), rs.shadow_bytes / 1048576.0, rs.shadow_uploaded / 1048576.0,
                 (rs.shadow_uploaded - last_r.shadow_uploaded) / 1048576.0, static_cast<unsigned long long>(rs.shadow_fetched),

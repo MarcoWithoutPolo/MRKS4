@@ -1375,6 +1375,21 @@ struct Renderer::Impl {
     explicit Impl(vk::Device& device) : d(device) {}
     std::unique_ptr<DrawQueue> draw_queue;  // made by the first draw (Renderer::draw)
 
+    // The driver compiles a pipeline when it is made - milliseconds from its cache, up to seconds
+    // the first time a shader is met - and recording stands still meanwhile: how long, for the
+    // statistics (a stall in a title's first minutes is mostly this).
+    struct PipelineTimer {
+        RendererStats& stats;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        explicit PipelineTimer(RendererStats& s) : stats(s) {}
+        ~PipelineTimer() {
+            const uint64_t ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+            ++stats.pipelines_made;
+            stats.pipeline_ns += ns;
+            stats.pipeline_longest_ns = std::max(stats.pipeline_longest_ns, ns);
+        }
+    };
+
     void begin() {
         if (recording) return;
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -1717,7 +1732,10 @@ struct Renderer::Impl {
         pci.layout = lit->second;
         if (d.pipeline_statistics) pci.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
         VkPipeline pipe;
-        vk::check(d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateComputePipelines");
+        {
+            const PipelineTimer timer(stats);
+            vk::check(d.vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateComputePipelines");
+        }
         compute_pipelines.emplace(t, pipe);
         if (d.pipeline_statistics) print_statistics(pipe, "cs", program);
         return pipe;
@@ -3693,7 +3711,10 @@ struct Renderer::Impl {
         pci.layout = pipeline_layout(k.vs, k.ps);
         pci.renderPass = pass(at);
         VkPipeline pipe;
-        vk::check(d.vkCreateGraphicsPipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateGraphicsPipelines");
+        {
+            const PipelineTimer timer(stats);
+            vk::check(d.vkCreateGraphicsPipelines(d.device, VK_NULL_HANDLE, 1, &pci, nullptr, &pipe), "vkCreateGraphicsPipelines");
+        }
         pipelines.emplace(k, pipe);
         return pipe;
     }
@@ -5246,8 +5267,14 @@ void Renderer::draw_now(const RenderState& state, const PreparedDraw& prepared, 
             if (on) sum += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         }
     } timer{timed, t0, impl_->stats.record_ns};
-    const char* const behind = impl_->holder;  // (read without the lock: only names who had it)
-    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
+    // (Read without the lock, and only once it was found taken - its holder has said who it is
+    // by then, mostly: it only names who had it.)
+    const char* behind = "";
+    if (!impl_->lock.try_lock()) {
+        behind = impl_->holder;
+        impl_->lock.lock();
+    }
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock, std::adopt_lock);
     if (timed) {
         const uint64_t waited = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         impl_->stats.lock_ns += waited;

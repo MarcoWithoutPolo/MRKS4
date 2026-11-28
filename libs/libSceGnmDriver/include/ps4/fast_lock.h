@@ -50,6 +50,17 @@ public:
         owner_.store(self, std::memory_order_relaxed);
         depth_ = 1;
     }
+    bool try_lock() {
+        const uint32_t self = GetCurrentThreadId();
+        if (owner_.load(std::memory_order_relaxed) == self) {
+            ++depth_;
+            return true;
+        }
+        if (TryAcquireSRWLockExclusive(&lock_) == 0) return false;
+        owner_.store(self, std::memory_order_relaxed);
+        depth_ = 1;
+        return true;
+    }
     void unlock() {
         if (--depth_ != 0) return;
         owner_.store(0, std::memory_order_relaxed);
