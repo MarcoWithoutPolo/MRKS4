@@ -20,7 +20,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `_sceKernelRtldSetApplicationHeapAPI` `p5EcQeEeJAE`
 - [ ] `_sceKernelRtldThreadAtexitDecrement` `8OnWXlgQlvo`
 - [ ] `_sceKernelRtldThreadAtexitIncrement` `Tz4RNUCBbGI`
-- [ ] `_sceKernelSetThreadAtexitCount` `pB-yGZ2nQ9o`
+- [ ] `_sceKernelSetThreadAtexitCount` `pB-yGZ2nQ9o` — claimed: gow-libs-14c234
 - [ ] `_sceKernelSetThreadAtexitReport` `WhCc1w3EhSI`
 - [x] `_sceKernelSetThreadDtors` `rNhWz+lvOMU`
 - [ ] `_sigprocmask` `6xVpy0Fdq+I`
