@@ -71,6 +71,11 @@ inline constexpr uint64_t kGpuAddressMask = (uint64_t{1} << 40) - 1;
 inline constexpr uint64_t buffer_base(uint32_t w0, uint32_t w1) {
     return (w0 | (static_cast<uint64_t>(w1 & 0xFFFFu) << 32)) & kGpuAddressMask;
 }
+/// Word `k` of a V# with the base address taken out: what two buffers that differ only in
+/// where they are have in common (the renderer remembers a stage's set by these).
+inline constexpr uint32_t buffer_word_without_base(uint32_t k, uint32_t value) {
+    return k == 0 ? 0u : k == 1 ? value & ~0xFFFFu : value;
+}
 /// A T#'s base address (words 0 and 1).
 inline constexpr uint64_t image_base(uint32_t w0, uint32_t w1) {
     return ((w0 | (static_cast<uint64_t>(w1 & 0xFFu) << 32)) << 8) & kGpuAddressMask;

@@ -212,6 +212,16 @@ TEST_CASE(descriptor_bases_are_40_bit_gpu_addresses) {
     // V#: base [47:0] in bytes; bits past 40 are not part of the address.
     CHECK_EQ(gcn::buffer_base(0xedc12000u, 0x7002u | (2u << 16)), 0x2edc12000ull);
     CHECK_EQ(gcn::buffer_base(0x1000u, 0xFFu), 0xFF00001000ull);
+    // buffer_word_without_base: the address goes, the stride (word 1's upper half) and the
+    // other words stay.
+    const uint32_t w0 = 0xedc12000u, w1 = 0x7002u | (24u << 16);
+    CHECK_EQ(gcn::buffer_base(gcn::buffer_word_without_base(0, w0), gcn::buffer_word_without_base(1, w1)), 0ull);
+    CHECK_EQ(gcn::buffer_word_without_base(1, w1) >> 16, 24u);
+    CHECK_EQ(gcn::buffer_word_without_base(2, 0x1234u), 0x1234u);
+    CHECK_EQ(gcn::buffer_word_without_base(3, 0xFFFFFFFFu), 0xFFFFFFFFu);
+    // Two buffers that differ only in where they are: the same words.
+    CHECK_EQ(gcn::buffer_word_without_base(0, 0x1000u), gcn::buffer_word_without_base(0, w0));
+    CHECK_EQ(gcn::buffer_word_without_base(1, 0xFFu | (24u << 16)), gcn::buffer_word_without_base(1, w1));
     // T#: base [39:0] in 256-byte units; unit bit 39 (word 1 bit 7) is past 40 address bits.
     CHECK_EQ(gcn::image_base(0x2fcdf00u, 0x80u | (0x3Fu << 20)), 0x2fcdf0000ull);
     CHECK_EQ(gcn::image_base(0xFFFFFFFFu, 0u), 0xFFFFFFFF00ull);

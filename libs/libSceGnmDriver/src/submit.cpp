@@ -186,6 +186,9 @@ void report_stats(const gnm::CommandProcessor& cp) {
             out.add("[ps4]   queues idle: %.0f ms until the GPU finished, %.0f ms after it (the title's own time), %.0f ms with the GPU still busy\n",
                     static_cast<double>(idle.gpu) / 1e6, static_cast<double>(idle.title) / 1e6, static_cast<double>(idle.overlap) / 1e6);
         }
+        out.add("[ps4]   renderer: stage bindings reused from an earlier draw %llu (+%llu), looked up %llu (+%llu)\n",
+                static_cast<unsigned long long>(rs.sets_reused), static_cast<unsigned long long>(rs.sets_reused - last_r.sets_reused),
+                static_cast<unsigned long long>(rs.sets_resolved), static_cast<unsigned long long>(rs.sets_resolved - last_r.sets_resolved));
         for (const auto& [who, ns] : r->take_lock_waits()) {
             if (ns >= 1000000) out.add("[ps4]   draws waited %.0f ms for the renderer behind %s\n", static_cast<double>(ns) / 1e6, who.c_str());
         }

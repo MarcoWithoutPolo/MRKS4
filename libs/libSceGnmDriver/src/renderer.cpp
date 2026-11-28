@@ -594,7 +594,22 @@ struct Renderer::Impl {
     std::map<uint64_t, Target> targets;
     HashMap<VkFormat, VkRenderPass> passes;
     HashMap<const gcn::Translation*, VkShaderModule> modules;
-    HashMap<std::pair<const gcn::Translation*, uint32_t>, VkDescriptorSetLayout> set_layouts;
+    // A stage's set layout, and what is known of its bindings.
+    struct StageInfo {
+        VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+        // Whether its constants and buffers are bound with dynamic offsets (a draw's stages,
+        // while the device allows a pipeline that many): a remembered set (see Resolved) is
+        // then bound again as it is, with the places in the upload ring of what is written
+        // anew for every draw.
+        bool dynamic = false;
+        uint32_t offsets = 0;        // the dynamic offsets binding the set takes
+        std::vector<uint16_t> slot;  // by binding index: which of them is its (they go in binding-number order)
+        uint64_t copied_mask = 0;    // its buffers (bit = binding index) that are copied into the ring for every draw
+    };
+    HashMap<std::pair<const gcn::Translation*, uint32_t>, StageInfo> stage_infos;
+    StageInfo* info_memo[2] = {nullptr, nullptr};  // the last two looked up: a draw's two stages
+    const gcn::Translation* info_of[2] = {nullptr, nullptr};
+    uint32_t info_set[2] = {0, 0};
     VkDescriptorSetLayout empty_layout = VK_NULL_HANDLE;
     HashMap<std::pair<const gcn::Translation*, const gcn::Translation*>, VkPipelineLayout> layouts;
     HashMap<PipelineKey, VkPipeline> pipelines;
@@ -1055,6 +1070,7 @@ struct Renderer::Impl {
                 if (c.depth || !c.storage || c.width < width || c.height < height || (pitch != 0 && c.pitch != pitch)) continue;
                 const Target back = c;
                 parked.erase(parked_at);
+                note_target_base(base);
                 targets[base] = back;
                 return targets[base].view;
             }
@@ -1066,6 +1082,7 @@ struct Renderer::Impl {
             t.fitted = true;
             make_colour_image(t);
             barrier();
+            note_target_base(base);
             targets[base] = t;
             return targets[base].view;
         } catch (const std::exception& e) {
@@ -1248,10 +1265,11 @@ struct Renderer::Impl {
         sci.minFilter = ((v[2] >> 22) & 3u) == 0 || ((v[2] >> 22) & 3u) == 2 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         sci.mipmapMode = ((v[2] >> 26) & 3u) == 2 ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
         // PS4RL_ANISOTROPY=<n>: at least n-fold anisotropic filtering for mip-mapped, linearly
-        // minified textures (16 unless set; 0: only what the title's samplers ask for).
+        // minified textures, an enhancement over the console (unset or 0: what the title's
+        // samplers ask for).
         static const uint32_t forced_anisotropy = [] {
             const char* e = std::getenv("PS4RL_ANISOTROPY");
-            return e != nullptr ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 16u;
+            return e != nullptr ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 0u;
         }();
         const uint32_t aniso = (v[0] >> 9) & 7u;
         if (const float ratio = sampler_anisotropy(v[0], v[2], compare, forced_anisotropy); ratio > 1.0f && d.anisotropy) {
@@ -1322,6 +1340,7 @@ struct Renderer::Impl {
     // Destroys an image once the GPU is done with it, with the framebuffers that use its view.
     void retire(VkImage image, VkImageView view, VkDeviceMemory memory, VkDeviceSize bytes, VkImageView view2 = VK_NULL_HANDLE) {
         last_fb = VK_NULL_HANDLE;
+        ++image_version;
         retired.push_back({epoch, image, view, memory, VK_NULL_HANDLE, view2});
         for (auto it = framebuffers.begin(); it != framebuffers.end();) {
             if (std::find(it->first.begin() + 2, it->first.end() - 1, reinterpret_cast<uint64_t>(view)) != it->first.end() - 1) {  // (the last word is the slots)
@@ -1808,6 +1827,7 @@ struct Renderer::Impl {
             explicit Guard(bool& f) : flag(f) { flag = true; }
             ~Guard() { flag = false; }
         } guard(in_draw);
+        set_offsets.clear();  // (none: a dispatch's set has no dynamic offsets)
         const VkDescriptorSet set = stage_set(cs, 0, VK_SHADER_STAGE_COMPUTE_BIT, {});
         VkPipelineLayout layout;
         const VkPipeline pipe = compute_pipeline(cs.translation, cs.program, &layout);
@@ -2177,8 +2197,9 @@ struct Renderer::Impl {
         for (const ResidentKey& k : it->second) {
             const Resident* r = residents.find(k);
             if (r == nullptr) continue;
-            retire_block(r->block, r->used);
+            retire_block(r->block, epoch);  // (bound through remembered bindings, `used` lags)
             residents.erase(k);
+            ++residents_version;
         }
         resident_pages.erase(it);  // (other pages' lists keep stale keys: looked up and skipped)
         if (p < (uint64_t{1} << (40 - kPageShift))) resident_bits[p >> 6] &= ~(uint64_t{1} << (p & 63));
@@ -2203,8 +2224,9 @@ struct Renderer::Impl {
                 if (freed >= std::max(size, resident_budget / 8)) break;
                 const Resident* r = residents.find(k);
                 freed += VkDeviceSize{256} << r->block.cls;
-                retire_block(r->block, r->used);
+                retire_block(r->block, epoch);
                 residents.erase(k);
+                ++residents_version;
             }
             if (resident_used + size > resident_budget) return false;
         }
@@ -2251,8 +2273,9 @@ struct Renderer::Impl {
                 ++stats.resident_hits;
                 return true;
             }
-            retire_block(r.block, r.used);  // the CPU wrote it: copied again below
+            retire_block(r.block, epoch);  // the CPU wrote it: copied again below
             residents.erase(key);
+            ++residents_version;
         }
         uint64_t generation = 0;
         if (!gw::watch(base, base + bytes, &generation)) {
@@ -2549,6 +2572,7 @@ struct Renderer::Impl {
         sh.mapped = static_cast<uint8_t*>(mapped);
         shadow_bytes += end - base;
         ++stats.shadows;
+        ++shadow_version;  // (guest memory in this window may stop being what the GPU reads)
         return &(shadows[base] = sh);
     }
 
@@ -2619,6 +2643,7 @@ struct Renderer::Impl {
             const uint64_t now = gw::generation();
             if (const Shadow::Verified* v = sh->verified_at(p0, p1, now); v != nullptr && v->all) {
                 *out = {sh->buffer, address - sh->base};  // (all Gpu: the shadow is current as it is)
+                last_shadow_all_gpu = true;
                 return true;
             }
             bool newer = false;
@@ -2640,6 +2665,7 @@ struct Renderer::Impl {
             if (gpu_pages == p1 - p0 + 1 && gw::generation() == now) {
                 sh->verify(p0, p1, now, true);
                 *out = {sh->buffer, address - sh->base};
+                last_shadow_all_gpu = true;
                 return true;
             }
             for (std::size_t p = p0; p <= p1; ++p) {
@@ -2743,10 +2769,12 @@ struct Renderer::Impl {
             // CPU cannot touch them meanwhile - they are owned, and fetching a Host page leaves
             // guest memory as it is). (Pages just taken stay owned and Host: a CPU access gives
             // them back as they are.)
+            bool was_gpu = false;
             for (std::size_t p = p0; p <= p1; ++p) {
                 ShadowPage& pg = sh->pages[p];
                 if (pg.state == PageState::Both) pg.state = PageState::Host;  // (the GPU writes guest memory)
                 if (pg.state != PageState::Gpu) continue;
+                was_gpu = true;
                 const uint64_t at = sh->base + p * kShadowPage;
                 const VkBufferCopy region{p * kShadowPage, sh->source_offset + p * kShadowPage, std::min<uint64_t>(kShadowPage, sh->end - at)};
                 before_transfer();
@@ -2762,6 +2790,7 @@ struct Renderer::Impl {
             }
             mark_inplace(address, bytes);
             sh->unverify();
+            if (was_gpu) ++shadow_version;
             ++stats.shadow_unowned;
             return false;
         }
@@ -2771,6 +2800,7 @@ struct Renderer::Impl {
             pg.state = PageState::Gpu;
             pg.generation = generation;
         }
+        if (!taken.empty()) ++shadow_version;  // (guest memory there is no longer what the GPU reads)
         for (std::size_t p = p0; p <= p1; ++p) {
             if (!sh->pages[p].hot) sh->pages[p].write_epoch = epoch;
         }
@@ -2837,6 +2867,7 @@ struct Renderer::Impl {
         ShadowPage& pg = sh->pages[(begin - sh->base) / kShadowPage];
         if (pg.state != PageState::Gpu) return false;
         sh->unverify();
+        ++shadow_version;
         const std::size_t p = (begin - sh->base) / kShadowPage;
         if (pg.write_epoch >= epoch) {
             if (in_draw) {
@@ -3203,6 +3234,7 @@ struct Renderer::Impl {
         Target back;
         if (unpark(c.address, format, c.pitch, c.height, false, &back)) {
             back.swap = c.swap;
+            note_target_base(c.address);
             return targets[c.address] = back;
         }
         Target t;
@@ -3215,6 +3247,7 @@ struct Renderer::Impl {
             std::fprintf(stderr, "[ps4] render target 0x%llx %ux%u format %d\n", static_cast<unsigned long long>(c.address),
                          t.width, t.height, static_cast<int>(format));
         }
+        note_target_base(c.address);
         targets[c.address] = t;
         return targets[c.address];
     }
@@ -3227,6 +3260,7 @@ struct Renderer::Impl {
             depth_targets.erase(it);
         }
         Target back;
+        note_target_base(address);
         if (unpark(address, format, w, h, true, &back)) return depth_targets[address] = back;
         Target t;
         t.format = format;
@@ -3310,32 +3344,69 @@ struct Renderer::Impl {
 
     VkDescriptorSetLayout set_layout(const gcn::Translation* t, uint32_t set, VkShaderStageFlags stage) {
         if (t == nullptr) return empty_layout;  // no pixel shader
-        const auto key = std::make_pair(t, set);
-        const auto it = set_layouts.find(key);
-        if (it != set_layouts.end()) return it->second;
-        std::vector<VkDescriptorSetLayoutBinding> bindings;
-        for (const auto& b : t->bindings) {
-            VkDescriptorSetLayoutBinding lb{};
-            lb.binding = b.binding;
-            lb.descriptorCount = 1;
-            lb.stageFlags = stage;
-            switch (b.kind) {
-                case gcn::ShaderBinding::Kind::Constants: lb.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; break;
-                case gcn::ShaderBinding::Kind::Buffer:
-                case gcn::ShaderBinding::Kind::Gds: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
-                case gcn::ShaderBinding::Kind::Image: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; break;
-                case gcn::ShaderBinding::Kind::StorageImage: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; break;
-                case gcn::ShaderBinding::Kind::Sampler: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; break;
-            }
-            bindings.push_back(lb);
+        return stage_info(t, set, stage).layout;
+    }
+    StageInfo& stage_info(const gcn::Translation* t, uint32_t set, VkShaderStageFlags stage) {
+        for (int k = 0; k < 2; ++k) {
+            if (info_of[k] == t && info_set[k] == set) return *info_memo[k];
         }
-        VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        ci.bindingCount = static_cast<uint32_t>(bindings.size());
-        ci.pBindings = bindings.data();
-        VkDescriptorSetLayout layout;
-        vk::check(d.vkCreateDescriptorSetLayout(d.device, &ci, nullptr, &layout), "vkCreateDescriptorSetLayout");
-        set_layouts.emplace(key, layout);
-        return layout;
+        const auto key = std::make_pair(t, set);
+        auto it = stage_infos.find(key);
+        if (it == stage_infos.end()) {
+            StageInfo info;
+            uint32_t buffers = 0;
+            for (const auto& b : t->bindings) buffers += b.kind == gcn::ShaderBinding::Kind::Buffer ? 1u : 0u;
+            // (A draw's two stages share the pipeline's allowance; dispatches' sets are not
+            // remembered.)
+            const auto& limits = d.properties.limits;
+            info.dynamic = resolved_on && stage != VK_SHADER_STAGE_COMPUTE_BIT && limits.maxDescriptorSetUniformBuffersDynamic >= 2 &&
+                           buffers <= limits.maxDescriptorSetStorageBuffersDynamic / 2;
+            info.slot.assign(t->bindings.size(), 0xFFFF);
+            if (info.dynamic) {
+                std::vector<std::pair<uint32_t, uint32_t>> order;  // (binding number, index)
+                for (std::size_t i = 0; i < t->bindings.size(); ++i) {
+                    const auto kind = t->bindings[i].kind;
+                    if (kind == gcn::ShaderBinding::Kind::Constants || kind == gcn::ShaderBinding::Kind::Buffer) {
+                        order.emplace_back(t->bindings[i].binding, static_cast<uint32_t>(i));
+                    }
+                }
+                std::sort(order.begin(), order.end());
+                for (std::size_t k = 0; k < order.size(); ++k) info.slot[order[k].second] = static_cast<uint16_t>(k);
+                info.offsets = static_cast<uint32_t>(order.size());
+            }
+            std::vector<VkDescriptorSetLayoutBinding> bindings;
+            for (const auto& b : t->bindings) {
+                VkDescriptorSetLayoutBinding lb{};
+                lb.binding = b.binding;
+                lb.descriptorCount = 1;
+                lb.stageFlags = stage;
+                switch (b.kind) {
+                    case gcn::ShaderBinding::Kind::Constants:
+                        lb.descriptorType = info.dynamic ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+                        break;
+                    case gcn::ShaderBinding::Kind::Buffer:
+                        lb.descriptorType = info.dynamic ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                        break;
+                    case gcn::ShaderBinding::Kind::Gds: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
+                    case gcn::ShaderBinding::Kind::Image: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; break;
+                    case gcn::ShaderBinding::Kind::StorageImage: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; break;
+                    case gcn::ShaderBinding::Kind::Sampler: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; break;
+                }
+                bindings.push_back(lb);
+            }
+            VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            ci.bindingCount = static_cast<uint32_t>(bindings.size());
+            ci.pBindings = bindings.data();
+            vk::check(d.vkCreateDescriptorSetLayout(d.device, &ci, nullptr, &info.layout), "vkCreateDescriptorSetLayout");
+            it = stage_infos.emplace(key, std::move(info)).first;
+        }
+        info_memo[1] = info_memo[0];
+        info_of[1] = info_of[0];
+        info_set[1] = info_set[0];
+        info_memo[0] = &it->second;
+        info_of[0] = t;
+        info_set[0] = set;
+        return it->second;
     }
 
     VkPipelineLayout pipeline_layout(const gcn::Translation* vs, const gcn::Translation* ps) {
@@ -3621,12 +3692,14 @@ struct Renderer::Impl {
             if (r == VK_ERROR_OUT_OF_POOL_MEMORY || r == VK_ERROR_FRAGMENTED_POOL) {  // the pool is used up: another
                 const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxSets},
                                                       {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * 8},
+                                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kMaxSets},
+                                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, kMaxSets * 8},
                                                       {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxSets * 8},
                                                       {VK_DESCRIPTOR_TYPE_SAMPLER, kMaxSets * 8},
                                                       {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kMaxSets * 2}};
                 VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
                 dpi.maxSets = kMaxSets;
-                dpi.poolSizeCount = 5;
+                dpi.poolSizeCount = 7;
                 dpi.pPoolSizes = sizes;
                 VkDescriptorPool pool;
                 vk::check(d.vkCreateDescriptorPool(d.device, &dpi, nullptr, &pool), "vkCreateDescriptorPool");
@@ -3687,12 +3760,211 @@ struct Renderer::Impl {
     std::vector<VkDescriptorBufferInfo> set_buffers;  // stage_set's scratch
     std::vector<VkDescriptorImageInfo> set_images;
     std::vector<VkWriteDescriptorSet> set_writes;
+    std::vector<uint32_t> set_offsets;  // the dynamic offsets of the sets a draw binds, stage after stage
+
+    // ---- a stage's set, remembered ----
+    // Most draws bind what an earlier draw bound: the same vertex buffers, textures and
+    // samplers, named by the same descriptor words. Looking each of them up again (the buffer
+    // copies' table, the shadows, the textures' map, the samplers') and writing a descriptor
+    // set with what was found was half of what recording a draw cost. So a stage's set is
+    // remembered by its translation and the descriptor words, and bound again while nothing
+    // it rests on has changed:
+    //  * `Stamp`: the guest watch's generation (a CPU write to watched memory; a fetched
+    //    page), and counts of buffer copies dropped, of shadow changes (a window made, pages
+    //    handed to the GPU or taken back), of images retired, and of addresses becoming render
+    //    targets for the first time.
+    //  * after kResolvedEpochs submissions it is looked up afresh anyway, which is when
+    //    textures are checked for new contents and the choices made for pending GPU writes
+    //    are made again.
+    // Only what stays put is remembered: video-memory copies, shadows whose pages are all the
+    // GPU's, guest memory outside every shadow window, tiled textures that are no targets,
+    // samplers. The constants block and small buffers copied into the ring are written for
+    // every draw: the set binds the ring from its start, and the place of each goes with the
+    // bind as a dynamic offset (StageInfo::dynamic). A stage with anything else (stores,
+    // targets, stand-ins, linear textures, storage images, the GDS) is looked up every time,
+    // and so are dispatches (their accesses are tracked for barriers).
+    //
+    // Copied buffers are a draw's own data, at an address the title hands out anew every
+    // frame: with the address in the key such a stage was never met again (nine in ten of the
+    // stages that could be remembered). So which of a stage's buffers get copied is learned
+    // (StageInfo::copied_mask), and those buffers' addresses are left out of the key: the copy
+    // is made from wherever the descriptor points now, after checking that guest memory is
+    // what the GPU would read there (guest_current) and no GPU write is pending.
+    //
+    // (Remembering the bindings alone, and writing a set with them for every draw, was slower
+    // than looking them up: 37 frames a second for 40.)
+    struct Stamp {
+        uint64_t generation = 0, residents = 0, shadows = 0, images = 0, targets = 0;
+        bool operator==(const Stamp&) const = default;
+    };
+    uint64_t residents_version = 1, shadow_version = 1, image_version = 1, targets_version = 1;
+    std::unordered_set<uint64_t> target_bases;  // addresses that were ever a target
+    void note_target_base(uint64_t base) {
+        if (target_bases.insert(base).second) ++targets_version;
+    }
+    Stamp stamp_now() const {
+        return {ps4::libkernel::guest_watch::generation(), residents_version, shadow_version, image_version, targets_version};
+    }
+    static constexpr uint64_t kResolvedEpochs = 256;
+    static constexpr uint64_t kResolvedEpochsNoImage = 4096;  // (nothing of theirs is checked on a lookup that the stamp does not cover)
+    static constexpr uint64_t kResolvedSweep = 256;  // submissions between sweeps of `resolved`, and how long an unused one stays
+    uint64_t resolved_swept = 0;
+    enum class Fresh : uint32_t { Constants, Zeros, Copy };  // what is written anew for every draw
+    struct Resolved {
+        VkDescriptorSet set = VK_NULL_HANDLE;  // its own: of no submission's (see take_set)
+        VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+        // In one block (so that binding a remembered set reads two places in memory, not
+        // five): the descriptor words, binding by binding; then (Fresh | binding index << 8,
+        // bytes) for each binding written anew; then the constants' offset words as (slot,
+        // value).
+        std::vector<uint32_t> data;
+        uint32_t words = 0, fresh = 0, offset_words = 0;
+        uint64_t copied_mask = 0;  // the bindings whose address the key leaves out
+        uint64_t epochs = 0;       // submissions it stays good for
+        Stamp stamp;
+        uint64_t made = 0, used = 0;  // submissions
+    };
+    std::unordered_map<uint64_t, Resolved> resolved;  // by hash of translation, set, mask and words
+    // A remembered set that is no longer wanted: free when the current submission is done
+    // (it may be bound in it), as that submission's own sets are.
+    void retire_set(Resolved& r) {
+        if (r.set != VK_NULL_HANDLE) slots[current].sets.emplace_back(r.layout, r.set);
+        r.set = VK_NULL_HANDLE;
+    }
+    // Whether guest memory holds what the GPU would read at [address, address + bytes): no
+    // shadow there is newer, and no record is waiting to be copied back.
+    bool guest_current(uint64_t address, uint64_t bytes) {
+        Shadow* sh = shadow_of(address, bytes, false);
+        if (sh == nullptr) return shadows.empty() || !shadow_straddles(address, bytes);
+        for (std::size_t p = (address - sh->base) / kShadowPage; p <= (address + bytes - 1 - sh->base) / kShadowPage; ++p) {
+            const ShadowPage& pg = sh->pages[p];
+            if ((pg.state != PageState::Host && pg.state != PageState::Both) || pg.records) return false;
+        }
+        return true;
+    }
+    // (shadow_of says null both for "no window" and for a range that runs past a window's end.)
+    bool shadow_straddles(uint64_t address, uint64_t bytes) const {
+        auto it = shadows.upper_bound(address + bytes - 1);
+        if (it == shadows.begin()) return false;
+        --it;
+        return address < it->second.end && it->second.base < address + bytes;
+    }
+    std::vector<uint32_t> resolve_words;  // scratch
+    struct Draft {                        // the stage being looked up
+        std::vector<std::pair<uint32_t, uint32_t>> fresh;         // (Fresh | binding index << 8, bytes)
+        std::vector<std::pair<uint32_t, uint32_t>> offset_words;  // (constants slot, value)
+        uint64_t copied = 0;                                      // bit = binding index
+    } draft;
+    bool draft_ok = false, last_shadow_all_gpu = false;
+    const bool resolved_on = [] {
+        const char* v = std::getenv("PS4RL_REMEMBER_BINDINGS");
+        return v == nullptr || *v != '0';
+    }();
+    // A stage's descriptor words into resolve_words; their hash with the translation and set.
+    uint64_t resolve_key(const PreparedStage& st, uint32_t set, uint64_t mask) {
+        std::vector<uint32_t>& words = resolve_words;
+        words.clear();
+        uint64_t h = hash_mix(hash_mix(reinterpret_cast<uintptr_t>(st.translation), set), mask);
+        const auto& bindings = st.translation->bindings;
+        for (std::size_t i = 0; i < bindings.size(); ++i) {
+            const auto& b = bindings[i];
+            if (b.kind == gcn::ShaderBinding::Kind::Constants) continue;
+            const bool copied = i < 64 && ((mask >> i) & 1u) != 0;
+            for (std::size_t k = 0; k < b.descriptor.size(); ++k) {
+                uint32_t v = source_value(st, b.descriptor[k]);
+                if (copied) v = gcn::buffer_word_without_base(static_cast<uint32_t>(k), v);
+                words.push_back(v);
+                h = hash_mix(h, v);
+            }
+        }
+        return h;
+    }
+    // A binding in the upload ring at `at`: with dynamic offsets the set binds the ring from
+    // its start, and `at` goes with the bind (offsets[info.slot[i]]).
+    VkDescriptorBufferInfo ring_binding(const StageInfo& info, uint32_t* offsets, std::size_t i, VkDeviceSize at, VkDeviceSize bytes) {
+        if (!info.dynamic) return {ring, at, bytes};
+        offsets[info.slot[i]] = static_cast<uint32_t>(at);
+        return {ring, 0, bytes};
+    }
+    // Writes what a remembered set needs anew for this draw, and its dynamic offsets (at
+    // set_offsets[first]). False when the stage has to be looked up after all: a buffer that
+    // would be copied is not what the GPU would read now, or not readable.
+    bool reuse_resolved(Resolved& r, const PreparedStage& st, const StageInfo& info, std::size_t first) {
+        const auto& bindings = st.translation->bindings;
+        const uint32_t* fresh = r.data.data() + r.words;
+        const uint32_t* offset_words = fresh + std::size_t{r.fresh} * 2;
+        uint64_t bases[64];  // of the buffers copied, in order (their binding indices are below 64)
+        uint32_t copies = 0;
+        for (uint32_t k = 0; k < r.fresh; ++k) {
+            if (static_cast<Fresh>(fresh[2 * k] & 0xFFu) != Fresh::Copy) continue;
+            const auto& b = bindings[fresh[2 * k] >> 8];
+            const uint64_t bytes = fresh[2 * k + 1];
+            const uint64_t base = gcn::buffer_base(source_value(st, b.descriptor[0]), source_value(st, b.descriptor[1]));
+            if (base == 0 || gpu_write_pending(base, bytes) || !guest_current(base, bytes) || !guest_readable(base, bytes)) return false;
+            bases[copies++] = base;
+        }
+        copies = 0;
+        for (uint32_t k = 0; k < r.fresh; ++k) {
+            const std::size_t i = fresh[2 * k] >> 8;
+            const uint64_t bytes = fresh[2 * k + 1];
+            VkDeviceSize at = 0;
+            switch (static_cast<Fresh>(fresh[2 * k] & 0xFFu)) {
+                case Fresh::Constants: {
+                    at = alloc(gcn::kConstantBlockWords * 4);
+                    auto* words = reinterpret_cast<uint32_t*>(ring_ptr + at);
+                    std::memcpy(words, st.draw.user_data, sizeof st.draw.user_data);
+                    std::memcpy(words + 16, st.words.data(), std::min<std::size_t>(st.words.size(), gcn::kConstantWords - 16) * 4);
+                    for (uint32_t w = 0; w < r.offset_words; ++w) words[offset_words[2 * w]] = offset_words[2 * w + 1];
+                    break;
+                }
+                case Fresh::Zeros:
+                    at = alloc(16);
+                    std::memset(ring_ptr + at, 0, 16);
+                    break;
+                case Fresh::Copy:
+                    at = alloc((bytes + 3) & ~VkDeviceSize{3});
+                    std::memcpy(ring_ptr + at, reinterpret_cast<const void*>(static_cast<uintptr_t>(bases[copies++])), bytes);
+                    ++stats.ring_copies;
+                    break;
+            }
+            set_offsets[first + info.slot[i]] = static_cast<uint32_t>(at);
+        }
+        r.used = epoch;
+        ++stats.sets_reused;
+        return true;
+    }
 
     // The descriptor set of one stage: constants, buffers (copied guest memory), images
     // (placeholder) and samplers.
     VkDescriptorSet stage_set(const PreparedStage& st, uint32_t set, VkShaderStageFlags stage,
                               const std::vector<uint64_t>& drawing_to) {
-        const VkDescriptorSet ds = take_set(set_layout(st.translation, set, stage));
+        StageInfo& info = stage_info(st.translation, set, stage);
+        const VkDescriptorSetLayout layout = info.layout;
+        const std::size_t first = set_offsets.size();  // this set's dynamic offsets: zero unless set below
+        set_offsets.resize(first + info.offsets, 0);
+        const bool remember = info.dynamic && !traced_program(st.program) && !trace_textures_on();
+        uint64_t resolved_key = 0;
+        const uint64_t mask = info.copied_mask;
+        if (remember) {
+            resolved_key = resolve_key(st, set, mask);
+            if (const auto it = resolved.find(resolved_key); it != resolved.end()) {
+                Resolved& r = it->second;
+                if (r.set != VK_NULL_HANDLE && r.copied_mask == mask && r.words == resolve_words.size() &&
+                    std::memcmp(r.data.data(), resolve_words.data(), resolve_words.size() * 4) == 0 && r.stamp == stamp_now() &&
+                    epoch - r.made < r.epochs && reuse_resolved(r, st, info, first)) {
+                    return r.set;
+                }
+            }
+        }
+        ++stats.sets_resolved;
+        draft_ok = remember;
+        draft.fresh.clear();
+        draft.offset_words.clear();
+        draft.copied = 0;
+        uint32_t* const offsets = set_offsets.data() + first;
+        const VkDescriptorType constants_type = info.dynamic ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        const VkDescriptorType buffer_type = info.dynamic ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        const VkDescriptorSet ds = take_set(layout);
         const auto& bindings = st.translation->bindings;
         // (Kept between calls: three allocations a stage a draw otherwise, and the writes grew
         // one at a time.)
@@ -3709,6 +3981,7 @@ struct Renderer::Impl {
         // stays in place (and sees them).
         for (const auto& b : bindings) {
             if (b.kind != gcn::ShaderBinding::Kind::Buffer || !b.written) continue;
+            draft_ok = false;  // (a stage that stores is looked up every time)
             uint32_t v[4];
             for (int k = 0; k < 4; ++k) v[k] = source_value(st, b.descriptor[k]);
             const uint32_t stride = (v[1] >> 16) & 0x3FFFu;
@@ -3730,8 +4003,9 @@ struct Renderer::Impl {
                     std::memcpy(words, st.draw.user_data, sizeof st.draw.user_data);
                     std::memcpy(words + 16, st.words.data(), std::min<std::size_t>(st.words.size(), gcn::kConstantWords - 16) * 4);
                     constant_words = words;
-                    buffers[i] = {ring, at, gcn::kConstantBlockWords * 4};
-                    w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+                    draft.fresh.emplace_back(static_cast<uint32_t>(Fresh::Constants) | static_cast<uint32_t>(i) << 8, 0u);
+                    buffers[i] = ring_binding(info, offsets, i, at, gcn::kConstantBlockWords * 4);
+                    w.descriptorType = constants_type;
                     w.pBufferInfo = &buffers[i];
                     break;
                 }
@@ -3765,9 +4039,11 @@ struct Renderer::Impl {
                     if (base == 0 || bytes == 0) {  // an unbound buffer reads zeros
                         const VkDeviceSize at = alloc(16);
                         std::memset(ring_ptr + at, 0, 16);
-                        buffers[i] = {ring, at, 16};
+                        buffers[i] = ring_binding(info, offsets, i, at, 16);
+                        draft.fresh.emplace_back(static_cast<uint32_t>(Fresh::Zeros) | static_cast<uint32_t>(i) << 8, 16u);
                         if (constant_words != nullptr && b.offset_slot >= gcn::kConstantWords && b.offset_slot < gcn::kConstantBlockWords) {
                             constant_words[b.offset_slot] = 0;
+                            draft.offset_words.emplace_back(b.offset_slot, 0u);
                         }
                     } else {
                         // Descriptor offsets are aligned down; the shader adds the rest (its
@@ -3775,9 +4051,13 @@ struct Renderer::Impl {
                         bytes = std::min<uint64_t>(bytes, d.properties.limits.maxStorageBufferRange & ~uint64_t{3});
                         Span span = guest_span(base, &bytes);
                         Span shadowed;
+                        // Whether the binding stays put (see Resolved), or is a copy made now.
+                        bool stays = false, copied = false;
+                        last_shadow_all_gpu = false;
                         if (span.buffer != ring && shadow_span(base, (bytes + 3) & ~VkDeviceSize{3}, b.written, &shadowed)) {
                             // In a window the GPU writes: its shadow (see shadow_span).
                             span = shadowed;
+                            stays = !b.written && last_shadow_all_gpu;
                             if (b.written) mark_gpu_written(base, bytes);
                         } else if (buffer_cache && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !gpu_write_pending(base, bytes)) {
                             // Read only: a video-memory copy. It starts at the base, so a base that
@@ -3786,7 +4066,9 @@ struct Renderer::Impl {
                             Span copy;
                             if (buffer_copy(base, span, (bytes + 3) & ~VkDeviceSize{3}, &copy)) {
                                 span = copy;
+                                stays = true;
                             } else if (ring_vram && bytes <= kRingCopyBytes) {
+                                copied = true;
                                 // On pages that cannot be watched (the CPU writes them every
                                 // frame: a job's parameters, a draw's constants): small ones
                                 // are copied into the upload ring now. In place the GPU read
@@ -3797,24 +4079,40 @@ struct Renderer::Impl {
                                 std::memcpy(ring_ptr + at, reinterpret_cast<const void*>(static_cast<uintptr_t>(base)), bytes);
                                 span = {ring, at};
                                 ++stats.ring_copies;
+                            } else {
+                                stays = span.buffer != ring && shadow_of(base, bytes, false) == nullptr;  // in place
                             }
                         } else if (b.written) {
                             mark_gpu_written(base, bytes);
                             mark_inplace(base, bytes);
+                        } else {
+                            // In place (a GPU write is pending there, or it is large): guest
+                            // memory itself, which stays what the GPU reads unless a shadow
+                            // may come to hold newer bytes.
+                            stays = span.buffer != ring && shadow_of(base, bytes, false) == nullptr;
                         }
                         access_buffer(base, bytes, b.read || !b.written, b.written);
                         const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 4);
                         const VkDeviceSize extra = span.offset % align;
                         buffers[i] = {span.buffer, span.offset - extra, bytes + extra};
+                        if (copied && extra == 0 && i < 64) {
+                            draft.fresh.emplace_back(static_cast<uint32_t>(Fresh::Copy) | static_cast<uint32_t>(i) << 8, static_cast<uint32_t>(bytes));
+                            draft.copied |= uint64_t{1} << i;
+                            buffers[i] = ring_binding(info, offsets, i, span.offset, bytes);
+                        } else if (!stays) {
+                            draft_ok = false;
+                        }
                         if (constant_words != nullptr && b.offset_slot >= gcn::kConstantWords && b.offset_slot < gcn::kConstantBlockWords) {
                             constant_words[b.offset_slot] = static_cast<uint32_t>(extra);
+                            draft.offset_words.emplace_back(b.offset_slot, static_cast<uint32_t>(extra));
                         }
                     }
-                    w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    w.descriptorType = buffer_type;
                     w.pBufferInfo = &buffers[i];
                     break;
                 }
                 case gcn::ShaderBinding::Kind::StorageImage: {
+                    draft_ok = false;
                     uint32_t tw[8] = {};
                     for (std::size_t k = 0; k < b.descriptor.size() && k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
                     trace_writer(gcn::image_base(tw[0], tw[1]), "compute (cs hash, 0)", st.program, 0);
@@ -3825,6 +4123,7 @@ struct Renderer::Impl {
                     break;
                 }
                 case gcn::ShaderBinding::Kind::Gds: {
+                    draft_ok = false;
                     uint64_t gds_bytes = pm4::kGdsBytes;
                     const Span span = guest_span(reinterpret_cast<uintptr_t>(gds()), &gds_bytes);
                     set_accesses.push_back({kGdsKey, kGdsKey, false, true});  // (appends and consumes: atomic)
@@ -3863,6 +4162,7 @@ struct Renderer::Impl {
                         else if (dt != depth_targets.end()) fit(dt->second, tw, th, tp);
                     }
                     std::string why;  // when a stand-in is bound
+                    VkImageView from_memory_view = VK_NULL_HANDLE;  // the view texture() gave, if it was asked
                     if (rt != targets.end() && !written) {
                         view = target_view(rt->second, b.view, b.component, b.compare);
                         if (view == VK_NULL_HANDLE) {
@@ -3909,6 +4209,7 @@ struct Renderer::Impl {
                         for (int k = 0; k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
                         try {
                             view = texture(base, tw, b.view);
+                            from_memory_view = view;
                         } catch (const std::runtime_error& e) {  // this texture only: the draw goes on
                             if (reasons.size() < 64 && reasons.insert(e.what()).second) {
                                 std::fprintf(stderr, "[ps4] GPU: texture not rendered: %s\n", e.what());
@@ -3919,6 +4220,10 @@ struct Renderer::Impl {
                         why = b.compare ? "depth compare on memory that is no depth target"
                                         : "tiling index " + std::to_string(tile) + " (not a target drawn here)";
                     }
+                    // Remembered only as a 1D-tiled texture read from memory (kept until its
+                    // memory changes): targets, linear textures (read every submission) and
+                    // stand-ins are looked up every time.
+                    if (!(from_memory_view == view && view != VK_NULL_HANDLE && tile == 13)) draft_ok = false;
                     if (view == VK_NULL_HANDLE) {
                         char at[24];
                         std::snprintf(at, sizeof at, " at 0x%llx", static_cast<unsigned long long>(base));
@@ -3975,6 +4280,52 @@ struct Renderer::Impl {
             writes.push_back(w);
         }
         d.vkUpdateDescriptorSets(d.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+        if (remember && draft_ok) {
+            // The copied buffers must be exactly those the key left out: one more is learned
+            // (the next key leaves it out too); one that stayed put this time is not remembered.
+            info.copied_mask |= draft.copied;
+            if (draft.copied != mask) draft_ok = false;
+        }
+        // The set becomes the remembered one's own, out of this submission's (the last it took).
+        if (remember && draft_ok && !slots[current].sets.empty() && slots[current].sets.back().second == ds) {
+            slots[current].sets.pop_back();  // (before any is retired: those join this list)
+            --sets_used;
+            // Those not used for a while are forgotten, now and then.
+            if (epoch >= resolved_swept + kResolvedSweep) {
+                resolved_swept = epoch;
+                for (auto it = resolved.begin(); it != resolved.end();) {
+                    if (it->second.used + kResolvedSweep < epoch) {
+                        retire_set(it->second);
+                        it = resolved.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+            Resolved& r = resolved[resolved_key];
+            retire_set(r);
+            r.set = ds;
+            r.layout = layout;
+            r.data = resolve_words;
+            r.words = static_cast<uint32_t>(resolve_words.size());
+            r.fresh = static_cast<uint32_t>(draft.fresh.size());
+            r.offset_words = static_cast<uint32_t>(draft.offset_words.size());
+            for (const auto& [what, bytes] : draft.fresh) {
+                r.data.push_back(what);
+                r.data.push_back(bytes);
+            }
+            for (const auto& [slot, value] : draft.offset_words) {
+                r.data.push_back(slot);
+                r.data.push_back(value);
+            }
+            r.copied_mask = mask;
+            r.epochs = kResolvedEpochsNoImage;
+            for (const auto& b : bindings) {
+                if (b.kind == gcn::ShaderBinding::Kind::Image) r.epochs = kResolvedEpochs;
+            }
+            r.stamp = stamp_now();
+            r.made = r.used = epoch;
+        }
         return ds;
     }
 
@@ -4027,6 +4378,8 @@ struct Renderer::Impl {
             // Tested but not written, depth may be sampled in the same draw (read only).
             if ((s.depth_control & 6u) == 6u || depth_clear) drawing_to.push_back(s.z_write);
             if (has_stencil) {
+                note_target_base(s.stencil_write);
+                note_target_base(s.stencil_read);
                 stencil_of[s.stencil_write] = s.z_write;
                 stencil_of[s.stencil_read] = s.z_write;
                 if ((stencil_on && ((s.stencil_ref >> 16) & 0xFFu) != 0) || stencil_clear) drawing_to.push_back(s.stencil_write);
@@ -4115,6 +4468,7 @@ struct Renderer::Impl {
         } guard(in_draw);
         // Resources first: uploads end the render pass.
         set_feedback = 0;
+        set_offsets.clear();
         VkDescriptorSet sets[2] = {stage_set(p.vs, 0, VK_SHADER_STAGE_VERTEX_BIT, drawing_to), VK_NULL_HANDLE};
         if (p.ps.translation != nullptr) sets[1] = stage_set(p.ps, 1, VK_SHADER_STAGE_FRAGMENT_BIT, drawing_to);
         key.state.push_back(set_feedback);  // (last: pipeline_of reads it)
@@ -4251,7 +4605,7 @@ struct Renderer::Impl {
             set_state.pipeline = pipe;
         }
         d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout(key.vs, key.ps), 0,
-                                  p.ps.translation != nullptr ? 2 : 1, sets, 0, nullptr);
+                                  p.ps.translation != nullptr ? 2 : 1, sets, static_cast<uint32_t>(set_offsets.size()), set_offsets.data());
         if (!set_state.viewport || std::memcmp(&set_state.v, &v, sizeof v) != 0) {
             d.vkCmdSetViewport(cmd, 0, 1, &v);
             set_state.v = v;

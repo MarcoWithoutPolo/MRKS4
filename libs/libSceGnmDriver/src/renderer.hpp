@@ -63,6 +63,8 @@ struct RendererStats {
     uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
     uint64_t resident_hits = 0;     // bindings served by a video-memory copy made before
     uint64_t ring_copies = 0;       // small read-only buffers on unwatchable pages copied into the upload ring
+    uint64_t sets_reused = 0;       // stages whose bindings were taken from an earlier draw's (Impl::resolved)
+    uint64_t sets_resolved = 0;     // stages whose bindings were looked up one by one
     uint64_t targets_parked = 0;    // targets set aside when their memory took another shape
     uint64_t shadows = 0;           // windows of GPU-written guest memory shadowed in video memory
     uint64_t shadow_bytes = 0;      // their size

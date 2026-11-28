@@ -245,9 +245,9 @@ First version:
   that V_CUBESC / V_CUBETC / V_CUBEID produce (s and t in [1, 2]) back to a direction.
   Samplers are made from the S# (address modes, filters, anisotropy, LOD range and bias, border
   type). MAX_ANISO_RATIO counts when a filter is an anisotropic one (`gnm::sampler_anisotropy`).
-  As an enhancement over the console, mip-mapped linearly minified textures are filtered with
-  at least 16-fold anisotropy (`PS4RL_ANISOTROPY=<n>`; 0 keeps the title's own, 2 to 4 in the
-  test title's material samplers). `PS4RL_TRACE_SAMPLERS=1` prints each sampler state once;
+  By default the title's own filtering is used (2 to 4-fold in the test title's material
+  samplers); `PS4RL_ANISOTROPY=<n>` filters mip-mapped linearly minified textures with at
+  least n-fold anisotropy, an enhancement over the console. `PS4RL_TRACE_SAMPLERS=1` prints each sampler state once;
   the `PS4RL_STATS` texture lines say how many textures have all the levels their descriptors
   name read (test title's docks: 1349 of 1361 with several; none starts past level 0; all
   1D-tiled) - its textures are shown as the title supplies them. S# FORCE_DEGAMMA (word 0 bit 20) decodes sRGB to linear in the shader for T# data
@@ -486,7 +486,35 @@ First version:
     processor's time and needs none of its other state. Order is kept: every other renderer
     call made by a thread that hands over draws first waits for them (`Renderer::settle`).
     36.2 -> 40.6 fps.
-  Next: recording the two queues apart, updating descriptor sets (about 3% of recording).
+  - Remembered sets (`Impl::resolved`; `PS4RL_REMEMBER_BINDINGS=0` looks every stage up as
+    before): a stage's descriptor set is kept by its translation and descriptor words and
+    bound again as it is while nothing it rests on has changed (`Stamp`: the guest watch's
+    generation, buffer copies dropped, shadow changes, images retired, new render targets),
+    and for at most 256 submissions when it has textures (their contents are checked on a
+    lookup), 4096 otherwise. The constants and the small buffers copied into the ring are
+    written for every draw all the same: a draw's stages bind constants and buffers with
+    dynamic offsets (`StageInfo::dynamic`, while the device allows a pipeline that many), so
+    the remembered set binds the ring from its start and each one's place goes with the bind.
+    Which of a stage's buffers get copied is learned and their addresses left out of the key
+    (`gcn::buffer_word_without_base`): the title hands such memory out anew every frame, and
+    with the address in the key nine in ten of these stages were never met again. Stages
+    that store, sample a render target or a linear texture, or bind the GDS are looked up
+    every time, and so are dispatches. Four stages in five are bound from memory at the
+    docks. 40.5 -> 44.6 fps.
+  - Tried on the way and dropped:
+    - remembering the bindings only and writing a set with them for every draw: slower than
+      looking them up (37 fps for 40): the key and the write cost what the lookups did;
+    - handing the processor's dispatches, memory writes and after-GPU calls to the draw
+      thread as tasks, answering its label waits from the writes still queued, recording a
+      compute queue's batch in one short hold of the renderer at its end, and a lock that
+      lets waiters go first: each removed a wait (the processor's 60% in `settle`, the draw
+      thread's 19% behind compute batches) and none moved the frame rate (42 - 44 fps; the
+      polite lock 40). The frame is held elsewhere: once a frame the graphics queue's
+      WAIT_REG_MEM waits on a label of the title's own (two, alternating: the frame before
+      has flipped), so a frame's recording starts only when the one before is through the
+      GPU, which is busy two thirds of the time (dispatches more than draws).
+  Next: recording past that wait while the GPU finishes the frame before (submitting only
+  once it is met); the GPU time of the dispatches; sets for stages that sample render targets.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures
