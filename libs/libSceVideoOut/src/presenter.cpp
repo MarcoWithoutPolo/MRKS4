@@ -139,6 +139,11 @@ struct Presenter::Impl {
     std::wstring title;
     HWND hwnd = nullptr;
     bool resized = false;
+    // Full screen: the window without a frame over the whole of its monitor (the frame is
+    // scaled to it as to any window size). PS4RL_FULLSCREEN=1 starts that way; F11 switches.
+    bool fullscreen = false;
+    WINDOWPLACEMENT windowed{};  // where the window was before it went full screen
+    void set_fullscreen(bool on);
     Vk vk;
     VkInstance instance = VK_NULL_HANDLE;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
@@ -184,6 +189,18 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SIZE:
             if (impl != nullptr) impl->resized = true;
             return 0;
+        case WM_KEYDOWN:
+            if (impl != nullptr && wp == VK_F11 && (lp & (1 << 30)) == 0) {  // (not while held)
+                impl->set_fullscreen(!impl->fullscreen);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        case WM_SETCURSOR:
+            if (impl != nullptr && impl->fullscreen && LOWORD(lp) == HTCLIENT) {  // no pointer over the picture
+                SetCursor(nullptr);
+                return TRUE;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
         case WM_CLOSE:
             std::fprintf(stderr, "[ps4] video output window closed: exiting\n");
             std::fflush(stderr);
@@ -228,6 +245,26 @@ void Presenter::Impl::init_window() {
     if (hwnd == nullptr) throw std::runtime_error("video output: cannot create the window");
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     ShowWindow(hwnd, SW_SHOW);
+    if (const char* v = std::getenv("PS4RL_FULLSCREEN"); v != nullptr && *v != '\0' && *v != '0') set_fullscreen(true);
+}
+
+void Presenter::Impl::set_fullscreen(bool on) {
+    if (on == fullscreen || hwnd == nullptr) return;
+    if (on) {
+        windowed.length = sizeof windowed;
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        if (!GetWindowPlacement(hwnd, &windowed) || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) return;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+    } else {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        SetWindowPlacement(hwnd, &windowed);
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+    fullscreen = on;
+    resized = true;  // (the swapchain is made again for the new size)
 }
 
 void Presenter::Impl::init_vulkan() {
