@@ -1114,6 +1114,7 @@ struct Renderer::Impl {
         ring_base = (done.ring_end + kRingAlign - 1) / kRingAlign * kRingAlign;
         done.pending = true;
         done.epoch = epoch;
+        if (!parked.empty() && epoch % 64 == 0) retire_parked();
         use_slot((current + 1) % kSlots);
         recording = false;
         ring_used = 0;
@@ -1752,7 +1753,10 @@ struct Renderer::Impl {
         bool operator==(const ResidentKey& o) const { return base == o.base && bytes == o.bytes; }
     };
     struct ResidentHash {
-        std::size_t operator()(const ResidentKey& k) const { return std::hash<uint64_t>()(k.base * 0x9E3779B97F4A7C15ull ^ k.bytes); }
+        std::size_t operator()(const ResidentKey& k) const {
+            uint64_t h = (k.base >> 2) * 0x9E3779B97F4A7C15ull ^ k.bytes * 0xC2B2AE3D27D4EB4Full;
+            return static_cast<std::size_t>(h ^ (h >> 29));
+        }
     };
     struct Resident {
         Block block;
@@ -1761,7 +1765,15 @@ struct Renderer::Impl {
     };
     std::unordered_map<ResidentKey, Resident, ResidentHash> residents;
     std::unordered_map<uint64_t, std::vector<ResidentKey>> resident_pages;  // 64 KiB page -> copies there
-    std::unordered_set<uint64_t> unwatchable;  // 64 KiB pages guest_watch refused (bound in place)
+    // 64 KiB pages guest_watch refused (bound in place), one bit each: GPU addresses have 40 bits.
+    std::vector<uint64_t> unwatchable = std::vector<uint64_t>((uint64_t{1} << (40 - kPageShift)) / 64, 0);
+    bool watchable(uint64_t base, uint64_t bytes) const {
+        const uint64_t last = std::min((base + bytes - 1) >> kPageShift, (uint64_t{1} << (40 - kPageShift)) - 1);
+        for (uint64_t p = base >> kPageShift; p <= last; ++p) {
+            if ((unwatchable[p >> 6] >> (p & 63)) & 1u) return false;
+        }
+        return true;
+    }
     VkDeviceSize resident_used = 0;
     std::map<std::pair<VkBuffer, VkBuffer>, std::vector<VkBufferCopy>> cache_regions;  // (source, chunk) -> copies, at flush
     void mark_gpu_written(uint64_t address, uint64_t bytes) {
@@ -1852,9 +1864,7 @@ struct Renderer::Impl {
     bool buffer_copy(uint64_t base, const Span& src, VkDeviceSize bytes, Span* out) {
         namespace gw = ps4::libkernel::guest_watch;
         if (resident_chunks.empty() && resident_budget == 0) return false;
-        for (uint64_t p = base >> kPageShift; p <= (base + bytes - 1) >> kPageShift; ++p) {
-            if (unwatchable.count(p) != 0) return false;
-        }
+        if (!watchable(base, bytes)) return false;
         const ResidentKey key{base, bytes};
         if (const auto it = residents.find(key); it != residents.end()) {
             Resident& r = it->second;
@@ -1871,7 +1881,9 @@ struct Renderer::Impl {
         }
         uint64_t generation = 0;
         if (!gw::watch(base, base + bytes, &generation)) {
-            for (uint64_t p = base >> kPageShift; p <= (base + bytes - 1) >> kPageShift; ++p) unwatchable.insert(p);
+            // (Remembered by page, so bindings there ask once.)
+            const uint64_t last = std::min((base + bytes - 1) >> kPageShift, (uint64_t{1} << (40 - kPageShift)) - 1);
+            for (uint64_t p = base >> kPageShift; p <= last; ++p) unwatchable[p >> 6] |= uint64_t{1} << (p & 63);
             return false;
         }
         Block b;
@@ -2138,6 +2150,44 @@ struct Renderer::Impl {
         return true;
     }
 
+    // Targets a memory address held before it took another shape (the title reuses memory for
+    // targets of different formats or sizes within a frame): kept, by address, format, pitch,
+    // rows and kind, and taken back when that shape returns, instead of a new image, view and
+    // framebuffer each time. Parked targets unused for kParkEpochs submissions are retired.
+    using ParkKey = std::tuple<uint64_t, int, uint32_t, uint32_t, bool>;
+    struct Parked {
+        Target target;
+        uint64_t since = 0;
+    };
+    std::map<ParkKey, Parked> parked;
+    static constexpr uint64_t kParkEpochs = 512;
+    void park(uint64_t address, Target& t) {
+        const ParkKey key{address, static_cast<int>(t.format), t.pitch, t.rows, t.depth};
+        if (const auto old = parked.find(key); old != parked.end()) {
+            retire_target(old->second.target);
+            parked.erase(old);
+        }
+        parked.emplace(key, Parked{t, epoch});
+        ++stats.targets_parked;
+    }
+    bool unpark(uint64_t address, VkFormat format, uint32_t pitch, uint32_t rows, bool depth, Target* out) {
+        const auto it = parked.find(ParkKey{address, static_cast<int>(format), pitch, rows, depth});
+        if (it == parked.end()) return false;
+        *out = it->second.target;
+        parked.erase(it);
+        return true;
+    }
+    void retire_parked() {
+        for (auto it = parked.begin(); it != parked.end();) {
+            if (it->second.since + kParkEpochs < epoch) {
+                retire_target(it->second.target);
+                it = parked.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
     Target& target(const ColorTarget& c) {
         const VkFormat format = target_format(c);
         auto it = targets.find(c.address);
@@ -2145,10 +2195,15 @@ struct Renderer::Impl {
             it->second.swap = c.swap;
             return it->second;
         }
-        // A target changing shape at the same address replaces the old image.
+        // A target changing shape at the same address parks the old image.
         if (it != targets.end()) {
-            retire_target(it->second);
+            park(c.address, it->second);
             targets.erase(it);
+        }
+        Target back;
+        if (unpark(c.address, format, c.pitch, c.height, false, &back)) {
+            back.swap = c.swap;
+            return targets[c.address] = back;
         }
         Target t;
         t.format = format;
@@ -2168,9 +2223,11 @@ struct Renderer::Impl {
         auto it = depth_targets.find(address);
         if (it != depth_targets.end() && it->second.format == format && same_surface(it->second, w, h)) return it->second;
         if (it != depth_targets.end()) {
-            retire_target(it->second);
+            park(address, it->second);
             depth_targets.erase(it);
         }
+        Target back;
+        if (unpark(address, format, w, h, true, &back)) return depth_targets[address] = back;
         Target t;
         t.format = format;
         t.width = t.pitch = w;
@@ -2624,7 +2681,9 @@ struct Renderer::Impl {
                 case gcn::ShaderBinding::Kind::Constants: {
                     const VkDeviceSize at = alloc(gcn::kConstantBlockWords * 4);
                     auto* words = reinterpret_cast<uint32_t*>(ring_ptr + at);
-                    std::memset(words, 0, gcn::kConstantBlockWords * 4);
+                    // Only the words a shader reads are written (the ring is write-combined
+                    // video memory, written for every stage of every draw): the user data, the
+                    // table words it loaded, and each buffer's offset word as it binds.
                     std::memcpy(words, st.draw.user_data, sizeof st.draw.user_data);
                     std::memcpy(words + 16, st.words.data(), std::min<std::size_t>(st.words.size(), gcn::kConstantWords - 16) * 4);
                     constant_words = words;
@@ -2664,6 +2723,9 @@ struct Renderer::Impl {
                         const VkDeviceSize at = alloc(16);
                         std::memset(ring_ptr + at, 0, 16);
                         buffers[i] = {ring, at, 16};
+                        if (constant_words != nullptr && b.offset_slot >= gcn::kConstantWords && b.offset_slot < gcn::kConstantBlockWords) {
+                            constant_words[b.offset_slot] = 0;
+                        }
                     } else {
                         // Descriptor offsets are aligned down; the shader adds the rest (its
                         // offset word in the constants block).
