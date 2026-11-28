@@ -162,11 +162,12 @@ void report_stats(const gnm::CommandProcessor& cp) {
                 static_cast<unsigned long long>(rs.resident_hits), static_cast<unsigned long long>(rs.resident_hits - last_r.resident_hits),
                 static_cast<unsigned long long>(rs.ring_copies), static_cast<unsigned long long>(rs.ring_copies - last_r.ring_copies),
                 rs.ring_in_vram ? "video" : "host");
-        out.add("[ps4]   renderer: GPU-written memory shadowed: %llu windows, %.0f MiB; %.1f MiB uploaded (+%.1f), %llu pages fetched back (+%llu, %llu early), %llu writes left in place (hot pages)\n",
+        out.add("[ps4]   renderer: GPU-written memory shadowed: %llu windows, %.0f MiB; %.1f MiB uploaded (+%.1f), %llu pages fetched back (+%llu, %llu early), %llu writes left in place (hot pages), %llu records\n",
                 static_cast<unsigned long long>(rs.shadows), rs.shadow_bytes / 1048576.0, rs.shadow_uploaded / 1048576.0,
                 (rs.shadow_uploaded - last_r.shadow_uploaded) / 1048576.0, static_cast<unsigned long long>(rs.shadow_fetched),
                 static_cast<unsigned long long>(rs.shadow_fetched - last_r.shadow_fetched),
-                static_cast<unsigned long long>(rs.shadow_fetched_early), static_cast<unsigned long long>(rs.shadow_unowned));
+                static_cast<unsigned long long>(rs.shadow_fetched_early), static_cast<unsigned long long>(rs.shadow_unowned),
+                static_cast<unsigned long long>(rs.shadow_records));
         {
             const auto ws = ps4::libkernel::guest_watch::stats();
             out.add("[ps4]   guest watch: %llu units watched, %llu CPU writes caught, %llu noted, %llu hot units, %llu owned (%llu given back), %llu ranges refused (%llu shared or not writable, %llu hot)\n",

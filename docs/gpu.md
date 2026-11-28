@@ -425,9 +425,22 @@ First version:
     nor did recording no dispatch barriers at all, as an experiment: barriers are not the cost.
   - Letting shadows own pages too hot to watch cut the dispatches' GPU time by a third, but
     the pages went back and forth about 19 times a frame, each fetch waiting for the GPU:
-    13 fps. Dropped. What is left to try: shadowing just a job's own records (copied in by
-    the CPU when bound, copied back in one transfer before the next label).
-  Next: that, updating descriptor sets (about 3% of recording), recording the two queues apart.
+    13 fps. Dropped.
+  - Records: a written range of up to 4 KiB on pages that cannot be owned is written in the
+    shadow all the same - the CPU copies its bytes in when it is bound (unless a job whose
+    submission has not finished wrote it: then the shadow is current), and the range alone is
+    copied back, with the others in one transfer, before the next command-processor write, a
+    read of that page or the end of the submission (`record_span`, `flush_writebacks`). A
+    larger range whose first or last page cannot be owned keeps that part as an "edge" the
+    same way and its other pages owned: the title's second skinning pool shares its last
+    64 KiB page with the first job records, so the whole pool had stayed in system memory,
+    and the page it shares with the first pool went to guest memory and back every job
+    (2.4 GB per 5 s of copies, gone). Which submissions have finished is polled exactly
+    there (`poll_finished`): a title writes a record again as soon as the GPU's label says
+    its job is done. 25.2 -> about 27.5 fps; GPU work 3.3 -> 2.2 s per 5 s (dispatches 1.26 s).
+  The command processor is the limit again (recording 3.8 s per 5 s, 0.8 s of it waiting for
+  the renderer behind the compute queue).
+  Next: recording the two queues apart, updating descriptor sets (about 3% of recording).
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures
@@ -512,7 +525,9 @@ First version:
   the page back on the GPU before the next command-processor write). Command-processor writes
   reach the shadow too. Pages the watch will not own (hot units: the CPU writes them every
   frame, or took them back 8 times) keep the write in guest memory as before, Gpu pages of the
-  range copied back first; ownability is settled before anything is copied in. Test title's
+  range copied back first; ownability is settled before anything is copied in (small ranges
+  and a range's ends on such pages are written in the shadow anyway and copied back: records
+  and edges, see Where the time goes). Test title's
   docks: about 30 such pages (48-byte counters); about 0.5 GB/s copied into shadows for the
   first 90 s of a run (loading, the intro), about 20 MB/s after; no visible difference in frames over 110 s
   and a camera turn.

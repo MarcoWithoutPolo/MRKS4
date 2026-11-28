@@ -65,6 +65,7 @@ struct RendererStats {
     uint64_t shadow_fetched = 0;    // owned pages the CPU touched (copied back)
     uint64_t shadow_fetched_early = 0;  // of those, read mid-draw before the GPU wrote them
     uint64_t shadow_unowned = 0;    // GPU-written pages guest memory could not be handed over for
+    uint64_t shadow_records = 0;    // of those, small ranges written in the shadow and copied back (records)
     uint64_t resident_bytes = 0;    // video memory holding such copies now
     uint64_t submissions = 0;       // command buffers submitted (flushes)
     bool ring_in_vram = false;      // upload rings in device-local (host-writable) memory

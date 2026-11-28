@@ -1310,6 +1310,17 @@ struct Renderer::Impl {
         destroy_retired();
     }
 
+    // Brings `finished` up to date without waiting (submissions finish in order; it is
+    // otherwise only moved on when a slot is needed again, up to kSlots submissions late).
+    void poll_finished() {
+        for (uint32_t k = 1; k < kSlots; ++k) {
+            Slot& sl = slots[(current + k) % kSlots];  // (oldest first)
+            if (!sl.pending) continue;
+            if (d.vkWaitForFences(d.device, 1, &sl.fence, VK_TRUE, 0) != VK_SUCCESS) break;
+            wait_slot(sl);
+        }
+    }
+
     // Makes slot `i` current, once its previous submission finished, and the next parts of the
     // ring free for it (starting over at the beginning when the end is too near).
     void use_slot(uint32_t i) {
@@ -2132,6 +2143,12 @@ struct Renderer::Impl {
         uint64_t write_epoch = 0;    // Gpu: last submission writing it
         uint64_t uploaded_epoch = ~0ull;  // Host pages that cannot be watched: uploaded in this submission
         bool hot = false;  // the guest watch would not own it (hot units stay hot): writes stay in place
+        bool records = false;  // records on it are waiting to be copied back (flush_writebacks)
+        // The guest addresses small records were bound at on it, and the part of a larger
+        // written range that lies on it (an "edge"), each with the last submission binding it.
+        uint64_t rec_lo = 0, rec_hi = 0, rec_epoch = 0;
+        uint64_t edge_lo = 0, edge_hi = 0, edge_epoch = 0;
+        bool edge_set = false, rec_set = false;
     };
     struct Shadow {
         uint64_t base = 0, end = 0;  // guest range, inside one import
@@ -2155,6 +2172,147 @@ struct Renderer::Impl {
         uint64_t offset, bytes;
     };
     std::vector<Writeback> writebacks;
+    // ---- records: small written ranges on pages that cannot be owned ----
+    // A compute job's own record (a few dozen to a few hundred bytes it reads and stores, on a
+    // page of such records that the CPU also writes every frame) was read and written in system
+    // memory, hundreds of jobs a frame. Such a range is written in the shadow instead: the CPU
+    // copies its bytes in when it is bound, and the range is copied back with the others in
+    // one transfer before anything else can read it (flush_writebacks: the next
+    // command-processor write, a read of that page, the end of the submission). Only the bound
+    // range is copied back, so the CPU's writes to the records around it are left alone - the
+    // title must not write a record a job is still to store to, as on the console.
+    //  * `live`: by 256-byte block, the last record there whose submission may not have
+    //    finished: the shadow, not guest memory, is current for its range (not copied in again).
+    //  * `inplace_written`: by page, the last submission the GPU wrote guest memory itself in
+    //    (command-processor writes, stores left in place, pages copied back): until it
+    //    finished, guest memory there cannot be copied in, and stores stay in place.
+    //
+    // A larger written range may end on such a page too (the title's second skinning pool
+    // shares its last 64 KiB page with the first job records): its pages that can be owned are,
+    // and its part on a page that cannot is an "edge", handled like a record - one a page,
+    // kept in the page's entry (a block-by-block lookup of 32 KiB a job would cost more than
+    // it saves). Left in place, the whole pool was written in system memory, and the page it
+    // shares with the pool before it went from the shadow to guest memory and back every job.
+    static constexpr uint64_t kRecordBytes = 4096;
+    struct LiveRecord {
+        uint64_t begin = 0, end = 0;  // guest addresses
+        uint64_t epoch = 0;
+    };
+    std::unordered_map<uint64_t, LiveRecord> live;  // by address >> 8
+    PageEpochs inplace_written;
+    void mark_inplace(uint64_t address, uint64_t bytes) {
+        for (uint64_t p = address >> kPageShift; bytes != 0 && p <= (address + bytes - 1) >> kPageShift; ++p) inplace_written.set(p, epoch + 1);
+    }
+    bool inplace_pending(uint64_t address, uint64_t bytes) const {
+        for (uint64_t p = address >> kPageShift; p <= (address + bytes - 1) >> kPageShift; ++p) {
+            if (inplace_written.get(p) > finished) return true;
+        }
+        return false;
+    }
+    // Binds [address, address + bytes) of `sh` as a record, or says no (the store stays in place).
+    bool record_span(Shadow& sh, uint64_t address, uint64_t bytes, std::size_t p0, std::size_t p1) {
+        if (bytes > kRecordBytes) return false;
+        for (std::size_t p = p0; p <= p1; ++p) {
+            const ShadowPage& pg = sh.pages[p];
+            if (pg.state == PageState::Gpu || pg.state == PageState::Hot) return false;
+            if (pg.edge_set && pg.edge_epoch >= finished && address < pg.edge_hi && pg.edge_lo < address + bytes) return false;  // (on an edge: in place)
+        }
+        // The records already there: one holding the whole range (the shadow is current), none
+        // (guest memory is), or a part of it - not handled: in place, after their copy back.
+        // (A title writes a record again once the job that stored to it is done - it waited
+        // for the GPU's label - so which submissions are finished has to be exact here: a
+        // record taken for unfinished would keep the last job's bytes over the CPU's new ones.)
+        for (uint64_t b = address >> 8; b <= (address + bytes - 1) >> 8; ++b) {
+            const auto it = live.find(b);
+            if (it != live.end() && it->second.epoch >= finished && it->second.epoch != epoch) {
+                poll_finished();
+                break;
+            }
+        }
+        if (inplace_pending(address, bytes)) {
+            poll_finished();
+            if (inplace_pending(address, bytes)) return false;
+        }
+        bool held = false, clear = true;
+        for (uint64_t b = address >> 8; b <= (address + bytes - 1) >> 8; ++b) {
+            const auto it = live.find(b);
+            if (it == live.end() || it->second.epoch < finished) continue;
+            clear = false;
+            held = it->second.begin <= address && address + bytes <= it->second.end;
+            if (!held) break;
+        }
+        if (!held && !clear) {
+            flush_writebacks();
+            for (uint64_t b = address >> 8; b <= (address + bytes - 1) >> 8; ++b) live.erase(b);
+            return false;
+        }
+        if (!held) {
+            if (!guest_readable(address, bytes)) return false;
+            std::memcpy(sh.mapped + (address - sh.base), reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), bytes);
+        }
+        if (live.size() > (1u << 16)) {  // forget the finished ones
+            for (auto it = live.begin(); it != live.end();) it = it->second.epoch < finished ? live.erase(it) : std::next(it);
+        }
+        for (uint64_t b = address >> 8; b <= (address + bytes - 1) >> 8; ++b) {
+            LiveRecord& r = live[b];
+            if (r.epoch >= finished && r.begin <= address && address + bytes <= r.end) {
+                r.epoch = epoch;  // (the larger record stays)
+            } else {
+                r = {address, address + bytes, epoch};
+            }
+        }
+        writebacks.push_back({&sh, address - sh.base, bytes});
+        for (std::size_t p = p0; p <= p1; ++p) {
+            ShadowPage& pg = sh.pages[p];
+            if (pg.state == PageState::Both) pg.state = PageState::Host;  // (the copy back writes guest memory)
+            pg.records = true;
+            if (!pg.rec_set || pg.rec_epoch < finished) {
+                pg.rec_lo = address;
+                pg.rec_hi = address + bytes;
+            } else {
+                pg.rec_lo = std::min(pg.rec_lo, address);
+                pg.rec_hi = std::max(pg.rec_hi, address + bytes);
+            }
+            pg.rec_epoch = epoch;
+            pg.rec_set = true;
+        }
+        ++stats.shadow_records;
+        return true;
+    }
+    // Whether [address, address + bytes), the part of a larger written range on page `p` (one
+    // that cannot be owned), can be an edge; edge_take then makes it one.
+    bool edge_possible(Shadow& sh, std::size_t p, uint64_t address, uint64_t bytes) {
+        ShadowPage& pg = sh.pages[p];
+        if (pg.state == PageState::Gpu || pg.state == PageState::Hot) return false;
+        if (pg.rec_set && pg.rec_epoch >= finished && address < pg.rec_hi && pg.rec_lo < address + bytes) {
+            poll_finished();
+            if (pg.rec_epoch >= finished) return false;  // (records the edge would cover)
+        }
+        if (pg.edge_set && pg.edge_epoch >= finished && pg.edge_epoch != epoch) poll_finished();
+        if (inplace_pending(address, bytes)) {
+            poll_finished();
+            if (inplace_pending(address, bytes)) return false;
+        }
+        const bool live_edge = pg.edge_set && pg.edge_epoch >= finished;
+        const bool held = live_edge && pg.edge_lo <= address && address + bytes <= pg.edge_hi;
+        if (live_edge && !held && address < pg.edge_hi && pg.edge_lo < address + bytes) return false;  // (part of another edge)
+        return held || guest_readable(address, bytes);
+    }
+    void edge_take(Shadow& sh, std::size_t p, uint64_t address, uint64_t bytes) {
+        ShadowPage& pg = sh.pages[p];
+        const bool held = pg.edge_set && pg.edge_epoch >= finished && pg.edge_lo <= address && address + bytes <= pg.edge_hi;
+        if (!held) {
+            std::memcpy(sh.mapped + (address - sh.base), reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), bytes);
+            pg.edge_lo = address;
+            pg.edge_hi = address + bytes;
+        }
+        pg.edge_epoch = epoch;
+        pg.edge_set = true;
+        writebacks.push_back({&sh, address - sh.base, bytes});
+        if (pg.state == PageState::Both) pg.state = PageState::Host;
+        pg.records = true;
+        ++stats.shadow_records;
+    }
 
     // The shadow holding [address, address + bytes), made for a write if it has none yet.
     Shadow* shadow_of(uint64_t address, uint64_t bytes, bool create) {
@@ -2221,6 +2379,7 @@ struct Renderer::Impl {
         const uint64_t at = sh.base + p * kShadowPage;
         const uint64_t bytes = std::min<uint64_t>(kShadowPage, sh.end - at);
         const VkBufferCopy region{sh.source_offset + p * kShadowPage, p * kShadowPage, bytes};
+        if (sh.pages[p].records) flush_writebacks();  // (the copy would put guest memory's older bytes over them)
         if (gpu_write_pending(at, bytes)) {
             // GPU writes to guest memory recorded earlier: the copy follows them.
             before_transfer();
@@ -2294,6 +2453,12 @@ struct Renderer::Impl {
                     }
                 }
             }
+            for (std::size_t p = p0; p <= p1; ++p) {
+                if (sh->pages[p].records) {
+                    flush_writebacks();  // (records there: guest memory is read after their copy back)
+                    break;
+                }
+            }
             if (!newer) return false;
             shadow_current(*sh, p0, p1);
             *out = {sh->buffer, address - sh->base};
@@ -2305,40 +2470,83 @@ struct Renderer::Impl {
                 break;
             }
         }
-        // Pages known hot keep the write in place. Otherwise own the pages not owned yet, and
-        // only once all are, upload those that were Host (the shader may write only part).
-        bool owned = true;
-        for (std::size_t p = p0; p <= p1 && owned; ++p) owned = !sh->pages[p].hot;
+        // Own the pages not owned yet; only once the whole range is settled are those that
+        // were Host uploaded (the shader may write only part). Pages that cannot be owned (hot
+        // units stay hot): a small range is a record; a larger one's part on such a page is an
+        // edge; failing that the store stays in guest memory, in place.
+        bool any_hot = false;
+        for (std::size_t p = p0; p <= p1; ++p) any_hot = any_hot || sh->pages[p].hot;
         const uint64_t now = gw::generation();
         thread_local std::vector<std::pair<std::size_t, uint64_t>> taken;  // (page, generation) newly owned
         taken.clear();
-        for (std::size_t p = p0; p <= p1 && owned; ++p) {
-            ShadowPage& pg = sh->pages[p];
-            const uint64_t at = sh->base + p * kShadowPage, end = std::min<uint64_t>(at + kShadowPage, sh->end);
-            if (pg.state == PageState::Gpu && (sh->checked == now || gw::owned_since(at, end, pg.generation))) continue;
-            if (pg.state == PageState::Gpu) pg.state = PageState::Host;  // fetched by the CPU since
-            if (pg.state == PageState::Both && gw::written_since(at, end, pg.generation)) pg.state = PageState::Host;
-            uint64_t generation = 0;
-            if (!gw::own(at, end, &generation)) {
-                pg.hot = true;
-                owned = false;
-                break;
-            }
-            taken.emplace_back(p, generation);
-        }
-        if (owned) {
-            for (const auto& [p, generation] : taken) {
+        auto own_pages = [&] {
+            for (std::size_t p = p0; p <= p1; ++p) {
                 ShadowPage& pg = sh->pages[p];
-                if (pg.state == PageState::Host) upload_page(*sh, p);
-                pg.state = PageState::Gpu;
-                pg.generation = generation;
+                if (pg.hot) continue;
+                const uint64_t at = sh->base + p * kShadowPage, end = std::min<uint64_t>(at + kShadowPage, sh->end);
+                if (pg.state == PageState::Gpu && (sh->checked == now || gw::owned_since(at, end, pg.generation))) continue;
+                if (pg.state == PageState::Gpu) pg.state = PageState::Host;  // fetched by the CPU since
+                if (pg.state == PageState::Both && gw::written_since(at, end, pg.generation)) pg.state = PageState::Host;
+                uint64_t generation = 0;
+                if (!gw::own(at, end, &generation)) {
+                    pg.hot = true;
+                    any_hot = true;
+                    continue;
+                }
+                taken.emplace_back(p, generation);
+            }
+        };
+        auto part_on = [&](std::size_t p, uint64_t* begin, uint64_t* part) {  // the range's part on page p
+            const uint64_t at = sh->base + p * kShadowPage;
+            *begin = std::max(address, at);
+            *part = std::min(address + bytes, at + kShadowPage) - *begin;
+        };
+        bool shadowed = true;
+        if (!any_hot) own_pages();  // (which may find hot ones)
+        if (any_hot) {
+            sh->checked = 0;
+            if (taken.empty() && record_span(*sh, address, bytes, p0, p1)) {
+                *out = {sh->buffer, address - sh->base};
+                return true;
+            }
+            // Edges: only the range's first and last page, with pages that can be owned
+            // between or beside them - a range lying on such pages altogether is the CPU's as
+            // much as the GPU's, and copying all of it back would undo the CPU's writes. Every
+            // edge must be possible before any is taken.
+            auto edges_possible = [&] {
+                bool ownable = false;
+                for (std::size_t p = p0; p <= p1; ++p) {
+                    if (!sh->pages[p].hot) {
+                        ownable = true;
+                        continue;
+                    }
+                    if (p != p0 && p != p1) return false;
+                    uint64_t begin, part;
+                    part_on(p, &begin, &part);
+                    if (!edge_possible(*sh, p, begin, part)) return false;
+                }
+                return ownable;
+            };
+            shadowed = bytes > kRecordBytes && edges_possible();
+            if (shadowed && taken.empty()) {
+                own_pages();  // (the rest; a page turning out hot now is checked as an edge too)
+                shadowed = edges_possible();
+            }
+            if (shadowed) {
+                for (std::size_t p = p0; p <= p1; ++p) {
+                    if (!sh->pages[p].hot) continue;
+                    uint64_t begin, part;
+                    part_on(p, &begin, &part);
+                    edge_take(*sh, p, begin, part);
+                }
             }
         }
         sh->checked = 0;
-        if (!owned) {
+        if (!shadowed) {
             // In place: Gpu pages of the range back to guest memory first (the GPU copies; the
             // CPU cannot touch them meanwhile - they are owned, and fetching a Host page leaves
-            // guest memory as it is).
+            // guest memory as it is). (Pages just taken stay owned and Host: a CPU access gives
+            // them back as they are.)
             for (std::size_t p = p0; p <= p1; ++p) {
                 ShadowPage& pg = sh->pages[p];
                 if (pg.state == PageState::Both) pg.state = PageState::Host;  // (the GPU writes guest memory)
@@ -2350,10 +2558,25 @@ struct Renderer::Impl {
                 after_transfer();
                 pg.state = PageState::Host;
             }
+            for (std::size_t p = p0; p <= p1; ++p) {
+                if (sh->pages[p].records) {
+                    flush_writebacks();  // (the store in place follows the records' copy back)
+                    break;
+                }
+            }
+            mark_inplace(address, bytes);
             ++stats.shadow_unowned;
             return false;
         }
-        for (std::size_t p = p0; p <= p1; ++p) sh->pages[p].write_epoch = epoch;
+        for (const auto& [p, generation] : taken) {
+            ShadowPage& pg = sh->pages[p];
+            if (pg.state == PageState::Host) upload_page(*sh, p);
+            pg.state = PageState::Gpu;
+            pg.generation = generation;
+        }
+        for (std::size_t p = p0; p <= p1; ++p) {
+            if (!sh->pages[p].hot) sh->pages[p].write_epoch = epoch;
+        }
         *out = {sh->buffer, address - sh->base};
         return true;
     }
@@ -2362,15 +2585,32 @@ struct Renderer::Impl {
     // guest memory whole (shadow -> guest memory, after the work before), and Host again.
     void flush_writebacks() {
         if (writebacks.empty()) return;
+        // One transfer a shadow (hundreds of records a frame); a range bound more than once
+        // (passes of one job) is copied once.
+        std::sort(writebacks.begin(), writebacks.end(), [](const Writeback& a, const Writeback& b) {
+            return std::tie(a.shadow, a.offset, a.bytes) < std::tie(b.shadow, b.offset, b.bytes);
+        });
         before_transfer();
-        for (const Writeback& w : writebacks) {
-            const VkBufferCopy region{w.offset, w.shadow->source_offset + w.offset, w.bytes};
-            d.vkCmdCopyBuffer(cmd, w.shadow->buffer, w.shadow->source, 1, &region);
+        thread_local std::vector<VkBufferCopy> regions;
+        for (std::size_t i = 0; i < writebacks.size();) {
+            Shadow* const sh = writebacks[i].shadow;
+            regions.clear();
+            for (; i < writebacks.size() && writebacks[i].shadow == sh; ++i) {
+                const Writeback& w = writebacks[i];
+                if (!regions.empty() && regions.back().srcOffset == w.offset && regions.back().size == w.bytes) continue;
+                regions.push_back({w.offset, sh->source_offset + w.offset, w.bytes});
+            }
+            d.vkCmdCopyBuffer(cmd, sh->buffer, sh->source, static_cast<uint32_t>(regions.size()), regions.data());
         }
         after_transfer();
         for (const Writeback& w : writebacks) {
             for (uint64_t p = w.offset / kShadowPage; p <= (w.offset + w.bytes - 1) / kShadowPage; ++p) {
-                if (w.shadow->pages[p].state == PageState::Hot) w.shadow->pages[p].state = PageState::Host;
+                ShadowPage& pg = w.shadow->pages[p];
+                if (pg.state == PageState::Hot) {  // (a whole page: guest memory's bytes there were replaced)
+                    pg.state = PageState::Host;
+                    mark_inplace(w.shadow->base + p * kShadowPage, kShadowPage);
+                }
+                pg.records = false;
             }
         }
         writebacks.clear();
@@ -2461,6 +2701,7 @@ struct Renderer::Impl {
                       [&](VkBuffer buf, VkDeviceSize at) { d.vkCmdUpdateBuffer(cmd, buf, at, uint64_t{count} * 4, words); });
         after_transfer();
         mark_gpu_written(address, uint64_t{count} * 4);
+        mark_inplace(address, uint64_t{count} * 4);
         if (count <= 4) {  // labels (larger writes are data, not waited on)
             if (pending_words.size() > 4096) pending_words.clear();  // only forgets: waits then sync
             for (uint32_t k = 0; k < count; ++k) pending_words[address + 4 * k] = words[k];
@@ -2477,6 +2718,7 @@ struct Renderer::Impl {
         shadow_mirror(address, bytes, [&](VkBuffer buf, VkDeviceSize at) { d.vkCmdFillBuffer(cmd, buf, at, bytes, value); });
         after_transfer();
         mark_gpu_written(address, bytes);
+        mark_inplace(address, bytes);
         ++stats.gpu_writes;
         return true;
     }
@@ -2486,11 +2728,11 @@ struct Renderer::Impl {
         if (!whole_span(dst, bytes, &sd) || !whole_span(src, bytes, &ss)) return false;
         if (sd.buffer == ss.buffer && sd.offset < ss.offset + bytes && ss.offset < sd.offset + bytes) return false;  // overlap
         // A source the GPU wrote may be current only in its shadow.
+        // (Only then: making the shadow current for a source it is not newer for copied the
+        // source's whole 64 KiB pages into it - for the test title's 4-byte copies out of its
+        // jobs' records, hundreds of megabytes a second.)
         Span from = ss;
-        if (Shadow* sh = shadow_of(src, bytes, false); sh != nullptr) {
-            shadow_current(*sh, (src - sh->base) / kShadowPage, (src + bytes - 1 - sh->base) / kShadowPage);
-            from = {sh->buffer, src - sh->base};
-        }
+        if (Span newer; shadow_span(src, bytes, false, &newer)) from = newer;
         before_transfer();
         VkBufferCopy region{from.offset, sd.offset, bytes};
         d.vkCmdCopyBuffer(cmd, from.buffer, sd.buffer, 1, &region);
@@ -2500,6 +2742,7 @@ struct Renderer::Impl {
         });
         after_transfer();
         mark_gpu_written(dst, bytes);
+        mark_inplace(dst, bytes);
         ++stats.gpu_writes;
         return true;
     }
@@ -3315,6 +3558,7 @@ struct Renderer::Impl {
                             }
                         } else if (b.written) {
                             mark_gpu_written(base, bytes);
+                            mark_inplace(base, bytes);
                         }
                         access_buffer(base, bytes, b.read || !b.written, b.written);
                         const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 4);
