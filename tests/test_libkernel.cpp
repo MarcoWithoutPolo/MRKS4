@@ -347,6 +347,14 @@ TEST_CASE(sceKernelGetSanitizerNewReplaceExternal_has_no_table) {
     CHECK_EQ(std::string(e->nid), std::string("bnZxYgAFeA0"));
 }
 
+TEST_CASE(sceKernelGetSanitizerMallocReplaceExternal_has_no_table) {
+    CHECK(kernel::sceKernelGetSanitizerMallocReplaceExternal() == nullptr);
+    CHECK(::sceKernelGetSanitizerMallocReplaceExternal() == nullptr);  // guest entry, System V
+    const ps4::NidEntry* e = find_entry("sceKernelGetSanitizerMallocReplaceExternal");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("py6L8jiVAN8"));
+}
+
 // ---- memory -----------------------------------------------------------------------------
 namespace {
 int32_t sce_err(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | static_cast<uint32_t>(err)); }
