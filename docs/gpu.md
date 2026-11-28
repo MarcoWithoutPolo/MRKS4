@@ -620,6 +620,24 @@ First version:
   docks: about 30 such pages (48-byte counters); about 0.5 GB/s copied into shadows for the
   first 90 s of a run (loading, the intro), about 20 MB/s after; no visible difference in frames over 110 s
   and a camera turn.
+  Two rules keep pages from going back and forth (the test title after the crash on the road:
+  4.4 GiB uploaded in five seconds, 20 fps; with them 20 MiB and 27.6; the docks 40.3 -> 42.6):
+  - A read through a shadow uploads every Host page of its range that cannot be watched, for
+    every submission. Where that is at least `kWideRead` (8) times the pages the shadow is
+    newer on, those go back to guest memory instead (`pages_to_guest`) and the range is read
+    in place: the title binds its whole per-frame heap (512 MiB) as one buffer, with one page
+    in it a job had written and 254 the CPU writes every frame.
+  - A page brought back `kBounces` (32) times within `kBounceEpochs` submissions stays in
+    guest memory, hot as one the guest watch gave up on: the title's 12 MiB skinning pools
+    hold a page the CPU writes too, so a job binding a pool whole writes in place and brings
+    back every page narrower accesses had taken into video memory.
+  A page on its way back is not guest memory's yet: a CPU access to it waits for that
+  submission (`fetch_owned`; before, it was handed over at once and the copy landed on top
+  of whatever the CPU did next).
+  Tried and dropped: units fetched back for reads going hot only in a storm (the docks fell
+  to 27 fps: each such read waits for the GPU); showing such a unit the GPU's bytes on a read
+  without taking it from the GPU (guest watch `allow_reads`: worked, but the pages that
+  poison the pools are written by the CPU too, and the docks fell to 35 fps).
 - **Compute**: dispatches (direct and indirect, every queue) run as Vulkan compute pipelines.
   The translator maps COMPUTE_PGM_RSRC2's group ids, TG_SIZE and thread ids to WorkgroupId /
   LocalInvocationId, LDS to Workgroup memory (LDS_SIZE x 128 dwords), S_BARRIER to a workgroup

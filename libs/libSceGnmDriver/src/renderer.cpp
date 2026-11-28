@@ -2314,6 +2314,9 @@ struct Renderer::Impl {
     // Command-processor writes (labels, DMA) go to guest memory as before and to the shadow too
     // where the page is not Host. PS4RL_GPU_SHADOWS=0 leaves writes in guest memory.
     static constexpr uint64_t kShadowWindow = 1ull << 30;
+    static constexpr uint32_t kBounces = 32;         // a page brought back this often
+    static constexpr uint64_t kBounceEpochs = 4096;  //   within this many submissions stays in guest memory
+    static constexpr std::size_t kWideRead = 8;  // uploads a read through the shadow may cost for each page it would otherwise bring back
     static constexpr uint64_t kShadowPage = ps4::libkernel::guest_watch::kUnit;
     enum class PageState : uint8_t { Host, Both, Gpu, Hot };
     struct ShadowPage {
@@ -2323,6 +2326,12 @@ struct Renderer::Impl {
         uint64_t uploaded_epoch = ~0ull;  // Host pages that cannot be watched: uploaded in this submission
         bool hot = false;  // the guest watch would not own it (hot units stay hot): writes stay in place
         bool records = false;  // records on it are waiting to be copied back (flush_writebacks)
+        // Host, with its bytes copied back to guest memory by this submission (pages_to_guest):
+        // until it is done guest memory does not have them yet (fetch_owned waits for it).
+        bool back = false;
+        uint64_t back_epoch = 0;
+        uint32_t bounces = 0;       // times it was brought back to guest memory since bounce_epoch
+        uint64_t bounce_epoch = 0;
         // The guest addresses small records were bound at on it, and the part of a larger
         // written range that lies on it (an "edge"), each with the last submission binding it.
         uint64_t rec_lo = 0, rec_hi = 0, rec_epoch = 0;
@@ -2625,9 +2634,52 @@ struct Renderer::Impl {
         if (p0 == 0 && p1 + 1 == sh.pages.size()) sh.checked = now;
     }
 
+    // The Gpu pages of [p0, p1] back to guest memory, and Host from here on: the GPU copies
+    // them, after the work recorded so far. The CPU cannot touch them meanwhile (they are
+    // owned), and one it then touches is given back once the copy is done (fetch_owned).
+    // True if any was Gpu.
+    bool pages_to_guest(Shadow& sh, std::size_t p0, std::size_t p1) {
+        bool any = false;
+        for (std::size_t p = p0; p <= p1; ++p) {
+            ShadowPage& pg = sh.pages[p];
+            if (pg.state != PageState::Gpu) continue;
+            if (!any) before_transfer();
+            any = true;
+            const uint64_t at = sh.base + p * kShadowPage;
+            const VkBufferCopy region{p * kShadowPage, sh.source_offset + p * kShadowPage, std::min<uint64_t>(kShadowPage, sh.end - at)};
+            d.vkCmdCopyBuffer(cmd, sh.buffer, sh.source, 1, &region);
+            pg.state = PageState::Host;
+            pg.back = true;
+            pg.back_epoch = epoch;
+            // A page brought back again and again stays in guest memory (hot, as one the
+            // guest watch gave up on): narrower accesses took it into video memory, and each
+            // wider one that had to stay in place (a range with a page the CPU writes too)
+            // brought it back - for a title's 12 MiB pool, bound whole by its jobs and in
+            // parts by others, thousands of pages each way every second, 3 GiB in five. Now
+            // and then, bringing it back costs less than keeping it out.
+            if (epoch - pg.bounce_epoch > kBounceEpochs) {
+                pg.bounce_epoch = epoch;
+                pg.bounces = 0;
+            }
+            if (++pg.bounces >= kBounces && !pg.hot) {
+                pg.hot = true;
+                ++stats.shadow_kept_out;
+            }
+            mark_inplace(at, region.size);
+            ++stats.shadow_pages_back;
+        }
+        if (any) after_transfer();
+        return any;
+    }
+
     // A GPU access to [address, address + bytes) through its shadow: true and `*out` (the
     // shadow, at the address's offset), or false - guest memory, in place, is current.
     //  * Reads use the shadow only where a page in the range is Gpu or Hot (the shadow is newer).
+    //    Unless that would cost far more than it saves: a range with a few such pages among
+    //    many the CPU writes too often to be watched (a title's whole per-frame heap, bound
+    //    as one buffer, with one page a compute job wrote) had every one of those uploaded
+    //    for every submission reading it - 17 MiB a time for one page of 64 KiB. There the few
+    //    go back to guest memory and the range is read in place (kWideRead).
     //  * Writes hand the pages to the GPU: guest memory is owned (inaccessible to the CPU) until
     //    the CPU touches it, so the shadow can be copied back whole then. A page that cannot be
     //    owned (the CPU writes it again and again: a hot unit) keeps the write in guest memory,
@@ -2675,6 +2727,22 @@ struct Renderer::Impl {
                 }
             }
             if (!newer) return false;
+            // What reading through the shadow would upload now, against what reading in place
+            // would bring back.
+            std::size_t uploads = 0, backs = 0;
+            for (std::size_t p = p0; p <= p1; ++p) {
+                const ShadowPage& pg = sh->pages[p];
+                if (pg.state == PageState::Host && pg.uploaded_epoch != epoch) ++uploads;
+                else if (pg.state == PageState::Gpu || pg.state == PageState::Hot) ++backs;
+            }
+            if (uploads >= kWideRead * backs) {
+                flush_writebacks();  // (Hot pages: whole, and Host after it)
+                pages_to_guest(*sh, p0, p1);
+                sh->unverify();
+                ++shadow_version;
+                ++stats.shadow_wide_reads;
+                return false;
+            }
             shadow_current(*sh, p0, p1);
             *out = {sh->buffer, address - sh->base};
             return true;
@@ -2769,19 +2837,10 @@ struct Renderer::Impl {
             // CPU cannot touch them meanwhile - they are owned, and fetching a Host page leaves
             // guest memory as it is). (Pages just taken stay owned and Host: a CPU access gives
             // them back as they are.)
-            bool was_gpu = false;
             for (std::size_t p = p0; p <= p1; ++p) {
-                ShadowPage& pg = sh->pages[p];
-                if (pg.state == PageState::Both) pg.state = PageState::Host;  // (the GPU writes guest memory)
-                if (pg.state != PageState::Gpu) continue;
-                was_gpu = true;
-                const uint64_t at = sh->base + p * kShadowPage;
-                const VkBufferCopy region{p * kShadowPage, sh->source_offset + p * kShadowPage, std::min<uint64_t>(kShadowPage, sh->end - at)};
-                before_transfer();
-                d.vkCmdCopyBuffer(cmd, sh->buffer, sh->source, 1, &region);
-                after_transfer();
-                pg.state = PageState::Host;
+                if (sh->pages[p].state == PageState::Both) sh->pages[p].state = PageState::Host;  // (the GPU writes guest memory)
             }
+            const bool was_gpu = pages_to_guest(*sh, p0, p1);
             for (std::size_t p = p0; p <= p1; ++p) {
                 if (sh->pages[p].records) {
                     flush_writebacks();  // (the store in place follows the records' copy back)
@@ -2796,6 +2855,7 @@ struct Renderer::Impl {
         }
         for (const auto& [p, generation] : taken) {
             ShadowPage& pg = sh->pages[p];
+            pg.back = false;  // (the upload below follows the copy back in the same stream)
             if (pg.state == PageState::Host) upload_page(*sh, p);
             pg.state = PageState::Gpu;
             pg.generation = generation;
@@ -2865,6 +2925,25 @@ struct Renderer::Impl {
         Shadow* sh = shadow_of(begin, end - begin, false);
         if (sh == nullptr) return false;
         ShadowPage& pg = sh->pages[(begin - sh->base) / kShadowPage];
+        if (pg.state == PageState::Host && pg.back) {
+            // Its bytes are on their way back to guest memory (pages_to_guest): there once
+            // that submission is done. (The renderer itself, in the middle of a draw, cannot
+            // submit: it gets the shadow's bytes so far, as below.)
+            pg.back = false;
+            if (pg.back_epoch >= finished) {
+                if (in_draw && pg.back_epoch >= epoch) {
+                    std::memcpy(out, sh->mapped + (begin - sh->base), end - begin);
+                    ++stats.shadow_fetched_early;
+                    return true;
+                }
+                if (pg.back_epoch >= epoch) flush();
+                for (Slot& sl : slots) {
+                    if (sl.pending && sl.epoch <= pg.back_epoch) wait_slot(sl);
+                }
+            }
+            ++stats.shadow_fetched;
+            return false;
+        }
         if (pg.state != PageState::Gpu) return false;
         sh->unverify();
         ++shadow_version;
