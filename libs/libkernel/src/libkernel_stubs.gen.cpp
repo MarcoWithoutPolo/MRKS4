@@ -613,9 +613,6 @@ PS4_REGISTER_STUB("L0v2Go5jOuM", "sceKernelGetPrtAperture", sceKernelGetPrtApert
 namespace { int64_t impl_sceKernelGetSanitizerMallocReplaceExternal() { PS4_UNIMPLEMENTED("libkernel", "sceKernelGetSanitizerMallocReplaceExternal", "py6L8jiVAN8"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelGetSanitizerMallocReplaceExternal() { return ::ps4::guest_call<&impl_sceKernelGetSanitizerMallocReplaceExternal>("sceKernelGetSanitizerMallocReplaceExternal"); }
 PS4_REGISTER_STUB("py6L8jiVAN8", "sceKernelGetSanitizerMallocReplaceExternal", sceKernelGetSanitizerMallocReplaceExternal);
-namespace { int64_t impl_sceKernelGetSanitizerNewReplaceExternal() { PS4_UNIMPLEMENTED("libkernel", "sceKernelGetSanitizerNewReplaceExternal", "bnZxYgAFeA0"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelGetSanitizerNewReplaceExternal() { return ::ps4::guest_call<&impl_sceKernelGetSanitizerNewReplaceExternal>("sceKernelGetSanitizerNewReplaceExternal"); }
-PS4_REGISTER_STUB("bnZxYgAFeA0", "sceKernelGetSanitizerNewReplaceExternal", sceKernelGetSanitizerNewReplaceExternal);
 namespace { int64_t impl_sceKernelInternalMemoryGetModuleSegmentInfo() { PS4_UNIMPLEMENTED("libkernel", "sceKernelInternalMemoryGetModuleSegmentInfo", "-YTW+qXc3CQ"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelInternalMemoryGetModuleSegmentInfo() { return ::ps4::guest_call<&impl_sceKernelInternalMemoryGetModuleSegmentInfo>("sceKernelInternalMemoryGetModuleSegmentInfo"); }
 PS4_REGISTER_STUB("-YTW+qXc3CQ", "sceKernelInternalMemoryGetModuleSegmentInfo", sceKernelInternalMemoryGetModuleSegmentInfo);

@@ -339,6 +339,14 @@ TEST_CASE(_sceKernelRtldSetApplicationHeapAPI_records_the_table) {
     CHECK_EQ(std::string(e->nid), std::string("p5EcQeEeJAE"));
 }
 
+TEST_CASE(sceKernelGetSanitizerNewReplaceExternal_has_no_table) {
+    CHECK(kernel::sceKernelGetSanitizerNewReplaceExternal() == nullptr);
+    CHECK(::sceKernelGetSanitizerNewReplaceExternal() == nullptr);  // guest entry, System V
+    const ps4::NidEntry* e = find_entry("sceKernelGetSanitizerNewReplaceExternal");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("bnZxYgAFeA0"));
+}
+
 // ---- memory -----------------------------------------------------------------------------
 namespace {
 int32_t sce_err(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | static_cast<uint32_t>(err)); }

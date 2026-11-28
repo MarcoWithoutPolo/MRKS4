@@ -384,6 +384,11 @@ PS4_API void* sceKernelGetProcParam();
 /// from the application heap. Our native modules use the host heap, so the table is only
 /// recorded; application_heap_api() returns it. Throws on a null table. Returns PS4_OK.
 PS4_API int32_t rtld_set_application_heap_api(const void* const* api);
+
+/// sceKernelGetSanitizerNewReplaceExternal: the table of operator new/delete replacements an
+/// AddressSanitizer runtime installs, which the C library adopts when it is not NULL. Relinked
+/// titles run without AddressSanitizer, so there is no table: returns nullptr.
+PS4_API const void* sceKernelGetSanitizerNewReplaceExternal();
 PS4_API const void* const* application_heap_api();
 
 /// The console a relinked title runs as: a base PS4, not a PS4 Pro ("Neo"). Every PS4 title
@@ -516,6 +521,7 @@ PS4_API uint64_t PS4_SYSV_ABI sceKernelGetTscFrequency(void);
 PS4_API void* PS4_SYSV_ABI sceKernelGetProcParam(void);
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void);
 PS4_API int32_t PS4_SYSV_ABI ps4__sceKernelRtldSetApplicationHeapAPI(const void* const* api);
+PS4_API const void* PS4_SYSV_ABI sceKernelGetSanitizerNewReplaceExternal(void);
 
 /// __stack_chk_guard: the canary that -fstack-protector code compares on function exit.
 /// Data export; the guest reads it through its GOT. Set once when libkernel loads.
