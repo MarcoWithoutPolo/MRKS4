@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 6/46 -->
+<!-- progress: 7/46 -->
 
 - [ ] `sceNpAbortRequest` `OzKvTvg3ZYU`
 - [x] `sceNpCheckCallback` `3Zl8BePTh9Y` — noop: offline the sign-in state and game presence never change, so no callback event is ever pending
@@ -27,7 +27,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpGetGamePresenceStatus` `IPb1hd1wAGc`
 - [ ] `sceNpGetGamePresenceStatusA` `oPO9U42YpgI`
 - [ ] `sceNpGetNpId` `p-o74CnoNzY`
-- [ ] `sceNpGetOnlineId` `XDncXQIJUSk` — claimed: gow-libs-14c234
+- [x] `sceNpGetOnlineId` `XDncXQIJUSk`
 - [ ] `sceNpGetParentalControlInfo` `ilwLM4zOmu4`
 - [x] `sceNpGetState` `eQH7nWPcAgc`
 - [ ] `sceNpGetUserIdByAccountId` `VgYczPGB5ss`

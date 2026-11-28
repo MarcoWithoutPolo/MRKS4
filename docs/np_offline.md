@@ -1,0 +1,29 @@
+# PSN (NP) on a relinked title: a console with no PSN account
+
+Owner decision (2026-11-28): a relinked title runs on a console where the logged-in local user
+has **no PSN account**. Nobody is signed in to PSN, and nothing is ever sent to Sony's servers.
+The NP libraries answer the way the console would in that state:
+
+- `sceNpGetState` reports the signed-out state (`kStateSignedOut`).
+- Account queries for the local user (`sceNpGetOnlineId`, ...) fail with "not signed up". For
+  any other user id they fail with "user not found".
+- Online services (title user storage, ranking, matching, Web API, ...) fail with their own
+  "not signed in / no login" code when a request needs PSN.
+
+## Error codes used, and where they come from
+
+Our `reference/` folder has no NP error codes. The values below come from the psdevwiki PS4 error
+code table (https://www.psdevwiki.com/ps4/Error_Codes and
+https://www.psdevwiki.com/ps4/Talk:Error_Codes). They were read from the public CSV dump of that
+table in https://github.com/BenjaminFaal/ps4-error-codes
+(`src/main/resources/input/psdevwiki_error_codes.csv`). Only names, values and short meanings
+were taken.
+
+| Name | Value | Meaning (from the table) | Used by |
+|---|---|---|---|
+| `SCE_NP_ERROR_INVALID_ARGUMENT` | `0x80550003` | invalid argument | libSceNpManager |
+| `SCE_NP_ERROR_SIGNED_OUT` | `0x80550006` | signed out | (not used yet) |
+| `SCE_NP_ERROR_USER_NOT_FOUND` | `0x80550007` | user not found | libSceNpManager |
+| `SCE_NP_ERROR_NOT_SIGNED_UP` | `0x8055000A` | called in the not signed-up state | libSceNpManager |
+
+Add a row whenever another code is used, with the library that returns it.

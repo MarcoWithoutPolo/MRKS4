@@ -64,9 +64,6 @@ PS4_REGISTER_STUB("oPO9U42YpgI", "sceNpGetGamePresenceStatusA", sceNpGetGamePres
 namespace { int64_t impl_sceNpGetNpId() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetNpId", "p-o74CnoNzY"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetNpId() { return ::ps4::guest_call<&impl_sceNpGetNpId>("sceNpGetNpId"); }
 PS4_REGISTER_STUB("p-o74CnoNzY", "sceNpGetNpId", sceNpGetNpId);
-namespace { int64_t impl_sceNpGetOnlineId() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetOnlineId", "XDncXQIJUSk"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetOnlineId() { return ::ps4::guest_call<&impl_sceNpGetOnlineId>("sceNpGetOnlineId"); }
-PS4_REGISTER_STUB("XDncXQIJUSk", "sceNpGetOnlineId", sceNpGetOnlineId);
 namespace { int64_t impl_sceNpGetParentalControlInfo() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetParentalControlInfo", "ilwLM4zOmu4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetParentalControlInfo() { return ::ps4::guest_call<&impl_sceNpGetParentalControlInfo>("sceNpGetParentalControlInfo"); }
 PS4_REGISTER_STUB("ilwLM4zOmu4", "sceNpGetParentalControlInfo", sceNpGetParentalControlInfo);

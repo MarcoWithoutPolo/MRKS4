@@ -30,6 +30,16 @@ TEST_CASE(sceNpSetNpTitleId_records_the_title_identity) {
     CHECK(found);
 }
 
+TEST_CASE(sceNpGetOnlineId_the_user_has_no_psn_account) {
+    np::NpOnlineId id;
+    std::memset(&id, 0x5A, sizeof id);
+    CHECK_EQ(np::sceNpGetOnlineId(1, &id), np::kErrorNotSignedUp);  // sceNpGetOnlineId
+    CHECK_EQ(np::kErrorNotSignedUp, static_cast<int32_t>(0x8055000Au));
+    CHECK_EQ(np::sceNpGetOnlineId(5, &id), np::kErrorUserNotFound);
+    CHECK_EQ(np::sceNpGetOnlineId(1, nullptr), np::kErrorInvalidArgument);
+    CHECK_EQ(static_cast<unsigned char>(id.data[0]), 0x5Au);  // never written
+}
+
 TEST_CASE(sceNpSetContentRestriction_and_sceNpGetState_offline) {
     const unsigned char countries[49 * 8] = {};
     np::ContentRestriction r{};
