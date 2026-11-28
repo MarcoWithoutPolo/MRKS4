@@ -418,6 +418,29 @@ TEST_CASE(sceKernelGetDirectMemorySize_and_sceKernelAllocateDirectMemory) {
     CHECK_THROWS_WITH(kernel::sceKernelReleaseDirectMemory(b, 0x8000), "nothing is allocated");
 }
 
+TEST_CASE(sceKernelGetDirectMemoryType_reports_the_allocation) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t a = -1, b = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x20000, 0x10000, 3, &a), PS4_OK);
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x10000, 0x10000, 1, &b), PS4_OK);
+    int32_t type = -1;
+    int64_t lo = -1, hi = -1;
+    CHECK_EQ(kernel::sceKernelGetDirectMemoryType(a + 0x14000, &type, &lo, &hi), PS4_OK);
+    CHECK_EQ(type, 3);
+    CHECK_EQ(lo, a);
+    CHECK_EQ(hi, a + 0x20000);
+    CHECK_EQ(kernel::sceKernelGetDirectMemoryType(b, &type, &lo, &hi), PS4_OK);
+    CHECK_EQ(type, 1);
+    CHECK(lo == b && hi == b + 0x10000);
+    CHECK_EQ(kernel::sceKernelGetDirectMemoryType(a, nullptr, &lo, &hi), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(a, 0x20000), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelGetDirectMemoryType(a, &type, &lo, &hi), "is not allocated");
+    CHECK_THROWS_WITH(kernel::sceKernelGetDirectMemoryType(-1, &type, &lo, &hi), "is not allocated");
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(b, 0x10000), PS4_OK);
+    const ps4::NidEntry* e = find_entry("sceKernelGetDirectMemoryType");
+    CHECK(e != nullptr && e->implemented);
+}
+
 TEST_CASE(sceKernelMapDirectMemory_aliases_and_sceKernelQueryMemoryProtection) {
     const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
     int64_t phys = -1;

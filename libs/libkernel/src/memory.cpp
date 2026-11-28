@@ -586,6 +586,23 @@ int32_t sceKernelGetPrtAperture(int32_t index, void** address, size_t* size) {
     return PS4_OK;
 }
 
+int32_t sceKernelGetDirectMemoryType(int64_t start, int32_t* memory_type, int64_t* region_start, int64_t* region_end) {
+    if (memory_type == nullptr || region_start == nullptr || region_end == nullptr) return sce(kEINVAL);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    auto it = start < 0 ? s.allocations.end() : s.allocations.upper_bound(static_cast<uint64_t>(start));
+    if (start < 0 || it == s.allocations.begin() ||
+        static_cast<uint64_t>(start) >= std::prev(it)->first + std::prev(it)->second.length) {
+        throw std::runtime_error("sceKernelGetDirectMemoryType: physical " + hex(static_cast<uint64_t>(start)) +
+                                 " is not allocated");
+    }
+    --it;
+    *memory_type = it->second.memory_type;
+    *region_start = static_cast<int64_t>(it->first);
+    *region_end = static_cast<int64_t>(it->first + it->second.length);
+    return PS4_OK;
+}
+
 int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtualQueryInfo* info, size_t info_size) {
     if (info == nullptr || (flags & ~kVirtualQueryFindNext) != 0) return sce(kEINVAL);
     const uint64_t addr = reinterpret_cast<uint64_t>(address);
@@ -732,6 +749,13 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelVirtualQuery(const void* address, int32_t 
     return ps4::guest_call<&k::sceKernelVirtualQuery>("sceKernelVirtualQuery", address, flags, info, info_size);
 }
 PS4_REGISTER_NID("rVjRvHJ0X6c", "sceKernelVirtualQuery", sceKernelVirtualQuery);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelGetDirectMemoryType(int64_t start, int32_t* memory_type, int64_t* region_start,
+                                                          int64_t* region_end) {
+    return ps4::guest_call<&k::sceKernelGetDirectMemoryType>("sceKernelGetDirectMemoryType", start, memory_type,
+                                                             region_start, region_end);
+}
+PS4_REGISTER_NID("BC+OG5m9+bw", "sceKernelGetDirectMemoryType", sceKernelGetDirectMemoryType);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelReserveVirtualRange(void** address, size_t length, int32_t flags,
                                                           size_t alignment) {

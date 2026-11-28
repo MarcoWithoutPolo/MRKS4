@@ -415,6 +415,11 @@ PS4_API int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t 
 /// range for sceKernelVirtualQuery (up to 31 characters are kept).
 PS4_API int32_t sceKernelMapNamedDirectMemory(void** address, size_t length, int32_t protection, int32_t flags,
                                               int64_t direct_memory_start, size_t alignment, const char* name);
+/// The memory type of the direct-memory allocation containing physical offset `start`, and that
+/// allocation's range [*region_start, *region_end). EINVAL for null outputs; an offset that is
+/// not allocated fails loudly (its PS4 error code is not documented).
+PS4_API int32_t sceKernelGetDirectMemoryType(int64_t start, int32_t* memory_type, int64_t* region_start,
+                                             int64_t* region_end);
 /// Frees whole allocations in [start, start+length) and unmaps their mappings.
 PS4_API int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length);
 /// Private anonymous memory (the C library's heap). The name is kept for sceKernelVirtualQuery.
