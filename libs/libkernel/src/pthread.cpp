@@ -147,6 +147,8 @@ void run_key_destructors() {
 }
 
 // ---- thread lifetime ------------------------------------------------------------------------
+std::atomic<GuestThreadDtors> g_thread_dtors{nullptr};  // _sceKernelSetThreadDtors
+
 void close_handle(PthreadThread* t) {
 #if defined(_WIN32)
     if (t->handle != nullptr) CloseHandle(t->handle);
@@ -158,6 +160,7 @@ void close_handle(PthreadThread* t) {
 
 /// Records the result and releases the thread object if nobody will join it.
 void finish(PthreadThread* t, void* result) {
+    if (const GuestThreadDtors dtors = g_thread_dtors.load()) dtors();  // thread_local objects first
     run_key_destructors();
     bool free_now = false;
     {
@@ -341,6 +344,9 @@ int32_t pthread_detach(ScePthread thread) {
 }
 
 ScePthread pthread_self() { return current(); }
+
+void set_thread_dtors(GuestThreadDtors dtors) { g_thread_dtors.store(dtors); }
+GuestThreadDtors thread_dtors() { return g_thread_dtors.load(); }
 
 void pthread_exit(void* value) {
     PthreadThread* t = current();
@@ -885,6 +891,11 @@ PS4_API int32_t PS4_SYSV_ABI ps4_pthread_join(k::ScePthread t, void** v) {
     return ps4::guest_call<&k::pthread_join>("pthread_join", t, v);
 }
 PS4_REGISTER_NID("h9CcP3J0oVM", "pthread_join", ps4_pthread_join);
+
+PS4_API void PS4_SYSV_ABI ps4__sceKernelSetThreadDtors(k::GuestThreadDtors dtors) {
+    ps4::guest_call<&k::set_thread_dtors>("_sceKernelSetThreadDtors", dtors);
+}
+PS4_REGISTER_NID("rNhWz+lvOMU", "_sceKernelSetThreadDtors", ps4__sceKernelSetThreadDtors);
 
 PS4_API k::ScePthread PS4_SYSV_ABI ps4_pthread_self(void) {
     return ps4::guest_call<&k::pthread_self>("pthread_self");

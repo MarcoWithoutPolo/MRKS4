@@ -535,6 +535,31 @@ TEST_CASE(scePthreadExit_and_detached_threads) {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 
+namespace {
+std::atomic<int> g_dtor_runs{0};
+void PS4_SYSV_ABI count_thread_dtors() { ++g_dtor_runs; }
+}  // namespace
+
+TEST_CASE(_sceKernelSetThreadDtors_runs_when_a_guest_thread_ends) {
+    kernel::set_thread_dtors(&count_thread_dtors);
+    CHECK(kernel::thread_dtors() == &count_thread_dtors);
+    kernel::ScePthread t = nullptr;
+    void* result = nullptr;
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &double_it, reinterpret_cast<void*>(3), nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadJoin(t, &result), PS4_OK);
+    CHECK_EQ(g_dtor_runs.load(), 1);  // returned from its entry
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &exits_early, reinterpret_cast<void*>(7), nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadJoin(t, &result), PS4_OK);
+    CHECK_EQ(g_dtor_runs.load(), 2);  // scePthreadExit
+    kernel::set_thread_dtors(nullptr);
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &double_it, nullptr, nullptr), PS4_OK);
+    CHECK_EQ(kernel::scePthreadJoin(t, &result), PS4_OK);
+    CHECK_EQ(g_dtor_runs.load(), 2);  // unregistered
+    const ps4::NidEntry* e = find_entry("_sceKernelSetThreadDtors");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("rNhWz+lvOMU"));
+}
+
 TEST_CASE(scePthreadAttr_priority_and_affinity_are_recorded) {
     kernel::ScePthreadAttr attr = nullptr;
     CHECK_EQ(kernel::scePthreadAttrInit(&attr), PS4_OK);

@@ -115,6 +115,16 @@ struct SceSchedParam {
 using GuestThreadEntry = void*(PS4_SYSV_ABI*)(void*);
 using GuestKeyDestructor = void(PS4_SYSV_ABI*)(void*);
 using GuestOnceRoutine = void(PS4_SYSV_ABI*)();
+/// Runs the calling thread's C++ thread_local destructors (guest code, System V).
+using GuestThreadDtors = void(PS4_SYSV_ABI*)();
+
+/// _sceKernelSetThreadDtors: the C library registers the routine that runs a thread's
+/// thread_local destructors. A guest thread that ends (returns from its entry or calls
+/// pthread_exit) calls it on its own stack before the pthread key destructors run. nullptr
+/// unregisters it. The main thread is not covered: its destructors run from the C library's
+/// exit().
+PS4_API void set_thread_dtors(GuestThreadDtors dtors);
+PS4_API GuestThreadDtors thread_dtors();
 
 // POSIX layer (FreeBSD errno results). Priority/policy/affinity are recorded, not applied.
 PS4_API int32_t pthread_attr_init(ScePthreadAttr* attr);
