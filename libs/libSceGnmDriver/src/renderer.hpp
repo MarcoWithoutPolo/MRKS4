@@ -99,8 +99,10 @@ public:
     static Renderer* existing();
 
     /// Records a draw. Never throws: a draw that cannot be rendered yet is skipped, its reason
-    /// said once.
-    void draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepared, const DrawCall& call);
+    /// said once. The draw is handed to the renderer's draw thread (unless PS4RL_DRAW_THREAD=0)
+    /// and recorded there, in order; every other call made by the thread that draws first
+    /// waits for the draws it handed over, so the order of a queue's work is kept.
+    void draw(const std::vector<uint32_t>& regs, PreparedDraw prepared, const DrawCall& call);
     /// Records a compute dispatch of x * y * z groups, or with the group counts at guest address
     /// `indirect` (when not 0). Never throws, like draw().
     void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect);
@@ -169,6 +171,8 @@ public:
 
 private:
     explicit Renderer(std::unique_ptr<Impl> impl);
+    void draw_now(const struct RenderState& state, const PreparedDraw& prepared, const DrawCall& call);
+    void settle();  // the calling thread's queued draws are recorded
     std::unique_ptr<Impl> impl_;
 };
 

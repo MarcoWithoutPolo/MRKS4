@@ -42,6 +42,7 @@
 #include "ps4/gnm_display.h"
 #include "ps4/guest_watch.h"
 #include "ps4/gnm_raster.h"
+#include "ps4/gnm_bc1.h"
 #include "ps4/fast_lock.h"
 #include "frame_dump.hpp"
 #include "gpu.hpp"
@@ -62,6 +63,73 @@ constexpr VkDeviceSize kRingBytes = 64ull << 20;   // per submission (the larges
 constexpr VkDeviceSize kRingTotal = 512ull << 20;  // shared by the submissions in flight
 constexpr uint32_t kSlots = 64;
 std::atomic<uint64_t> g_last_completion_ns{0};  // when the completion thread last saw work finish (PS4RL_STATS)
+
+// ---- the draw thread ----
+// A queue's command processor decodes packets and prepares each draw's shaders; recording the
+// draw (descriptor sets, buffers, textures, the Vulkan calls) is three quarters of the work and
+// needs nothing of the processor's state but the decoded render state. So draws are handed
+// over through this queue and recorded on a thread of their own, in order. One producer at a
+// time (the graphics queue's thread).
+struct QueuedDraw {
+    RenderState state;
+    PreparedDraw prepared;
+    DrawCall call;
+};
+class DrawQueue {
+public:
+    explicit DrawQueue(std::function<void(const QueuedDraw&)> record) : record_(std::move(record)), ring_(kSize) {
+        std::thread([this] { run(); }).detach();  // the renderer lives as long as the process
+    }
+    void push(QueuedDraw&& draw) {
+        const uint64_t at = pushed_.load(std::memory_order_relaxed);
+        while (at - done_.load() >= kSize) std::this_thread::yield();  // (full: the draw thread is behind)
+        ring_[at % kSize] = std::move(draw);
+        pushed_.store(at + 1);
+        if (sleeping_.load()) {
+            const std::lock_guard<std::mutex> guard(lock_);
+            wake_.notify_one();
+        }
+    }
+    // Until every draw pushed so far is recorded.
+    void wait_empty() {
+        const uint64_t target = pushed_.load();
+        for (uint32_t spins = 0; done_.load() < target; ++spins) {
+            if (spins > 200) std::this_thread::yield();
+        }
+    }
+
+private:
+    static constexpr uint64_t kSize = 4096;
+    void run() {
+        profiler::sample_this_thread("draws");  // PS4RL_PROFILE=1
+        for (;;) {
+            const uint64_t at = done_.load(std::memory_order_relaxed);
+            if (pushed_.load() == at) {
+                // Nothing to record: look again for a while (the next draw is usually
+                // microseconds away), then sleep until one is pushed.
+                bool found = false;
+                for (uint32_t spins = 0; spins < 2000 && !found; ++spins) found = pushed_.load() != at;
+                if (!found) {
+                    std::unique_lock<std::mutex> guard(lock_);
+                    sleeping_.store(true);
+                    wake_.wait(guard, [&] { return pushed_.load() != at; });
+                    sleeping_.store(false);
+                }
+            }
+            QueuedDraw& draw = ring_[at % kSize];
+            record_(draw);
+            draw.prepared = PreparedDraw{};  // (its table words go back to the heap now)
+            done_.store(at + 1);
+        }
+    }
+    std::function<void(const QueuedDraw&)> record_;
+    std::vector<QueuedDraw> ring_;
+    std::atomic<uint64_t> pushed_{0}, done_{0};
+    std::atomic<bool> sleeping_{false};
+    std::mutex lock_;
+    std::condition_variable wake_;
+};
+thread_local DrawQueue* t_draws = nullptr;  // the queue this thread hands its draws to
 constexpr VkDeviceSize kRingAlign = 256;
 constexpr VkDeviceSize kMaxBufferBytes = 64ull << 20;
 constexpr uint32_t kMaxSets = 4096;  // sets a descriptor pool; a submission takes at most half (Impl::take_set)
@@ -713,9 +781,27 @@ struct Renderer::Impl {
             }
             if (!t.uniform) throw std::runtime_error("tiling index " + std::to_string(tile) + " (not a target drawn here)");
         }
+        // A 1D BC1, BC4 or BC5 texture (the test title's 256 x 1 ramps): no GPU has
+        // block-compressed 1D images, so its one row of texels is decoded here (ps4/gnm_bc1.h)
+        // into an image of the uncompressed format with the same channels.
+        VkFormat decoded_format = VK_FORMAT_UNDEFINED;
+        uint32_t decoded_texel = 0;  // bytes
+        if (one_d) {
+            switch (tf.format) {
+                case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: decoded_format = VK_FORMAT_R8G8B8A8_UNORM; decoded_texel = 4; break;
+                case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: decoded_format = VK_FORMAT_R8G8B8A8_SRGB; decoded_texel = 4; break;
+                case VK_FORMAT_BC4_UNORM_BLOCK: decoded_format = VK_FORMAT_R8_UNORM; decoded_texel = 1; break;
+                case VK_FORMAT_BC4_SNORM_BLOCK: decoded_format = VK_FORMAT_R8_SNORM; decoded_texel = 1; break;
+                case VK_FORMAT_BC5_UNORM_BLOCK: decoded_format = VK_FORMAT_R8G8_UNORM; decoded_texel = 2; break;
+                case VK_FORMAT_BC5_SNORM_BLOCK: decoded_format = VK_FORMAT_R8G8_SNORM; decoded_texel = 2; break;
+                default: break;
+            }
+        }
+        const bool decoded_1d = decoded_format != VK_FORMAT_UNDEFINED;
         if (t.image == VK_NULL_HANDLE) {
             evict_textures();
-            t.image = make_image_ex(tf.format, width, height, depth, layers, vt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            const VkFormat image_format = decoded_1d ? decoded_format : tf.format;
+            t.image = make_image_ex(image_format, width, height, depth, layers, vt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                     VK_IMAGE_ASPECT_COLOR_BIT, &t.view, &t.memory, &t.bytes, mips);
             end_pass();
             to_general(t.image, nullptr);  // the upload below fills it (compressed images cannot be cleared)
@@ -825,14 +911,47 @@ struct Renderer::Impl {
             }
             row_elements = ew;
         }
+        uint32_t row_texels = row_elements * tf.block;
+        if (decoded_1d) {
+            // Each slice's blocks (one row of them) to `width` RGBA8 texels: their first rows.
+            const uint64_t texel_bytes = uint64_t{width} * decoded_texel;
+            const VkDeviceSize out = alloc(texel_bytes * slices);
+            const bool is_signed = decoded_format == VK_FORMAT_R8_SNORM || decoded_format == VK_FORMAT_R8G8_SNORM;
+            for (uint32_t i = 0; i < slices; ++i) {
+                const uint8_t* blocks = ring_ptr + at + (known ? i * slice_bytes : 0);
+                uint8_t* texels = ring_ptr + out + i * texel_bytes;
+                for (uint32_t x = 0; x < width; x += 4) {
+                    const uint8_t* block = blocks + uint64_t{x / 4} * tf.element_bytes;
+                    uint8_t four[16];
+                    if (decoded_texel == 4) {
+                        bc1_decode_row(block, 0, four);
+                    } else if (decoded_texel == 1) {
+                        bc4_decode_row(block, 0, is_signed, four);
+                    } else {  // BC5: red's block, then green's
+                        uint8_t red[4], green[4];
+                        bc4_decode_row(block, 0, is_signed, red);
+                        bc4_decode_row(block + 8, 0, is_signed, green);
+                        for (int k = 0; k < 4; ++k) {
+                            four[2 * k] = red[k];
+                            four[2 * k + 1] = green[k];
+                        }
+                    }
+                    const uint64_t at_texel = uint64_t{x} * decoded_texel;
+                    std::memcpy(texels + at_texel, four, std::min<uint64_t>(uint64_t{4} * decoded_texel, texel_bytes - at_texel));
+                }
+            }
+            at = out;
+            slice_bytes = texel_bytes;
+            row_texels = width;
+        }
         end_pass();  // copies run outside render passes
         barrier();
         std::vector<VkBufferImageCopy> copies(slices);
         for (uint32_t i = 0; i < slices; ++i) {
             VkBufferImageCopy& copy = copies[i];
             copy = {};
-            copy.bufferOffset = at + (known ? i * slice_bytes : 0);
-            copy.bufferRowLength = row_elements * tf.block;  // in texels
+            copy.bufferOffset = at + (known || decoded_1d ? i * slice_bytes : 0);
+            copy.bufferRowLength = row_texels;  // in texels
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, layers > 1 ? i : 0, 1};
             copy.imageOffset = {0, 0, depth > 1 ? static_cast<int32_t>(i) : 0};
             copy.imageExtent = {width, height, 1};
@@ -1205,7 +1324,7 @@ struct Renderer::Impl {
         last_fb = VK_NULL_HANDLE;
         retired.push_back({epoch, image, view, memory, VK_NULL_HANDLE, view2});
         for (auto it = framebuffers.begin(); it != framebuffers.end();) {
-            if (std::find(it->first.begin() + 2, it->first.end(), reinterpret_cast<uint64_t>(view)) != it->first.end()) {
+            if (std::find(it->first.begin() + 2, it->first.end() - 1, reinterpret_cast<uint64_t>(view)) != it->first.end() - 1) {  // (the last word is the slots)
                 if (open_fb == it->second) end_pass();
                 retired.push_back({epoch, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, it->second, VK_NULL_HANDLE});
                 it = framebuffers.erase(it);
@@ -1235,6 +1354,7 @@ struct Renderer::Impl {
     }
 
     explicit Impl(vk::Device& device) : d(device) {}
+    std::unique_ptr<DrawQueue> draw_queue;  // made by the first draw (Renderer::draw)
 
     void begin() {
         if (recording) return;
@@ -1778,6 +1898,7 @@ struct Renderer::Impl {
     }
 
     // An image of `layers` slices (or `depth` for 3D) with one level, and a view of kind `vt`.
+    std::unordered_map<uint64_t, bool> image_support;  // (format, type, flags, usage) -> the GPU has such images
     VkImage make_image_ex(VkFormat format, uint32_t w, uint32_t h, uint32_t depth, uint32_t layers, gcn::ImageView vt,
                           VkImageUsageFlags usage, VkImageAspectFlags aspect, VkImageView* view,
                           VkDeviceMemory* memory_out = nullptr, VkDeviceSize* bytes_out = nullptr, uint32_t mip_levels = 1) {
@@ -1799,6 +1920,19 @@ struct Renderer::Impl {
             ici.usage |= VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
         }
         ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        // The GPU must support the combination (a block-compressed 1D image is not one any
+        // desktop GPU has; made anyway, the image was whatever the driver made of it).
+        const uint64_t combination = (uint64_t{static_cast<uint32_t>(format)} << 32) | (uint64_t{ici.imageType} << 28) | (ici.flags << 20) | ici.usage;
+        auto supported = image_support.find(combination);
+        if (supported == image_support.end()) {
+            VkImageFormatProperties props;
+            const VkResult r = d.vkGetPhysicalDeviceImageFormatProperties(d.gpu, format, ici.imageType, ici.tiling, ici.usage, ici.flags, &props);
+            supported = image_support.emplace(combination, r == VK_SUCCESS).first;
+        }
+        if (!supported->second) {
+            throw std::runtime_error("this GPU has no " + std::string(one_d ? "1D" : ici.imageType == VK_IMAGE_TYPE_3D ? "3D" : "2D") +
+                                     " images of format " + std::to_string(static_cast<int>(format)));
+        }
         VkImage image;
         vk::check(d.vkCreateImage(d.device, &ici, nullptr, &image), "vkCreateImage");
         VkMemoryRequirements req;
@@ -2903,7 +3037,9 @@ struct Renderer::Impl {
         ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
         ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         ib.image = image;
-        ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};
+        // (Every mip level: a texture's lower levels were left in no layout at all, and
+        // sampled so - found by the validation layer.)
+        ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
         d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
                                nullptr, 1, &ib);
         if (clear == nullptr) return;
@@ -2977,6 +3113,12 @@ struct Renderer::Impl {
             views.push_back(both != t->alias_views.end() ? both->second : t->view);
             key.push_back(reinterpret_cast<uint64_t>(t->view));
         }
+        // Which colour slots the views fill (and whether one is the depth target): the same
+        // views in other slots are another render pass, and a framebuffer made for one is not
+        // compatible with the other (Vulkan's rule; found by the validation layer).
+        uint64_t slots = (uint64_t{at.count} << 8) | (at.depth != VK_FORMAT_UNDEFINED ? uint64_t{1} << 16 : 0);
+        for (uint32_t i = 0; i < 8; ++i) slots |= at.colour[i] != VK_FORMAT_UNDEFINED ? uint64_t{1} << i : 0;
+        key.push_back(slots);
         if (last_fb != VK_NULL_HANDLE && key == last_fb_key) return last_fb;
         const auto it = framebuffers.find(key);
         if (it != framebuffers.end()) {
@@ -3836,7 +3978,7 @@ struct Renderer::Impl {
         return ds;
     }
 
-    void draw(const std::vector<uint32_t>& regs, const PreparedDraw& p, const DrawCall& call) {
+    void draw(const RenderState& s, const PreparedDraw& p, const DrawCall& call) {
         // PS4RL_SKIP_PROGRAMS=<hash>[,<hash>...]: draws running one of these programs (vertex or
         // pixel, the hashes of PS4RL_DUMP_SHADERS) are left out, to find which pass misdraws.
         static const std::set<uint64_t> skipped = [] {
@@ -3854,7 +3996,6 @@ struct Renderer::Impl {
         }();
         if (!skipped.empty() && (skipped.count(p.vs.program) != 0 || skipped.count(p.ps.program) != 0)) return;
         dump_before(p.vs.program, p.ps.program);
-        const RenderState s = decode_render_state(regs);
         if (frame_traced()) trace_pass(p.vs.program, p.ps.program, s.targets[0].address, &s, call.indirect != 0);
         // Colour targets the draw writes: a CB_TARGET_MASK nibble, a format and an address.
         Attachments at;
@@ -4631,7 +4772,32 @@ Renderer* Renderer::get() {
     return renderer;
 }
 
-void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepared, const DrawCall& call) {
+void Renderer::draw(const std::vector<uint32_t>& regs, PreparedDraw prepared, const DrawCall& call) {
+    static const bool threaded = [] {
+        const char* v = std::getenv("PS4RL_DRAW_THREAD");
+        return v == nullptr || *v != '0';
+    }();
+    if (!threaded) {
+        draw_now(decode_render_state(regs), prepared, call);
+        return;
+    }
+    if (t_draws == nullptr) {
+        {
+            const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
+            if (impl_->draw_queue == nullptr) {
+                impl_->draw_queue = std::make_unique<DrawQueue>([this](const QueuedDraw& d) { draw_now(d.state, d.prepared, d.call); });
+            }
+        }
+        t_draws = impl_->draw_queue.get();
+    }
+    t_draws->push(QueuedDraw{decode_render_state(regs), std::move(prepared), call});
+}
+
+void Renderer::settle() {
+    if (t_draws != nullptr) t_draws->wait_empty();
+}
+
+void Renderer::draw_now(const RenderState& state, const PreparedDraw& prepared, const DrawCall& call) {
     // The recording and lock-wait times are for PS4RL_STATS: three clock readings a draw were
     // a few percent of recording, so they are taken only then.
     static const bool timed = [] {
@@ -4656,7 +4822,7 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
     }
     impl_->holder = "draw";
     try {
-        impl_->draw(regs, prepared, call);
+        impl_->draw(state, prepared, call);
     } catch (const std::exception& e) {
         ++impl_->stats.skipped;
         if (impl_->reasons.size() < 64 && impl_->reasons.insert(e.what()).second) {
@@ -4671,6 +4837,7 @@ void Renderer::draw(const std::vector<uint32_t>& regs, const PreparedDraw& prepa
 }
 
 void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "dispatch";
     try {
@@ -4684,6 +4851,7 @@ void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_
 }
 
 void Renderer::dump_targets(const std::string& dir) {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "dump_targets";
     try {
@@ -4694,6 +4862,7 @@ void Renderer::dump_targets(const std::string& dir) {
 }
 
 void Renderer::flush() {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "flush";
     impl_->flush();
@@ -4704,6 +4873,7 @@ thread_local int t_holds = 0;  // this thread's hold()s
 }
 
 void Renderer::hold() {
+    settle();
     impl_->lock.lock();
     impl_->holder = "a batch";
     ++t_holds;
@@ -4725,12 +4895,14 @@ void Renderer::waiting(const std::function<void()>& wait) {
 }
 
 bool Renderer::write_after(uint64_t address, const uint32_t* words, uint32_t count) {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "write_after";
     return impl_->write_after(address, words, count);
 }
 
 bool Renderer::fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "fill_after";
     return impl_->fill_after(address, value, bytes);
@@ -4748,18 +4920,21 @@ bool Renderer::fetch_owned(uint64_t begin, uint64_t end, void* out) {
 }
 
 bool Renderer::copy_after(uint64_t dst, uint64_t src, uint64_t bytes) {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "copy_after";
     return impl_->copy_after(dst, src, bytes);
 }
 
 void Renderer::after_gpu(std::function<void()> done) {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "after_gpu";
     impl_->after_gpu(std::move(done));
 }
 
 bool Renderer::pending_write(uint64_t address, uint32_t* value) {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "pending_write";
     const auto it = impl_->pending_words.find(address);
@@ -4769,6 +4944,7 @@ bool Renderer::pending_write(uint64_t address, uint32_t* value) {
 }
 
 void Renderer::drain() {
+    settle();
     {
         const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "drain";
@@ -4778,6 +4954,7 @@ void Renderer::drain() {
 }
 
 void Renderer::sync(const char* why) {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "sync";
     if (impl_->dirty) {
@@ -4823,6 +5000,7 @@ std::vector<std::pair<std::string, uint64_t>> Renderer::take_copy_reasons() {
 }
 
 bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bool bgra, std::vector<uint32_t>& rgba) {
+    settle();
     const auto t0 = std::chrono::steady_clock::now();
     struct Timer {
         std::chrono::steady_clock::time_point t0;
@@ -4841,6 +5019,7 @@ bool Renderer::read_target(uint64_t address, uint32_t width, uint32_t height, bo
 
 bool Renderer::read_target_async(uint64_t address, uint32_t width, uint32_t height, bool bgra,
                                  std::function<void(std::vector<uint32_t>)> done) {
+    settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "read_target_async";
     try {

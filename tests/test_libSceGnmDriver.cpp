@@ -15,6 +15,7 @@
 #include "ps4/gnm_quads.h"
 #include "ps4/gnm_display.h"
 #include "ps4/fast_lock.h"
+#include "ps4/gnm_bc1.h"
 #include "ps4/gnm_raster.h"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
@@ -500,6 +501,59 @@ TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
     CHECK_EQ(cmd[2], lo(buffer));
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, 3), "mode 3");
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
+}
+
+TEST_CASE(bc1_rows_decode_to_rgba) {
+    using ps4::gnm::bc1_decode_row;
+    // Colour 0 pure red (0xF800), colour 1 pure blue (0x001F): 0 above 1, so four opaque
+    // colours - the two and their thirds. Row 0 selects 0, 1, 2, 3; row 1 all colour 1.
+    const uint8_t four[8] = {0x00, 0xF8, 0x1F, 0x00, 0xE4, 0x55, 0x00, 0x00};
+    uint8_t out[16];
+    bc1_decode_row(four, 0, out);  // bc1_decode_row
+    const uint8_t row0[16] = {255, 0, 0, 255, 0, 0, 255, 255, 170, 0, 85, 255, 85, 0, 170, 255};
+    CHECK(std::memcmp(out, row0, 16) == 0);
+    bc1_decode_row(four, 1, out);
+    for (int x = 0; x < 4; ++x) CHECK(out[4 * x] == 0 && out[4 * x + 2] == 255 && out[4 * x + 3] == 255);
+    // Colour 0 not above colour 1: selector 2 is their middle, 3 transparent black.
+    const uint8_t three[8] = {0x1F, 0x00, 0x00, 0xF8, 0xE4, 0x00, 0x00, 0x00};
+    bc1_decode_row(three, 0, out);
+    const uint8_t row[16] = {0, 0, 255, 255, 255, 0, 0, 255, 127, 0, 127, 255, 0, 0, 0, 0};
+    CHECK(std::memcmp(out, row, 16) == 0);
+    // 5 and 6 bits widen by repeating their top bits: white stays white.
+    const uint8_t white[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0};
+    bc1_decode_row(white, 3, out);
+    CHECK(out[0] == 255 && out[1] == 255 && out[2] == 255 && out[3] == 255);
+}
+
+TEST_CASE(bc4_rows_decode_to_one_channel) {
+    using ps4::gnm::bc4_decode_row;
+    // End points 210 and 0 (first above second: six values between). Row 0 selects 0, 1, 2, 7:
+    // 3-bit selectors from the least significant bits - 0 | 1 << 3 | 2 << 6 | 7 << 9 = 0xE88.
+    const uint8_t eight[8] = {210, 0, 0x88, 0x0E, 0, 0, 0, 0};
+    uint8_t out[4];
+    bc4_decode_row(eight, 0, false, out);  // bc4_decode_row
+    CHECK_EQ(out[0], std::uint8_t{210});
+    CHECK_EQ(out[1], std::uint8_t{0});
+    CHECK_EQ(out[2], std::uint8_t{180});  // (6 * 210 + 0) / 7
+    CHECK_EQ(out[3], std::uint8_t{30});   // (1 * 210 + 6 * 0) / 7
+    // End points 0 and 200 (first not above second): four between, then 0 and 255.
+    const uint8_t six[8] = {0, 200, 0x88 | 0x00, 0x0E | 0xC0, 0, 0, 0, 0};  // row 0: 0, 1, 2, 7
+    bc4_decode_row(six, 0, false, out);
+    CHECK_EQ(out[0], std::uint8_t{0});
+    CHECK_EQ(out[1], std::uint8_t{200});
+    CHECK_EQ(out[2], std::uint8_t{40});   // (4 * 0 + 200) / 5
+    CHECK_EQ(out[3], std::uint8_t{255});
+    // Signed: end points -100 and 100; selectors 6 and 7 are -127 and 127.
+    const uint8_t snorm[8] = {static_cast<uint8_t>(-100), 100, static_cast<uint8_t>(6 | (7 << 3)), 0, 0, 0, 0, 0};
+    bc4_decode_row(snorm, 0, true, out);
+    CHECK_EQ(static_cast<int8_t>(out[0]), int8_t{-127});
+    CHECK_EQ(static_cast<int8_t>(out[1]), int8_t{127});
+    CHECK_EQ(static_cast<int8_t>(out[2]), int8_t{-100});  // selector 0
+    // Row 2 reads bits 24 and up.
+    const uint8_t rows[8] = {255, 0, 0, 0, 0, 0x01, 0, 0};  // row 2, texel 0: selector 1
+    bc4_decode_row(rows, 2, false, out);
+    CHECK_EQ(out[0], std::uint8_t{0});
+    CHECK_EQ(out[1], std::uint8_t{255});
 }
 
 TEST_CASE(fast_locks_exclude_other_threads_and_the_recursive_one_nests) {

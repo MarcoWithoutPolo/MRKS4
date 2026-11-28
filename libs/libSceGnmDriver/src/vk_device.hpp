@@ -21,6 +21,7 @@ namespace ps4::gnm::vk {
     X(vkGetPhysicalDeviceQueueFamilyProperties)   \
     X(vkGetPhysicalDeviceMemoryProperties)        \
     X(vkGetPhysicalDeviceFormatProperties)        \
+    X(vkGetPhysicalDeviceImageFormatProperties)   \
     X(vkGetPhysicalDeviceFeatures)                \
     X(vkEnumerateDeviceExtensionProperties)       \
     X(vkCreateDevice)                             \

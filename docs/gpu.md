@@ -267,6 +267,16 @@ First version:
   that only bounds-tests still gets the depth target attached. The test title applies each
   shadow cascade to its screen-space shadow mask this way, so each cascade touches only its
   own depth slice; without the test every cascade overwrote the whole mask.
+- **Found by the validation layer** (`PS4RL_VK_VALIDATION=1`; its messages go to stdout), after
+  a start in about fifteen lost the device in the first seconds - none in forty since:
+  framebuffers are keyed by which colour slots their views fill as well (the same views in
+  other slots are another render pass, and a framebuffer made for one was used with the
+  other); a new texture's mip levels are all moved to the layout they are sampled in, not
+  just the first; and an image is only made in a combination the GPU has
+  (`vkGetPhysicalDeviceImageFormatProperties`) - 1D block-compressed images are not one, and
+  the test title's 256 x 1 BC1, BC4 and BC5 ramps are decoded on the CPU into 1D images of
+  the plain format with the same channels (`ps4/gnm_bc1.h`). Other unsupported combinations
+  bind a stand-in, with the reason in the statistics.
 - **Z clipping**: PA_CL_CLIP_CNTL (0xA204) ZCLIP_NEAR_DISABLE (bit 26) or ZCLIP_FAR_DISABLE (bit
   27) draws with the device's `depthClamp` (`gnm::depth_clamp`): geometry beyond the plane is
   rasterized with its depth clamped instead of being clipped away. Vulkan turns both planes
@@ -469,6 +479,13 @@ First version:
     34.6 -> 36.2 fps.
   - Tried and dropped: a small direct-mapped table in front of the buffer copies' hash table
     (no gain: as many cache misses).
+  - The draw thread: a queue's command processor decodes packets and prepares each draw's
+    shaders, then hands the draw (its decoded render state, prepared stages and call) to a
+    thread that records it (`DrawQueue`, `Renderer::draw` / `draw_now`; `PS4RL_DRAW_THREAD=0`
+    records on the processor's thread as before). Recording was three quarters of the
+    processor's time and needs none of its other state. Order is kept: every other renderer
+    call made by a thread that hands over draws first waits for them (`Renderer::settle`).
+    36.2 -> 40.6 fps.
   Next: recording the two queues apart, updating descriptor sets (about 3% of recording).
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of

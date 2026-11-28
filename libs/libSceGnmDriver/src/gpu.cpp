@@ -336,7 +336,7 @@ void CommandProcessor::count_draw(const DrawCall* call) {
     if (prepare_draw_shaders(regs_, renderer != nullptr ? &prepared : nullptr) && renderer != nullptr) {
         DrawCall c = *call;
         c.instances = instances_;
-        renderer->draw(regs_, prepared, c);
+        renderer->draw(regs_, std::move(prepared), c);
     }
     ++draws_skipped_;
 }
