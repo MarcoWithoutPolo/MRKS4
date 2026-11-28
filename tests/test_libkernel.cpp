@@ -461,6 +461,49 @@ TEST_CASE(sceKernelMapNamedDirectMemory_maps_like_sceKernelMapDirectMemory) {
     CHECK(e != nullptr && e->implemented);
 }
 
+TEST_CASE(sceKernelVirtualQuery_describes_direct_and_flexible_mappings) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x20000, 0x10000, 3, &phys), PS4_OK);
+    void* dm = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedDirectMemory(&dm, 0x20000, kRW, 0, phys, 0, "pool"), PS4_OK);
+    char* base = static_cast<char*>(dm);
+    CHECK_EQ(kernel::sceKernelMprotect(base + 0x10000, 0x10000, kernel::kProtCpuRead), PS4_OK);
+
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x14000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x10000);  // the read-only half
+    CHECK(info.end == base + 0x20000);
+    CHECK_EQ(info.offset, phys + 0x10000);
+    CHECK_EQ(info.protection, kernel::kProtCpuRead);
+    CHECK_EQ(info.memory_type, 3);
+    CHECK(info.is_direct && !info.is_flexible && info.is_committed && !info.is_stack);
+    CHECK_EQ(std::string(info.name), std::string("pool"));
+
+    void* fm = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&fm, 0x10000, kRW, 0, "a_rather_long_name_of_more_than_31_chars"),
+             PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == fm && info.is_flexible && !info.is_direct);
+    CHECK_EQ(info.offset, 0);
+    CHECK_EQ(std::string(info.name), std::string("a_rather_long_name_of_more_than"));  // 31 kept
+
+    // Unmapped: EACCES, or with FIND_NEXT the next mapping above.
+    CHECK_EQ(kernel::sceKernelMunmap(fm, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    void* below = reinterpret_cast<void*>(0x100000);  // under the arena: dm is above it
+    CHECK_EQ(kernel::sceKernelVirtualQuery(below, kernel::kVirtualQueryFindNext, &info, sizeof info), PS4_OK);
+    CHECK(reinterpret_cast<std::uintptr_t>(info.start) > 0x100000);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 2, &info, sizeof info), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 0, nullptr, sizeof info), sce_err(kernel::kEINVAL));
+    kernel::SceKernelVirtualQueryInfo partial{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 0, &partial, 16), PS4_OK);  // only start/end copied
+    CHECK(partial.start == base && partial.protection == 0);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x20000), PS4_OK);
+    const ps4::NidEntry* e = find_entry("sceKernelVirtualQuery");
+    CHECK(e != nullptr && e->implemented);
+}
+
 TEST_CASE(sceKernelMapNamedFlexibleMemory_and_sceKernelMunmap) {
     void* p = nullptr;
     CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&p, 0x8000, kRW, 0, "heap"), PS4_OK);

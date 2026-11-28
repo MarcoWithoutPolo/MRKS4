@@ -34,6 +34,7 @@ inline constexpr int32_t kETIMEDOUT = 60;
 inline constexpr int32_t kEFAULT = 14;
 inline constexpr int32_t kENOENT = 2;
 inline constexpr int32_t kEBADF = 9;
+inline constexpr int32_t kEACCES = 13;
 /// sce* functions return kSceKernelErrorBase | errno (SCE_KERNEL_ERROR_E*).
 inline constexpr uint32_t kSceKernelErrorBase = 0x80020000u;
 
@@ -361,6 +362,24 @@ inline constexpr int32_t kMapFlagShared = 0x0001;
 inline constexpr int32_t kMapFlagFixed = 0x0010;
 inline constexpr int32_t kMapFlagNoOverwrite = 0x0080;
 inline constexpr int32_t kMapFlagNoCoalesce = 0x400000;
+/// sceKernelVirtualQuery flag: an unmapped address reports the next mapping above it.
+inline constexpr int32_t kVirtualQueryFindNext = 0x1;
+
+/// SceKernelVirtualQueryInfo (72 bytes).
+struct SceKernelVirtualQueryInfo {
+    void* start;     // first byte of the range (one protection range of a mapping)
+    void* end;       // one past its last byte
+    int64_t offset;  // direct memory: physical offset of `start`; flexible: 0
+    int32_t protection;
+    int32_t memory_type;  // direct memory: the allocation's type; flexible: 0
+    uint32_t is_flexible : 1;
+    uint32_t is_direct : 1;
+    uint32_t is_stack : 1;
+    uint32_t is_pooled : 1;
+    uint32_t is_committed : 1;
+    char name[32];  // the name given to sceKernelMapNamed*Memory, NUL-terminated
+};
+static_assert(sizeof(SceKernelVirtualQueryInfo) == 72, "SceKernelVirtualQueryInfo layout");
 
 PS4_API uint64_t sceKernelGetDirectMemorySize();
 /// First-fit allocation of `length` bytes of direct memory inside [search_start, search_end)
@@ -372,15 +391,22 @@ PS4_API int32_t sceKernelAllocateDirectMemory(int64_t search_start, int64_t sear
 /// Mapping one physical range twice aliases the same bytes.
 PS4_API int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protection,
                                          int32_t flags, int64_t direct_memory_start, size_t alignment);
-/// sceKernelMapDirectMemory with a name for the mapping. The name only labels the range for
-/// debugging tools on the console; it is not kept (may be nullptr).
+/// sceKernelMapDirectMemory with a name for the mapping (may be nullptr); the name labels the
+/// range for sceKernelVirtualQuery (up to 31 characters are kept).
 PS4_API int32_t sceKernelMapNamedDirectMemory(void** address, size_t length, int32_t protection, int32_t flags,
                                               int64_t direct_memory_start, size_t alignment, const char* name);
 /// Frees whole allocations in [start, start+length) and unmaps their mappings.
 PS4_API int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length);
-/// Private anonymous memory (the C library's heap). The name is advisory.
+/// Private anonymous memory (the C library's heap). The name is kept for sceKernelVirtualQuery.
 PS4_API int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection,
                                                 int32_t flags, const char* name);
+/// Describes the protection range of a direct or flexible mapping that contains `address` (or,
+/// with kVirtualQueryFindNext, the first one above it). Only mappings made by the functions
+/// above are known: the executable's own segments and thread stacks are not reported. EACCES
+/// when there is no such range, EINVAL for unknown flags or a null `info`. Copies at most
+/// `info_size` bytes of the 72-byte record.
+PS4_API int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtualQueryInfo* info,
+                                      size_t info_size);
 /// Unmaps a whole mapping made by the functions above (nothing mapped there: success).
 PS4_API int32_t sceKernelMunmap(void* address, size_t length);
 PS4_API int32_t sceKernelMprotect(const void* address, size_t length, int32_t protection);

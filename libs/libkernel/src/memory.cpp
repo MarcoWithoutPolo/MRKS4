@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -197,6 +198,7 @@ struct Mapping {
     uint64_t length = 0;
     Kind kind = Kind::Direct;
     uint64_t phys = 0;  // Direct: physical offset of the first byte
+    std::string name;   // from sceKernelMapNamed*Memory
     std::map<uint64_t, std::pair<uint64_t, int32_t>> prot;  // start -> (end, prot)
 };
 
@@ -274,6 +276,14 @@ void unmap_whole(State& s, std::map<uint64_t, Mapping>::iterator it) {
     if (it->second.kind == Kind::Direct) PhysicalPool::unmap(it->first, it->second.length);
     else host_unmap_private(it->first, it->second.length);
     s.mappings.erase(it);
+}
+
+void name_mapping(uint64_t at, const char* name) {
+    if (name == nullptr) return;
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    auto it = s.mappings.find(at);
+    if (it != s.mappings.end()) it->second.name.assign(name, strnlen(name, 31));
 }
 
 constexpr int32_t kKnownMapFlags = kMapFlagShared | kMapFlagFixed | kMapFlagNoOverwrite | kMapFlagNoCoalesce;
@@ -413,12 +423,14 @@ int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length) {
 // ---- Flexible memory --------------------------------------------------------------------
 
 int32_t sceKernelMapNamedDirectMemory(void** address, size_t length, int32_t protection, int32_t flags,
-                                      int64_t direct_memory_start, size_t alignment, const char* /*name*/) {
-    return sceKernelMapDirectMemory(address, length, protection, flags, direct_memory_start, alignment);
+                                      int64_t direct_memory_start, size_t alignment, const char* name) {
+    const int32_t rc = sceKernelMapDirectMemory(address, length, protection, flags, direct_memory_start, alignment);
+    if (rc == PS4_OK) name_mapping(reinterpret_cast<uint64_t>(*address), name);
+    return rc;
 }
 
 int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection, int32_t flags,
-                                        const char* /*name*/) {
+                                        const char* name) {
     if (address == nullptr || length == 0 || length % kPage != 0 || (flags & ~kKnownMapFlags) != 0) {
         return sce(kEINVAL);
     }
@@ -445,7 +457,42 @@ int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t p
         throw;
     }
     record(s, at, len, Kind::Flexible, 0, protection);
+    if (name != nullptr) s.mappings[at].name.assign(name, strnlen(name, 31));
     *address = reinterpret_cast<void*>(at);
+    return PS4_OK;
+}
+
+int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtualQueryInfo* info, size_t info_size) {
+    if (info == nullptr || (flags & ~kVirtualQueryFindNext) != 0) return sce(kEINVAL);
+    const uint64_t addr = reinterpret_cast<uint64_t>(address);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    auto it = mapping_at(s, addr);
+    if (it == s.mappings.end()) {
+        if ((flags & kVirtualQueryFindNext) == 0) return sce(kEACCES);
+        it = s.mappings.upper_bound(addr);
+        if (it == s.mappings.end()) return sce(kEACCES);
+    }
+    const Mapping& m = it->second;
+    const uint64_t at = std::max(addr, it->first);  // the queried byte, or the next mapping's first
+    auto range = m.prot.upper_bound(at);
+    --range;  // protection ranges tile the mapping, so one starts at or below `at`
+    SceKernelVirtualQueryInfo out{};
+    out.start = reinterpret_cast<void*>(range->first);
+    out.end = reinterpret_cast<void*>(range->second.first);
+    out.protection = range->second.second;
+    out.is_committed = 1;
+    if (m.kind == Kind::Direct) {
+        const uint64_t phys = m.phys + (range->first - it->first);
+        out.offset = static_cast<int64_t>(phys);
+        out.is_direct = 1;
+        auto alloc = s.allocations.upper_bound(phys);
+        if (alloc != s.allocations.begin()) out.memory_type = std::prev(alloc)->second.memory_type;
+    } else {
+        out.is_flexible = 1;
+    }
+    std::memcpy(out.name, m.name.c_str(), m.name.size() + 1);
+    std::memcpy(info, &out, std::min(info_size, sizeof out));
     return PS4_OK;
 }
 
@@ -555,6 +602,12 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelMapNamedDirectMemory(void** address, size_
                                                               protection, flags, direct_memory_start, alignment, name);
 }
 PS4_REGISTER_NID("NcaWUxfMNIQ", "sceKernelMapNamedDirectMemory", sceKernelMapNamedDirectMemory);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelVirtualQuery(const void* address, int32_t flags,
+                                                   k::SceKernelVirtualQueryInfo* info, size_t info_size) {
+    return ps4::guest_call<&k::sceKernelVirtualQuery>("sceKernelVirtualQuery", address, flags, info, info_size);
+}
+PS4_REGISTER_NID("rVjRvHJ0X6c", "sceKernelVirtualQuery", sceKernelVirtualQuery);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelReleaseDirectMemory(int64_t start, size_t length) {
     return ps4::guest_call<&k::sceKernelReleaseDirectMemory>("sceKernelReleaseDirectMemory", start, length);
