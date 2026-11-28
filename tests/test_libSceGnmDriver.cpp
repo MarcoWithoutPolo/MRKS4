@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstdint>
+#include <limits>
 #include <cstring>
 #include <stdexcept>
 #include <thread>
@@ -635,6 +636,20 @@ TEST_CASE(scissors_are_intersected_within_the_target) {
     r = ps4::gnm::scissor_rect(wide, 0, none, none, none, 0, 960, 540);
     CHECK_EQ(r.x1, 960);
     CHECK_EQ(r.y1, 540);
+}
+
+TEST_CASE(depth_bounds_are_clamped_for_vulkan) {
+    // A shadow cascade's slice of reverse-Z depth passes through unchanged.
+    auto b = ps4::gnm::depth_bounds(0.0125f, 0.25f);  // depth_bounds
+    CHECK_EQ(b.min, 0.0125f);
+    CHECK_EQ(b.max, 0.25f);
+    // Out of [0, 1]: clamped; not a number: that side stays open.
+    b = ps4::gnm::depth_bounds(-3.0f, 7.0f);
+    CHECK_EQ(b.min, 0.0f);
+    CHECK_EQ(b.max, 1.0f);
+    b = ps4::gnm::depth_bounds(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity());
+    CHECK_EQ(b.min, 0.0f);
+    CHECK_EQ(b.max, 1.0f);
 }
 
 int main() { return tf::run_all(); }

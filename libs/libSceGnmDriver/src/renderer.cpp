@@ -2327,6 +2327,10 @@ struct Renderer::Impl {
             dss.depthTestEnable = (s.depth_control & 2u) != 0;
             dss.depthWriteEnable = (s.depth_control & 6u) == 6u;
             dss.depthCompareOp = static_cast<VkCompareOp>((s.depth_control >> 4) & 7u);
+            // DEPTH_BOUNDS_ENABLE bit 3; the bounds are dynamic (draw()).
+            dss.depthBoundsTestEnable = d.depth_bounds && (s.depth_control & 8u) != 0;
+            dss.minDepthBounds = 0.0f;
+            dss.maxDepthBounds = 1.0f;
             if (at.depth == VK_FORMAT_D32_SFLOAT_S8_UINT && (s.depth_control & 1u) != 0) {
                 dss.stencilTestEnable = VK_TRUE;
                 const bool back = (s.depth_control & 0x80u) != 0;  // BACKFACE_ENABLE
@@ -2336,9 +2340,10 @@ struct Renderer::Impl {
         }
         const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
                                       VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
-                                      VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_DEPTH_BIAS};
+                                      VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_DEPTH_BIAS,
+                                      VK_DYNAMIC_STATE_DEPTH_BOUNDS};
         VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-        ds.dynamicStateCount = 7;
+        ds.dynamicStateCount = d.depth_bounds ? 8 : 7;
         ds.pDynamicStates = dyn;
         VkGraphicsPipelineCreateInfo pci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         // A draw sampling its own targets (the key's last word, from draw()).
@@ -2785,7 +2790,9 @@ struct Renderer::Impl {
         const bool has_stencil = s.stencil_format != 0 && s.stencil_write != 0;
         const bool stencil_on = has_stencil && (s.depth_control & 1u) != 0;
         const bool stencil_clear = has_stencil && (s.render_control & 2u) != 0;
-        const bool depth_used = s.z_format != 0 && ((s.depth_control & 6u) != 0 || depth_clear || stencil_on || stencil_clear);
+        // (Depth bounds, bit 3, read the stored depth too.)
+        const bool bounds_on = d.depth_bounds && (s.depth_control & 8u) != 0;
+        const bool depth_used = s.z_format != 0 && ((s.depth_control & 6u) != 0 || bounds_on || depth_clear || stencil_on || stencil_clear);
         if (depth_used) {
             at.depth = has_stencil ? VK_FORMAT_D32_SFLOAT_S8_UINT : depth_format(s.z_format);
             // Tested but not written, depth may be sampled in the same draw (read only).
@@ -2854,7 +2861,7 @@ struct Renderer::Impl {
             key.state.push_back((s.target_mask >> (4 * i)) & 0xFu);
             key.state.push_back(s.targets[i].number);
         }
-        key.state.push_back(at.depth != VK_FORMAT_UNDEFINED ? (s.depth_control & 0x76u) : 0);
+        key.state.push_back(at.depth != VK_FORMAT_UNDEFINED ? (s.depth_control & (d.depth_bounds ? 0x7Eu : 0x76u)) : 0);
         if (at.depth == VK_FORMAT_D32_SFLOAT_S8_UINT) {  // stencil enable, functions, ops
             key.state.push_back(s.depth_control & 0x700781u);
             key.state.push_back(s.stencil_control & 0xFFFFFFu);
@@ -3003,6 +3010,10 @@ struct Renderer::Impl {
         d.vkCmdSetScissor(cmd, 0, 1, &scissor);
         if (raster.bias) {
             d.vkCmdSetDepthBias(cmd, raster.bias_constant, d.depth_bias_clamp ? raster.bias_clamp : 0.0f, raster.bias_slope);
+        }
+        if (d.depth_bounds) {
+            const DepthBounds bounds = depth_bounds(s.depth_bounds[0], s.depth_bounds[1]);
+            d.vkCmdSetDepthBounds(cmd, bounds.min, bounds.max);
         }
         // Stencil reference (the op value when an op replaces with it) and masks, per face.
         for (int face = 0; face < 2; ++face) {

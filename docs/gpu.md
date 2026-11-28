@@ -255,6 +255,12 @@ First version:
   component type (float as uint and back); render and depth targets are sampled through 2D or
   one-slice 2D-array views; anything else binds a 1x1 placeholder of the right view kind and
   component type (magenta; depth 1.0 for compares). Image loads out of range read 0.
+- **Depth bounds**: DB_DEPTH_CONTROL.DEPTH_BOUNDS_ENABLE (bit 3) with DB_DEPTH_BOUNDS_MIN / _MAX
+  (0xA008 / 0xA009, floats) discards pixels whose stored depth lies outside the range (the
+  device's `depthBounds` feature; the bounds are dynamic state, clamped to [0, 1]). A draw
+  that only bounds-tests still gets the depth target attached. The test title applies each
+  shadow cascade to its screen-space shadow mask this way, so each cascade touches only its
+  own depth slice; without the test every cascade overwrote the whole mask.
 - **Scissors**: a draw is clipped to the intersection of PA_SC_SCREEN_SCISSOR, the window and
   generic scissors (moved by PA_SC_WINDOW_OFFSET unless their WINDOW_OFFSET_DISABLE bit is set)
   and, with PA_SC_MODE_CNTL_0 VPORT_SCISSOR_ENABLE, viewport 0's (`scissor_rect` in

@@ -104,4 +104,18 @@ inline RasterState raster_state(uint32_t mode, uint32_t db_format, const float o
     return r;
 }
 
+/// The depth-bounds test's range for Vulkan from DB_DEPTH_BOUNDS_MIN / _MAX (floats, used with
+/// DB_DEPTH_CONTROL.DEPTH_BOUNDS_ENABLE, bit 3): a pixel whose stored depth lies outside is
+/// discarded. Vulkan takes bounds in [0, 1] (stored depths lie there too), so they are clamped;
+/// a bound that is not a number leaves that side open.
+struct DepthBounds {
+    float min = 0.0f, max = 1.0f;
+};
+inline DepthBounds depth_bounds(float min, float max) {
+    DepthBounds b;
+    if (std::isfinite(min)) b.min = std::min(std::max(min, 0.0f), 1.0f);
+    if (std::isfinite(max)) b.max = std::min(std::max(max, 0.0f), 1.0f);
+    return b;
+}
+
 }  // namespace ps4::gnm

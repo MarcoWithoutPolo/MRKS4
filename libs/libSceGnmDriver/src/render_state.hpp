@@ -12,6 +12,9 @@ namespace ps4::gnm {
 
 namespace reg {
 inline constexpr uint32_t kDbStencilClear = 0xA00A, kDbDepthClear = 0xA00B, kDbStencilInfo = 0xA011;
+// DB_DEPTH_BOUNDS_MIN / MAX (floats): with DB_DEPTH_CONTROL.DEPTH_BOUNDS_ENABLE (bit 3), a
+// pixel whose stored depth lies outside [min, max] is discarded.
+inline constexpr uint32_t kDbDepthBoundsMin = 0xA008, kDbDepthBoundsMax = 0xA009;
 inline constexpr uint32_t kDbStencilReadBase = 0xA013, kDbStencilWriteBase = 0xA015;
 inline constexpr uint32_t kDbStencilControl = 0xA10B, kDbStencilRefMask = 0xA10C, kDbStencilRefMaskBf = 0xA10D;
 inline constexpr uint32_t kDbRenderControl = 0xA000, kDbDepthView = 0xA002, kDbZInfo = 0xA010, kDbZReadBase = 0xA012,
@@ -76,6 +79,7 @@ struct RenderState {
     uint32_t depth_pitch = 0, depth_height = 0;
     uint32_t render_control = 0;  // DB_RENDER_CONTROL: DEPTH_CLEAR_ENABLE bit 0, STENCIL_CLEAR_ENABLE bit 1
     float depth_clear = 1.0f;     // DB_DEPTH_CLEAR
+    float depth_bounds[2] = {0.0f, 1.0f};  // DB_DEPTH_BOUNDS_MIN, _MAX
     uint32_t stencil_format = 0;  // DB_STENCIL_INFO FORMAT bit 0
     // Stencil: bases << 8; DB_STENCIL_CONTROL (fail, z-pass, z-fail ops [3:0] [7:4] [11:8],
     // back faces [15:12] [19:16] [23:20]; StencilOp); DB_STENCILREFMASK(_BF): test value
