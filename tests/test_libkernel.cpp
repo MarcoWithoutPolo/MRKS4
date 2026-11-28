@@ -1219,6 +1219,25 @@ TEST_CASE(_sceKernelSetThreadAtexitCount_records_the_count_routine) {
     CHECK_EQ(std::string(e->nid), std::string("pB-yGZ2nQ9o"));
 }
 
+namespace {
+std::atomic<int32_t> g_reported_module{0};
+void PS4_SYSV_ABI fake_atexit_report(int32_t module_handle) { g_reported_module = module_handle; }
+}  // namespace
+
+TEST_CASE(_sceKernelSetThreadAtexitReport_records_the_report_routine) {
+    kernel::report_thread_atexits(4);  // nothing registered: no call
+    CHECK_EQ(g_reported_module.load(), 0);
+    kernel::set_thread_atexit_report(&fake_atexit_report);
+    kernel::report_thread_atexits(5);
+    CHECK_EQ(g_reported_module.load(), 5);
+    kernel::set_thread_atexit_report(nullptr);
+    kernel::report_thread_atexits(6);
+    CHECK_EQ(g_reported_module.load(), 5);
+    const ps4::NidEntry* e = find_entry("_sceKernelSetThreadAtexitReport");
+    CHECK(e != nullptr && e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("WhCc1w3EhSI"));
+}
+
 TEST_CASE(sceKernelCreateSema_wait_signal_poll) {
     const int32_t esrch = static_cast<int32_t>(0x80020003u), ebusy = static_cast<int32_t>(0x80020010u),
                   einval = static_cast<int32_t>(0x80020016u), etimedout = static_cast<int32_t>(0x8002003Cu);

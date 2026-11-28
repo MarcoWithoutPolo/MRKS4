@@ -22,6 +22,7 @@ struct Linked {
 std::mutex g_lock;
 std::vector<Linked> g_modules;
 std::atomic<ps4::libkernel::GuestThreadAtexitCount> g_atexit_count{nullptr};
+std::atomic<ps4::libkernel::GuestThreadAtexitReport> g_atexit_report{nullptr};
 
 std::string last_component(const std::string& path) {
     const auto slash = path.find_last_of('/');
@@ -84,9 +85,20 @@ int32_t pending_thread_atexits(int32_t module_handle) {
     return count != nullptr ? count(module_handle) : 0;
 }
 
+void set_thread_atexit_report(GuestThreadAtexitReport report) { g_atexit_report.store(report); }
+
+void report_thread_atexits(int32_t module_handle) {
+    if (const GuestThreadAtexitReport report = g_atexit_report.load()) report(module_handle);
+}
+
 }  // namespace ps4::libkernel
 
 extern "C" {
+
+PS4_API void PS4_SYSV_ABI ps4__sceKernelSetThreadAtexitReport(ps4::libkernel::GuestThreadAtexitReport report) {
+    ps4::guest_call<&ps4::libkernel::set_thread_atexit_report>("_sceKernelSetThreadAtexitReport", report);
+}
+PS4_REGISTER_NID("WhCc1w3EhSI", "_sceKernelSetThreadAtexitReport", ps4__sceKernelSetThreadAtexitReport);
 
 PS4_API void PS4_SYSV_ABI ps4__sceKernelSetThreadAtexitCount(ps4::libkernel::GuestThreadAtexitCount count) {
     ps4::guest_call<&ps4::libkernel::set_thread_atexit_count>("_sceKernelSetThreadAtexitCount", count);

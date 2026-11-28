@@ -414,6 +414,13 @@ using GuestThreadAtexitCount = int32_t(PS4_SYSV_ABI*)(int32_t module_handle);
 /// pending_thread_atexits() asks it, 0 when none is registered.
 PS4_API void set_thread_atexit_count(GuestThreadAtexitCount count);
 PS4_API int32_t pending_thread_atexits(int32_t module_handle);
+/// Prints the module's pending thread-exit handlers (guest code, System V).
+using GuestThreadAtexitReport = void(PS4_SYSV_ABI*)(int32_t module_handle);
+/// _sceKernelSetThreadAtexitReport: the C library registers its report routine, which an
+/// unload that is refused because of pending handlers uses to list them. Recorded like the
+/// count routine; report_thread_atexits() calls it (nothing happens when none is registered).
+PS4_API void set_thread_atexit_report(GuestThreadAtexitReport report);
+PS4_API void report_thread_atexits(int32_t module_handle);
 /// A fresh stack-protector canary: 64 random bits with the low byte zeroed, so a string
 /// overflow that reaches the canary cannot copy it out (the NUL ends the string first).
 PS4_API uint64_t make_stack_guard();
