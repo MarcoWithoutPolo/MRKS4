@@ -71,6 +71,7 @@ TEST_CASE(groups_imports_by_native_dll) {
     CHECK(native_dll_for_module("libSceNpTrophy").has_value());
     CHECK(native_dll_for_module("libSceFiber").has_value());
     CHECK(native_dll_for_module("libSceShareUtility").has_value());
+    CHECK(native_dll_for_module("libSceNpTus").has_value());
     CHECK(!native_dll_for_module("libSceNoNativeLib").has_value());  // a made-up module
 }
 
