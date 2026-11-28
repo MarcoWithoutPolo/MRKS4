@@ -2954,6 +2954,8 @@ struct Renderer::Impl {
         rs.cullMode = (raster.cull_front ? VK_CULL_MODE_FRONT_BIT : 0u) | (raster.cull_back ? VK_CULL_MODE_BACK_BIT : 0u);
         rs.frontFace = raster.front_clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
         rs.depthBiasEnable = raster.bias ? VK_TRUE : VK_FALSE;  // (the values are dynamic)
+        // Z clipping off (shadow maps: casters before the map's volume still cast): clamped.
+        rs.depthClampEnable = d.depth_clamp && depth_clamp(s.clip_control) ? VK_TRUE : VK_FALSE;
         rs.lineWidth = 1.0f;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -3545,7 +3547,13 @@ struct Renderer::Impl {
         }
         const RasterState raster = raster_of(s, at);
         key.state.push_back((raster.cull_front ? 1u : 0u) | (raster.cull_back ? 2u : 0u) | (raster.front_clockwise ? 4u : 0u) |
-                            (raster.bias ? 8u : 0u));
+                            (raster.bias ? 8u : 0u) | (d.depth_clamp && depth_clamp(s.clip_control) ? 16u : 0u));
+        // PA_CL_CLIP_CNTL.DX_CLIP_SPACE_DEF (bit 19) clear: clip z from -w (OpenGL's), which is
+        // not modelled - said once; the draw is clipped from 0 as Vulkan does.
+        if ((s.clip_control & (1u << 19)) == 0 && reasons.size() < 64 &&
+            reasons.insert("PA_CL_CLIP_CNTL without DX_CLIP_SPACE_DEF").second) {
+            std::fprintf(stderr, "[ps4] GPU: a draw clips z from -w (PA_CL_CLIP_CNTL 0x%x): not modelled, clipped from 0\n", s.clip_control);
+        }
         // Room for this draw's uploads and sets: flush now, never in the middle of the draw.
         if (ring_used > kRingBytes / 2 || sets_used + 3 > kMaxSets) flush();
         begin();
@@ -3862,6 +3870,15 @@ struct Renderer::Impl {
                 std::snprintf(name, sizeof name, "%s_%llx_f%d_%ux%u%s.png", t.depth ? "depth" : "target",
                               static_cast<unsigned long long>(address), static_cast<int>(t.format), t.width, t.height, range);
                 write_png(dir + "/" + name, rgba, t.width, t.height);
+                // PS4RL_DUMP_TARGETS_RAW=1: float and depth targets also as raw 32-bit floats
+                // (<name>.f32: width x height x channels), to read exact values.
+                static const bool raw = std::getenv("PS4RL_DUMP_TARGETS_RAW") != nullptr;
+                if (raw && (floats || halves)) {
+                    if (FILE* f = std::fopen((dir + "/" + name + ".f32").c_str(), "wb"); f != nullptr) {
+                        std::fwrite(v.data(), sizeof(float), v.size(), f);
+                        std::fclose(f);
+                    }
+                }
                 ++written;
             }
         }

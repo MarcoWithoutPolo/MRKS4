@@ -501,6 +501,18 @@ TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
 }
 
+TEST_CASE(depth_clamp_follows_the_z_clip_disables) {
+    using ps4::gnm::depth_clamp;
+    // PA_CL_CLIP_CNTL as a title's scene passes set it (DX clip space, bit 19; bit 24): clipped.
+    CHECK(!depth_clamp(0x1080000u));
+    // Its shadow passes add ZCLIP_FAR_DISABLE (bit 27): casters before the map's volume are kept.
+    CHECK(depth_clamp(0x9080000u));
+    CHECK(depth_clamp(1u << 26));  // ZCLIP_NEAR_DISABLE
+    CHECK(depth_clamp((1u << 26) | (1u << 27)));
+    CHECK(!depth_clamp(0));
+    CHECK(!depth_clamp(1u << 16));  // (CLIP_DISABLE is another matter)
+}
+
 TEST_CASE(raster_state_decodes_culling_and_polygon_offset) {
     using ps4::gnm::raster_state;
     const float none[5] = {};

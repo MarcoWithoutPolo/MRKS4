@@ -61,6 +61,9 @@ struct RenderState {
     float viewport[6] = {};    // x scale, x offset, y scale, y offset, z scale, z offset
     uint32_t vte = 0;          // PA_CL_VTE_CNTL
     uint32_t mode = 0;         // PA_SU_SC_MODE_CNTL (culling, face, polygon offset enables)
+    // PA_CL_CLIP_CNTL: CLIP_DISABLE bit 16, DX_CLIP_SPACE_DEF bit 19 (clip z from 0, else from
+    // -w), ZCLIP_NEAR_DISABLE bit 26, ZCLIP_FAR_DISABLE bit 27 (Linux amdgpu sid.h).
+    uint32_t clip_control = 0;
     uint32_t poly_offset_format = 0;  // PA_SU_POLY_OFFSET_DB_FMT_CNTL
     float poly_offset[5] = {};        // clamp, front scale, front offset, back scale, back offset
     uint32_t depth_control = 0;  // DB_DEPTH_CONTROL

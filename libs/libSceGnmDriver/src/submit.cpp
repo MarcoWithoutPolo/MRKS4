@@ -136,6 +136,14 @@ void report_stats(const gnm::CommandProcessor& cp) {
                  prepared == 0 ? 0.0 : 100.0 * static_cast<double>(sh.draws_ready) / static_cast<double>(prepared),
                  static_cast<unsigned long long>(sh.translations), static_cast<unsigned long long>(sh.failures),
                  prepared == 0 ? 0.0 : static_cast<double>(sh.nanoseconds) / 1000.0 / static_cast<double>(prepared));
+    {
+        static uint64_t last_dumps = 0;
+        if (cp.occlusion_dumps() != last_dumps) {
+            out.add("[ps4]   occlusion counter dumps: %llu (+%llu)\n", static_cast<unsigned long long>(cp.occlusion_dumps()),
+                    static_cast<unsigned long long>(cp.occlusion_dumps() - last_dumps));
+            last_dumps = cp.occlusion_dumps();
+        }
+    }
     if (auto* r = gnm::Renderer::get()) {
         static gnm::RendererStats last_r;
         const gnm::RendererStats rs = r->stats();

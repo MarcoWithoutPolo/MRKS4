@@ -121,6 +121,7 @@ struct Device {
     bool independent_blend = false;  // independentBlend enabled
     bool depth_bias_clamp = false;   // depthBiasClamp enabled (PA_SU_POLY_OFFSET_CLAMP)
     bool depth_bounds = false;       // depthBounds enabled (DB_DEPTH_CONTROL.DEPTH_BOUNDS_ENABLE)
+    bool depth_clamp = false;        // depthClamp enabled (PA_CL_CLIP_CNTL.ZCLIP_NEAR/FAR_DISABLE)
     bool anisotropy = false;         // samplerAnisotropy enabled
     uint32_t subgroup_size = 64;
     /// VK_EXT_external_memory_host: guest memory is imported, so the GPU reads and writes it

@@ -149,6 +149,8 @@ std::unique_ptr<Device> create() {
     // pixels of their depth slice).
     enabled.depthBounds = supported.depthBounds;
     d->depth_bounds = supported.depthBounds == VK_TRUE;
+    enabled.depthClamp = supported.depthClamp;  // PA_CL_CLIP_CNTL ZCLIP_*_DISABLE
+    d->depth_clamp = supported.depthClamp == VK_TRUE;
     // S# MAX_ANISO_RATIO; cube arrays for array cube views.
     enabled.samplerAnisotropy = supported.samplerAnisotropy;
     d->anisotropy = supported.samplerAnisotropy == VK_TRUE;

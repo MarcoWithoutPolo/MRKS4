@@ -261,6 +261,16 @@ First version:
   that only bounds-tests still gets the depth target attached. The test title applies each
   shadow cascade to its screen-space shadow mask this way, so each cascade touches only its
   own depth slice; without the test every cascade overwrote the whole mask.
+- **Z clipping**: PA_CL_CLIP_CNTL (0xA204) ZCLIP_NEAR_DISABLE (bit 26) or ZCLIP_FAR_DISABLE (bit
+  27) draws with the device's `depthClamp` (`gnm::depth_clamp`): geometry beyond the plane is
+  rasterized with its depth clamped instead of being clipped away. Vulkan turns both planes
+  off together, so with one disabled, geometry beyond the other is drawn too, at that end of
+  the depth range. The test title draws its shadow maps with far clipping off (0x9080000;
+  scene passes 0x1080000), so casters between the sun and a cascade's volume still cast.
+  Clipped instead, the cliffs and trees that keep its docks in shade dropped out of the maps
+  by where each cascade's volume happened to start - sunlit patches that moved with the
+  camera. DX_CLIP_SPACE_DEF (bit 19) clear (clip z from -w) is not modelled: said once, and
+  clipped from 0. `PS4RL_TRACE_DRAWS` / `PS4RL_TRACE_FRAME` lines show the register (`clip`).
 - **Scissors**: a draw is clipped to the intersection of PA_SC_SCREEN_SCISSOR, the window and
   generic scissors (moved by PA_SC_WINDOW_OFFSET unless their WINDOW_OFFSET_DISABLE bit is set)
   and, with PA_SC_MODE_CNTL_0 VPORT_SCISSOR_ENABLE, viewport 0's (`scissor_rect` in
@@ -328,6 +338,8 @@ First version:
   lighting pass reads it, before later passes reuse the target); with
   `PS4RL_DUMP_TARGETS_FRAMES=<n>-<m>`, before that program's first run in each of frames n to m,
   into `<dir>/f<frame>`, and `PS4RL_DUMP_TARGETS_ONLY=<address>` limits a dump to one target.
+  `PS4RL_DUMP_TARGETS_RAW=1` also writes float and depth targets as raw 32-bit floats
+  (`<name>.f32`), to read exact values (which cascade's depth range a pixel is in).
   `PS4RL_TRACE_WRITERS=<hex
   address>` names each program that writes that image, and `<first>..<end>` everything written
   in that address range - targets, stored images, buffer stores and command-processor writes;

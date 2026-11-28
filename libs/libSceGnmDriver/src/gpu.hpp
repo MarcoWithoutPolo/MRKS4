@@ -34,6 +34,7 @@ public:
     /// Register file value (dword register index, e.g. 0xA000 + n for context registers).
     uint32_t reg(uint32_t index) const { return regs_.at(index); }
     uint64_t draws_skipped() const { return draws_skipped_; }
+    uint64_t occlusion_dumps() const { return occlusion_count_ >> 16; }  // occlusion counter dumps so far
     /// Index size of indexed draws: 0 = 16-bit, 1 = 32-bit (INDEX_TYPE).
     uint32_t index_type() const { return index_type_; }
     /// Base address of indirect draw / dispatch arguments (SET_BASE index 1).

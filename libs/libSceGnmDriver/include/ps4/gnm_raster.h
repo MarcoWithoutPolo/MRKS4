@@ -104,6 +104,15 @@ inline RasterState raster_state(uint32_t mode, uint32_t db_format, const float o
     return r;
 }
 
+/// Whether a draw's depth is clamped instead of clipped: PA_CL_CLIP_CNTL ZCLIP_NEAR_DISABLE (bit
+/// 26) or ZCLIP_FAR_DISABLE (bit 27). With a plane's clipping off, geometry beyond it is still
+/// rasterized, its depth clamped to the viewport's range - shadow maps are drawn so, to keep
+/// casters between the light and the map's volume ("pancaking"). Vulkan's depth clamp turns
+/// both planes' clipping off at once: with only one disabled, geometry beyond the other plane
+/// is drawn too, at that end of the depth range (for a reversed-depth shadow map with far
+/// clipping off, at the cleared depth, where it changes nothing).
+inline bool depth_clamp(uint32_t clip_control) { return (clip_control & ((1u << 26) | (1u << 27))) != 0; }
+
 /// The depth-bounds test's range for Vulkan from DB_DEPTH_BOUNDS_MIN / _MAX (floats, used with
 /// DB_DEPTH_CONTROL.DEPTH_BOUNDS_ENABLE, bit 3): a pixel whose stored depth lies outside is
 /// discarded. Vulkan takes bounds in [0, 1] (stored depths lie there too), so they are clamped;
