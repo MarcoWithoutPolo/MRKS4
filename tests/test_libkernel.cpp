@@ -678,6 +678,30 @@ TEST_CASE(scePthreadCond_wait_signal_and_timeout) {
     CHECK_EQ(kernel::scePthreadMutexDestroy(&g_cv_mutex), PS4_OK);
 }
 
+TEST_CASE(scePthreadRwlockattrInit_Settype_Destroy) {
+    kernel::ScePthreadRwlockattr attr = nullptr;
+    CHECK_EQ(kernel::scePthreadRwlockattrInit(&attr), PS4_OK);
+    CHECK(attr != nullptr);
+    CHECK_EQ(kernel::scePthreadRwlockattrSettype(&attr, 1), PS4_OK);  // as God of War does
+    int32_t type = -1;
+    CHECK_EQ(kernel::pthread_rwlockattr_gettype_np(&attr, &type), 0);
+    CHECK_EQ(type, 1);
+    kernel::ScePthreadRwlock rw = nullptr;
+    CHECK_EQ(kernel::scePthreadRwlockInit(&rw, &attr, "typed"), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockWrlock(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockUnlock(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockDestroy(&rw), PS4_OK);
+    CHECK_EQ(kernel::scePthreadRwlockattrDestroy(&attr), PS4_OK);
+    CHECK(attr == nullptr);
+    CHECK_EQ(kernel::scePthreadRwlockattrDestroy(&attr), sce_t(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadRwlockattrSettype(&attr, 1), sce_t(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadRwlockattrInit(nullptr), sce_t(kernel::kEINVAL));
+    for (const char* name : {"scePthreadRwlockattrInit", "scePthreadRwlockattrSettype", "scePthreadRwlockattrDestroy"}) {
+        const ps4::NidEntry* e = find_entry(name);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(scePthreadRwlock_readers_share_writers_exclude) {
     kernel::ScePthreadRwlock rw = nullptr;
     CHECK_EQ(kernel::scePthreadRwlockInit(&rw, nullptr, "rw"), PS4_OK);

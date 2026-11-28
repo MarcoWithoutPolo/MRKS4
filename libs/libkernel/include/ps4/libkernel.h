@@ -14,6 +14,7 @@ struct PthreadThread;     // opaque, libs/libkernel/src/pthread.cpp
 struct PthreadAttr;
 struct PthreadCond;
 struct PthreadRwlock;
+struct PthreadRwlockattr;
 struct KernelEqueue;
 struct KernelEventFlag;
 struct KernelSema;  // opaque, libs/libkernel/src/semaphore.cpp (SceKernelSema)  // opaque, libs/libkernel/src/event_flag.cpp (SceKernelEventFlag)  // opaque, libs/libkernel/src/equeue.cpp (SceKernelEqueue)
@@ -101,7 +102,7 @@ using ScePthreadAttr = PthreadAttr*;
 using ScePthreadCond = PthreadCond*;
 using ScePthreadCondattr = void*;    // contents not modelled (clock / process-shared)
 using ScePthreadRwlock = PthreadRwlock*;
-using ScePthreadRwlockattr = void*;  // contents not modelled
+using ScePthreadRwlockattr = PthreadRwlockattr*;
 using ScePthreadKey = int32_t;       // 1..kKeysMax; 0 never names a key
 /// pthread_once_t: state word first (0 = needs init, 1 = done).
 struct ScePthreadOnce {
@@ -164,6 +165,13 @@ PS4_API int32_t pthread_key_delete(ScePthreadKey key);
 PS4_API void* pthread_getspecific(ScePthreadKey key);
 PS4_API int32_t pthread_setspecific(ScePthreadKey key, const void* value);
 PS4_API int32_t pthread_once(ScePthreadOnce* once, GuestOnceRoutine routine);
+/// Rwlock attributes record the type (reader/writer preference) a title asks for. It is not
+/// applied: the lock is a host shared mutex, which has no preference control. The type value
+/// is stored as given (no documented range to validate against).
+PS4_API int32_t pthread_rwlockattr_init(ScePthreadRwlockattr* attr);
+PS4_API int32_t pthread_rwlockattr_destroy(ScePthreadRwlockattr* attr);
+PS4_API int32_t pthread_rwlockattr_settype_np(ScePthreadRwlockattr* attr, int32_t type);
+PS4_API int32_t pthread_rwlockattr_gettype_np(const ScePthreadRwlockattr* attr, int32_t* type);
 PS4_API int32_t pthread_rwlock_init(ScePthreadRwlock* rw, const ScePthreadRwlockattr* attr, const char* name);
 PS4_API int32_t pthread_rwlock_destroy(ScePthreadRwlock* rw);
 PS4_API int32_t pthread_rwlock_rdlock(ScePthreadRwlock* rw);
@@ -208,6 +216,9 @@ PS4_API int32_t scePthreadKeyDelete(ScePthreadKey key);
 PS4_API void* scePthreadGetspecific(ScePthreadKey key);
 PS4_API int32_t scePthreadSetspecific(ScePthreadKey key, const void* value);
 PS4_API int32_t scePthreadOnce(ScePthreadOnce* once, GuestOnceRoutine routine);
+PS4_API int32_t scePthreadRwlockattrInit(ScePthreadRwlockattr* attr);
+PS4_API int32_t scePthreadRwlockattrDestroy(ScePthreadRwlockattr* attr);
+PS4_API int32_t scePthreadRwlockattrSettype(ScePthreadRwlockattr* attr, int32_t type);
 PS4_API int32_t scePthreadRwlockInit(ScePthreadRwlock* rw, const ScePthreadRwlockattr* attr, const char* name);
 PS4_API int32_t scePthreadRwlockDestroy(ScePthreadRwlock* rw);
 PS4_API int32_t scePthreadRwlockRdlock(ScePthreadRwlock* rw);

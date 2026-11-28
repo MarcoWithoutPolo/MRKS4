@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 134/459 -->
+<!-- progress: 137/459 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -408,11 +408,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `scePthreadMutexUnlock` `tn3VlD0hG60`
 - [x] `scePthreadOnce` `14bOACANTBo`
 - [ ] `scePthreadRename` `GBUY7ywdULE`
-- [ ] `scePthreadRwlockattrDestroy` `i2ifZ3fS2fo` — claimed: gow-libs-14c234
+- [x] `scePthreadRwlockattrDestroy` `i2ifZ3fS2fo`
 - [ ] `scePthreadRwlockattrGetpshared` `LcOZBHGqbFk`
-- [ ] `scePthreadRwlockattrInit` `yOfGg-I1ZII` — claimed: gow-libs-14c234
+- [x] `scePthreadRwlockattrInit` `yOfGg-I1ZII`
 - [ ] `scePthreadRwlockattrSetpshared` `-ZvQH18j10c`
-- [ ] `scePthreadRwlockattrSettype` `h-OifiouBd8` — claimed: gow-libs-14c234
+- [x] `scePthreadRwlockattrSettype` `h-OifiouBd8`
 - [x] `scePthreadRwlockDestroy` `BB+kb08Tl9A`
 - [x] `scePthreadRwlockInit` `6ULAa0fq4jA`
 - [x] `scePthreadRwlockRdlock` `Ox9i0c7L5w0`
