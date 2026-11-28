@@ -311,7 +311,8 @@ private:
     std::map<std::vector<uint32_t>, uint32_t> buffers_, images_, samplers_;  // descriptor sources -> variable
     std::map<uint32_t, uint32_t> inputs_, params_, colours_;
     uint32_t position_ = 0, vertex_index_ = 0, frag_depth_ = 0;
-    uint32_t lds_ = 0;  // compute: LDS as a Workgroup array of dwords
+    uint32_t lds_ = 0;  // compute: LDS as a Workgroup array of dwords; other stages: see lds_pointer
+    uint32_t lds_own_dwords_ = 0;  // outside compute: the size of an invocation's own LDS (0: no DS instruction)
     std::set<uint32_t> flat_inputs_;  // attributes decorated Flat (once each)
     // PS4RL_SHADER_PROBE=<dwords>:<pc>:<mrt>:<a>,<b>,<c>: the pixel shader of that many dwords
     // exports VGPRs a, b and c, as they are before the instruction at dword `pc`, to colour
@@ -1940,10 +1941,26 @@ void Translator::append(const Instruction& in, bool consume) {
 }
 
 uint32_t Translator::lds_pointer(uint32_t byte_address) {
+    if (opt_.kind != ShaderKind::Compute) {
+        // A wave of a vertex or pixel shader has LDS too, and compilers spill registers there
+        // when a large shader runs out of them: every lane to a slot of its own, at its number
+        // times four plus the slot's offset (the test title's skin shader: three slots). A
+        // lane is an invocation here, with memory of its own: what one lane stores another
+        // cannot load, which spills never ask for. The array holds the largest offset in the
+        // program on top of 64 lanes' slots; an address past it is held to the last dword.
+        if (lds_own_dwords_ == 0) throw std::runtime_error("GCN translate: LDS access without LDS");
+        if (lds_ == 0) {
+            const uint32_t array = m_.type_array(u32_, lds_own_dwords_);
+            lds_ = m_.variable(m_.type_pointer(spv::StorageClassPrivate, array), spv::StorageClassPrivate);
+            m_.name(lds_, "lds_own");
+        }
+        const uint32_t index = ext(GLSLstd450UMin, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {byte_address, u(2)}), u(lds_own_dwords_ - 1)});
+        return m_.op(spv::OpAccessChain, m_.type_pointer(spv::StorageClassPrivate, u32_), {lds_, index});
+    }
     if (lds_ == 0) {
         // LDS_SIZE [23:15] in 128-dword units.
         const uint32_t dwords = ((opt_.compute_rsrc2 >> 15) & 0x1FFu) * 128;
-        if (opt_.kind != ShaderKind::Compute || dwords == 0) throw std::runtime_error("GCN translate: LDS access without LDS");
+        if (dwords == 0) throw std::runtime_error("GCN translate: LDS access without LDS");
         const uint32_t array = m_.type_array(u32_, dwords);
         lds_ = m_.variable(m_.type_pointer(spv::StorageClassWorkgroup, array), spv::StorageClassWorkgroup);
         m_.name(lds_, "lds");  // (SPIR-V 1.3 interfaces list only Input / Output variables)
@@ -1955,7 +1972,10 @@ uint32_t Translator::lds_pointer(uint32_t byte_address) {
 void Translator::lds(const Instruction& in, const std::string& name) {
     // DS: LDS at ADDR + offset (bytes). WRITE2 / READ2 take two 8-bit offsets in dwords (ST64:
     // in 64-dword steps). Writes and atomics happen for active lanes only.
-    if (name == "DS_APPEND" || name == "DS_CONSUME") return append(in, name == "DS_CONSUME");
+    if (name == "DS_APPEND" || name == "DS_CONSUME") {
+        if ((in.flags & kFlagGds) == 0 && opt_.kind != ShaderKind::Compute) not_translated(in, "LDS counters outside compute");
+        return append(in, name == "DS_CONSUME");
+    }
     if (name == "DS_SWIZZLE_B32") {
         // ADDR's value from another lane, no LDS access. OFFSET[15] set: quad permute, lane
         // (l & ~3) | OFFSET[2(l & 3)+1 : 2(l & 3)]; clear: within 32 lanes, source
@@ -2378,6 +2398,29 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     for (const Instruction& in : program) dynamic_ = dynamic_ || needs_lanes(in);
     if (opt_.fetch_program != nullptr) {
         for (const Instruction& in : *opt_.fetch_program) dynamic_ = dynamic_ || needs_lanes(in);
+    }
+    if (opt_.kind != ShaderKind::Compute) {
+        // An invocation's own LDS (lds_pointer): 64 lanes' dwords past the farthest offset.
+        // (READ2 / WRITE2 take two 8-bit offsets, in dwords or qwords, ST64: 64 of them.)
+        uint32_t farthest = 0;
+        bool any = false;
+        auto note = [&](const Instruction& in) {
+            if (in.format != Format::DS) return;
+            const std::string n = in.name;
+            if (n == "DS_SWIZZLE_B32" || n == "DS_NOP" || (in.flags & kFlagGds) != 0) return;
+            any = true;
+            uint32_t bytes = in.offset & 0xFFFFu;
+            if (n.find("2ST64") != std::string::npos || n.find("2_B") != std::string::npos) {
+                const uint32_t unit = (n.find("B64") != std::string::npos ? 8u : 4u) * (n.find("ST64") != std::string::npos ? 64u : 1u);
+                bytes = std::max(in.offset & 0xFFu, (in.offset >> 8) & 0xFFu) * unit;
+            }
+            farthest = std::max(farthest, bytes + 8);
+        };
+        for (const Instruction& in : program) note(in);
+        if (opt_.fetch_program != nullptr) {
+            for (const Instruction& in : *opt_.fetch_program) note(in);
+        }
+        if (any) lds_own_dwords_ = (64 * 4 + farthest + 3) / 4;
     }
     if (opt_.kind == ShaderKind::Compute && opt_.subgroup_size < 64 &&
         opt_.threads[0] * opt_.threads[1] * opt_.threads[2] <= 64) {

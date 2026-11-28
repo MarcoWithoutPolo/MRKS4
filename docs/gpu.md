@@ -642,7 +642,12 @@ First version:
   The translator maps COMPUTE_PGM_RSRC2's group ids, TG_SIZE and thread ids to WorkgroupId /
   LocalInvocationId, LDS to Workgroup memory (LDS_SIZE x 128 dwords), S_BARRIER to a workgroup
   control barrier, buffer stores and atomics to storage-buffer writes (active lanes only), and
-  DS_APPEND / DS_CONSUME on the GDS to one atomic per subgroup. GCN waves are 64 lanes; this
+  DS_APPEND / DS_CONSUME on the GDS to one atomic per subgroup. Vertex and pixel shaders use
+  LDS too, for registers a large shader has to spill (each lane at its number times four
+  plus a slot's offset: the test title's skin shader, which left faces black while it was
+  refused): there every invocation has an array of its own (Private; 64 lanes' dwords past
+  the farthest offset in the program), so what one lane stores another cannot load, and LDS
+  counters are refused. GCN waves are 64 lanes; this
   GPU's subgroups may be 32, so a wave's lane masks cover half of it (correct for the
   per-subgroup patterns seen so far). IMAGE_STORE writes a GPU-resident image kept with the
   render targets (keyed by the T# base, 2D so far), so later draws sample what compute wrote;

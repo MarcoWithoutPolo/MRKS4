@@ -705,6 +705,39 @@ TEST_CASE(compute_shaders_translate) {
     ints.push_back(kEndpgm);
     check_valid(gcn::translate(gcn::decode_program(ints.data(), ints.size()), o), "cs_integer_ops");
     // DS_SWIZZLE_B32 v5, v0: quad permute (offset 0x80E4: identity order) and a bit-mask swap
+    // A pixel shader that spills to LDS (large ones run out of registers): ds_write_b32 at
+    // v0 + 512, ds_read_b32 from there. Each invocation gets an array of its own (Private),
+    // sized for 64 lanes' dwords past the farthest offset; no Workgroup memory.
+    {
+        std::vector<uint32_t> spill = {(0x36u << 26) | (13u << 18) | 512u, (1u << 8) | 0u,   // ds_write_b32 v0, v1 offset:512
+                                       (0x36u << 26) | (54u << 18) | 512u, (2u << 24) | 0u};  // ds_read_b32 v2, v0 offset:512
+        const std::vector<uint32_t> out = exp(0, 0xF, false, true, {2, 2, 2, 2});
+        spill.insert(spill.end(), out.begin(), out.end());
+        spill.push_back(kEndpgm);
+        const auto ps = translate_words(spill, gcn::ShaderKind::Pixel);
+        check_valid(ps, "ps_lds_spill");
+        bool own = false, workgroup = false;
+        uint32_t own_dwords = 0;
+        std::vector<std::pair<uint32_t, uint32_t>> constants;  // (id, value) of 32-bit ones
+        for (std::size_t i = 5; i < ps.spirv.size(); i += ps.spirv[i] >> 16) {
+            const uint32_t op = ps.spirv[i] & 0xFFFFu, n = ps.spirv[i] >> 16;
+            if (n == 0) break;
+            if (op == 59 && n >= 4 && ps.spirv[i + 3] == 6) own = true;        // OpVariable, Private
+            if (op == 59 && n >= 4 && ps.spirv[i + 3] == 4) workgroup = true;  // OpVariable, Workgroup
+            if (op == 43 && n == 4) constants.emplace_back(ps.spirv[i + 2], ps.spirv[i + 3]);  // OpConstant
+            if (op == 28 && n == 4) {  // OpTypeArray: its length is a constant's id
+                for (const auto& [id, value] : constants) {
+                    if (id == ps.spirv[i + 3] && value == (64u * 4 + 512 + 8 + 3) / 4) own_dwords = value;
+                }
+            }
+        }
+        CHECK(own);
+        CHECK(!workgroup);
+        CHECK_EQ(own_dwords, 194u);  // (256 + 512 + 8 bytes)
+        // LDS counters (not the GDS's) have no meaning there.
+        std::vector<uint32_t> counter = {(0x36u << 26) | (62u << 18) | 4u, (3u << 24), kEndpgm};  // ds_append v3 offset:4
+        CHECK_THROWS_WITH(translate_words(counter, gcn::ShaderKind::Pixel), "LDS counters outside compute");
+    }
     // of neighbours (XOR 1): lane exchanges without LDS, in a pixel shader too.
     std::vector<uint32_t> swz = {(0x36u << 26) | (53u << 18) | 0x80E4u, (5u << 24) | 0u,
                                  (0x36u << 26) | (53u << 18) | (1u << 10), (6u << 24) | 0u, kEndpgm};
