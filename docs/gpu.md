@@ -370,10 +370,14 @@ First version:
 - **Where the time goes** (test title, 2026-11): the title submits about 30 times a frame and
   spins on a GPU-written label after each, so a frame is the sum of what recording and the GPU
   take for each piece, with little overlap. With read-only buffers in video memory (below) the
-  docks run at about 20 fps: GPU about 41 ms a frame (the skinning compute shaders' output,
-  which the GPU writes to system memory and reads back in several passes, is the largest part
-  left), recording about 32 ms a frame (about 5 us a draw) - the command processor's thread
-  is now the limit.
+  docks run at about 20 fps: GPU about 41 ms a frame, recording about 32 ms a frame (about
+  5 us a draw; a fifth of it waiting while the compute queue's batches hold the renderer).
+  Shaders' writes to guest memory are now the largest GPU cost: an experiment binding every
+  written buffer to video-memory scratch (wrong pictures, timing only) cut dispatch time from
+  2.65 s to 0.29 s per 5 s and GPU time by about half. They land in two allocations (the
+  title's 4.4 GiB direct-memory mapping and a 512 MiB one), so keeping GPU-written memory in
+  video memory needs a sparse shadow (64 KiB pages bound as the GPU first writes them) and
+  CPU accesses to GPU-owned pages caught and copied back - not built yet.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures
