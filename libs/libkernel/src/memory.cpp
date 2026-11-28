@@ -412,6 +412,11 @@ int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length) {
 
 // ---- Flexible memory --------------------------------------------------------------------
 
+int32_t sceKernelMapNamedDirectMemory(void** address, size_t length, int32_t protection, int32_t flags,
+                                      int64_t direct_memory_start, size_t alignment, const char* /*name*/) {
+    return sceKernelMapDirectMemory(address, length, protection, flags, direct_memory_start, alignment);
+}
+
 int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection, int32_t flags,
                                         const char* /*name*/) {
     if (address == nullptr || length == 0 || length % kPage != 0 || (flags & ~kKnownMapFlags) != 0) {
@@ -542,6 +547,14 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelMapDirectMemory(void** address, size_t len
                                                          flags, direct_memory_start, alignment);
 }
 PS4_REGISTER_NID("L-Q3LEjIbgA", "sceKernelMapDirectMemory", sceKernelMapDirectMemory);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelMapNamedDirectMemory(void** address, size_t length, int32_t protection,
+                                                           int32_t flags, int64_t direct_memory_start,
+                                                           size_t alignment, const char* name) {
+    return ps4::guest_call<&k::sceKernelMapNamedDirectMemory>("sceKernelMapNamedDirectMemory", address, length,
+                                                              protection, flags, direct_memory_start, alignment, name);
+}
+PS4_REGISTER_NID("NcaWUxfMNIQ", "sceKernelMapNamedDirectMemory", sceKernelMapNamedDirectMemory);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelReleaseDirectMemory(int64_t start, size_t length) {
     return ps4::guest_call<&k::sceKernelReleaseDirectMemory>("sceKernelReleaseDirectMemory", start, length);

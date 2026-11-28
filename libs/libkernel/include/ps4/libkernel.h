@@ -372,6 +372,10 @@ PS4_API int32_t sceKernelAllocateDirectMemory(int64_t search_start, int64_t sear
 /// Mapping one physical range twice aliases the same bytes.
 PS4_API int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protection,
                                          int32_t flags, int64_t direct_memory_start, size_t alignment);
+/// sceKernelMapDirectMemory with a name for the mapping. The name only labels the range for
+/// debugging tools on the console; it is not kept (may be nullptr).
+PS4_API int32_t sceKernelMapNamedDirectMemory(void** address, size_t length, int32_t protection, int32_t flags,
+                                              int64_t direct_memory_start, size_t alignment, const char* name);
 /// Frees whole allocations in [start, start+length) and unmaps their mappings.
 PS4_API int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length);
 /// Private anonymous memory (the C library's heap). The name is advisory.

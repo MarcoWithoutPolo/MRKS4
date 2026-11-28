@@ -441,6 +441,26 @@ TEST_CASE(sceKernelMapDirectMemory_aliases_and_sceKernelQueryMemoryProtection) {
     CHECK_THROWS_WITH(kernel::sceKernelQueryMemoryProtection(v2, &start, &end, &prot), "is not in a mapping");
 }
 
+TEST_CASE(sceKernelMapNamedDirectMemory_maps_like_sceKernelMapDirectMemory) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x10000, 0x10000, 0, &phys), PS4_OK);
+    void* named = nullptr;
+    void* plain = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedDirectMemory(&named, 0x10000, kRW, 0, phys, 0x10000, "gow heap"), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&plain, 0x10000, kRW, 0, phys, 0), PS4_OK);
+    CHECK(named != nullptr && named != plain);
+    static_cast<volatile std::uint32_t*>(named)[4] = 0xFACE;  // aliases the same physical bytes
+    CHECK_EQ(static_cast<volatile std::uint32_t*>(plain)[4], std::uint32_t{0xFACE});
+    void* unnamed = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedDirectMemory(&unnamed, 0x10000, kRW, 0, phys, 0, nullptr), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMapNamedDirectMemory(&unnamed, 0, kRW, 0, phys, 0, "x"),
+             kernel::sceKernelMapDirectMemory(&unnamed, 0, kRW, 0, phys, 0));  // same argument checks
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x10000), PS4_OK);
+    const ps4::NidEntry* e = find_entry("sceKernelMapNamedDirectMemory");
+    CHECK(e != nullptr && e->implemented);
+}
+
 TEST_CASE(sceKernelMapNamedFlexibleMemory_and_sceKernelMunmap) {
     void* p = nullptr;
     CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&p, 0x8000, kRW, 0, "heap"), PS4_OK);
