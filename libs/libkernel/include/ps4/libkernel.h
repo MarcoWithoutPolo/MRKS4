@@ -348,6 +348,21 @@ PS4_API int32_t sceKernelSleep(uint32_t seconds);
 /// The time-stamp counter (see sceKernelGetTscFrequency).
 PS4_API uint64_t sceKernelReadTsc();
 
+/// The 16-byte zone record the time conversions fill. The C library reads its second half
+/// (DST state and offset); the layout is not documented, so it is kept opaque.
+struct KernelTimezoneInfo {
+    uint8_t bytes[16];
+};
+/// Local time <-> UTC. A relinked title's console clock is in UTC: no zone offset and no
+/// daylight saving (time zones are not modelled), so local time equals UTC, *tz is all zeros
+/// and *dst_sec (seconds of DST in effect) is 0. tz and dst_sec may be nullptr; a null result
+/// pointer is EINVAL.
+PS4_API int32_t sceKernelConvertUtcToLocaltime(int64_t utc, int64_t* local, KernelTimezoneInfo* tz,
+                                               int32_t* dst_sec);
+/// `is_dst` is the caller's struct tm daylight-saving hint (ignored: there is no DST).
+PS4_API int32_t sceKernelConvertLocaltimeToUtc(int64_t local, int32_t is_dst, int64_t* utc,
+                                               KernelTimezoneInfo* tz, int32_t* dst_sec);
+
 // ---- Memory (src/memory.cpp) ----
 /// Size of the direct-memory pool (SCE_KERNEL_MAIN_DMEM_SIZE).
 inline constexpr uint64_t kDirectMemorySize = 0x180000000ull;

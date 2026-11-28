@@ -1026,6 +1026,33 @@ TEST_CASE(_write_and__read_set_errno_and_reach_the_std_streams) {
     }
 }
 
+TEST_CASE(sceKernelConvertUtcToLocaltime_and_back_in_utc) {
+    kernel::KernelTimezoneInfo tz;
+    std::memset(&tz, 0xAB, sizeof tz);
+    int64_t local = 0;
+    int32_t dst = -1;
+    CHECK_EQ(kernel::sceKernelConvertUtcToLocaltime(1700000000, &local, &tz, &dst), PS4_OK);
+    CHECK_EQ(local, int64_t{1700000000});
+    CHECK_EQ(dst, 0);
+    for (uint8_t b : tz.bytes) CHECK_EQ(b, uint8_t{0});  // no offset, no DST
+    int64_t utc = 0;
+    std::memset(&tz, 0xAB, sizeof tz);
+    dst = -1;
+    CHECK_EQ(kernel::sceKernelConvertLocaltimeToUtc(local, 1, &utc, &tz, &dst), PS4_OK);
+    CHECK_EQ(utc, int64_t{1700000000});
+    CHECK_EQ(dst, 0);
+    for (uint8_t b : tz.bytes) CHECK_EQ(b, uint8_t{0});
+    CHECK_EQ(kernel::sceKernelConvertUtcToLocaltime(5, &local, nullptr, nullptr), PS4_OK);  // optional outputs
+    CHECK_EQ(local, int64_t{5});
+    const int32_t einval = static_cast<int32_t>(kernel::kSceKernelErrorBase | kernel::kEINVAL);
+    CHECK_EQ(kernel::sceKernelConvertUtcToLocaltime(5, nullptr, &tz, &dst), einval);
+    CHECK_EQ(kernel::sceKernelConvertLocaltimeToUtc(5, 0, nullptr, &tz, &dst), einval);
+    for (const char* n : {"sceKernelConvertUtcToLocaltime", "sceKernelConvertLocaltimeToUtc"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(clock_gettime_gettimeofday_and_sleeping) {
     kernel::KernelTimespec a{}, b{};
     CHECK_EQ(kernel::sceKernelClockGettime(kernel::kClockMonotonic, &a), PS4_OK);  // sceKernelClockGettime

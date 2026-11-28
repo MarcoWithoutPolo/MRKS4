@@ -502,12 +502,6 @@ PS4_REGISTER_STUB("fgIsQ10xYVA", "sceKernelChmod", sceKernelChmod);
 namespace { int64_t impl_sceKernelClearGameDirectMemory() { PS4_UNIMPLEMENTED("libkernel", "sceKernelClearGameDirectMemory", "EgJqC+9VmvM"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelClearGameDirectMemory() { return ::ps4::guest_call<&impl_sceKernelClearGameDirectMemory>("sceKernelClearGameDirectMemory"); }
 PS4_REGISTER_STUB("EgJqC+9VmvM", "sceKernelClearGameDirectMemory", sceKernelClearGameDirectMemory);
-namespace { int64_t impl_sceKernelConvertLocaltimeToUtc() { PS4_UNIMPLEMENTED("libkernel", "sceKernelConvertLocaltimeToUtc", "0NTHN1NKONI"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelConvertLocaltimeToUtc() { return ::ps4::guest_call<&impl_sceKernelConvertLocaltimeToUtc>("sceKernelConvertLocaltimeToUtc"); }
-PS4_REGISTER_STUB("0NTHN1NKONI", "sceKernelConvertLocaltimeToUtc", sceKernelConvertLocaltimeToUtc);
-namespace { int64_t impl_sceKernelConvertUtcToLocaltime() { PS4_UNIMPLEMENTED("libkernel", "sceKernelConvertUtcToLocaltime", "-o5uEDpN+oY"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelConvertUtcToLocaltime() { return ::ps4::guest_call<&impl_sceKernelConvertUtcToLocaltime>("sceKernelConvertUtcToLocaltime"); }
-PS4_REGISTER_STUB("-o5uEDpN+oY", "sceKernelConvertUtcToLocaltime", sceKernelConvertUtcToLocaltime);
 namespace { int64_t impl_sceKernelDebugRaiseException() { PS4_UNIMPLEMENTED("libkernel", "sceKernelDebugRaiseException", "OMDRKKAZ8I4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelDebugRaiseException() { return ::ps4::guest_call<&impl_sceKernelDebugRaiseException>("sceKernelDebugRaiseException"); }
 PS4_REGISTER_STUB("OMDRKKAZ8I4", "sceKernelDebugRaiseException", sceKernelDebugRaiseException);

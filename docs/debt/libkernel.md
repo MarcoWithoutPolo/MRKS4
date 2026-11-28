@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 144/459 -->
+<!-- progress: 146/459 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -209,8 +209,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelClockGetres` `wRYVA5Zolso`
 - [x] `sceKernelClockGettime` `QBi7HCK03hw`
 - [x] `sceKernelClose` `UK2Tl2DWUns`
-- [ ] `sceKernelConvertLocaltimeToUtc` `0NTHN1NKONI` — claimed: gow-libs-14c234
-- [ ] `sceKernelConvertUtcToLocaltime` `-o5uEDpN+oY` — claimed: gow-libs-14c234
+- [x] `sceKernelConvertLocaltimeToUtc` `0NTHN1NKONI`
+- [x] `sceKernelConvertUtcToLocaltime` `-o5uEDpN+oY`
 - [x] `sceKernelCreateEqueue` `D0OdFMjp46I`
 - [x] `sceKernelCreateEventFlag` `BpFoboUJoZU`
 - [x] `sceKernelCreateSema` `188x57JYp0g`
