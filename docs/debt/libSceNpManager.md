@@ -27,7 +27,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpGetGamePresenceStatus` `IPb1hd1wAGc`
 - [ ] `sceNpGetGamePresenceStatusA` `oPO9U42YpgI`
 - [ ] `sceNpGetNpId` `p-o74CnoNzY`
-- [ ] `sceNpGetOnlineId` `XDncXQIJUSk`
+- [ ] `sceNpGetOnlineId` `XDncXQIJUSk` — claimed: gow-libs-14c234
 - [ ] `sceNpGetParentalControlInfo` `ilwLM4zOmu4`
 - [x] `sceNpGetState` `eQH7nWPcAgc`
 - [ ] `sceNpGetUserIdByAccountId` `VgYczPGB5ss`
