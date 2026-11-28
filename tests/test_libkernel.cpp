@@ -670,6 +670,59 @@ TEST_CASE(sceKernelReserveVirtualRange_holds_space_for_fixed_mappings) {
     CHECK(e != nullptr && e->implemented);
 }
 
+TEST_CASE(flexible_memory_commits_in_place_inside_a_reservation) {
+    // God of War's guard-paged block: reserve 0x24000, name it, map 0x1C000 of flexible memory
+    // at +0x4000 (16 KiB aligned, not 64 KiB), leaving guard pages on both sides.
+    void* r = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, 0x24000, 0, 0x4000), PS4_OK);
+    char* base = static_cast<char*>(r);
+    CHECK_EQ(kernel::sceKernelSetVirtualRangeName(base, 0x4000, "guard"), PS4_OK);
+    void* fm = base + 0x4000;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&fm, 0x1C000, kRW, kernel::kMapFlagFixed, "stack"), PS4_OK);
+    CHECK(fm == base + 0x4000);
+    static_cast<volatile char*>(fm)[0] = 1;
+    static_cast<volatile char*>(fm)[0x1C000 - 1] = 2;
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x4000 && info.end == base + 0x20000);
+    CHECK(info.is_flexible && info.is_committed);
+    CHECK_EQ(std::string(info.name), std::string("stack"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 0, &info, sizeof info), PS4_OK);  // the leading guard
+    CHECK(info.start == base && info.end == base + 0x4000 && !info.is_committed);
+    CHECK_EQ(std::string(info.name), std::string("guard"));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x20000, 0, &info, sizeof info), PS4_OK);  // the trailing one
+    CHECK(info.start == base + 0x20000 && !info.is_committed);
+    // mprotect works at page granularity inside it.
+    CHECK_EQ(kernel::sceKernelMprotect(base + 0x4000, 0x4000, kernel::kProtCpuRead), PS4_OK);
+    // Direct memory cannot be carved out of a region that already holds committed memory.
+    void* dm = base;
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x10000, 0x10000, 0, &phys), PS4_OK);
+    void* r2 = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r2, 0x40000, 0, 0), PS4_OK);
+    void* f2 = static_cast<char*>(r2) + 0x4000;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&f2, 0x4000, kRW, kernel::kMapFlagFixed, nullptr), PS4_OK);
+    dm = static_cast<char*>(r2) + 0x20000;
+    CHECK_THROWS_WITH(kernel::sceKernelMapDirectMemory(&dm, 0x10000, kRW, kernel::kMapFlagFixed, phys, 0),
+                      "already holds flexible memory");
+    // One munmap over all pieces releases the block; the host space is free again.
+    CHECK_EQ(kernel::sceKernelMunmap(base, 0x24000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(fm, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    void* again = base;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&again, 0x24000, kernel::kMapFlagFixed, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(again, 0x24000), PS4_OK);
+    // Unmapping the flexible piece alone frees it; the reserved rest is released with the last piece.
+    CHECK_EQ(kernel::sceKernelMunmap(f2, 0x4000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(f2, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    CHECK_EQ(kernel::sceKernelMunmap(r2, 0x4000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(static_cast<char*>(r2) + 0x8000, 0x38000), PS4_OK);
+    void* again2 = r2;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&again2, 0x40000, kernel::kMapFlagFixed, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(again2, 0x40000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x10000), PS4_OK);
+}
+
 TEST_CASE(sceKernelReserveVirtualRange_takes_a_free_hint) {
     // Two free spots, the lower first; with both free again, a hint at the upper one must win
     // over the first fit. (Fixed hints such as God of War's 0x1000000000 are not tested: host

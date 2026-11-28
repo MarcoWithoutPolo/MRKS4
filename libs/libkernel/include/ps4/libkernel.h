@@ -432,6 +432,8 @@ PS4_API int32_t sceKernelReleaseDirectMemory(int64_t start, size_t length);
 /// fails loudly (its PS4 error code is not documented) and nothing is released.
 PS4_API int32_t sceKernelCheckedReleaseDirectMemory(int64_t start, size_t length);
 /// Private anonymous memory (the C library's heap). The name is kept for sceKernelVirtualQuery.
+/// A fixed mapping inside a reserved range is committed in place at 16 KiB granularity; other
+/// fixed mappings must be 64 KiB aligned (host granularity).
 PS4_API int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection,
                                                 int32_t flags, const char* name);
 /// Reserves `length` bytes of address space with nothing behind them (inaccessible), for the
@@ -463,7 +465,8 @@ PS4_API int32_t sceKernelGetPrtAperture(int32_t index, void** address, size_t* s
 /// `info_size` bytes of the 72-byte record.
 PS4_API int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtualQueryInfo* info,
                                       size_t info_size);
-/// Unmaps a whole mapping made by the functions above (nothing mapped there: success).
+/// Unmaps every mapping or reserved piece inside [address, address+length); each one it touches
+/// must lie inside the range (part of one fails loudly). Nothing mapped there: success.
 PS4_API int32_t sceKernelMunmap(void* address, size_t length);
 PS4_API int32_t sceKernelMprotect(const void* address, size_t length, int32_t protection);
 /// Protection range containing `address`: *start = first byte, *end = last byte.

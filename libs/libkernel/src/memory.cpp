@@ -10,9 +10,15 @@
 //    reused by the next allocation of that range).
 //  * Flexible memory is private, anonymous memory (malloc arenas and the like).
 //  * A reserved range (sceKernelReserveVirtualRange) holds address space with nothing behind
-//    it, on the host as well (reserved, inaccessible), so neither our allocator nor the host's
-//    lands there. A fixed direct or flexible mapping inside one carves its hole out: the host
-//    reservation is released and the pieces on either side are reserved again.
+//    it, on the host as well (one reserved, inaccessible host region), so neither our
+//    allocator nor the host's lands there. Fixed mappings inside it:
+//      - flexible memory is committed in place, at PS4 page granularity (16 KiB, which titles
+//        use for guard pages); unmapping it decommits it;
+//      - direct memory (a view of the shared section) cannot go into a reserved host region,
+//        so the region is released and the parts on either side are reserved again; that needs
+//        64 KiB alignment and a region with nothing committed in it yet.
+//    sceKernelMunmap may cover several adjacent pieces at once. A host region is released when
+//    no piece of it is left (until then unmapped pieces stay reserved on the host, unused).
 //  * Guest code runs natively, so a guest address is a host address. Mappings go into
 //    [kArenaBase, kArenaEnd) (below 1 TiB, so GPU addresses fit in 40 bits) unless the title
 //    asks for a fixed address.
@@ -133,6 +139,14 @@ bool host_reserve(uint64_t len, uint64_t at) {
     return VirtualAlloc(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_RESERVE, PAGE_NOACCESS) != nullptr;
 }
 void host_release(uint64_t at, uint64_t) { VirtualFree(reinterpret_cast<void*>(at), 0, MEM_RELEASE); }
+/// Backs [at, at+len) of a reserved region with read/write memory (page granular).
+bool host_commit(uint64_t at, uint64_t len) {
+    return VirtualAlloc(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_COMMIT, PAGE_READWRITE) != nullptr;
+}
+/// Returns committed pages of a reserved region to the reserved state.
+void host_decommit(uint64_t at, uint64_t len) {
+    VirtualFree(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_DECOMMIT);
+}
 
 void host_set_protect(uint64_t at, uint64_t len, int32_t prot, bool executable_ok) {
     DWORD old = 0;
@@ -193,6 +207,13 @@ bool host_reserve(uint64_t len, uint64_t at) {
     return p != MAP_FAILED;
 }
 void host_release(uint64_t at, uint64_t len) { munmap(reinterpret_cast<void*>(at), len); }
+bool host_commit(uint64_t at, uint64_t len) {
+    void* p = mmap(reinterpret_cast<void*>(at), len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    return p != MAP_FAILED;
+}
+void host_decommit(uint64_t at, uint64_t len) {
+    mmap(reinterpret_cast<void*>(at), len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+}
 
 void host_set_protect(uint64_t at, uint64_t len, int32_t prot, bool executable_ok) {
     if (mprotect(reinterpret_cast<void*>(at), len, host_protect(prot, executable_ok)) != 0) {
@@ -216,6 +237,11 @@ struct Mapping {
     Kind kind = Kind::Direct;
     uint64_t phys = 0;  // Direct: physical offset of the first byte
     std::string name;   // from sceKernelMapNamed*Memory
+    // Reserved pieces and flexible memory committed inside a reservation belong to one host
+    // region [host_base, host_base + host_len); other mappings are their own region.
+    bool in_reserve = false;  // Flexible: committed inside a reserved host region
+    uint64_t host_base = 0;
+    uint64_t host_len = 0;
     std::map<uint64_t, std::pair<uint64_t, int32_t>> prot;  // start -> (end, prot)
 };
 
@@ -286,35 +312,88 @@ void record(State& s, uint64_t addr, uint64_t len, Kind kind, uint64_t phys, int
     m.kind = kind;
     m.phys = phys;
     m.prot[addr] = {addr + len, prot};
+    m.host_base = addr;
+    m.host_len = len;
     s.mappings[addr] = std::move(m);
+}
+
+/// A piece of a reserved host region (Reserved, or flexible memory committed inside it).
+void record_piece(State& s, uint64_t addr, uint64_t len, Kind kind, int32_t prot, const Mapping& region,
+                  const std::string& name) {
+    record(s, addr, len, kind, 0, prot);
+    Mapping& m = s.mappings[addr];
+    m.in_reserve = kind == Kind::Flexible;
+    m.host_base = region.host_base;
+    m.host_len = region.host_len;
+    m.name = name;
+}
+
+/// The reserved piece that contains all of [at, at+len), or end().
+std::map<uint64_t, Mapping>::iterator reserved_piece(State& s, uint64_t at, uint64_t len) {
+    auto it = mapping_at(s, at);
+    if (it == s.mappings.end() || it->second.kind != Kind::Reserved || at + len > it->first + it->second.length) {
+        return s.mappings.end();
+    }
+    return it;
 }
 
 void unmap_whole(State& s, std::map<uint64_t, Mapping>::iterator it) {
     if (it->second.kind == Kind::Direct) PhysicalPool::unmap(it->first, it->second.length);
-    else if (it->second.kind == Kind::Reserved) host_release(it->first, it->second.length);
     else host_unmap_private(it->first, it->second.length);
     s.mappings.erase(it);
 }
 
-/// If [at, at+len) lies inside one reserved range, releases that part of it (the host
-/// address space becomes free for the caller to map) and returns true.
+/// For a direct-memory view: if [at, at+len) (64 KiB aligned) lies inside one reserved piece,
+/// releases its host region, reserves the parts on either side of the hole again and returns
+/// true (the hole is then free host address space).
 bool carve_reservation(State& s, uint64_t at, uint64_t len) {
-    auto it = mapping_at(s, at);
-    if (it == s.mappings.end() || it->second.kind != Kind::Reserved) return false;
-    const uint64_t start = it->first, end = it->first + it->second.length;
-    if (at + len > end) return false;
-    const std::string name = it->second.name;
-    host_release(start, end - start);
+    auto it = reserved_piece(s, at, len);
+    if (it == s.mappings.end()) return false;
+    const uint64_t base = it->second.host_base, region_end = base + it->second.host_len;
+    for (auto e = s.mappings.lower_bound(base); e != s.mappings.end() && e->first < region_end; ++e) {
+        if (e->second.kind != Kind::Reserved) {
+            throw std::runtime_error("direct memory at " + hex(at) + " inside a reserved range that already holds "
+                                     "flexible memory at " + hex(e->first) + " is not supported yet");
+        }
+    }
+    const Mapping piece = it->second;
+    const uint64_t pstart = it->first, pend = it->first + piece.length;
+    host_release(base, region_end - base);
     s.mappings.erase(it);
-    for (auto [a, b] : {std::pair{start, at}, std::pair{at + len, end}}) {
+    if (pstart < at) record_piece(s, pstart, at - pstart, Kind::Reserved, 0, piece, piece.name);
+    if (at + len < pend) record_piece(s, at + len, pend - at - len, Kind::Reserved, 0, piece, piece.name);
+    for (auto [a, b] : {std::pair{base, at}, std::pair{at + len, region_end}}) {
         if (a == b) continue;
         if (!host_reserve(b - a, a)) {
             throw std::runtime_error("reserved range: the host took " + hex(a) + ".." + hex(b) +
                                      " while a mapping was carved out of it");
         }
-        record(s, a, b - a, Kind::Reserved, 0, 0);
-        s.mappings[a].name = name;
+        for (auto e = s.mappings.lower_bound(a); e != s.mappings.end() && e->first < b; ++e) {
+            e->second.host_base = a;
+            e->second.host_len = b - a;
+        }
     }
+    return true;
+}
+
+/// For flexible memory: if [at, at+len) (page aligned) lies inside one reserved piece, commits
+/// it in place and returns true.
+bool commit_in_reservation(State& s, uint64_t at, uint64_t len, int32_t protection) {
+    auto it = reserved_piece(s, at, len);
+    if (it == s.mappings.end()) return false;
+    if (!host_commit(at, len)) throw std::runtime_error("cannot commit flexible memory at " + hex(at));
+    try {
+        host_set_protect(at, len, protection, true);
+    } catch (...) {
+        host_decommit(at, len);
+        throw;
+    }
+    const Mapping piece = it->second;
+    const uint64_t pstart = it->first, pend = it->first + piece.length;
+    s.mappings.erase(it);
+    if (pstart < at) record_piece(s, pstart, at - pstart, Kind::Reserved, 0, piece, piece.name);
+    record_piece(s, at, len, Kind::Flexible, protection, piece, "");
+    if (at + len < pend) record_piece(s, at + len, pend - at - len, Kind::Reserved, 0, piece, piece.name);
     return true;
 }
 
@@ -496,9 +575,13 @@ int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t p
     State& s = state();
     const std::lock_guard<std::mutex> guard(s.lock);
     uint64_t at = reinterpret_cast<uint64_t>(*address);
+    if ((flags & kMapFlagFixed) && at % kPage == 0 && commit_in_reservation(s, at, align_up(length, kPage), protection)) {
+        if (name != nullptr) s.mappings[at].name.assign(name, strnlen(name, 31));
+        return PS4_OK;  // *address already holds `at`
+    }
     if (flags & kMapFlagFixed) {
         uint64_t next = 0;
-        if (at % kHostGranule != 0 || (overlaps_mapping(s, at, len, &next) && !carve_reservation(s, at, len))) {
+        if (at % kHostGranule != 0 || overlaps_mapping(s, at, len, &next)) {
             if (flags & kMapFlagNoOverwrite) return sce(kENOMEM);
             throw std::runtime_error("sceKernelMapNamedFlexibleMemory: fixed mapping at " + hex(at) +
                                      " is not supported (unaligned or replacing)");
@@ -668,19 +751,39 @@ int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtu
 int32_t sceKernelMunmap(void* address, size_t length) {
     const uint64_t at = reinterpret_cast<uint64_t>(address);
     if (length == 0 || at % kPage != 0) return sce(kEINVAL);
+    const uint64_t end = at + align_up(length, kPage);
+    const uint64_t slack = align_up(end, kHostGranule);  // host-granular mappings round up to here
     State& s = state();
     const std::lock_guard<std::mutex> guard(s.lock);
-    auto it = s.mappings.find(at);
-    if (it == s.mappings.end()) {
-        if (mapping_at(s, at) == s.mappings.end()) return PS4_OK;  // POSIX: nothing mapped there
-        throw std::runtime_error("sceKernelMunmap: unmapping part of the mapping at " + hex(mapping_at(s, at)->first) +
-                                 " is not supported yet");
+    // Every mapping the range touches must lie inside it (nothing mapped there: POSIX success).
+    std::vector<uint64_t> hit;
+    auto it = mapping_at(s, at);
+    if (it == s.mappings.end()) it = s.mappings.lower_bound(at);
+    for (; it != s.mappings.end() && it->first < end; ++it) {
+        if (it->first < at || it->first + it->second.length > slack) {
+            throw std::runtime_error("sceKernelMunmap: unmapping " + hex(at) + ".." + hex(end) +
+                                     " covers only part of the mapping at " + hex(it->first) + " (" +
+                                     hex(it->second.length) + " bytes; not supported yet)");
+        }
+        hit.push_back(it->first);
     }
-    if (align_up(length, kHostGranule) != it->second.length) {
-        throw std::runtime_error("sceKernelMunmap: unmapping " + hex(length) + " of the " + hex(it->second.length) +
-                                 "-byte mapping at " + hex(at) + " is not supported yet");
+    std::map<uint64_t, uint64_t> regions;  // host regions that lost pieces: base -> length
+    for (uint64_t a : hit) {
+        auto e = s.mappings.find(a);
+        Mapping& m = e->second;
+        if (m.kind != Kind::Reserved && !m.in_reserve) {
+            unmap_whole(s, e);
+            continue;
+        }
+        if (m.in_reserve) host_decommit(a, m.length);
+        regions[m.host_base] = m.host_len;
+        s.mappings.erase(e);
     }
-    unmap_whole(s, it);
+    for (auto [base, len] : regions) {
+        auto e = s.mappings.lower_bound(base);
+        const bool empty = e == s.mappings.end() || e->first >= base + len;
+        if (empty) host_release(base, len);  // the last piece is gone
+    }
     return PS4_OK;
 }
 
