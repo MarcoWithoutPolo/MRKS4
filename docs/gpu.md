@@ -375,9 +375,10 @@ First version:
   Shaders' writes to guest memory are now the largest GPU cost: an experiment binding every
   written buffer to video-memory scratch (wrong pictures, timing only) cut dispatch time from
   2.65 s to 0.29 s per 5 s and GPU time by about half. They land in two allocations (the
-  title's 4.4 GiB direct-memory mapping and a 512 MiB one), so keeping GPU-written memory in
-  video memory needs a sparse shadow (64 KiB pages bound as the GPU first writes them) and
-  CPU accesses to GPU-owned pages caught and copied back - not built yet.
+  title's 4.4 GiB direct-memory mapping and a 512 MiB one). With those writes kept in video
+  memory (GPU-written shadows, below) GPU time is 2.8 s per 5 s (was 3.8; dispatches 1.76 s,
+  was 2.54 s - the largest skinning shader's 0.66 s is gone), but the frame rate stays at
+  about 21 fps: recording (3.3 s per 5 s) is the limit now.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures
@@ -447,6 +448,23 @@ First version:
   re-copied about 1 GB/s and cost the CPU as much as they saved the GPU.)
   Upload rings (constants) are in host-writable video memory when the device has at least
   1 GiB of it (resizable BAR; `PS4RL_RING_IN_HOST=1` keeps them in host memory).
+- **GPU-written shadows** (on; `PS4RL_GPU_SHADOWS=0` writes guest memory in place): shaders'
+  writes to imported guest memory go to a video-memory shadow of the 1 GiB window around them
+  (host-visible device memory, resizable BAR; up to 40% of that heap, `PS4RL_SHADOW_MB`). Each
+  64 KiB page is Host (guest memory current), Both (the shadow holds a copy) or Gpu (only the
+  shadow is current). A written binding hands its pages to the GPU: libkernel's guest watch
+  owns them (`guest_watch::own`: no access for the CPU), Host pages are copied into the shadow
+  first (the shader may write only part), and reads bind the shadow while any page of the range
+  is Gpu. The first CPU access to an owned page faults; the watch asks the renderer
+  (`Renderer::fetch_owned`), which waits for the GPU work that wrote it and copies the page back
+  from the mapped shadow (a fetch in the middle of recording a draw takes a snapshot and copies
+  the page back on the GPU before the next command-processor write). Command-processor writes
+  reach the shadow too. Pages the watch will not own (hot units: the CPU writes them every
+  frame, or took them back 8 times) keep the write in guest memory as before, Gpu pages of the
+  range copied back first; ownability is settled before anything is copied in. Test title's
+  docks: about 30 such pages (48-byte counters); about 0.5 GB/s copied into shadows for the
+  first 90 s of a run (loading, the intro), about 20 MB/s after; no visible difference in frames over 110 s
+  and a camera turn.
 - **Compute**: dispatches (direct and indirect, every queue) run as Vulkan compute pipelines.
   The translator maps COMPUTE_PGM_RSRC2's group ids, TG_SIZE and thread ids to WorkgroupId /
   LocalInvocationId, LDS to Workgroup memory (LDS_SIZE x 128 dwords), S_BARRIER to a workgroup

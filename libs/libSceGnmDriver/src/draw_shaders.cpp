@@ -5,6 +5,7 @@
 // (16 each); SPI_PS_INPUT_CNTL_0..31 0xA191.. (OFFSET [5:0] - the vertex output, or with bit 5
 // none: the constant DEFAULT_VAL [9:8] names; FLAT_SHADE bit 10).
 
+#include "ps4/guest_watch.h"
 #include "draw_shaders.hpp"
 #include "renderer.hpp"
 
@@ -267,8 +268,13 @@ bool guest_readable(uint64_t address, uint64_t bytes) {
     // (Regions of one allocation differ in protection where the guest watch made units
     // read-only; the next few readable regions are taken in too (up to 64 MiB on), so one entry
     // covers more than one unit.)
+    // (Pages the guest watch keeps inaccessible for the GPU's shadows are readable: a read
+    // fetches them.)
     auto readable = [](const MEMORY_BASIC_INFORMATION& m) {
-        return m.State == MEM_COMMIT && (m.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0;
+        if (m.State != MEM_COMMIT || (m.Protect & PAGE_GUARD) != 0) return false;
+        if ((m.Protect & PAGE_NOACCESS) == 0) return true;
+        const auto at = reinterpret_cast<uint64_t>(m.BaseAddress);
+        return ps4::libkernel::guest_watch::owned_since(at, at + m.RegionSize, ~uint64_t{0});
     };
     uint64_t at = address, first = 0, last = 0;
     while (at < end) {

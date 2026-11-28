@@ -1833,6 +1833,9 @@ TEST_CASE(guest_watch_records_cpu_writes_to_watched_memory) {
         bytes[0x20000] = static_cast<std::uint8_t>(i);
     }
     CHECK(!watched);
+    const uint64_t refused_hot = gw::stats().refused_hot;
+    CHECK(!gw::watch(a + 0x20000, a + 0x20010, &g3));
+    CHECK_EQ(gw::stats().refused_hot, refused_hot + 1);  // (the reason is counted)
     // Unmapping forgets: the range counts as written.
     uint64_t g4 = 0;
     CHECK(gw::watch(a + 0x30000, a + 0x30010, &g4));
@@ -1849,7 +1852,9 @@ TEST_CASE(guest_watch_records_cpu_writes_to_watched_memory) {
     const auto d1 = static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(v1));
     CHECK(gw::watch(d1, d1 + 0x100, &g));
     CHECK_EQ(kernel::sceKernelMapDirectMemory(&v2, 0x20000, kRW, 0, phys, 0), PS4_OK);
+    const uint64_t refused_view = gw::stats().refused_view;
     CHECK(!gw::watch(d1 + 0x10000, d1 + 0x10100, &g));
+    CHECK_EQ(gw::stats().refused_view, refused_view + 1);
     CHECK(gw::stats().faults >= 3);
     CHECK(gw::stats().refused >= 2);
     CHECK_EQ(kernel::sceKernelMunmap(v1, 0x20000), PS4_OK);
@@ -1857,6 +1862,62 @@ TEST_CASE(guest_watch_records_cpu_writes_to_watched_memory) {
 #else
     CHECK(!gw::watch(a, a + 0x100, &g));  // nothing can be watched here yet
     CHECK(gw::written_since(a, a + 0x100, g));
+    CHECK_EQ(kernel::sceKernelMunmap(p, 0x40000), PS4_OK);
+#endif
+}
+
+namespace {
+int g_fetches = 0;
+bool fill_with_0xab(uint64_t begin, uint64_t end, void* out) {
+    ++g_fetches;
+    std::memset(out, 0xAB, end - begin);
+    return true;
+}
+}  // namespace
+
+TEST_CASE(guest_watch_gives_owned_memory_back_on_cpu_access) {
+    namespace gw = ps4::libkernel::guest_watch;
+    void* p = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&p, 0x40000, kRW, 0, "owned"), PS4_OK);
+    auto* bytes = static_cast<volatile std::uint8_t*>(p);
+    const auto a = static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(p));
+    uint64_t g = 0;
+#if defined(_WIN32)
+    gw::set_owner(&fill_with_0xab);  // set_owner
+    bytes[0x10] = 1;
+    CHECK(gw::own(a, a + 0x100, &g));  // own
+    CHECK(gw::owned_since(a, a + 0x100, g));  // owned_since
+    // A read fetches the owner's bytes (the whole unit), then reads them.
+    CHECK_EQ(bytes[0x10], std::uint8_t{0xAB});
+    CHECK_EQ(bytes[0xFFFF], std::uint8_t{0xAB});
+    CHECK_EQ(g_fetches, 1);
+    CHECK(!gw::owned_since(a, a + 0x100, g));
+    // A write to an owned unit fetches first, then writes.
+    CHECK(gw::own(a + 0x10000, a + 0x10100, &g));
+    bytes[0x10001] = 5;
+    CHECK_EQ(bytes[0x10000], std::uint8_t{0xAB});
+    CHECK_EQ(bytes[0x10001], std::uint8_t{5});
+    CHECK_EQ(g_fetches, 2);
+    // A file read into an owned unit fetches it before the OS writes part of it.
+    {
+        TempTree tree;
+        CHECK(gw::own(a + 0x20000, a + 0x20100, &g));
+        const int32_t fd = kernel::sceKernelOpen("/app0/a.txt", kernel::kOpenReadOnly, 0);
+        CHECK_EQ(kernel::sceKernelRead(fd, reinterpret_cast<void*>(a + 0x20000), 5), int64_t{5});
+        CHECK_EQ(bytes[0x20000], std::uint8_t{'h'});
+        CHECK_EQ(bytes[0x20005], std::uint8_t{0xAB});
+        CHECK_EQ(g_fetches, 3);
+        kernel::sceKernelClose(fd);
+    }
+    // Unmapping forgets owned units without fetching them.
+    CHECK(gw::own(a + 0x30000, a + 0x30100, &g));
+    CHECK_EQ(kernel::sceKernelMunmap(p, 0x40000), PS4_OK);
+    CHECK(!gw::owned_since(a + 0x30000, a + 0x30100, g));
+    CHECK_EQ(g_fetches, 3);
+    CHECK(gw::stats().fetched >= 3);
+    gw::set_owner(nullptr);
+#else
+    CHECK(!gw::own(a, a + 0x100, &g));
     CHECK_EQ(kernel::sceKernelMunmap(p, 0x40000), PS4_OK);
 #endif
 }

@@ -58,6 +58,12 @@ struct RendererStats {
     uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
     uint64_t resident_hits = 0;     // bindings served by a video-memory copy made before
     uint64_t targets_parked = 0;    // targets set aside when their memory took another shape
+    uint64_t shadows = 0;           // windows of GPU-written guest memory shadowed in video memory
+    uint64_t shadow_bytes = 0;      // their size
+    uint64_t shadow_uploaded = 0;   // bytes copied guest memory -> shadow
+    uint64_t shadow_fetched = 0;    // owned pages the CPU touched (copied back)
+    uint64_t shadow_fetched_early = 0;  // of those, read mid-draw before the GPU wrote them
+    uint64_t shadow_unowned = 0;    // GPU-written pages guest memory could not be handed over for
     uint64_t resident_bytes = 0;    // video memory holding such copies now
     uint64_t submissions = 0;       // command buffers submitted (flushes)
     bool ring_in_vram = false;      // upload rings in device-local (host-writable) memory
@@ -114,6 +120,9 @@ public:
     bool write_after(uint64_t address, const uint32_t* words, uint32_t count);
     bool fill_after(uint64_t address, uint32_t value, uint64_t bytes);
     bool copy_after(uint64_t dst, uint64_t src, uint64_t bytes);
+    /// libkernel's guest watch fetching a GPU-owned page (see the renderer's shadows): its
+    /// current bytes into `out`, once the GPU work that wrote it is done. On any thread.
+    static bool fetch_owned(uint64_t begin, uint64_t end, void* out);
     /// Submits what was recorded and runs `done` on the renderer's completion thread once the
     /// GPU has finished it (in submission order): an end-of-pipe interrupt is raised from there,
     /// so the command processor goes on recording instead of waiting.

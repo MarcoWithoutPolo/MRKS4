@@ -38,6 +38,22 @@ PS4_API bool written_since(uint64_t begin, uint64_t end, uint64_t generation);
 /// writable (call before the write; the host OS writing into guest memory).
 PS4_API void note_write(uint64_t begin, uint64_t end);
 
+/// GPU-owned memory: the GPU library keeps the current bytes of some units in video memory.
+/// `fetch` writes a unit's kUnit current bytes to `out` (waiting for the GPU as needed); false
+/// if it holds nothing newer there (guest memory is then left as it is). Called on the thread
+/// whose access faulted, without the watch's lock.
+using Fetch = bool (*)(uint64_t begin, uint64_t end, void* out);
+PS4_API void set_owner(Fetch fetch);
+
+/// Hands [begin, end)'s units to the owner: they are made inaccessible, and the first CPU
+/// access to one (read or write; a note_write too) fetches its bytes from the owner into guest
+/// memory, after which it is ordinary writable memory again. `*generation` is for
+/// owned_since. False if the range cannot be owned (as for watch, or no owner is set).
+PS4_API bool own(uint64_t begin, uint64_t end, uint64_t* generation);
+
+/// Whether all of [begin, end) is still owned and nothing touched it since `generation`.
+PS4_API bool owned_since(uint64_t begin, uint64_t end, uint64_t generation);
+
 /// The current generation, without taking the watch's lock: when it equals a range's
 /// generation from watch (or a later check), nothing at all was recorded since, so the range is
 /// unchanged if it was clean then (a cheap first check before written_since).
@@ -52,7 +68,11 @@ struct Stats {
     uint64_t noted = 0;    // note_write calls that touched watched units
     uint64_t watched = 0;  // units watched now
     uint64_t hot = 0;      // units given up on
-    uint64_t refused = 0;  // watch calls refused
+    uint64_t refused = 0;  // watch and own calls refused: of them
+    uint64_t refused_view = 0;  // not guest memory seen only at that address, or not CPU-writable
+    uint64_t refused_hot = 0;   // a hot unit (or one being fetched) in the range
+    uint64_t owned = 0;    // units owned now
+    uint64_t fetched = 0;  // owned units given back on a CPU access
 };
 PS4_API Stats stats();
 

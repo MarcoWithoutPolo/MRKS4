@@ -1081,7 +1081,16 @@ struct Renderer::Impl {
     void flush() {
         if (!recording) return;
         end_pass();
+        flush_writebacks();
         end_run();
+        if (!shadows.empty()) {
+            // Shader writes to shadows visible to the host once the submission's fence signals
+            // (fetch_owned reads them through the mapping).
+            VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+            mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        }
         vk::check(d.vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
         VkCommandBuffer cmds[2];
         uint32_t n = 0;
@@ -1096,7 +1105,7 @@ struct Renderer::Impl {
             cache_regions.clear();
             VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+            mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;  // (shaders write shadows)
             d.vkCmdPipelineBarrier(slots[current].prologue, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0,
                                    nullptr, 0, nullptr);
             vk::check(d.vkEndCommandBuffer(slots[current].prologue), "vkEndCommandBuffer");
@@ -1492,6 +1501,7 @@ struct Renderer::Impl {
         if (indirect != 0) {
             uint64_t n = 12;
             args = guest_span(indirect, &n);
+            if (Span sh; args.buffer != ring && shadow_span(indirect, 12, false, &sh)) args = sh;
             if (n < 12) throw std::runtime_error("indirect dispatch arguments past mapped memory");
             access_buffer(indirect, 12, false);
         }
@@ -1897,6 +1907,320 @@ struct Renderer::Impl {
         return true;
     }
 
+    // ---- video-memory shadows of guest memory the GPU writes ----
+    // Shaders writing guest memory wrote it over the bus, and later passes read it back the
+    // same way (the test title's skinning: half the GPU time). A window of an imported
+    // allocation that a shader writes gets a shadow in video memory the host can map
+    // (resizable BAR), and every GPU access in the window - shader buffers, index buffers,
+    // indirect arguments - goes to the shadow. Per 64 KiB page (libkernel's guest watch units):
+    //  * Host: guest memory holds the current bytes; the shadow's are unknown. Uploaded (guest
+    //    memory -> shadow) before a GPU access: in the submission's prologue, or inline when GPU
+    //    writes to guest memory in unfinished work precede it.
+    //  * Both: uploaded and watched; a CPU write (guest watch) sends it back to Host.
+    //  * Gpu: a shader wrote the shadow, which is current; guest memory is owned (inaccessible),
+    //    and the first CPU access fetches the page from the shadow (fetch_owned: waits for the
+    //    GPU work that wrote it) and sends it back to Host.
+    // Command-processor writes (labels, DMA) go to guest memory as before and to the shadow too
+    // where the page is not Host. PS4RL_GPU_SHADOWS=0 leaves writes in guest memory.
+    static constexpr uint64_t kShadowWindow = 1ull << 30;
+    static constexpr uint64_t kShadowPage = ps4::libkernel::guest_watch::kUnit;
+    enum class PageState : uint8_t { Host, Both, Gpu, Hot };
+    struct ShadowPage {
+        PageState state = PageState::Host;
+        uint64_t generation = 0;     // guest watch generation (Both: watched; Gpu: owned)
+        uint64_t write_epoch = 0;    // Gpu: last submission writing it
+        uint64_t uploaded_epoch = ~0ull;  // Host pages that cannot be watched: uploaded in this submission
+        bool hot = false;  // the guest watch would not own it (hot units stay hot): writes stay in place
+    };
+    struct Shadow {
+        uint64_t base = 0, end = 0;  // guest range, inside one import
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        uint8_t* mapped = nullptr;
+        VkBuffer source = VK_NULL_HANDLE;  // the import
+        VkDeviceSize source_offset = 0;    // of `base` in it
+        std::vector<ShadowPage> pages;
+        uint64_t checked = 0;  // guest watch generation all pages were last known valid at
+    };
+    std::map<uint64_t, Shadow> shadows;  // by base
+    bool shadows_on = false;
+    uint32_t shadow_type = 0;
+    VkDeviceSize shadow_budget = 0, shadow_bytes = 0;
+    std::set<uint64_t> shadow_refused;  // window bases that will not get one
+    // Hot pages, copied back to guest memory before the next command-processor write and at
+    // the end of the submission (flush_writebacks).
+    struct Writeback {
+        Shadow* shadow;
+        uint64_t offset, bytes;
+    };
+    std::vector<Writeback> writebacks;
+
+    // The shadow holding [address, address + bytes), made for a write if it has none yet.
+    Shadow* shadow_of(uint64_t address, uint64_t bytes, bool create) {
+        if (!shadows_on || bytes == 0) return nullptr;
+        auto it = shadows.upper_bound(address);
+        if (it != shadows.begin()) {
+            --it;
+            if (address >= it->second.base && address + bytes <= it->second.end) return &it->second;
+            if (address < it->second.end) return nullptr;  // straddles its end
+        }
+        if (!create) return nullptr;
+        auto imp = imports.upper_bound(address);
+        if (imp == imports.begin()) return nullptr;
+        --imp;
+        if (address < imp->first || address + bytes > imp->second.end) return nullptr;
+        const uint64_t aligned = address & ~(kShadowWindow - 1);
+        const uint64_t base = std::max<uint64_t>(imp->first, aligned), end = std::min<uint64_t>(imp->second.end, aligned + kShadowWindow);
+        if (address + bytes > end || base % kShadowPage != 0) return nullptr;
+        if (shadow_refused.count(base) != 0) return nullptr;
+        for (const auto& [b, sh] : shadows) {
+            if (b < end && base < sh.end) return nullptr;  // (an older window overlaps)
+        }
+        if (shadow_bytes + (end - base) > shadow_budget) {
+            shadow_refused.insert(base);
+            return nullptr;
+        }
+        Shadow sh;
+        sh.base = base;
+        sh.end = end;
+        sh.source = imp->second.buffer;
+        sh.source_offset = base - imp->first;
+        sh.pages.resize((end - base + kShadowPage - 1) / kShadowPage);
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = end - base;
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+                    VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        vk::check(d.vkCreateBuffer(d.device, &bci, nullptr, &sh.buffer), "vkCreateBuffer");
+        VkMemoryRequirements req;
+        d.vkGetBufferMemoryRequirements(d.device, sh.buffer, &req);
+        if ((req.memoryTypeBits & (1u << shadow_type)) == 0) {
+            d.vkDestroyBuffer(d.device, sh.buffer, nullptr);
+            shadow_refused.insert(base);
+            return nullptr;
+        }
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = shadow_type;
+        if (d.vkAllocateMemory(d.device, &mai, nullptr, &sh.memory) != VK_SUCCESS) {
+            d.vkDestroyBuffer(d.device, sh.buffer, nullptr);
+            shadow_refused.insert(base);
+            return nullptr;
+        }
+        vk::check(d.vkBindBufferMemory(d.device, sh.buffer, sh.memory, 0), "vkBindBufferMemory");
+        void* mapped = nullptr;
+        vk::check(d.vkMapMemory(d.device, sh.memory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory");
+        sh.mapped = static_cast<uint8_t*>(mapped);
+        shadow_bytes += end - base;
+        ++stats.shadows;
+        return &(shadows[base] = sh);
+    }
+
+    // Uploads page `p` of `sh` (guest memory -> shadow) before the work recorded from here on.
+    void upload_page(Shadow& sh, std::size_t p) {
+        const uint64_t at = sh.base + p * kShadowPage;
+        const uint64_t bytes = std::min<uint64_t>(kShadowPage, sh.end - at);
+        const VkBufferCopy region{sh.source_offset + p * kShadowPage, p * kShadowPage, bytes};
+        if (gpu_write_pending(at, bytes)) {
+            // GPU writes to guest memory recorded earlier: the copy follows them.
+            before_transfer();
+            d.vkCmdCopyBuffer(cmd, sh.source, sh.buffer, 1, &region);
+            after_transfer();
+        } else {
+            cache_regions[{sh.source, sh.buffer}].push_back(region);  // the submission's prologue
+        }
+        stats.shadow_uploaded += bytes;
+    }
+
+    // Makes the shadow's pages [p0, p1] current for a GPU access.
+    void shadow_current(Shadow& sh, std::size_t p0, std::size_t p1) {
+        namespace gw = ps4::libkernel::guest_watch;
+        const uint64_t now = gw::generation();
+        const bool unchanged = sh.checked == now;
+        for (std::size_t p = p0; p <= p1; ++p) {
+            ShadowPage& pg = sh.pages[p];
+            const uint64_t at = sh.base + p * kShadowPage, end = std::min<uint64_t>(at + kShadowPage, sh.end);
+            if (pg.state == PageState::Hot) continue;  // (until its write-back)
+            if (pg.state == PageState::Gpu) {
+                if (unchanged || gw::owned_since(at, end, pg.generation)) continue;
+                pg.state = PageState::Host;  // fetched by the CPU (or unmapped) since
+            } else if (pg.state == PageState::Both) {
+                if (unchanged || !gw::written_since(at, end, pg.generation)) continue;
+                pg.state = PageState::Host;  // the CPU wrote it
+            }
+            if (pg.uploaded_epoch == epoch) continue;  // (unwatchable, uploaded for this submission)
+            upload_page(sh, p);
+            uint64_t generation = 0;
+            if (gw::watch(at, end, &generation)) {
+                pg.state = PageState::Both;
+                pg.generation = generation;
+                pg.uploaded_epoch = ~0ull;
+            } else {
+                pg.uploaded_epoch = epoch;
+            }
+        }
+        // (Every page checked against `now`: later checks may skip the guest watch until
+        // something moves its generation.)
+        if (p0 == 0 && p1 + 1 == sh.pages.size()) sh.checked = now;
+    }
+
+    // A GPU access to [address, address + bytes) through its shadow: true and `*out` (the
+    // shadow, at the address's offset), or false - guest memory, in place, is current.
+    //  * Reads use the shadow only where a page in the range is Gpu or Hot (the shadow is newer).
+    //  * Writes hand the pages to the GPU: guest memory is owned (inaccessible to the CPU) until
+    //    the CPU touches it, so the shadow can be copied back whole then. A page that cannot be
+    //    owned (the CPU writes it again and again: a hot unit) keeps the write in guest memory,
+    //    in place, as without shadows - copying a written range back later would undo CPU
+    //    writes made meanwhile to bytes the shader did not write. Gpu pages in such a range go
+    //    back to guest memory first.
+    bool shadow_span(uint64_t address, uint64_t bytes, bool write, Span* out) {
+        namespace gw = ps4::libkernel::guest_watch;
+        Shadow* sh = shadow_of(address, bytes, write);
+        if (sh == nullptr) return false;
+        const std::size_t p0 = (address - sh->base) / kShadowPage, p1 = (address + bytes - 1 - sh->base) / kShadowPage;
+        if (!write) {
+            const uint64_t now = gw::generation();
+            bool newer = false;
+            for (std::size_t p = p0; p <= p1; ++p) {
+                ShadowPage& pg = sh->pages[p];
+                if (pg.state == PageState::Hot) {
+                    newer = true;
+                } else if (pg.state == PageState::Gpu) {
+                    const uint64_t at = sh->base + p * kShadowPage, end = std::min<uint64_t>(at + kShadowPage, sh->end);
+                    if (sh->checked == now || gw::owned_since(at, end, pg.generation)) {
+                        newer = true;
+                    } else {
+                        pg.state = PageState::Host;  // fetched by the CPU (or unmapped) since
+                    }
+                }
+            }
+            if (!newer) return false;
+            shadow_current(*sh, p0, p1);
+            *out = {sh->buffer, address - sh->base};
+            return true;
+        }
+        for (std::size_t p = p0; p <= p1; ++p) {
+            if (sh->pages[p].state == PageState::Hot) {
+                flush_writebacks();  // (a pending whole-page write-back goes before this write)
+                break;
+            }
+        }
+        // Pages known hot keep the write in place. Otherwise own the pages not owned yet, and
+        // only once all are, upload those that were Host (the shader may write only part).
+        bool owned = true;
+        for (std::size_t p = p0; p <= p1 && owned; ++p) owned = !sh->pages[p].hot;
+        const uint64_t now = gw::generation();
+        thread_local std::vector<std::pair<std::size_t, uint64_t>> taken;  // (page, generation) newly owned
+        taken.clear();
+        for (std::size_t p = p0; p <= p1 && owned; ++p) {
+            ShadowPage& pg = sh->pages[p];
+            const uint64_t at = sh->base + p * kShadowPage, end = std::min<uint64_t>(at + kShadowPage, sh->end);
+            if (pg.state == PageState::Gpu && (sh->checked == now || gw::owned_since(at, end, pg.generation))) continue;
+            if (pg.state == PageState::Gpu) pg.state = PageState::Host;  // fetched by the CPU since
+            if (pg.state == PageState::Both && gw::written_since(at, end, pg.generation)) pg.state = PageState::Host;
+            uint64_t generation = 0;
+            if (!gw::own(at, end, &generation)) {
+                pg.hot = true;
+                owned = false;
+                break;
+            }
+            taken.emplace_back(p, generation);
+        }
+        if (owned) {
+            for (const auto& [p, generation] : taken) {
+                ShadowPage& pg = sh->pages[p];
+                if (pg.state == PageState::Host) upload_page(*sh, p);
+                pg.state = PageState::Gpu;
+                pg.generation = generation;
+            }
+        }
+        sh->checked = 0;
+        if (!owned) {
+            // In place: Gpu pages of the range back to guest memory first (the GPU copies; the
+            // CPU cannot touch them meanwhile - they are owned, and fetching a Host page leaves
+            // guest memory as it is).
+            for (std::size_t p = p0; p <= p1; ++p) {
+                ShadowPage& pg = sh->pages[p];
+                if (pg.state == PageState::Both) pg.state = PageState::Host;  // (the GPU writes guest memory)
+                if (pg.state != PageState::Gpu) continue;
+                const uint64_t at = sh->base + p * kShadowPage;
+                const VkBufferCopy region{p * kShadowPage, sh->source_offset + p * kShadowPage, std::min<uint64_t>(kShadowPage, sh->end - at)};
+                before_transfer();
+                d.vkCmdCopyBuffer(cmd, sh->buffer, sh->source, 1, &region);
+                after_transfer();
+                pg.state = PageState::Host;
+            }
+            ++stats.shadow_unowned;
+            return false;
+        }
+        for (std::size_t p = p0; p <= p1; ++p) sh->pages[p].write_epoch = epoch;
+        *out = {sh->buffer, address - sh->base};
+        return true;
+    }
+
+    // Hot pages (read by the renderer mid-draw before the GPU wrote them, fetch_owned) back to
+    // guest memory whole (shadow -> guest memory, after the work before), and Host again.
+    void flush_writebacks() {
+        if (writebacks.empty()) return;
+        before_transfer();
+        for (const Writeback& w : writebacks) {
+            const VkBufferCopy region{w.offset, w.shadow->source_offset + w.offset, w.bytes};
+            d.vkCmdCopyBuffer(cmd, w.shadow->buffer, w.shadow->source, 1, &region);
+        }
+        after_transfer();
+        for (const Writeback& w : writebacks) {
+            for (uint64_t p = w.offset / kShadowPage; p <= (w.offset + w.bytes - 1) / kShadowPage; ++p) {
+                if (w.shadow->pages[p].state == PageState::Hot) w.shadow->pages[p].state = PageState::Host;
+            }
+        }
+        writebacks.clear();
+    }
+
+    // Command-processor writes to guest memory reach the shadow too where its pages are not
+    // Host (Both and Gpu pages hold bytes later GPU accesses read).
+    void shadow_mirror(uint64_t address, uint64_t bytes, const std::function<void(VkBuffer, VkDeviceSize)>& write) {
+        if (shadows.empty()) return;
+        Shadow* sh = shadow_of(address, bytes, false);
+        if (sh == nullptr) return;
+        const std::size_t p0 = (address - sh->base) / kShadowPage, p1 = (address + bytes - 1 - sh->base) / kShadowPage;
+        for (std::size_t p = p0; p <= p1; ++p) {
+            if (sh->pages[p].state != PageState::Host) {
+                write(sh->buffer, address - sh->base);
+                return;
+            }
+        }
+    }
+
+    // The CPU touched an owned page: its current bytes from the shadow, once the GPU work that
+    // wrote it is done (guest watch's fetch, on the faulting thread).
+    bool fetch_owned(uint64_t begin, uint64_t end, void* out) {
+        Shadow* sh = shadow_of(begin, end - begin, false);
+        if (sh == nullptr) return false;
+        ShadowPage& pg = sh->pages[(begin - sh->base) / kShadowPage];
+        if (pg.state != PageState::Gpu) return false;
+        const std::size_t p = (begin - sh->base) / kShadowPage;
+        if (pg.write_epoch >= epoch) {
+            if (in_draw) {
+                // The renderer itself reads it in the middle of a draw, and the GPU work writing
+                // it is not even submitted: the bytes so far for now, and the page Hot - later
+                // GPU accesses keep using the shadow, which goes back to guest memory whole
+                // before the next command-processor write.
+                std::memcpy(out, sh->mapped + (begin - sh->base), end - begin);
+                pg.state = PageState::Hot;
+                writebacks.push_back({sh, p * kShadowPage, std::min<uint64_t>(kShadowPage, sh->end - begin)});
+                ++stats.shadow_fetched_early;
+                return true;
+            }
+            flush();
+        }
+        for (Slot& sl : slots) {
+            if (sl.pending && sl.epoch <= pg.write_epoch) wait_slot(sl);
+        }
+        std::memcpy(out, sh->mapped + (begin - sh->base), end - begin);
+        pg.state = PageState::Host;  // (guest memory gets these bytes)
+        ++stats.shadow_fetched;
+        return true;
+    }
+
     bool gpu_write_pending(uint64_t address, uint64_t bytes) const {
         for (uint64_t p = address >> kPageShift; p <= (address + bytes - 1) >> kPageShift; ++p) {
             const auto it = gpu_written.find(p);
@@ -1928,10 +2252,13 @@ struct Renderer::Impl {
     }
     std::map<uint64_t, uint32_t> pending_words;  // write_after's dwords since the last finish()
     bool write_after(uint64_t address, const uint32_t* words, uint32_t count) {
+        flush_writebacks();  // (what the CPU may read after this write)
         Span s;
         if (count == 0 || count > 65536 / 4 || !whole_span(address, uint64_t{count} * 4, &s)) return false;
         before_transfer();
         d.vkCmdUpdateBuffer(cmd, s.buffer, s.offset, uint64_t{count} * 4, words);
+        shadow_mirror(address, uint64_t{count} * 4,
+                      [&](VkBuffer buf, VkDeviceSize at) { d.vkCmdUpdateBuffer(cmd, buf, at, uint64_t{count} * 4, words); });
         after_transfer();
         mark_gpu_written(address, uint64_t{count} * 4);
         if (count <= 4) {  // labels (larger writes are data, not waited on)
@@ -1942,22 +2269,35 @@ struct Renderer::Impl {
         return true;
     }
     bool fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
+        flush_writebacks();  // (what the CPU may read after this write)
         Span s;
         if (!whole_span(address, bytes, &s)) return false;
         before_transfer();
         d.vkCmdFillBuffer(cmd, s.buffer, s.offset, bytes, value);
+        shadow_mirror(address, bytes, [&](VkBuffer buf, VkDeviceSize at) { d.vkCmdFillBuffer(cmd, buf, at, bytes, value); });
         after_transfer();
         mark_gpu_written(address, bytes);
         ++stats.gpu_writes;
         return true;
     }
     bool copy_after(uint64_t dst, uint64_t src, uint64_t bytes) {
+        flush_writebacks();  // (what the CPU may read after this write)
         Span sd, ss;
         if (!whole_span(dst, bytes, &sd) || !whole_span(src, bytes, &ss)) return false;
         if (sd.buffer == ss.buffer && sd.offset < ss.offset + bytes && ss.offset < sd.offset + bytes) return false;  // overlap
+        // A source the GPU wrote may be current only in its shadow.
+        Span from = ss;
+        if (Shadow* sh = shadow_of(src, bytes, false); sh != nullptr) {
+            shadow_current(*sh, (src - sh->base) / kShadowPage, (src + bytes - 1 - sh->base) / kShadowPage);
+            from = {sh->buffer, src - sh->base};
+        }
         before_transfer();
-        VkBufferCopy region{ss.offset, sd.offset, bytes};
-        d.vkCmdCopyBuffer(cmd, ss.buffer, sd.buffer, 1, &region);
+        VkBufferCopy region{from.offset, sd.offset, bytes};
+        d.vkCmdCopyBuffer(cmd, from.buffer, sd.buffer, 1, &region);
+        shadow_mirror(dst, bytes, [&](VkBuffer buf, VkDeviceSize at) {
+            const VkBufferCopy again{from.offset, at, bytes};
+            d.vkCmdCopyBuffer(cmd, from.buffer, buf, 1, &again);
+        });
         after_transfer();
         mark_gpu_written(dst, bytes);
         ++stats.gpu_writes;
@@ -2590,7 +2930,8 @@ struct Renderer::Impl {
         if (sets_used >= kMaxSets) throw std::runtime_error("descriptor sets exhausted for this submission");
         const uint64_t arg_bytes = with_indices ? 20 : 16;
         uint64_t bytes = arg_bytes;
-        const Span args = guest_span(indirect, &bytes);
+        Span args = guest_span(indirect, &bytes);
+        if (Span sh; args.buffer != ring && shadow_span(indirect, bytes, false, &sh)) args = sh;
         if (bytes < arg_bytes || args.offset % 4 != 0) throw std::runtime_error("indirect draw arguments not readable");
         const VkDeviceSize out = alloc(20);
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -2731,7 +3072,12 @@ struct Renderer::Impl {
                         // offset word in the constants block).
                         bytes = std::min<uint64_t>(bytes, d.properties.limits.maxStorageBufferRange & ~uint64_t{3});
                         Span span = guest_span(base, &bytes);
-                        if (buffer_cache && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !gpu_write_pending(base, bytes)) {
+                        Span shadowed;
+                        if (span.buffer != ring && shadow_span(base, (bytes + 3) & ~VkDeviceSize{3}, b.written, &shadowed)) {
+                            // In a window the GPU writes: its shadow (see shadow_span).
+                            span = shadowed;
+                            if (b.written) mark_gpu_written(base, bytes);
+                        } else if (buffer_cache && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !gpu_write_pending(base, bytes)) {
                             // Read only: a video-memory copy. It starts at the base, so a base that
                             // is not dword-aligned in memory is in the copy, and dword loads from it
                             // do not straddle two words.
@@ -3095,7 +3441,10 @@ struct Renderer::Impl {
             // (An indirect draw without INDEX_BUFFER_SIZE may index up to its allocation's end.)
             uint64_t index_bytes = dc.indirect != 0 && dc.count == 0 ? kMaxBufferBytes : uint64_t{dc.count} * (dc.index_type ? 4 : 2);
             Span span = guest_span(dc.index_address, &index_bytes);
-            if (buffer_cache && dc.indirect == 0 && index_bytes <= kCachedBufferBytes && span.buffer != ring &&
+            Span shadowed;
+            if (span.buffer != ring && shadow_span(dc.index_address, (index_bytes + 3) & ~uint64_t{3}, false, &shadowed)) {
+                span = shadowed;
+            } else if (buffer_cache && dc.indirect == 0 && index_bytes <= kCachedBufferBytes && span.buffer != ring &&
                 !gpu_write_pending(dc.index_address, index_bytes)) {
                 Span copy;
                 if (buffer_copy(dc.index_address, span, (index_bytes + 3) & ~uint64_t{3}, &copy)) span = copy;
@@ -3206,7 +3555,8 @@ struct Renderer::Impl {
             d.vkCmdDrawIndexedIndirect(cmd, ring, quad_arguments, 1, 20);
         } else if (dc.indirect != 0) {  // the arguments, in place (the GPU wrote them)
             uint64_t arg_bytes = indexed ? 20 : 16;
-            const Span args = guest_span(dc.indirect, &arg_bytes);
+            Span args = guest_span(dc.indirect, &arg_bytes);
+            if (Span sh; args.buffer != ring && shadow_span(dc.indirect, arg_bytes, false, &sh)) args = sh;
             if (arg_bytes < (indexed ? 20u : 16u) || args.offset % 4 != 0) throw std::runtime_error("indirect draw arguments not readable");
             if (indexed) d.vkCmdDrawIndexedIndirect(cmd, args.buffer, args.offset, 1, 20);
             else d.vkCmdDrawIndirect(cmd, args.buffer, args.offset, 1, 16);
@@ -3573,6 +3923,26 @@ struct Renderer::Impl {
             if (const char* v = std::getenv("PS4RL_RESIDENT_MB")) resident_budget = std::strtoull(v, nullptr, 10) << 20;
             resident_budget = std::max<VkDeviceSize>(resident_budget, kResidentChunk);
         }
+        // Shadows of GPU-written guest memory: video memory the host maps (the fetch of an owned
+        // page copies from it), up to 40% of its heap (PS4RL_SHADOW_MB overrides).
+        {
+            const char* v = std::getenv("PS4RL_GPU_SHADOWS");
+            const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            VkDeviceSize best = 0;
+            for (uint32_t i = 0; i < d.memory.memoryTypeCount; ++i) {
+                const VkMemoryType& t = d.memory.memoryTypes[i];
+                const VkDeviceSize size = d.memory.memoryHeaps[t.heapIndex].size;
+                if ((t.propertyFlags & want) == want && size > best) {
+                    best = size;
+                    shadow_type = i;
+                }
+            }
+            shadow_budget = best / 5 * 2;
+            if (const char* mb = std::getenv("PS4RL_SHADOW_MB")) shadow_budget = std::strtoull(mb, nullptr, 10) << 20;
+            shadows_on = (v == nullptr || *v != '0') && best >= (2ull << 30) && shadow_budget >= kShadowWindow / 4;
+            if (shadows_on) ps4::libkernel::guest_watch::set_owner(&Renderer::fetch_owned);
+        }
         for (Slot& sl : slots) {
             VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
             cai.commandPool = pool;
@@ -3581,7 +3951,7 @@ struct Renderer::Impl {
             vk::check(d.vkAllocateCommandBuffers(d.device, &cai, &sl.cmd), "vkAllocateCommandBuffers");
             VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
             vk::check(d.vkCreateFence(d.device, &fci, nullptr, &sl.fence), "vkCreateFence");
-            if (buffer_cache) vk::check(d.vkAllocateCommandBuffers(d.device, &cai, &sl.prologue), "vkAllocateCommandBuffers");
+            if (buffer_cache || shadows_on) vk::check(d.vkAllocateCommandBuffers(d.device, &cai, &sl.prologue), "vkAllocateCommandBuffers");
             const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxSets},
                                                   {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * 8},
                                                   {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxSets * 8},
@@ -3738,6 +4108,17 @@ bool Renderer::fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
     return impl_->fill_after(address, value, bytes);
 }
 
+bool Renderer::fetch_owned(uint64_t begin, uint64_t end, void* out) {
+    Renderer* r = existing();
+    if (r == nullptr) return false;
+    const std::lock_guard<std::recursive_mutex> guard(r->impl_->lock);
+    const char* was = r->impl_->holder;
+    r->impl_->holder = "fetch_owned";
+    const bool got = r->impl_->fetch_owned(begin, end, out);
+    r->impl_->holder = was;
+    return got;
+}
+
 bool Renderer::copy_after(uint64_t dst, uint64_t src, uint64_t bytes) {
     const std::lock_guard<std::recursive_mutex> guard(impl_->lock);
     impl_->holder = "copy_after";
@@ -3838,6 +4219,7 @@ RendererStats Renderer::stats() const {
     impl_->holder = "stats";
     RendererStats out = impl_->stats;
     out.resident_bytes = impl_->resident_used;
+    out.shadow_bytes = impl_->shadow_bytes;
     for (const auto& [key, t] : impl_->textures) {
         if (t.image == VK_NULL_HANDLE || t.used + 256 < impl_->epoch) continue;
         const uint32_t side = std::max(std::get<1>(key), std::get<2>(key));
