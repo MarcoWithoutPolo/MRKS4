@@ -11,7 +11,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceUserServiceGetInitialUser` `CdWp0oHWGr0`
 - [x] `sceUserServiceGetLoginUserIdList` `fPhymKNvK-A`
 - [ ] `sceUserServiceGetUserColor` `lUoqwTQu4Go`
-- [ ] `sceUserServiceGetUserName` `1xxcMiGu2fo`
+- [ ] `sceUserServiceGetUserName` `1xxcMiGu2fo` — claimed: gow-libs-14c234
 - [x] `sceUserServiceInitialize` `j3YMu1MVNNo`
 - [ ] `sceUserServiceRegisterEventCallback` `wuI7c7UNk0A`
 - [x] `sceUserServiceTerminate` `bwFjS+bX9mA`
