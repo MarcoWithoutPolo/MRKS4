@@ -942,6 +942,31 @@ PS4_API void PS4_SYSV_ABI ps4__sceKernelSetThreadDtors(k::GuestThreadDtors dtors
 }
 PS4_REGISTER_NID("rNhWz+lvOMU", "_sceKernelSetThreadDtors", ps4__sceKernelSetThreadDtors);
 
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_cond_broadcast(k::ScePthreadCond* c) {
+    return ps4::guest_call<&k::pthread_cond_broadcast>("pthread_cond_broadcast", c);
+}
+PS4_REGISTER_NID("mkx2fVhNMsg", "pthread_cond_broadcast", ps4_pthread_cond_broadcast);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_cond_wait(k::ScePthreadCond* c, k::ScePthreadMutex* m) {
+    return ps4::guest_call<&k::pthread_cond_wait>("pthread_cond_wait", c, m);
+}
+PS4_REGISTER_NID("Op8TBGY5KHg", "pthread_cond_wait", ps4_pthread_cond_wait);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_rwlock_rdlock(k::ScePthreadRwlock* r) {
+    return ps4::guest_call<&k::pthread_rwlock_rdlock>("pthread_rwlock_rdlock", r);
+}
+PS4_REGISTER_NID("iGjsr1WAtI0", "pthread_rwlock_rdlock", ps4_pthread_rwlock_rdlock);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_rwlock_wrlock(k::ScePthreadRwlock* r) {
+    return ps4::guest_call<&k::pthread_rwlock_wrlock>("pthread_rwlock_wrlock", r);
+}
+PS4_REGISTER_NID("sIlRvQqsN2Y", "pthread_rwlock_wrlock", ps4_pthread_rwlock_wrlock);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_rwlock_unlock(k::ScePthreadRwlock* r) {
+    return ps4::guest_call<&k::pthread_rwlock_unlock>("pthread_rwlock_unlock", r);
+}
+PS4_REGISTER_NID("EgmLo6EWgso", "pthread_rwlock_unlock", ps4_pthread_rwlock_unlock);
+
 PS4_API k::ScePthread PS4_SYSV_ABI ps4_pthread_self(void) {
     return ps4::guest_call<&k::pthread_self>("pthread_self");
 }

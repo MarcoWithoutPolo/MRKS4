@@ -723,6 +723,52 @@ TEST_CASE(scePthreadRwlock_readers_share_writers_exclude) {
     CHECK_EQ(kernel::scePthreadRwlockDestroy(&lazy), PS4_OK);
 }
 
+namespace {
+kernel::ScePthreadMutex g_posix_mutex = nullptr;
+kernel::ScePthreadCond g_posix_cond = nullptr;
+bool g_posix_ready = false;
+void* PS4_SYSV_ABI posix_waiter(void*) {
+    kernel::pthread_mutex_lock(&g_posix_mutex);
+    while (!g_posix_ready) kernel::pthread_cond_wait(&g_posix_cond, &g_posix_mutex);
+    kernel::pthread_mutex_unlock(&g_posix_mutex);
+    return reinterpret_cast<void*>(1);
+}
+}  // namespace
+
+TEST_CASE(posix_pthread_cond_and_rwlock_entries_return_errno) {
+    // pthread_cond_wait / pthread_cond_broadcast: two waiters both wake on one broadcast.
+    kernel::ScePthread a = nullptr, b = nullptr;
+    CHECK_EQ(kernel::pthread_create(&a, nullptr, &posix_waiter, nullptr, "wa"), 0);
+    CHECK_EQ(kernel::pthread_create(&b, nullptr, &posix_waiter, nullptr, "wb"), 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_EQ(kernel::pthread_mutex_lock(&g_posix_mutex), 0);
+    g_posix_ready = true;
+    CHECK_EQ(kernel::pthread_cond_broadcast(&g_posix_cond), 0);
+    CHECK_EQ(kernel::pthread_mutex_unlock(&g_posix_mutex), 0);
+    void* ra = nullptr;
+    void* rb = nullptr;
+    CHECK_EQ(kernel::pthread_join(a, &ra), 0);
+    CHECK_EQ(kernel::pthread_join(b, &rb), 0);
+    CHECK(ra == reinterpret_cast<void*>(1) && rb == reinterpret_cast<void*>(1));
+    CHECK_EQ(kernel::pthread_cond_broadcast(nullptr), kernel::kEINVAL);  // errno, not 0x8002xxxx
+
+    // pthread_rwlock_rdlock / pthread_rwlock_wrlock / pthread_rwlock_unlock (static initializer).
+    kernel::ScePthreadRwlock rw = nullptr;
+    CHECK_EQ(kernel::pthread_rwlock_rdlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_rdlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_unlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_unlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_wrlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_wrlock(&rw), kernel::kEDEADLK);
+    CHECK_EQ(kernel::pthread_rwlock_unlock(&rw), 0);
+    CHECK_EQ(kernel::pthread_rwlock_destroy(&rw), 0);
+    for (const char* n : {"pthread_cond_broadcast", "pthread_cond_wait", "pthread_rwlock_rdlock",
+                          "pthread_rwlock_wrlock", "pthread_rwlock_unlock"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(thread_functions_are_registered_as_implemented) {
     for (const char* n :
          {"scePthreadAttrInit", "scePthreadAttrDestroy", "scePthreadAttrSetdetachstate", "scePthreadAttrSetstacksize",
