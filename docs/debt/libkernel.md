@@ -248,7 +248,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelGetModuleInfoForUnwind` `RpQJJVKTiFM`
 - [ ] `sceKernelGetModuleInfoFromAddr` `f7KBOafysXo`
 - [ ] `sceKernelGetModuleList` `IuxnUuXk6Bg`
-- [ ] `sceKernelGetPageTableStats` `tZ2yplY8MBY`
+- [ ] `sceKernelGetPageTableStats` `tZ2yplY8MBY` — claimed: gow-libs-14c234
 - [x] `sceKernelGetProcessTime` `4J2sUJmuHZQ`
 - [x] `sceKernelGetProcessTimeCounter` `fgxnMeTNUtY`
 - [x] `sceKernelGetProcessTimeCounterFrequency` `BNowx2l588E`
