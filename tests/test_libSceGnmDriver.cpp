@@ -501,6 +501,24 @@ TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
 }
 
+TEST_CASE(sampler_anisotropy_follows_the_filters_and_the_forced_minimum) {
+    using ps4::gnm::sampler_anisotropy;
+    auto word0 = [](uint32_t ratio) { return ratio << 9; };
+    auto word2 = [](uint32_t mag, uint32_t min, uint32_t mip) { return (mag << 20) | (min << 22) | (mip << 26); };
+    // The title's own: the ratio counts with an anisotropic filter only.
+    CHECK_EQ(sampler_anisotropy(word0(2), word2(3, 3, 2), false, 0), 4.0f);   // sampler_anisotropy
+    CHECK_EQ(sampler_anisotropy(word0(4), word2(3, 3, 2), false, 0), 16.0f);
+    CHECK_EQ(sampler_anisotropy(word0(4), word2(1, 1, 1), false, 0), 1.0f);   // (bilinear: the ratio is idle)
+    CHECK_EQ(sampler_anisotropy(word0(7), word2(2, 2, 1), false, 0), 16.0f);  // (ratios past 16 are 16)
+    // Forced: mip-mapped, linearly minified, not comparing.
+    CHECK_EQ(sampler_anisotropy(word0(2), word2(3, 3, 2), false, 16), 16.0f);
+    CHECK_EQ(sampler_anisotropy(word0(0), word2(1, 1, 2), false, 16), 16.0f);
+    CHECK_EQ(sampler_anisotropy(word0(4), word2(3, 3, 2), false, 8), 16.0f);  // (never less than the title's)
+    CHECK_EQ(sampler_anisotropy(word0(0), word2(1, 1, 0), false, 16), 1.0f);  // no mip levels used
+    CHECK_EQ(sampler_anisotropy(word0(0), word2(0, 0, 1), false, 16), 1.0f);  // point sampled
+    CHECK_EQ(sampler_anisotropy(word0(0), word2(1, 1, 2), true, 16), 1.0f);   // depth compare (shadow maps)
+}
+
 TEST_CASE(depth_clamp_follows_the_z_clip_disables) {
     using ps4::gnm::depth_clamp;
     // PA_CL_CLIP_CNTL as a title's scene passes set it (DX clip space, bit 19; bit 24): clipped.

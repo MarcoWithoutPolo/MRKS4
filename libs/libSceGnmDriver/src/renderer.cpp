@@ -571,6 +571,7 @@ struct Renderer::Impl {
         uint64_t used = 0;         // submission it was last bound in
         uint64_t fingerprint = 0;  // of its guest memory when read (tiled textures)
         uint64_t sampled = 0;      // submission the fingerprint was last compared in
+        uint8_t named_levels = 1, first_level = 0;  // its descriptor's LAST_LEVEL + 1 - BASE_LEVEL, BASE_LEVEL (statistics)
         uint64_t source_bytes = 0;
         // A layout not read yet: whether its memory is one element repeated (then it is that
         // element in any layout), as of submission `checked`.
@@ -688,6 +689,8 @@ struct Renderer::Impl {
         auto& t = textures[{base, width, height, static_cast<uint32_t>(tf.format), pitch,
                             tile | (static_cast<uint32_t>(vt) << 8) | (slices << 12) | (mips << 24)}];
         t.used = epoch;  // (before evicting: the new entry stays)
+        t.named_levels = static_cast<uint8_t>(last_level >= base_level ? last_level - base_level + 1 : 1);
+        t.first_level = static_cast<uint8_t>(base_level);
         // Elements: texels, or 4x4 blocks.
         const uint32_t ew = (width + tf.block - 1) / tf.block, eh = (height + tf.block - 1) / tf.block;
         const uint32_t ep = (pitch + tf.block - 1) / tf.block;
@@ -1124,10 +1127,16 @@ struct Renderer::Impl {
         sci.magFilter = ((v[2] >> 20) & 3u) == 0 || ((v[2] >> 20) & 3u) == 2 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         sci.minFilter = ((v[2] >> 22) & 3u) == 0 || ((v[2] >> 22) & 3u) == 2 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         sci.mipmapMode = ((v[2] >> 26) & 3u) == 2 ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        // PS4RL_ANISOTROPY=<n>: at least n-fold anisotropic filtering for mip-mapped, linearly
+        // minified textures (16 unless set; 0: only what the title's samplers ask for).
+        static const uint32_t forced_anisotropy = [] {
+            const char* e = std::getenv("PS4RL_ANISOTROPY");
+            return e != nullptr ? static_cast<uint32_t>(std::strtoul(e, nullptr, 10)) : 16u;
+        }();
         const uint32_t aniso = (v[0] >> 9) & 7u;
-        if (aniso > 0 && d.anisotropy) {
+        if (const float ratio = sampler_anisotropy(v[0], v[2], compare, forced_anisotropy); ratio > 1.0f && d.anisotropy) {
             sci.anisotropyEnable = VK_TRUE;
-            sci.maxAnisotropy = std::min(static_cast<float>(1u << std::min(aniso, 4u)), d.properties.limits.maxSamplerAnisotropy);
+            sci.maxAnisotropy = std::min(ratio, d.properties.limits.maxSamplerAnisotropy);
         }
         sci.compareEnable = compare ? VK_TRUE : VK_FALSE;
         sci.compareOp = static_cast<VkCompareOp>((v[0] >> 12) & 7u);  // SQ_TEX_DEPTH_COMPARE: VkCompareOp's order
@@ -1144,6 +1153,13 @@ struct Renderer::Impl {
         }
         VkSampler sampler_out;
         vk::check(d.vkCreateSampler(d.device, &sci, nullptr, &sampler_out), "vkCreateSampler");
+        // PS4RL_TRACE_SAMPLERS=1: each distinct sampler state once, as it is first used.
+        static const bool trace_samplers = std::getenv("PS4RL_TRACE_SAMPLERS") != nullptr;
+        if (trace_samplers) {
+            std::fprintf(stderr, "[ps4] sampler: mag %u min %u mip %u aniso %u (max %.0f) lod %.2f..%.2f bias %.2f clamp %u/%u/%u compare %d\n",
+                         (v[2] >> 20) & 3u, (v[2] >> 22) & 3u, (v[2] >> 26) & 3u, aniso, sci.anisotropyEnable ? sci.maxAnisotropy : 1.0f,
+                         sci.minLod, sci.maxLod, sci.mipLodBias, v[0] & 7u, (v[0] >> 3) & 7u, (v[0] >> 6) & 7u, compare ? 1 : 0);
+        }
         samplers.emplace(key, sampler_out);
         return sampler_out;
     }
@@ -4795,6 +4811,10 @@ RendererStats Renderer::stats() const {
         if (t.image == VK_NULL_HANDLE || t.used + 256 < impl_->epoch) continue;
         const uint32_t side = std::max(std::get<1>(key), std::get<2>(key));
         ++out.textures_by_size[side <= 64 ? 0 : side <= 128 ? 1 : side <= 256 ? 2 : side <= 512 ? 3 : side <= 1024 ? 4 : 5];
+        const uint32_t read_levels = std::get<5>(key) >> 24;
+        ++(t.named_levels <= 1 ? out.textures_one_level : read_levels >= t.named_levels ? out.textures_all_levels : out.textures_first_level_only);
+        if (t.first_level != 0) ++out.textures_base_level;
+        ++out.textures_by_tile[std::get<5>(key) & 31u];
     }
     return out;
 }

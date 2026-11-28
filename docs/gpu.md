@@ -244,7 +244,13 @@ First version:
   layered textures upload every slice or face (level 0). Cube sampling takes the (s, t, face)
   that V_CUBESC / V_CUBETC / V_CUBEID produce (s and t in [1, 2]) back to a direction.
   Samplers are made from the S# (address modes, filters, anisotropy, LOD range and bias, border
-  type). S# FORCE_DEGAMMA (word 0 bit 20) decodes sRGB to linear in the shader for T# data
+  type). MAX_ANISO_RATIO counts when a filter is an anisotropic one (`gnm::sampler_anisotropy`).
+  As an enhancement over the console, mip-mapped linearly minified textures are filtered with
+  at least 16-fold anisotropy (`PS4RL_ANISOTROPY=<n>`; 0 keeps the title's own, 2 to 4 in the
+  test title's material samplers). `PS4RL_TRACE_SAMPLERS=1` prints each sampler state once;
+  the `PS4RL_STATS` texture lines say how many textures have all the levels their descriptors
+  name read (test title's docks: 1349 of 1361 with several; none starts past level 0; all
+  1D-tiled) - its textures are shown as the title supplies them. S# FORCE_DEGAMMA (word 0 bit 20) decodes sRGB to linear in the shader for T# data
   formats with an sRGB form (8, 8_8, 8_8_8_8, BC1-3, BC7; red, green and blue): the test title
   keeps sRGB colour in 8-bit UNORM targets, decodes on every read and encodes on every write, so
   without it each post pass encoded again (washed-out, banded darks). Depth compares (IMAGE_*_C)

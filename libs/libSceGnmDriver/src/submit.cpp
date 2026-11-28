@@ -201,6 +201,14 @@ void report_stats(const gnm::CommandProcessor& cp) {
         out.add("[ps4]   textures in use by longer side: %u up to 64, %u of 128, %u of 256, %u of 512, %u of 1024, %u larger\n",
                 rs.textures_by_size[0], rs.textures_by_size[1], rs.textures_by_size[2], rs.textures_by_size[3], rs.textures_by_size[4],
                 rs.textures_by_size[5]);
+        {
+            std::string tiles;
+            for (uint32_t i = 0; i < 32; ++i) {
+                if (rs.textures_by_tile[i] != 0) tiles += " " + std::to_string(i) + ":" + std::to_string(rs.textures_by_tile[i]);
+            }
+            out.add("[ps4]   their mip levels: %u name one, %u several (all read), %u several (only the first read), %u start past level 0; by tiling index:%s\n",
+                    rs.textures_one_level, rs.textures_all_levels, rs.textures_first_level_only, rs.textures_base_level, tiles.c_str());
+        }
         const auto profile = r->take_profile(SIZE_MAX);
         if (!profile.empty()) {
             double draw_ms = 0, compute_ms = 0;

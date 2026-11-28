@@ -50,6 +50,11 @@ struct RendererStats {
     // Textures bound in the last 256 submissions, by their longer side: up to 64, 128, 256,
     // 512, 1024, and larger (what resolution the title is streaming in).
     uint32_t textures_by_size[6] = {};
+    // Of the textures in use: those whose descriptor names one level; several, all read; several,
+    // of which only the first is read (shapes whose level layout is not known); and those
+    // whose descriptor starts at a level other than 0 (BASE_LEVEL).
+    uint32_t textures_one_level = 0, textures_all_levels = 0, textures_first_level_only = 0, textures_base_level = 0;
+    uint32_t textures_by_tile[32] = {};  // by tiling index (T# TILING_IDX)
     uint64_t dispatched = 0;        // compute dispatches recorded
     uint64_t imported_bytes = 0;    // guest memory the GPU uses in place
     uint64_t copied_buffers = 0;    // buffers copied because their memory could not be imported

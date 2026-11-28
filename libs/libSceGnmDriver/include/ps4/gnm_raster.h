@@ -104,6 +104,23 @@ inline RasterState raster_state(uint32_t mode, uint32_t db_format, const float o
     return r;
 }
 
+/// The largest anisotropy a sampler filters with (1: none), from its S# words 0 and 2:
+/// MAX_ANISO_RATIO (word 0 [11:9]: 1, 2, 4, 8, 16 samples) counts when a filter is one of the
+/// anisotropic ones (XY_MAG_FILTER word 2 [21:20] or XY_MIN_FILTER [23:22] of 2, point, or 3,
+/// linear) - the ratio alone, with plain filters, does nothing.
+/// `forced` (0: off) is an enhancement over the console: samplers that minify linearly across
+/// mip levels (MIP_FILTER word 2 [27:26] not 0) and do not compare depth filter with at least
+/// that much, however little the title asked for (titles ask for 2 to 4; surfaces seen at a
+/// shallow angle are visibly sharper with 16).
+inline float sampler_anisotropy(uint32_t word0, uint32_t word2, bool compare, uint32_t forced) {
+    const uint32_t mag = (word2 >> 20) & 3u, min = (word2 >> 22) & 3u, mip = (word2 >> 26) & 3u;
+    float ratio = 1.0f;
+    if (mag >= 2 || min >= 2) ratio = static_cast<float>(1u << std::min((word0 >> 9) & 7u, 4u));
+    const bool linear_min = min == 1 || min == 3;
+    if (forced > 1 && !compare && linear_min && mip != 0) ratio = std::max(ratio, static_cast<float>(forced));
+    return ratio;
+}
+
 /// Whether a draw's depth is clamped instead of clipped: PA_CL_CLIP_CNTL ZCLIP_NEAR_DISABLE (bit
 /// 26) or ZCLIP_FAR_DISABLE (bit 27). With a plane's clipping off, geometry beyond it is still
 /// rasterized, its depth clamped to the viewport's range - shadow maps are drawn so, to keep
