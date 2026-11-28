@@ -7,7 +7,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 <!-- progress: 0/4 -->
 
-- [ ] `sceShareUtilityAdvanceInitialize` `u4bCGkqhOB4`
-- [ ] `sceShareUtilityAdvanceSetUploadContentData` `karnJhakdKg`
-- [ ] `sceShareUtilityInitializeEx2` `j7DlalBzHh8`
+- [ ] `sceShareUtilityAdvanceInitialize` `u4bCGkqhOB4` — claimed: gow-libs-14c234
+- [ ] `sceShareUtilityAdvanceSetUploadContentData` `karnJhakdKg` — claimed: gow-libs-14c234
+- [ ] `sceShareUtilityInitializeEx2` `j7DlalBzHh8` — claimed: gow-libs-14c234
 - [ ] `sceShareUtilityOpenShareMenuDefault` `8hZ2EEl2Tto`
