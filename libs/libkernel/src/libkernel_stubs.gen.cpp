@@ -451,6 +451,21 @@ PS4_REGISTER_STUB("NN01qLRhiqU", "rename", ps4_rename);
 namespace { int64_t impl_ps4_rmdir() { PS4_UNIMPLEMENTED("libkernel", "rmdir", "c7ZnT7V1B98"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_rmdir() { return ::ps4::guest_call<&impl_ps4_rmdir>("rmdir"); }
 PS4_REGISTER_STUB("c7ZnT7V1B98", "rmdir", ps4_rmdir);
+namespace { int64_t impl_sceCoredumpAttachMemoryRegion() { PS4_UNIMPLEMENTED("libkernel", "sceCoredumpAttachMemoryRegion", "+YX0z-GUSNw"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceCoredumpAttachMemoryRegion() { return ::ps4::guest_call<&impl_sceCoredumpAttachMemoryRegion>("sceCoredumpAttachMemoryRegion"); }
+PS4_REGISTER_STUB("+YX0z-GUSNw", "sceCoredumpAttachMemoryRegion", sceCoredumpAttachMemoryRegion);
+namespace { int64_t impl_sceCoredumpAttachUserMemoryFile() { PS4_UNIMPLEMENTED("libkernel", "sceCoredumpAttachUserMemoryFile", "DoKHmUw1yiQ"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceCoredumpAttachUserMemoryFile() { return ::ps4::guest_call<&impl_sceCoredumpAttachUserMemoryFile>("sceCoredumpAttachUserMemoryFile"); }
+PS4_REGISTER_STUB("DoKHmUw1yiQ", "sceCoredumpAttachUserMemoryFile", sceCoredumpAttachUserMemoryFile);
+namespace { int64_t impl_sceCoredumpRegisterCoredumpHandler() { PS4_UNIMPLEMENTED("libkernel", "sceCoredumpRegisterCoredumpHandler", "8zLSfEfW5AU"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceCoredumpRegisterCoredumpHandler() { return ::ps4::guest_call<&impl_sceCoredumpRegisterCoredumpHandler>("sceCoredumpRegisterCoredumpHandler"); }
+PS4_REGISTER_STUB("8zLSfEfW5AU", "sceCoredumpRegisterCoredumpHandler", sceCoredumpRegisterCoredumpHandler);
+namespace { int64_t impl_sceCoredumpSetUserDataType() { PS4_UNIMPLEMENTED("libkernel", "sceCoredumpSetUserDataType", "Uxqkdta7wEg"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceCoredumpSetUserDataType() { return ::ps4::guest_call<&impl_sceCoredumpSetUserDataType>("sceCoredumpSetUserDataType"); }
+PS4_REGISTER_STUB("Uxqkdta7wEg", "sceCoredumpSetUserDataType", sceCoredumpSetUserDataType);
+namespace { int64_t impl_sceCoredumpWriteUserData() { PS4_UNIMPLEMENTED("libkernel", "sceCoredumpWriteUserData", "Dbbkj6YHWdo"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceCoredumpWriteUserData() { return ::ps4::guest_call<&impl_sceCoredumpWriteUserData>("sceCoredumpWriteUserData"); }
+PS4_REGISTER_STUB("Dbbkj6YHWdo", "sceCoredumpWriteUserData", sceCoredumpWriteUserData);
 namespace { int64_t impl_sceKernelAddFileEvent() { PS4_UNIMPLEMENTED("libkernel", "sceKernelAddFileEvent", "cG3t15OK4Ow"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelAddFileEvent() { return ::ps4::guest_call<&impl_sceKernelAddFileEvent>("sceKernelAddFileEvent"); }
 PS4_REGISTER_STUB("cG3t15OK4Ow", "sceKernelAddFileEvent", sceKernelAddFileEvent);

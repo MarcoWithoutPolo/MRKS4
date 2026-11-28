@@ -199,3 +199,8 @@ libkernel,djxxOmW6-aw,__progname
 libkernel,rNhWz+lvOMU,_sceKernelSetThreadDtors
 libkernel,tZ2yplY8MBY,sceKernelGetPageTableStats
 libkernel,zE-wXIZjLoM,sceKernelDebugRaiseExceptionOnReleaseMode
+libkernel,+YX0z-GUSNw,sceCoredumpAttachMemoryRegion
+libkernel,8zLSfEfW5AU,sceCoredumpRegisterCoredumpHandler
+libkernel,Dbbkj6YHWdo,sceCoredumpWriteUserData
+libkernel,DoKHmUw1yiQ,sceCoredumpAttachUserMemoryFile
+libkernel,Uxqkdta7wEg,sceCoredumpSetUserDataType
