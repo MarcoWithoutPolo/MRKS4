@@ -22,7 +22,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `_sceKernelRtldThreadAtexitIncrement` `Tz4RNUCBbGI`
 - [ ] `_sceKernelSetThreadAtexitCount` `pB-yGZ2nQ9o`
 - [ ] `_sceKernelSetThreadAtexitReport` `WhCc1w3EhSI`
-- [ ] `_sceKernelSetThreadDtors` `rNhWz+lvOMU`
+- [ ] `_sceKernelSetThreadDtors` `rNhWz+lvOMU` — claimed: gow-libs-14c234
 - [ ] `_sigprocmask` `6xVpy0Fdq+I`
 - [x] `_write` `FxVZqBAA7ks`
 - [ ] `accept` `3e+4Iv7IJ8U`
