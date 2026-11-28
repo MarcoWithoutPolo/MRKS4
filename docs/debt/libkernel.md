@@ -255,7 +255,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelGetProcParam` `959qrazPIrg`
 - [ ] `sceKernelGetPrtAperture` `L0v2Go5jOuM`
 - [ ] `sceKernelGetSanitizerMallocReplaceExternal` `py6L8jiVAN8`
-- [ ] `sceKernelGetSanitizerNewReplaceExternal` `bnZxYgAFeA0`
+- [ ] `sceKernelGetSanitizerNewReplaceExternal` `bnZxYgAFeA0` — claimed: gow-libs-14c234
 - [x] `sceKernelGettimeofday` `ejekcaNQNq0`
 - [x] `sceKernelGetTscFrequency` `1j3S3n-tTW4`
 - [ ] `sceKernelInternalMemoryGetModuleSegmentInfo` `-YTW+qXc3CQ`
