@@ -9,7 +9,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 - [x] `scePlayGoClose` `Uco1I0dlDi8`
 - [x] `scePlayGoGetEta` `v6EZ-YWRdMs`
-- [ ] `scePlayGoGetInstallSpeed` `rvBSfTimejE`
+- [ ] `scePlayGoGetInstallSpeed` `rvBSfTimejE` — claimed: gow-libs-14c234
 - [ ] `scePlayGoGetLanguageMask` `3OMbYZBaa50`
 - [x] `scePlayGoGetLocus` `uWIYLFkkwqk`
 - [x] `scePlayGoGetProgress` `-RJWNMK3fC8`
