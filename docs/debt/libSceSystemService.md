@@ -10,7 +10,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceSystemServiceDisableMusicPlayer` `x1UB9bwDSOw`
 - [x] `sceSystemServiceGetDisplaySafeAreaInfo` `1n37q1Bvc5Y`
 - [ ] `sceSystemServiceGetGpuLoadEmulationMode` `4imyVMxX5-8`
-- [ ] `sceSystemServiceGetHdrToneMapLuminance` `mPpPxv5CZt4`
+- [ ] `sceSystemServiceGetHdrToneMapLuminance` `mPpPxv5CZt4` — claimed: gow-libs-14c234
 - [x] `sceSystemServiceGetStatus` `rPo6tV8D9bM`
 - [x] `sceSystemServiceHideSplashScreen` `Vo5V8KAwCmk`
 - [ ] `sceSystemServiceLoadExec` `JoBqSQt1yyA`
