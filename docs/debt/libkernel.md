@@ -209,8 +209,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelClockGetres` `wRYVA5Zolso`
 - [x] `sceKernelClockGettime` `QBi7HCK03hw`
 - [x] `sceKernelClose` `UK2Tl2DWUns`
-- [ ] `sceKernelConvertLocaltimeToUtc` `0NTHN1NKONI`
-- [ ] `sceKernelConvertUtcToLocaltime` `-o5uEDpN+oY`
+- [ ] `sceKernelConvertLocaltimeToUtc` `0NTHN1NKONI` — claimed: gow-libs-14c234
+- [ ] `sceKernelConvertUtcToLocaltime` `-o5uEDpN+oY` — claimed: gow-libs-14c234
 - [x] `sceKernelCreateEqueue` `D0OdFMjp46I`
 - [x] `sceKernelCreateEventFlag` `BpFoboUJoZU`
 - [x] `sceKernelCreateSema` `188x57JYp0g`
