@@ -527,6 +527,73 @@ TEST_CASE(sceKernelVirtualQuery_describes_direct_and_flexible_mappings) {
     CHECK(e != nullptr && e->implemented);
 }
 
+TEST_CASE(sceKernelReserveVirtualRange_holds_space_for_fixed_mappings) {
+    constexpr uint64_t kGiB = 0x40000000;
+    void* r = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, kGiB, kernel::kMapFlagNoOverwrite, 0x4000), PS4_OK);
+    char* base = static_cast<char*>(r);
+    CHECK(reinterpret_cast<std::uintptr_t>(base) >= 0x200000000ull);
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x100000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base && info.end == base + kGiB);
+    CHECK(!info.is_committed && !info.is_direct && !info.is_flexible);
+    CHECK_EQ(info.protection, 0);
+
+    // A non-fixed mapping lands outside the reserved range.
+    void* other = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&other, 0x10000, kRW, 0, "outside"), PS4_OK);
+    const auto o = reinterpret_cast<std::uintptr_t>(other), b = reinterpret_cast<std::uintptr_t>(base);
+    CHECK(o + 0x10000 <= b || o >= b + kGiB);
+
+    // Fixed direct memory in the middle, fixed flexible memory at the start.
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x20000, 0x10000, 0, &phys), PS4_OK);
+    void* dm = base + 0x200000;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&dm, 0x20000, kRW, kernel::kMapFlagFixed | kernel::kMapFlagNoOverwrite,
+                                              phys, 0),
+             PS4_OK);
+    CHECK(dm == base + 0x200000);
+    static_cast<volatile std::uint32_t*>(dm)[0] = 0x600D;
+    CHECK_EQ(static_cast<volatile std::uint32_t*>(dm)[0], std::uint32_t{0x600D});
+    void* fm = base;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&fm, 0x10000, kRW, kernel::kMapFlagFixed, "head"), PS4_OK);
+    CHECK(fm == base);
+    static_cast<volatile char*>(fm)[1] = 7;
+
+    // What is left stays reserved, in pieces around the mappings.
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x100000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x10000 && info.end == base + 0x200000 && !info.is_committed);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x300000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x220000 && info.end == base + kGiB && !info.is_committed);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(dm, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.is_direct && info.is_committed);
+
+    // An existing mapping inside is not a reservation: NO_OVERWRITE refuses it.
+    void* again = base + 0x200000;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&again, 0x10000, kRW, kernel::kMapFlagFixed | kernel::kMapFlagNoOverwrite,
+                                              phys, 0),
+             sce_err(kernel::kENOMEM));
+    // A fixed reservation over taken space: ENOMEM with NO_OVERWRITE.
+    void* over = base;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&over, 0x10000, kernel::kMapFlagFixed | kernel::kMapFlagNoOverwrite, 0),
+             sce_err(kernel::kENOMEM));
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&over, 0x1000, 0, 0), sce_err(kernel::kEINVAL));  // not a page
+
+    CHECK_EQ(kernel::sceKernelMunmap(fm, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(other, 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x20000), PS4_OK);  // unmaps dm
+    CHECK_EQ(kernel::sceKernelMunmap(base + 0x10000, 0x200000 - 0x10000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(base + 0x220000, kGiB - 0x220000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x300000, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    // The space is free again: a fixed reservation there succeeds.
+    void* back = base;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&back, kGiB, kernel::kMapFlagFixed, 0), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMunmap(back, kGiB), PS4_OK);
+    const ps4::NidEntry* e = find_entry("sceKernelReserveVirtualRange");
+    CHECK(e != nullptr && e->implemented);
+}
+
 TEST_CASE(sceKernelMapNamedFlexibleMemory_and_sceKernelMunmap) {
     void* p = nullptr;
     CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&p, 0x8000, kRW, 0, "heap"), PS4_OK);

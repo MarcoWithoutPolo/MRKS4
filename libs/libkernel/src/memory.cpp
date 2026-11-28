@@ -9,6 +9,10 @@
 //    aliases the same bytes, as on the PS4. Released memory keeps its host pages (they are
 //    reused by the next allocation of that range).
 //  * Flexible memory is private, anonymous memory (malloc arenas and the like).
+//  * A reserved range (sceKernelReserveVirtualRange) holds address space with nothing behind
+//    it, on the host as well (reserved, inaccessible), so neither our allocator nor the host's
+//    lands there. A fixed direct or flexible mapping inside one carves its hole out: the host
+//    reservation is released and the pieces on either side are reserved again.
 //  * Guest code runs natively, so a guest address is a host address. Mappings go into
 //    [kArenaBase, kArenaEnd) (below 1 TiB, so GPU addresses fit in 40 bits) unless the title
 //    asks for a fixed address.
@@ -124,6 +128,12 @@ void* host_map_private(uint64_t len, uint64_t at) {
 }
 void host_unmap_private(uint64_t at, uint64_t) { VirtualFree(reinterpret_cast<void*>(at), 0, MEM_RELEASE); }
 
+/// Holds [at, at+len) as inaccessible address space; false if any of it is taken.
+bool host_reserve(uint64_t len, uint64_t at) {
+    return VirtualAlloc(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_RESERVE, PAGE_NOACCESS) != nullptr;
+}
+void host_release(uint64_t at, uint64_t) { VirtualFree(reinterpret_cast<void*>(at), 0, MEM_RELEASE); }
+
 void host_set_protect(uint64_t at, uint64_t len, int32_t prot, bool executable_ok) {
     DWORD old = 0;
     if (!VirtualProtect(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), host_protect(prot, executable_ok), &old)) {
@@ -177,6 +187,13 @@ void* host_map_private(uint64_t len, uint64_t at) {
 }
 void host_unmap_private(uint64_t at, uint64_t len) { munmap(reinterpret_cast<void*>(at), len); }
 
+bool host_reserve(uint64_t len, uint64_t at) {
+    void* p = mmap(reinterpret_cast<void*>(at), len, PROT_NONE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+    return p != MAP_FAILED;
+}
+void host_release(uint64_t at, uint64_t len) { munmap(reinterpret_cast<void*>(at), len); }
+
 void host_set_protect(uint64_t at, uint64_t len, int32_t prot, bool executable_ok) {
     if (mprotect(reinterpret_cast<void*>(at), len, host_protect(prot, executable_ok)) != 0) {
         throw std::runtime_error("mprotect failed at " + hex(at));
@@ -190,7 +207,7 @@ struct Allocation {
     int32_t memory_type;
 };
 
-enum class Kind { Direct, Flexible };
+enum class Kind { Direct, Flexible, Reserved };
 
 /// One host mapping (a direct view or a private allocation) and the protection ranges
 /// inside it (split by mprotect).
@@ -274,8 +291,31 @@ void record(State& s, uint64_t addr, uint64_t len, Kind kind, uint64_t phys, int
 
 void unmap_whole(State& s, std::map<uint64_t, Mapping>::iterator it) {
     if (it->second.kind == Kind::Direct) PhysicalPool::unmap(it->first, it->second.length);
+    else if (it->second.kind == Kind::Reserved) host_release(it->first, it->second.length);
     else host_unmap_private(it->first, it->second.length);
     s.mappings.erase(it);
+}
+
+/// If [at, at+len) lies inside one reserved range, releases that part of it (the host
+/// address space becomes free for the caller to map) and returns true.
+bool carve_reservation(State& s, uint64_t at, uint64_t len) {
+    auto it = mapping_at(s, at);
+    if (it == s.mappings.end() || it->second.kind != Kind::Reserved) return false;
+    const uint64_t start = it->first, end = it->first + it->second.length;
+    if (at + len > end) return false;
+    const std::string name = it->second.name;
+    host_release(start, end - start);
+    s.mappings.erase(it);
+    for (auto [a, b] : {std::pair{start, at}, std::pair{at + len, end}}) {
+        if (a == b) continue;
+        if (!host_reserve(b - a, a)) {
+            throw std::runtime_error("reserved range: the host took " + hex(a) + ".." + hex(b) +
+                                     " while a mapping was carved out of it");
+        }
+        record(s, a, b - a, Kind::Reserved, 0, 0);
+        s.mappings[a].name = name;
+    }
+    return true;
 }
 
 void name_mapping(uint64_t at, const char* name) {
@@ -351,7 +391,7 @@ int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protecti
             throw std::runtime_error("sceKernelMapDirectMemory: fixed address " + hex(at) + " is not 64 KiB aligned");
         }
         uint64_t next = 0;
-        if (overlaps_mapping(s, at, len, &next)) {
+        if (overlaps_mapping(s, at, len, &next) && !carve_reservation(s, at, len)) {
             if (flags & kMapFlagNoOverwrite) return sce(kENOMEM);
             throw std::runtime_error("sceKernelMapDirectMemory: replacing an existing mapping at " + hex(at) +
                                      " is not supported yet");
@@ -440,7 +480,7 @@ int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t p
     uint64_t at = reinterpret_cast<uint64_t>(*address);
     if (flags & kMapFlagFixed) {
         uint64_t next = 0;
-        if (at % kHostGranule != 0 || overlaps_mapping(s, at, len, &next)) {
+        if (at % kHostGranule != 0 || (overlaps_mapping(s, at, len, &next) && !carve_reservation(s, at, len))) {
             if (flags & kMapFlagNoOverwrite) return sce(kENOMEM);
             throw std::runtime_error("sceKernelMapNamedFlexibleMemory: fixed mapping at " + hex(at) +
                                      " is not supported (unaligned or replacing)");
@@ -458,6 +498,36 @@ int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t p
     }
     record(s, at, len, Kind::Flexible, 0, protection);
     if (name != nullptr) s.mappings[at].name.assign(name, strnlen(name, 31));
+    *address = reinterpret_cast<void*>(at);
+    return PS4_OK;
+}
+
+int32_t sceKernelReserveVirtualRange(void** address, size_t length, int32_t flags, size_t alignment) {
+    if (address == nullptr || length == 0 || length % kPage != 0 || (flags & ~kKnownMapFlags) != 0) {
+        return sce(kEINVAL);
+    }
+    const uint64_t align = map_alignment(alignment, kHostGranule);
+    if (align == 0) return sce(kEINVAL);
+    const uint64_t len = align_up(length, kHostGranule);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    uint64_t at = reinterpret_cast<uint64_t>(*address);
+    if (flags & kMapFlagFixed) {
+        uint64_t next = 0;
+        if (at % kHostGranule != 0 || overlaps_mapping(s, at, len, &next)) {
+            if (flags & kMapFlagNoOverwrite) return sce(kENOMEM);
+            throw std::runtime_error("sceKernelReserveVirtualRange: fixed range at " + hex(at) +
+                                     " is not supported (unaligned or replacing)");
+        }
+        if (!host_reserve(len, at)) return sce(kENOMEM);
+    } else {
+        at = find_free(s, len, align);
+        if (at == 0) return sce(kENOMEM);
+        if (!host_reserve(len, at)) {
+            throw std::runtime_error("sceKernelReserveVirtualRange: host refused a free range at " + hex(at));
+        }
+    }
+    record(s, at, len, Kind::Reserved, 0, 0);
     *address = reinterpret_cast<void*>(at);
     return PS4_OK;
 }
@@ -481,14 +551,14 @@ int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtu
     out.start = reinterpret_cast<void*>(range->first);
     out.end = reinterpret_cast<void*>(range->second.first);
     out.protection = range->second.second;
-    out.is_committed = 1;
+    out.is_committed = m.kind != Kind::Reserved;
     if (m.kind == Kind::Direct) {
         const uint64_t phys = m.phys + (range->first - it->first);
         out.offset = static_cast<int64_t>(phys);
         out.is_direct = 1;
         auto alloc = s.allocations.upper_bound(phys);
         if (alloc != s.allocations.begin()) out.memory_type = std::prev(alloc)->second.memory_type;
-    } else {
+    } else if (m.kind == Kind::Flexible) {
         out.is_flexible = 1;
     }
     std::memcpy(out.name, m.name.c_str(), m.name.size() + 1);
@@ -608,6 +678,13 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelVirtualQuery(const void* address, int32_t 
     return ps4::guest_call<&k::sceKernelVirtualQuery>("sceKernelVirtualQuery", address, flags, info, info_size);
 }
 PS4_REGISTER_NID("rVjRvHJ0X6c", "sceKernelVirtualQuery", sceKernelVirtualQuery);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelReserveVirtualRange(void** address, size_t length, int32_t flags,
+                                                          size_t alignment) {
+    return ps4::guest_call<&k::sceKernelReserveVirtualRange>("sceKernelReserveVirtualRange", address, length, flags,
+                                                             alignment);
+}
+PS4_REGISTER_NID("7oxv3PPCumo", "sceKernelReserveVirtualRange", sceKernelReserveVirtualRange);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelReleaseDirectMemory(int64_t start, size_t length) {
     return ps4::guest_call<&k::sceKernelReleaseDirectMemory>("sceKernelReleaseDirectMemory", start, length);

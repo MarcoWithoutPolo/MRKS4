@@ -631,9 +631,6 @@ PS4_REGISTER_STUB("QqxBetgJH+g", "sceKernelReadv", sceKernelReadv);
 namespace { int64_t impl_sceKernelReleaseFlexibleMemory() { PS4_UNIMPLEMENTED("libkernel", "sceKernelReleaseFlexibleMemory", "teiItL2boFw"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelReleaseFlexibleMemory() { return ::ps4::guest_call<&impl_sceKernelReleaseFlexibleMemory>("sceKernelReleaseFlexibleMemory"); }
 PS4_REGISTER_STUB("teiItL2boFw", "sceKernelReleaseFlexibleMemory", sceKernelReleaseFlexibleMemory);
-namespace { int64_t impl_sceKernelReserveVirtualRange() { PS4_UNIMPLEMENTED("libkernel", "sceKernelReserveVirtualRange", "7oxv3PPCumo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelReserveVirtualRange() { return ::ps4::guest_call<&impl_sceKernelReserveVirtualRange>("sceKernelReserveVirtualRange"); }
-PS4_REGISTER_STUB("7oxv3PPCumo", "sceKernelReserveVirtualRange", sceKernelReserveVirtualRange);
 namespace { int64_t impl_sceKernelSendNotificationRequest() { PS4_UNIMPLEMENTED("libkernel", "sceKernelSendNotificationRequest", "zl7hupSO0C0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelSendNotificationRequest() { return ::ps4::guest_call<&impl_sceKernelSendNotificationRequest>("sceKernelSendNotificationRequest"); }
 PS4_REGISTER_STUB("zl7hupSO0C0", "sceKernelSendNotificationRequest", sceKernelSendNotificationRequest);
