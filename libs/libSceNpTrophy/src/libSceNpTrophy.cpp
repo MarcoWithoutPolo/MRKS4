@@ -2,7 +2,9 @@
 
 #include "ps4/libSceNpTrophy.h"
 
+#include <bitset>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <set>
@@ -18,6 +20,8 @@ namespace {
 struct Context {
     int32_t user_id;
     uint32_t service_label;
+    bool registered = false;
+    std::bitset<ps4::libSceNpTrophy::kMaxTrophies> unlocked;
 };
 
 std::mutex g_lock;
@@ -72,7 +76,7 @@ int32_t sceNpTrophyCreateContext(int32_t* context, int32_t user_id, uint32_t ser
         }
     }
     *context = g_next_context++;
-    g_contexts.emplace(*context, Context{user_id, service_label});
+    g_contexts.emplace(*context, Context{user_id, service_label, false, {}});
     return PS4_OK;
 }
 
@@ -84,15 +88,59 @@ int32_t sceNpTrophyDestroyContext(int32_t context) {
     return PS4_OK;
 }
 
+std::filesystem::path trophy_store_file(int32_t user_id, uint32_t service_label) {
+    // Beside the writable mounts (ps4fs/data -> ps4fs/trophy), so no title path reaches it.
+    return libkernel::translate_path("/data").parent_path() / "trophy" /
+           ("user" + std::to_string(user_id) + "_label" + std::to_string(service_label) + ".txt");
+}
+
+namespace {
+/// Reads the unlocked ids (one decimal id per line); a missing file is an empty store.
+std::bitset<kMaxTrophies> load_store(const std::filesystem::path& file) {
+    std::bitset<kMaxTrophies> unlocked;
+    std::ifstream in(file);
+    int32_t id = 0;
+    while (in >> id) {
+        if (id >= 0 && id < kMaxTrophies) unlocked.set(static_cast<size_t>(id));
+    }
+    return unlocked;
+}
+
+void save_store(const std::filesystem::path& file, const std::bitset<kMaxTrophies>& unlocked) {
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    const std::filesystem::path tmp = file.string() + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        for (int32_t id = 0; id < kMaxTrophies; ++id) {
+            if (unlocked.test(static_cast<size_t>(id))) out << id << '\n';
+        }
+        if (!out) throw std::runtime_error("trophy store: cannot write " + tmp.string());
+    }
+    std::filesystem::rename(tmp, file);  // replace atomically: a crash never leaves half a file
+}
+}  // namespace
+
 int32_t sceNpTrophyRegisterContext(int32_t context, int32_t handle, uint64_t options) {
     require_known("sceNpTrophyRegisterContext", context, handle);
     if (options != 0) throw std::runtime_error("sceNpTrophyRegisterContext: options are not modelled yet");
     std::error_code ec;
-    if (std::filesystem::exists(libkernel::translate_path(kTrophyPackPath), ec)) {
-        throw std::runtime_error("sceNpTrophyRegisterContext: the title has a trophy pack; reading trophy packs "
-                                 "is not modelled yet");
+    if (!std::filesystem::exists(libkernel::translate_path(kTrophyPackPath), ec)) return kErrorConfNotInstalled;
+    int32_t user = 0;
+    uint32_t label = 0;
+    {
+        const std::lock_guard<std::mutex> guard(g_lock);
+        const Context& c = g_contexts.at(context);
+        if (c.registered) return kErrorAlreadyRegistered;
+        user = c.user_id;
+        label = c.service_label;
     }
-    return kErrorConfNotInstalled;
+    const auto unlocked = load_store(trophy_store_file(user, label));  // the pack itself is never read
+    const std::lock_guard<std::mutex> guard(g_lock);
+    Context& c = g_contexts.at(context);
+    c.unlocked = unlocked;
+    c.registered = true;
+    return PS4_OK;
 }
 
 int32_t sceNpTrophyGetTrophyUnlockState(int32_t context, int32_t handle, TrophyFlagArray* flags, uint32_t* count) {
@@ -100,13 +148,37 @@ int32_t sceNpTrophyGetTrophyUnlockState(int32_t context, int32_t handle, TrophyF
     if (flags == nullptr || count == nullptr) {
         throw std::invalid_argument("sceNpTrophyGetTrophyUnlockState: null argument");
     }
-    return kErrorConfNotInstalled;  // never registered
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const Context& c = g_contexts.at(context);
+    if (!c.registered) return kErrorNotRegistered;
+    *flags = TrophyFlagArray{};
+    uint32_t known = 0;
+    for (int32_t id = 0; id < kMaxTrophies; ++id) {
+        if (!c.unlocked.test(static_cast<size_t>(id))) continue;
+        flags->bits[id / 32] |= 1u << (id % 32);
+        known = static_cast<uint32_t>(id) + 1;
+    }
+    *count = known;
+    return PS4_OK;
 }
 
-int32_t sceNpTrophyUnlockTrophy(int32_t context, int32_t handle, int32_t /*trophy_id*/, int32_t* platinum_id) {
+int32_t sceNpTrophyUnlockTrophy(int32_t context, int32_t handle, int32_t trophy_id, int32_t* platinum_id) {
     require_known("sceNpTrophyUnlockTrophy", context, handle);
     if (platinum_id == nullptr) throw std::invalid_argument("sceNpTrophyUnlockTrophy: null platinum id");
-    return kErrorConfNotInstalled;  // never registered
+    std::bitset<kMaxTrophies> unlocked;
+    std::filesystem::path file;
+    {
+        const std::lock_guard<std::mutex> guard(g_lock);
+        Context& c = g_contexts.at(context);
+        if (!c.registered) return kErrorNotRegistered;
+        if (trophy_id < 0 || trophy_id >= kMaxTrophies) return kErrorInvalidTrophyId;
+        if (c.unlocked.test(static_cast<size_t>(trophy_id))) return kErrorTrophyAlreadyUnlocked;
+        c.unlocked.set(static_cast<size_t>(trophy_id));
+        unlocked = c.unlocked;
+        file = trophy_store_file(c.user_id, c.service_label);
+    }
+    save_store(file, unlocked);
+    return PS4_OK;  // *platinum_id untouched: no platinum is known to unlock
 }
 
 }  // namespace ps4::libSceNpTrophy

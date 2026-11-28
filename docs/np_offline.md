@@ -26,7 +26,16 @@ were taken.
 | `SCE_NP_ERROR_USER_NOT_FOUND` | `0x80550007` | user not found | libSceNpManager, libSceNpTus |
 | `SCE_NP_ERROR_NOT_SIGNED_UP` | `0x8055000A` | called in the not signed-up state | libSceNpManager, libSceNpTus |
 
+| `SCE_NP_TROPHY_ERROR_INVALID_TROPHY_ID` | `0x8055160A` | invalid trophy id | libSceNpTrophy |
+| `SCE_NP_TROPHY_ERROR_TROPHY_ALREADY_UNLOCKED` | `0x8055160C` | trophy already unlocked | libSceNpTrophy |
+| `SCE_NP_TROPHY_ERROR_NOT_REGISTERED` | `0x8055160F` | context not registered | libSceNpTrophy |
+| `SCE_NP_TROPHY_ERROR_ALREADY_REGISTERED` | `0x80551610` | context already registered | libSceNpTrophy |
+| `SCE_NP_TROPHY_ERROR_TITLE_CONF_NOT_INSTALLED` | `0x80551626` | trophy pack not installed | libSceNpTrophy |
+
 Add a row whenever another code is used, with the library that returns it.
+
+Trophies work without PSN (owner decision: a local trophy store that never reads or decrypts
+the title's trophy pack; see libs/libSceNpTrophy/include/ps4/libSceNpTrophy.h).
 
 ## Seen in titles
 
