@@ -267,7 +267,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelLseek` `oib76F-12fk`
 - [x] `sceKernelMapDirectMemory` `L-Q3LEjIbgA`
 - [ ] `sceKernelMapFlexibleMemory` `IWIBBdTHit4`
-- [ ] `sceKernelMapNamedDirectMemory` `NcaWUxfMNIQ`
+- [ ] `sceKernelMapNamedDirectMemory` `NcaWUxfMNIQ` — claimed: gow-libs-14c234
 - [x] `sceKernelMapNamedFlexibleMemory` `mL8NDH86iQI`
 - [x] `sceKernelMkdir` `1-LFLmRFxxM`
 - [ ] `sceKernelMlock` `3k6kx-zOOSQ`
