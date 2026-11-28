@@ -45,6 +45,11 @@ PS4_API int32_t sceVideoOutGetDeviceCapabilityInfo_(int32_t handle, void* info, 
 // SCE_VIDEO_OUT_PIXEL_FORMAT_* / TILING_MODE_* / ASPECT_RATIO_* values.
 inline constexpr uint32_t kPixelFormatA8R8G8B8Srgb = 0x80000000u;
 inline constexpr uint32_t kPixelFormatA8B8G8R8Srgb = 0x80002200u;
+/// 10-bit 2:10:10:10 SDR display buffers (the format God of War registers on an SDR display;
+/// the GPU library's flip read-back converts them).
+inline constexpr uint32_t kPixelFormatA2R10G10B10 = 0x88000000u;
+/// HDR (BT.2020 primaries, PQ transfer). Registering it fails loudly: the window is an SDR
+/// display (the device reports no HDR) and the flip read-back does no PQ conversion.
 inline constexpr uint32_t kPixelFormatA2R10G10B10Bt2020Pq = 0x88740000u;
 inline constexpr uint32_t kTilingModeTile = 0, kTilingModeLinear = 1;
 inline constexpr uint32_t kAspectRatio16x9 = 0;

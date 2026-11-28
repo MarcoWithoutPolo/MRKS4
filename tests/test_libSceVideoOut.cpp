@@ -150,6 +150,14 @@ TEST_CASE(sceVideoOutRegisterBuffers_fills_slots_and_returns_set_indexes) {
     bad.pixel_format = 0x12345678u;
     CHECK_THROWS_WITH(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, &bad), "not modelled");
     bad = attr;
+    bad.pixel_format = vo::kPixelFormatA2R10G10B10Bt2020Pq;  // HDR: refused loudly
+    CHECK_THROWS_WITH(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, &bad), "SDR display");
+    vo::BufferAttribute ten_bit = attr;  // God of War's SDR 10-bit buffers
+    ten_bit.pixel_format = vo::kPixelFormatA2R10G10B10;
+    CHECK_EQ(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 2, &ten_bit), 2);
+    CHECK(vo::registered_buffer(h, 5, &addr, &got));
+    CHECK_EQ(got.pixel_format, vo::kPixelFormatA2R10G10B10);
+    bad = attr;
     bad.option = 1;
     CHECK_THROWS_WITH(vo::sceVideoOutRegisterBuffers(h, 4, pair_a, 1, &bad), "not modelled");
 

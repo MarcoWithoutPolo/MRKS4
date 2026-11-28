@@ -310,7 +310,10 @@ int32_t sceVideoOutRegisterBuffers(int32_t handle, int32_t start_index, void* co
     switch (a.pixel_format) {
         case kPixelFormatA8R8G8B8Srgb:
         case kPixelFormatA8B8G8R8Srgb:
-        case kPixelFormatA2R10G10B10Bt2020Pq: break;
+        case kPixelFormatA2R10G10B10: break;
+        case kPixelFormatA2R10G10B10Bt2020Pq:
+            throw std::runtime_error("sceVideoOutRegisterBuffers: HDR (BT.2020 PQ) display buffers are not modelled: "
+                                     "the window is an SDR display");
         default:
             throw std::runtime_error("sceVideoOutRegisterBuffers: pixel format " + std::to_string(a.pixel_format) +
                                      " is not modelled yet");
