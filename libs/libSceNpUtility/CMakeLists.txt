@@ -1,0 +1,1 @@
+ps4_add_library(libSceNpUtility LINK libSceUserService)

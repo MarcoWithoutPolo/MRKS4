@@ -73,6 +73,12 @@ TEST_CASE(groups_imports_by_native_dll) {
     CHECK(native_dll_for_module("libSceFiber").has_value());
     CHECK(native_dll_for_module("libSceShareUtility").has_value());
     CHECK(native_dll_for_module("libSceNpTus").has_value());
+    CHECK(native_dll_for_module("libSceNpScore").has_value());
+    CHECK(native_dll_for_module("libSceNpMatching2").has_value());
+    CHECK(native_dll_for_module("libSceNpWebApi").has_value());
+    CHECK(native_dll_for_module("libSceNpAuth").has_value());
+    CHECK(native_dll_for_module("libSceNpCommerce").has_value());
+    CHECK(native_dll_for_module("libSceNpUtility").has_value());
     CHECK(!native_dll_for_module("libSceNoNativeLib").has_value());  // a made-up module
 }
 
