@@ -14,7 +14,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpLookupAbortRequest` `eYz4v5Uek9U`
 - [ ] `sceNpLookupCreateAsyncRequest` `JA4+sS39GMs`
 - [ ] `sceNpLookupCreateRequest` `iQr9UxPHUFs`
-- [ ] `sceNpLookupCreateTitleCtx` `8533Q+LU7EQ`
+- [ ] `sceNpLookupCreateTitleCtx` `8533Q+LU7EQ` — claimed: nice-varahamihira-9cb891
 - [ ] `sceNpLookupDeleteRequest` `wLaxchvEEnk`
 - [ ] `sceNpLookupDeleteTitleCtx` `mtqDK9zkoIE`
 - [ ] `sceNpLookupNpId` `T6tnM1Uti4g`
@@ -25,8 +25,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpWordFilterCensorComment` `1dMndqL-QgE`
 - [ ] `sceNpWordFilterCreateAsyncRequest` `IEB+vgVoQbw`
 - [ ] `sceNpWordFilterCreateRequest` `iCq5xW5KQW4`
-- [ ] `sceNpWordFilterCreateTitleCtx` `r9BgI0PfJZg`
-- [ ] `sceNpWordFilterCreateTitleCtxA` `6p9jvljuvsw`
+- [ ] `sceNpWordFilterCreateTitleCtx` `r9BgI0PfJZg` — claimed: nice-varahamihira-9cb891
+- [ ] `sceNpWordFilterCreateTitleCtxA` `6p9jvljuvsw` — claimed: nice-varahamihira-9cb891
 - [ ] `sceNpWordFilterDeleteRequest` `PYFS1H70bDs`
 - [ ] `sceNpWordFilterDeleteTitleCtx` `t0P5z5yuFPA`
 - [ ] `sceNpWordFilterPollAsync` `ur5SShyG0dk`
