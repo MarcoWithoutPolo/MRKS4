@@ -574,6 +574,7 @@ PS4_API uint64_t make_stack_guard();
 // ---- Event queues (src/equeue.cpp): user events and events native libraries post. ----
 inline constexpr int16_t kEvfiltUser = -11;     // EVFILT_USER
 inline constexpr int16_t kEvfiltDisplay = -13;  // EVFILT_DISPLAY (video out: flips, vblanks)
+inline constexpr int16_t kEvfiltHrTimer = -15;  // EVFILT_HRTIMER
 
 /// SceKernelEvent: FreeBSD's struct kevent (32 bytes).
 struct KernelEvent {
@@ -603,6 +604,12 @@ PS4_API int32_t sceKernelDeleteUserEvent(KernelEqueue* eq, int32_t id);
 /// and ETIMEDOUT. EBADF for a bad or deleted queue. NULL events / out and num < 1 throw.
 PS4_API int32_t sceKernelWaitEqueue(KernelEqueue* eq, KernelEvent* events, int32_t num, int32_t* out,
                                     const uint32_t* timeout_us);
+/// Adds high-resolution timer `id` (ident = id, filter kEvfiltHrTimer, `udata`), which fires
+/// once, `time` from now; a wait then reports it once with data = 1 (kqueue timers count the
+/// expirations since the last report). Adding it again re-arms it with the new time. One-shot
+/// is inferred: God of War re-adds its timer (100 us) before every wait and never deletes it.
+/// EBADF; EINVAL for a NULL, negative or unnormalised time.
+PS4_API int32_t sceKernelAddHRTimerEvent(KernelEqueue* eq, int32_t id, const KernelTimespec* time, void* udata);
 
 /// Events that native libraries post into a title's queue (filters other than EVFILT_USER,
 /// e.g. libSceVideoOut's flip events). They are edge-triggered, like kqueue EV_CLEAR: a wait

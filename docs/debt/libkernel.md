@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 169/464 -->
+<!-- progress: 170/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -192,7 +192,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceCoredumpSetUserDataType` `Uxqkdta7wEg`
 - [ ] `sceCoredumpWriteUserData` `Dbbkj6YHWdo`
 - [ ] `sceKernelAddFileEvent` `cG3t15OK4Ow`
-- [ ] `sceKernelAddHRTimerEvent` `R74tt43xP6k` — claimed: gow-libs-14c234
+- [x] `sceKernelAddHRTimerEvent` `R74tt43xP6k`
 - [ ] `sceKernelAddReadEvent` `VHCS3rCd0PM`
 - [ ] `sceKernelAddTimerEvent` `57ZK+ODEXWY`
 - [x] `sceKernelAddUserEvent` `4R6-OvI2cEA`

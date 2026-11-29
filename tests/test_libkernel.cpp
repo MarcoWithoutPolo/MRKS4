@@ -1673,6 +1673,64 @@ TEST_CASE(pthread_mutex_functions_are_registered_as_implemented) {
     }
 }
 
+TEST_CASE(sceKernelAddHRTimerEvent_fires_once_after_its_time) {
+    using clock = std::chrono::steady_clock;
+    KernelEqueue* eq = nullptr;
+    CHECK_EQ(kernel::sceKernelCreateEqueue(&eq, "timer"), PS4_OK);
+    const kernel::KernelTimespec us100{0, 100000};  // God of War's timer
+    int payload = 0;
+    CHECK_EQ(kernel::sceKernelAddHRTimerEvent(reinterpret_cast<KernelEqueue*>(&payload), 0, &us100, nullptr),
+             static_cast<int32_t>(0x80020009u));  // EBADF
+    CHECK_EQ(kernel::sceKernelAddHRTimerEvent(eq, 0, nullptr, nullptr), static_cast<int32_t>(0x80020016u));  // EINVAL
+    const kernel::KernelTimespec bad_ns{0, 1000000000};
+    const kernel::KernelTimespec negative{-1, 0};
+    CHECK_EQ(kernel::sceKernelAddHRTimerEvent(eq, 0, &bad_ns, nullptr), static_cast<int32_t>(0x80020016u));
+    CHECK_EQ(kernel::sceKernelAddHRTimerEvent(eq, 0, &negative, nullptr), static_cast<int32_t>(0x80020016u));
+
+    // God of War's use: add the timer, wait forever for it.
+    kernel::KernelEvent ev[2]{};
+    int32_t out = -1;
+    auto start = clock::now();
+    CHECK_EQ(kernel::sceKernelAddHRTimerEvent(eq, 5, &us100, &payload), PS4_OK);  // sceKernelAddHRTimerEvent
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 2, &out, nullptr), PS4_OK);
+    CHECK(clock::now() - start >= std::chrono::microseconds(100));
+    CHECK_EQ(out, 1);
+    CHECK_EQ(ev[0].ident, uint64_t{5});
+    CHECK_EQ(int{ev[0].filter}, -15);  // EVFILT_HRTIMER
+    CHECK_EQ(ev[0].data, int64_t{1});
+    CHECK(ev[0].udata == &payload);
+    const uint32_t no_wait = 0;
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 2, &out, &no_wait), static_cast<int32_t>(0x8002003Cu));  // one-shot
+
+    // A wait shorter than the timer times out; a longer one gets it, not before its time.
+    const kernel::KernelTimespec ms50{0, 50000000};
+    start = clock::now();
+    CHECK_EQ(kernel::sceKernelAddHRTimerEvent(eq, 5, &ms50, nullptr), PS4_OK);
+    const uint32_t ms5 = 5000;
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 2, &out, &ms5), static_cast<int32_t>(0x8002003Cu));
+    CHECK_EQ(out, 0);
+    const uint32_t s2 = 2000000;
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 2, &out, &s2), PS4_OK);
+    CHECK(clock::now() - start >= std::chrono::milliseconds(50));
+    CHECK_EQ(out, 1);
+
+    // Adding it again re-arms it with the new time, also while a thread already waits.
+    const kernel::KernelTimespec s10{10, 0};
+    const kernel::KernelTimespec ms1{0, 1000000};
+    CHECK_EQ(kernel::sceKernelAddHRTimerEvent(eq, 9, &s10, nullptr), PS4_OK);
+    start = clock::now();
+    std::thread rearm([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK_EQ(kernel::sceKernelAddHRTimerEvent(eq, 9, &ms1, nullptr), PS4_OK);
+    });
+    CHECK_EQ(kernel::sceKernelWaitEqueue(eq, ev, 2, &out, nullptr), PS4_OK);
+    rearm.join();
+    CHECK(clock::now() - start < std::chrono::seconds(5));
+    CHECK_EQ(out, 1);
+    CHECK_EQ(ev[0].ident, uint64_t{9});
+    CHECK_EQ(kernel::sceKernelDeleteEqueue(eq), PS4_OK);
+}
+
 TEST_CASE(sceKernelCreateEqueue_user_events_reach_a_waiting_thread) {
     KernelEqueue* eq = nullptr;
     CHECK_EQ(kernel::sceKernelCreateEqueue(&eq, "trophy"), PS4_OK);  // sceKernelCreateEqueue

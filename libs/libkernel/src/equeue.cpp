@@ -5,6 +5,8 @@
 // receives it. Events added with sceKernelAddUserEvent are level-triggered: once triggered
 // they are reported by every wait until they are deleted. Native libraries post their own
 // events (equeue_add_event: flips from libSceVideoOut, ...); those are edge-triggered.
+// High-resolution timers (EVFILT_HRTIMER) are posted events with a deadline: a wait fires
+// every timer that is due, and sleeps until the earliest deadline when nothing is triggered.
 // sce functions return 0x80020000 | errno.
 
 #include <algorithm>
@@ -36,6 +38,8 @@ struct KernelEqueue {
         int64_t data = 0;
         uint64_t order = 0;
         std::string unreportable;  // non-empty: reporting it throws this text
+        bool armed = false;        // a timer: fires at `deadline`
+        std::chrono::steady_clock::time_point deadline;
     };
     std::map<std::pair<int16_t, uint64_t>, PostedEvent> posted_events;  // (filter, ident)
     uint64_t next_order = 0;
@@ -123,18 +127,40 @@ int32_t sceKernelWaitEqueue(KernelEqueue* eq, KernelEvent* events, int32_t num, 
                                  " events is not modelled yet");
     }
     std::unique_lock<std::mutex> guard(queue->lock);
-    auto ready = [&] {
-        return queue->deleted ||
-               std::any_of(queue->user_events.begin(), queue->user_events.end(),
-                           [](const auto& e) { return e.second.triggered; }) ||
-               std::any_of(queue->posted_events.begin(), queue->posted_events.end(),
-                           [](const auto& e) { return e.second.triggered; });
-    };
-    if (timeout_us == nullptr) {
-        queue->changed.wait(guard, ready);
-    } else if (!queue->changed.wait_for(guard, std::chrono::microseconds(*timeout_us), ready)) {
-        *out = 0;
-        return sce(kETIMEDOUT);
+    using clock = std::chrono::steady_clock;
+    const auto end = timeout_us == nullptr ? clock::time_point::max()
+                                           : clock::now() + std::chrono::microseconds(*timeout_us);
+    for (;;) {
+        // Fire the timers that are due, and find the next deadline.
+        const auto now = clock::now();
+        auto next = clock::time_point::max();
+        for (auto& [key, e] : queue->posted_events) {
+            if (!e.armed) continue;
+            if (e.deadline <= now) {
+                e.armed = false;
+                if (!e.triggered) e.order = queue->next_order++;
+                e.triggered = true;
+                e.data = 1;  // expirations since the last report (kqueue timers): one-shot, so 1
+            } else {
+                next = std::min(next, e.deadline);
+            }
+        }
+        const bool ready = queue->deleted ||
+                           std::any_of(queue->user_events.begin(), queue->user_events.end(),
+                                       [](const auto& e) { return e.second.triggered; }) ||
+                           std::any_of(queue->posted_events.begin(), queue->posted_events.end(),
+                                       [](const auto& e) { return e.second.triggered; });
+        if (ready) break;
+        if (now >= end) {
+            *out = 0;
+            return sce(kETIMEDOUT);
+        }
+        const auto wake = std::min(next, end);
+        if (wake == clock::time_point::max()) {
+            queue->changed.wait(guard);
+        } else {
+            queue->changed.wait_until(guard, wake);
+        }
     }
     if (queue->deleted) return sce(kEBADF);
 
@@ -181,6 +207,22 @@ int32_t equeue_add_event(KernelEqueue* eq, int16_t filter, uint64_t ident, void*
     auto& e = queue->posted_events[{filter, ident}];
     e.udata = udata;
     e.unreportable = unreportable != nullptr ? unreportable : "";
+    return PS4_OK;
+}
+
+int32_t sceKernelAddHRTimerEvent(KernelEqueue* eq, int32_t id, const KernelTimespec* time, void* udata) {
+    const auto queue = find_queue(eq);
+    if (queue == nullptr) return sce(kEBADF);
+    if (time == nullptr || time->tv_sec < 0 || time->tv_nsec < 0 || time->tv_nsec >= 1000000000) return sce(kEINVAL);
+    const auto delay = std::chrono::seconds(time->tv_sec) + std::chrono::nanoseconds(time->tv_nsec);
+    const std::lock_guard<std::mutex> guard(queue->lock);
+    auto& e = queue->posted_events[{kEvfiltHrTimer, static_cast<uint64_t>(static_cast<uint32_t>(id))}];
+    e.udata = udata;
+    e.unreportable.clear();
+    e.triggered = false;  // adding it again re-arms it
+    e.armed = true;
+    e.deadline = std::chrono::steady_clock::now() + delay;
+    queue->changed.notify_all();  // a waiter sleeping until a later deadline wakes earlier
     return PS4_OK;
 }
 
@@ -242,5 +284,11 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelWaitEqueue(KernelEqueue* eq, lk::KernelEve
     return ps4::guest_call<&lk::sceKernelWaitEqueue>("sceKernelWaitEqueue", eq, events, num, out, timeout_us);
 }
 PS4_REGISTER_NID("fzyMKs9kim0", "sceKernelWaitEqueue", sceKernelWaitEqueue);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelAddHRTimerEvent(KernelEqueue* eq, int32_t id, const lk::KernelTimespec* time,
+                                                      void* udata) {
+    return ps4::guest_call<&lk::sceKernelAddHRTimerEvent>("sceKernelAddHRTimerEvent", eq, id, time, udata);
+}
+PS4_REGISTER_NID("R74tt43xP6k", "sceKernelAddHRTimerEvent", sceKernelAddHRTimerEvent);
 
 }  // extern "C"
