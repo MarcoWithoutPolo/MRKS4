@@ -87,8 +87,11 @@ struct PsStageRegisters {
 };
 static_assert(sizeof(PsStageRegisters) == 48);
 /// Writes the PS registers (26 dwords of packets, then a NOP; titles reserve 40) and returns
-/// 0. A NULL stage (pixel shader disabled) throws: not modelled yet.
+/// 0. A NULL stage turns the pixel stage off: the same registers, all zero (depth-only draws).
 PS4_API int32_t sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs);
+/// The pre-3.50 entry (Bloodborne): the same prototype; taken to use the same register block
+/// (no other layout is documented; a different one would show at once as a bad program address).
+PS4_API int32_t sceGnmSetPsShader(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs);
 
 /// Draw flags: bit 0 predicates the draw (PM4 PREDICATE). Titles also set bits 29..31; their
 /// meaning is not known yet, so they throw.

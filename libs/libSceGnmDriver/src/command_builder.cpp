@@ -114,7 +114,11 @@ int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegis
 
 int32_t sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs) {
     namespace pm4 = gnm::pm4;
-    if (regs == nullptr) throw std::runtime_error("sceGnmSetPsShader350: disabling the pixel shader is not modelled yet");
+    // No registers: the pixel stage is off (a depth-only draw, as God of War's shadow passes).
+    // The same registers are written, all zero: program address 0 (the command processor and
+    // renderer draw with no pixel shader), no colour or depth exports, no colour channel written.
+    static const PsStageRegisters kDisabled{};
+    if (regs == nullptr) regs = &kDisabled;
     PacketWriter w("sceGnmSetPsShader350", cmd, num_dwords);
     w.sh(pm4::kSpiShaderPgmLoPs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, regs->spi_shader_pgm_rsrc1,
                                   regs->spi_shader_pgm_rsrc2});
@@ -223,6 +227,10 @@ int32_t sceGnmUpdateVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRe
 }
 
 int32_t sceGnmUpdatePsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs) {
+    return sceGnmSetPsShader350(cmd, num_dwords, regs);
+}
+
+int32_t sceGnmSetPsShader(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs) {
     return sceGnmSetPsShader350(cmd, num_dwords, regs);
 }
 
@@ -344,6 +352,11 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dw
     return ps4::guest_call<&gd::sceGnmSetPsShader350>("sceGnmSetPsShader350", cmd, num_dwords, regs);
 }
 PS4_REGISTER_NID("5uFKckiJYRM", "sceGnmSetPsShader350", sceGnmSetPsShader350);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetPsShader(uint32_t* cmd, uint32_t num_dwords, const gd::PsStageRegisters* regs) {
+    return ps4::guest_call<&gd::sceGnmSetPsShader>("sceGnmSetPsShader", cmd, num_dwords, regs);
+}
+PS4_REGISTER_NID("bQVd5YzCal0", "sceGnmSetPsShader", sceGnmSetPsShader);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count,
                                                  uint32_t flags) {
