@@ -5,15 +5,15 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 0/10 -->
+<!-- progress: 4/10 -->
 
 - [ ] `sceMsgDialogClose` `HTrcDKlFKuM`
 - [ ] `sceMsgDialogGetResult` `Lr8ovHH9l6A`
-- [ ] `sceMsgDialogGetStatus` `CWVW78Qc3fI` — claimed: gow-libs-14c234
-- [ ] `sceMsgDialogInitialize` `lDqxaY1UbEo` — claimed: gow-libs-14c234
+- [x] `sceMsgDialogGetStatus` `CWVW78Qc3fI`
+- [x] `sceMsgDialogInitialize` `lDqxaY1UbEo`
 - [ ] `sceMsgDialogOpen` `b06Hh0DPEaE`
 - [ ] `sceMsgDialogProgressBarInc` `Gc5k1qcK4fs`
 - [ ] `sceMsgDialogProgressBarSetMsg` `6H-71OdrpXM`
 - [ ] `sceMsgDialogProgressBarSetValue` `wTpfglkmv34`
-- [ ] `sceMsgDialogTerminate` `ePw-kqZmelo` — claimed: gow-libs-14c234
-- [ ] `sceMsgDialogUpdateStatus` `6fIC3XKt2k0` — claimed: gow-libs-14c234
+- [x] `sceMsgDialogTerminate` `ePw-kqZmelo`
+- [x] `sceMsgDialogUpdateStatus` `6fIC3XKt2k0`

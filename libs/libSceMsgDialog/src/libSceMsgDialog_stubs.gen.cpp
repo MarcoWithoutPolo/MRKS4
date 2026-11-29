@@ -13,12 +13,6 @@ PS4_REGISTER_STUB("HTrcDKlFKuM", "sceMsgDialogClose", sceMsgDialogClose);
 namespace { int64_t impl_sceMsgDialogGetResult() { PS4_UNIMPLEMENTED("libSceMsgDialog", "sceMsgDialogGetResult", "Lr8ovHH9l6A"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceMsgDialogGetResult() { return ::ps4::guest_call<&impl_sceMsgDialogGetResult>("sceMsgDialogGetResult"); }
 PS4_REGISTER_STUB("Lr8ovHH9l6A", "sceMsgDialogGetResult", sceMsgDialogGetResult);
-namespace { int64_t impl_sceMsgDialogGetStatus() { PS4_UNIMPLEMENTED("libSceMsgDialog", "sceMsgDialogGetStatus", "CWVW78Qc3fI"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceMsgDialogGetStatus() { return ::ps4::guest_call<&impl_sceMsgDialogGetStatus>("sceMsgDialogGetStatus"); }
-PS4_REGISTER_STUB("CWVW78Qc3fI", "sceMsgDialogGetStatus", sceMsgDialogGetStatus);
-namespace { int64_t impl_sceMsgDialogInitialize() { PS4_UNIMPLEMENTED("libSceMsgDialog", "sceMsgDialogInitialize", "lDqxaY1UbEo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceMsgDialogInitialize() { return ::ps4::guest_call<&impl_sceMsgDialogInitialize>("sceMsgDialogInitialize"); }
-PS4_REGISTER_STUB("lDqxaY1UbEo", "sceMsgDialogInitialize", sceMsgDialogInitialize);
 namespace { int64_t impl_sceMsgDialogOpen() { PS4_UNIMPLEMENTED("libSceMsgDialog", "sceMsgDialogOpen", "b06Hh0DPEaE"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceMsgDialogOpen() { return ::ps4::guest_call<&impl_sceMsgDialogOpen>("sceMsgDialogOpen"); }
 PS4_REGISTER_STUB("b06Hh0DPEaE", "sceMsgDialogOpen", sceMsgDialogOpen);
@@ -31,9 +25,3 @@ PS4_REGISTER_STUB("6H-71OdrpXM", "sceMsgDialogProgressBarSetMsg", sceMsgDialogPr
 namespace { int64_t impl_sceMsgDialogProgressBarSetValue() { PS4_UNIMPLEMENTED("libSceMsgDialog", "sceMsgDialogProgressBarSetValue", "wTpfglkmv34"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceMsgDialogProgressBarSetValue() { return ::ps4::guest_call<&impl_sceMsgDialogProgressBarSetValue>("sceMsgDialogProgressBarSetValue"); }
 PS4_REGISTER_STUB("wTpfglkmv34", "sceMsgDialogProgressBarSetValue", sceMsgDialogProgressBarSetValue);
-namespace { int64_t impl_sceMsgDialogTerminate() { PS4_UNIMPLEMENTED("libSceMsgDialog", "sceMsgDialogTerminate", "ePw-kqZmelo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceMsgDialogTerminate() { return ::ps4::guest_call<&impl_sceMsgDialogTerminate>("sceMsgDialogTerminate"); }
-PS4_REGISTER_STUB("ePw-kqZmelo", "sceMsgDialogTerminate", sceMsgDialogTerminate);
-namespace { int64_t impl_sceMsgDialogUpdateStatus() { PS4_UNIMPLEMENTED("libSceMsgDialog", "sceMsgDialogUpdateStatus", "6fIC3XKt2k0"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceMsgDialogUpdateStatus() { return ::ps4::guest_call<&impl_sceMsgDialogUpdateStatus>("sceMsgDialogUpdateStatus"); }
-PS4_REGISTER_STUB("6fIC3XKt2k0", "sceMsgDialogUpdateStatus", sceMsgDialogUpdateStatus);
