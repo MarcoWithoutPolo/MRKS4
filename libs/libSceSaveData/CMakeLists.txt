@@ -1,1 +1,1 @@
-ps4_add_library(libSceSaveData LINK libkernel libSceUserService)
+ps4_add_library(libSceSaveData LINK libkernel libSceUserService libSceAppContentUtil)

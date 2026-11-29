@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ps4/libSceUserService.h"
+#include "ps4/libSceAppContentUtil.h"
 #include "ps4/libkernel.h"
 #include "ps4/libkernel_runtime.h"
 
@@ -188,6 +189,24 @@ std::filesystem::path writable_mount(const char* fn, const MountPoint* mount_poi
 }
 
 }  // namespace
+
+int32_t sceSaveDataMount(const Mount* mount, MountResult* result) {
+    if (mount == nullptr || result == nullptr) throw std::invalid_argument("sceSaveDataMount: null argument");
+    if (mount->title_id != nullptr) {
+        const std::string asked(mount->title_id, strnlen(mount->title_id, 10));
+        const auto sfo = libSceAppContentUtil::read_param_sfo(libkernel::translate_path("/app0/sce_sys/param.sfo"));
+        const auto own = sfo.strings.find("TITLE_ID");
+        if (own == sfo.strings.end() || own->second != asked) {
+            throw std::runtime_error("sceSaveDataMount: saves of title '" + asked + "' (not this title's) are not modelled yet");
+        }
+    }
+    Mount2 m2{};
+    m2.user_id = mount->user_id;
+    m2.dir_name = mount->dir_name;
+    m2.blocks = mount->blocks;
+    m2.mount_mode = mount->mount_mode;
+    return sceSaveDataMount2(&m2, result);
+}
 
 int32_t sceSaveDataMount2(const Mount2* mount, MountResult* result) {
     if (mount == nullptr || result == nullptr) throw std::invalid_argument("sceSaveDataMount2: null argument");
@@ -366,6 +385,11 @@ PS4_API int32_t PS4_SYSV_ABI sceSaveDataMount2(const sd::Mount2* mount, sd::Moun
     return ps4::guest_call<&sd::sceSaveDataMount2>("sceSaveDataMount2", mount, result);
 }
 PS4_REGISTER_NID("0z45PIH+SNI", "sceSaveDataMount2", sceSaveDataMount2);
+
+PS4_API int32_t PS4_SYSV_ABI sceSaveDataMount(const sd::Mount* mount, sd::MountResult* result) {
+    return ps4::guest_call<&sd::sceSaveDataMount>("sceSaveDataMount", mount, result);
+}
+PS4_REGISTER_NID("32HQAQdwM2o", "sceSaveDataMount", sceSaveDataMount);
 
 PS4_API int32_t PS4_SYSV_ABI sceSaveDataUmount(const sd::MountPoint* mount_point) {
     return ps4::guest_call<&sd::sceSaveDataUmount>("sceSaveDataUmount", mount_point);
