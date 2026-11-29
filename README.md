@@ -112,7 +112,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceNpCommerce](docs/debt/libSceNpCommerce.md) | 0 / 9 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceNpManager](docs/debt/libSceNpManager.md) | 7 / 49 | `███░░░░░░░░░░░░░░░░░` 14.3% |
 | [libSceNpMatching2](docs/debt/libSceNpMatching2.md) | 0 / 55 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
-| [libSceNpScore](docs/debt/libSceNpScore.md) | 0 / 38 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceNpScore](docs/debt/libSceNpScore.md) | 38 / 38 | `████████████████████` 100.0% |
 | [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 16 | `█████████░░░░░░░░░░░` 43.8% |
 | [libSceNpTus](docs/debt/libSceNpTus.md) | 2 / 95 | `█░░░░░░░░░░░░░░░░░░░` 2.1% |
 | [libSceNpUtility](docs/debt/libSceNpUtility.md) | 0 / 26 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
@@ -127,7 +127,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceUserService](docs/debt/libSceUserService.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 13 / 36 | `███████░░░░░░░░░░░░░` 36.1% |
-| **All libraries** | **335 / 3342** | `██░░░░░░░░░░░░░░░░░░` 10.0% |
+| **All libraries** | **373 / 3342** | `██░░░░░░░░░░░░░░░░░░` 11.2% |
 <!-- library-progress:end -->
 
 ## Build
