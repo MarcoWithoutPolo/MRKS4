@@ -17,7 +17,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceSaveDataInitialize` `ZkZhskCPXFw`
 - [x] `sceSaveDataInitialize3` `TywrFKCoLGY`
 - [ ] `sceSaveDataLoadIcon` `cGjO3wM3V28`
-- [ ] `sceSaveDataMount` `32HQAQdwM2o`
+- [ ] `sceSaveDataMount` `32HQAQdwM2o` — claimed: gow-libs-14c234
 - [x] `sceSaveDataMount2` `0z45PIH+SNI`
 - [ ] `sceSaveDataRestoreBackupData` `lU9YRFsgwSU`
 - [x] `sceSaveDataSaveIcon` `c88Yy54Mx0w`
