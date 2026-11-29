@@ -17,12 +17,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNetDumpCreate` `bghgkeLKq1Q`
 - [ ] `sceNetDumpDestroy` `xZ54Il-u1vs`
 - [ ] `sceNetDumpRead` `YWTpt45PxbI`
-- [ ] `sceNetEpollAbort` `w21YgGGNtBk`
-- [ ] `sceNetEpollControl` `ZVw46bsasAk`
-- [ ] `sceNetEpollCreate` `SF47kB2MNTo`
-- [ ] `sceNetEpollDestroy` `Inp1lfL+Jdw`
-- [ ] `sceNetEpollWait` `drjIbDbA7UQ`
-- [ ] `sceNetErrnoLoc` `HQOwnfMGipQ`
+- [ ] `sceNetEpollAbort` `w21YgGGNtBk` — claimed: gow-libs-14c234
+- [ ] `sceNetEpollControl` `ZVw46bsasAk` — claimed: gow-libs-14c234
+- [ ] `sceNetEpollCreate` `SF47kB2MNTo` — claimed: gow-libs-14c234
+- [ ] `sceNetEpollDestroy` `Inp1lfL+Jdw` — claimed: gow-libs-14c234
+- [ ] `sceNetEpollWait` `drjIbDbA7UQ` — claimed: gow-libs-14c234
+- [ ] `sceNetErrnoLoc` `HQOwnfMGipQ` — claimed: gow-libs-14c234
 - [ ] `sceNetEtherNtostr` `v6M4txecCuo`
 - [ ] `sceNetEtherStrton` `b-bFZvNV59I`
 - [ ] `sceNetGetMacAddress` `6Oc0bLsIYe0`
