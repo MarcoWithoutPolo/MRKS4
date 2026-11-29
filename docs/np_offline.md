@@ -52,3 +52,21 @@ The libraries below take their codes from the same psdevwiki table (same source 
 | `SCE_APP_CONTENT_ERROR_NOT_INITIALIZED` | `0x80D90001` | libSceAppContentUtil |
 | `SCE_APP_CONTENT_ERROR_PARAMETER` | `0x80D90002` | libSceAppContentUtil |
 | `SCE_APP_CONTENT_ERROR_NOT_FOUND` | `0x80D90005` | libSceAppContentUtil |
+| `SCE_HTTP_ERROR_UNKNOWN_SCHEME` | `0x80431061` | libSceHttp (URL scheme other than http/https) |
+| `SCE_HTTP_ERROR_BEFORE_SEND` | `0x80431065` | libSceHttp (response queries: no response offline) |
+| `SCE_HTTP_ERROR_AFTER_SEND` | `0x80431066` | libSceHttp (request API after the send) |
+| `SCE_HTTP_ERROR_UNKNOWN_METHOD` | `0x8043106B` | libSceHttp |
+| `SCE_HTTP_ERROR_ABORTED` | `0x80431080` | libSceHttp (a wait ended by sceHttpAbortWaitRequest) |
+| `SCE_HTTP_ERROR_OUT_OF_SIZE` | `0x80431104` | libSceHttp (sceHttpUriEscape buffer too small) |
+| `SCE_HTTP_ERROR_INVALID_URL` | `0x80433060` | libSceHttp |
+| `SCE_HTTP_ERROR_RESOLVER_ENODNS` | `0x80436002` | libSceHttp: every send, see below |
+
+libSceHttp is offline like the rest of the network stack (libSceNetCtl reports "disconnected").
+A request's first step is resolving its host. With no network connection the console has no
+DNS server, so `sceHttpSendRequest` fails with `SCE_HTTP_ERROR_RESOLVER_ENODNS` ("DNS server not
+specified" in the table), in the same call, blocking or not. Bloodborne's non-blocking sender
+waits on its epoll handle only after `SCE_HTTP_ERROR_EAGAIN` (`0x80431082`) or
+`SCE_HTTP_ERROR_BUSY` (`0x80431021`), so it takes its error path and never waits for an event.
+That way `sceHttpWaitRequest` never has to fill a `SceHttpNBEvent`, whose flag values are not
+documented: it returns 0 events once the timeout expires. No response is ever received, so the
+status code, content length and read calls answer `SCE_HTTP_ERROR_BEFORE_SEND`.

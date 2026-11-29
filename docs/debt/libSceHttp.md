@@ -5,10 +5,10 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 14/83 -->
+<!-- progress: 30/83 -->
 
 - [ ] `sceHttpAbortRequest` `hvG6GfBMXg8`
-- [ ] `sceHttpAbortWaitRequest` `sWQiqKvYTVA`
+- [x] `sceHttpAbortWaitRequest` `sWQiqKvYTVA`
 - [ ] `sceHttpAddCookie` `mNan6QSnpeY`
 - [x] `sceHttpAddRequestHeader` `EY28T2bkN7k`
 - [ ] `sceHttpAuthCacheExport` `Y1DCjN-s2BA`
@@ -18,15 +18,15 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpCookieFlush` `seCvUt91WHY`
 - [ ] `sceHttpCookieImport` `pFnXDxo3aog`
 - [ ] `sceHttpCreateConnection` `Kiwv9r4IZCc`
-- [ ] `sceHttpCreateConnectionWithURL` `qgxDBjorUxs`
+- [x] `sceHttpCreateConnectionWithURL` `qgxDBjorUxs`
 - [x] `sceHttpCreateEpoll` `6381dWF+xsQ`
 - [ ] `sceHttpCreateRequest` `tsGVru3hCe8`
 - [ ] `sceHttpCreateRequest2` `rGNm+FjIXKk`
-- [ ] `sceHttpCreateRequestWithURL` `Aeu5wVKkF9w`
+- [x] `sceHttpCreateRequestWithURL` `Aeu5wVKkF9w`
 - [ ] `sceHttpCreateRequestWithURL2` `Cnp77podkCU`
 - [x] `sceHttpCreateTemplate` `0gYjPTR-6cY`
-- [ ] `sceHttpDeleteConnection` `P6A3ytpsiYc`
-- [ ] `sceHttpDeleteRequest` `qe7oZ+v4PWA`
+- [x] `sceHttpDeleteConnection` `P6A3ytpsiYc`
+- [x] `sceHttpDeleteRequest` `qe7oZ+v4PWA`
 - [x] `sceHttpDeleteTemplate` `4I8vEpuEhZ8`
 - [x] `sceHttpDestroyEpoll` `wYhXVfS2Et4`
 - [ ] `sceHttpGetAllResponseHeaders` `aCYPMSUIaP8`
@@ -40,18 +40,18 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpGetLastErrno` `0onIrKx9NIE`
 - [ ] `sceHttpGetMemoryPoolStats` `16sMmVuOvgU`
 - [ ] `sceHttpGetNonblock` `Wq4RNB3snSQ`
-- [ ] `sceHttpGetResponseContentLength` `yuO2H2Uvnos`
-- [ ] `sceHttpGetStatusCode` `0a2TBNfE3BU`
+- [x] `sceHttpGetResponseContentLength` `yuO2H2Uvnos`
+- [x] `sceHttpGetStatusCode` `0a2TBNfE3BU`
 - [x] `sceHttpInit` `A9cVMUtEp4Y`
 - [ ] `sceHttpParseResponseHeader` `hPTXo3bICzI`
 - [ ] `sceHttpParseStatusLine` `Qq8SfuJJJqE`
-- [ ] `sceHttpReadData` `P5pdoykPYTk`
+- [x] `sceHttpReadData` `P5pdoykPYTk`
 - [ ] `sceHttpRedirectCacheFlush` `u05NnI+P+KY`
 - [ ] `sceHttpRemoveRequestHeader` `zNGh-zoQTD0`
 - [ ] `sceHttpRequestGetAllHeaders` `4fgkfVeVsGU`
-- [ ] `sceHttpsDisableOption` `mSQCxzWTwVI`
-- [ ] `sceHttpsEnableOption` `f42K37mm5RM`
-- [ ] `sceHttpSendRequest` `1e2BNwI-XzE`
+- [x] `sceHttpsDisableOption` `mSQCxzWTwVI`
+- [x] `sceHttpsEnableOption` `f42K37mm5RM`
+- [x] `sceHttpSendRequest` `1e2BNwI-XzE`
 - [ ] `sceHttpSetAuthEnabled` `qFg2SuyTJJY`
 - [ ] `sceHttpSetAuthInfoCallback` `jf4TB2nUO40`
 - [ ] `sceHttpSetAutoRedirect` `T-mGo9f3Pu4`
@@ -64,12 +64,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpSetCookieRecvCallback` `Kh6bS2HQKbo`
 - [ ] `sceHttpSetCookieSendCallback` `GnVDzYfy-KI`
 - [ ] `sceHttpSetCookieTotalMaxSize` `pHc3bxUzivU`
-- [ ] `sceHttpSetEpoll` `-xm7kZQNpHI`
+- [x] `sceHttpSetEpoll` `-xm7kZQNpHI`
 - [ ] `sceHttpSetEpollId` `LG1YW1Uhkgo`
 - [x] `sceHttpSetNonblock` `s2-NPIvz+iA`
 - [x] `sceHttpSetRecvTimeOut` `yigr4V0-HTM`
 - [ ] `sceHttpSetRedirectCallback` `h9wmFZX4i-4`
-- [ ] `sceHttpSetRequestContentLength` `PTiFIUxCpJc`
+- [x] `sceHttpSetRequestContentLength` `PTiFIUxCpJc`
 - [x] `sceHttpSetResolveRetry` `K1d1LqZRQHQ`
 - [x] `sceHttpSetResolveTimeOut` `Tc-hAYDKtQc`
 - [x] `sceHttpSetSendTimeOut` `xegFfZKBVlw`
@@ -81,12 +81,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpsSetSslVersion` `U5ExQGyyx9s`
 - [ ] `sceHttpsUnloadCert` `zXqcE0fizz0`
 - [x] `sceHttpTerm` `Ik-KpLTlf7Q`
-- [ ] `sceHttpUnsetEpoll` `59tL1AQBb8U`
+- [x] `sceHttpUnsetEpoll` `59tL1AQBb8U`
 - [ ] `sceHttpUriBuild` `5LZA+KPISVA`
 - [ ] `sceHttpUriCopy` `CR-l-yI-o7o`
-- [ ] `sceHttpUriEscape` `YuOW3dDAKYc`
+- [x] `sceHttpUriEscape` `YuOW3dDAKYc`
 - [ ] `sceHttpUriMerge` `3lgQ5Qk42ok`
 - [ ] `sceHttpUriParse` `IWalAn-guFs`
 - [ ] `sceHttpUriSweepPath` `mUU363n4yc0`
 - [ ] `sceHttpUriUnescape` `thTS+57zoLM`
-- [ ] `sceHttpWaitRequest` `qISjDHrxONc`
+- [x] `sceHttpWaitRequest` `qISjDHrxONc`
