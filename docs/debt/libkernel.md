@@ -280,7 +280,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelMmap` `PGhQHd-dzv8`
 - [x] `sceKernelMprotect` `vSMAm3cxYTY`
 - [ ] `sceKernelMsync` `DkNebxmJyVI`
-- [ ] `sceKernelMtypeprotect` `9bfdLIyuwCY`
+- [ ] `sceKernelMtypeprotect` `9bfdLIyuwCY` — claimed: gow-libs-14c234
 - [ ] `sceKernelMunlock` `xQIIfJ860sk`
 - [ ] `sceKernelMunlockall` `lvD71jP2Mnk`
 - [x] `sceKernelMunmap` `cQke9UuBQOk`
