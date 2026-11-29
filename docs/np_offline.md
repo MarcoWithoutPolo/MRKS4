@@ -23,7 +23,7 @@ were taken.
 |---|---|---|---|
 | `SCE_NP_ERROR_INVALID_ARGUMENT` | `0x80550003` | invalid argument | libSceNpManager |
 | `SCE_NP_ERROR_SIGNED_OUT` | `0x80550006` | signed out | (not used yet) |
-| `SCE_NP_ERROR_USER_NOT_FOUND` | `0x80550007` | user not found | libSceNpManager, libSceNpTus, libSceNpScore, libSceNpAuth, libSceNpUtility |
+| `SCE_NP_ERROR_USER_NOT_FOUND` | `0x80550007` | user not found | libSceNpManager, libSceNpTus, libSceNpScore, libSceNpAuth, libSceNpUtility, libSceNpMatching2 |
 | `SCE_NP_ERROR_NOT_SIGNED_UP` | `0x8055000A` | called in the not signed-up state | libSceNpManager, libSceNpTus, libSceNpScore, libSceNpAuth, libSceNpUtility |
 | `SCE_NP_COMMUNITY_ERROR_INVALID_ARGUMENT` | `0x80550704` | invalid argument | libSceNpScore, libSceNpTus |
 | `SCE_NP_COMMUNITY_ERROR_INVALID_ID` | `0x8055070E` | invalid id | libSceNpScore, libSceNpTus |
@@ -31,6 +31,11 @@ were taken.
 | `SCE_NP_AUTH_ERROR_INVALID_SIZE` | `0x80550302` | invalid size | libSceNpAuth |
 | `SCE_NP_AUTH_ERROR_ABORTED` | `0x80550304` | aborted | libSceNpAuth |
 | `SCE_NP_AUTH_ERROR_REQUEST_NOT_FOUND` | `0x80550306` | request not found | libSceNpAuth |
+| `SCE_NP_MATCHING2_ERROR_ALREADY_INITIALIZED` | `0x80550C02` | already initialized | libSceNpMatching2 |
+| `SCE_NP_MATCHING2_ERROR_NOT_INITIALIZED` | `0x80550C03` | not initialized | libSceNpMatching2 |
+| `SCE_NP_MATCHING2_ERROR_CONTEXT_NOT_FOUND` | `0x80550C06` | context not found | libSceNpMatching2 |
+| `SCE_NP_MATCHING2_ERROR_INVALID_ARGUMENT` | `0x80550C0A` | invalid argument | libSceNpMatching2 |
+| `SCE_NP_MATCHING2_ERROR_NOT_NP_SIGN_IN` | `0x80550C2F` | not signed in to NP | libSceNpMatching2 |
 
 | `SCE_NP_TROPHY_ERROR_INVALID_TROPHY_ID` | `0x8055160A` | invalid trophy id | libSceNpTrophy |
 | `SCE_NP_TROPHY_ERROR_TROPHY_ALREADY_UNLOCKED` | `0x8055160C` | trophy already unlocked | libSceNpTrophy |
