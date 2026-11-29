@@ -278,7 +278,24 @@ TEST_CASE(sceGnmSetPsShader350_writes_register_packets) {
     CHECK_EQ(cmd[24], 0x08Fu);  // CB_SHADER_MASK
     CHECK_EQ(cmd[25], 0xFu);
     CHECK_EQ(cmd[26], type3(kNop, 13));  // padding to the 40 dwords the title reserves
-    CHECK_THROWS_WITH(gd::sceGnmSetPsShader350(cmd, 40, nullptr), "disabling");
+    // No registers: the pixel stage is off - the same packets, every register zero.
+    CHECK_EQ(gd::sceGnmSetPsShader350(cmd, 40, nullptr), PS4_OK);
+    CHECK_EQ(cmd[0], type3(kSetShReg, 5));
+    CHECK_EQ(cmd[1], 0x08u);  // SPI_SHADER_PGM_LO_PS
+    for (int k = 2; k < 6; ++k) CHECK_EQ(cmd[k], 0u);  // program address 0, RSRC1/2 0
+    CHECK_EQ(cmd[7], 0x1C4u);
+    CHECK_EQ(cmd[8], 0u);
+    CHECK_EQ(cmd[9], 0u);   // no colour exports
+    CHECK_EQ(cmd[24], 0x08Fu);
+    CHECK_EQ(cmd[25], 0u);  // no colour channel written
+    CHECK_EQ(cmd[26], type3(kNop, 13));
+    CHECK_EQ(gd::sceGnmUpdatePsShader350(cmd, 40, nullptr), PS4_OK);
+    // The pre-3.50 entry (Bloodborne) writes the same packets from the same register block.
+    uint32_t old[40];
+    CHECK_EQ(gd::sceGnmSetPsShader(old, 40, &ps), PS4_OK);  // sceGnmSetPsShader
+    CHECK_EQ(gd::sceGnmSetPsShader350(cmd, 40, &ps), PS4_OK);
+    for (int k = 0; k < 40; ++k) CHECK_EQ(old[k], cmd[k]);
+    CHECK_THROWS_WITH(gd::sceGnmSetPsShader(old, 20, &ps), "too few");
 }
 
 TEST_CASE(sceGnmDrawIndexAuto_writes_a_draw_the_queue_counts) {
