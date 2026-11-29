@@ -1,15 +1,33 @@
 // Tests for libSceNpTrophy (AGENTS.md §4): native API ps4::libSceNpTrophy::*.
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #include "ps4/libSceNpTrophy.h"
 #include "ps4/libkernel.h"
 #include "test_framework.hpp"
 
 namespace tr = ps4::libSceNpTrophy;
+
+namespace {
+// Removes a test folder. On Windows a file in it can stay locked for a moment after it was
+// closed (a scanner or the indexer looking at it): retry instead of failing the test.
+void remove_tree(const std::filesystem::path& root) {
+    for (int attempt = 0;; ++attempt) {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+        if (!ec || attempt == 50) {
+            if (ec) throw std::filesystem::filesystem_error("cannot remove test folder", root, ec);
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+}  // namespace
 
 TEST_CASE(sceNpTrophyCreateHandle_and_sceNpTrophyDestroyHandle) {
     int32_t a = 0, b = 0;
@@ -45,7 +63,7 @@ TEST_CASE(sceNpTrophyCreateContext_and_sceNpTrophyDestroyContext) {
 TEST_CASE(sceNpTrophyRegisterContext_without_a_trophy_pack_is_not_installed) {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "ps4rl_trophy_nopack";
-    fs::remove_all(root);
+    remove_tree(root);
     fs::create_directories(root / "app0" / "sce_sys");
     fs::create_directories(root / "ps4fs" / "data");
     ps4::libkernel::mount("/app0", root / "app0", true);
@@ -67,13 +85,13 @@ TEST_CASE(sceNpTrophyRegisterContext_without_a_trophy_pack_is_not_installed) {
     CHECK_EQ(tr::sceNpTrophyDestroyHandle(handle), PS4_OK);
     CHECK_EQ(tr::sceNpTrophyDestroyContext(ctx), PS4_OK);
     ps4::libkernel::unmount_all();
-    fs::remove_all(root);
+    remove_tree(root);
 }
 
 TEST_CASE(local_trophy_store_keeps_unlocks_across_runs) {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "ps4rl_trophy_store";
-    fs::remove_all(root);
+    remove_tree(root);
     fs::create_directories(root / "app0" / "sce_sys" / "trophy");
     fs::create_directories(root / "ps4fs" / "data");
     std::ofstream(root / "app0" / "sce_sys" / "trophy" / "trophy00.trp") << "encrypted pack (never read)";
@@ -122,7 +140,7 @@ TEST_CASE(local_trophy_store_keeps_unlocks_across_runs) {
     CHECK_EQ(tr::sceNpTrophyDestroyHandle(handle), PS4_OK);
     CHECK_EQ(tr::sceNpTrophyDestroyContext(ctx), PS4_OK);
     ps4::libkernel::unmount_all();
-    fs::remove_all(root);
+    remove_tree(root);
 }
 
 int main() { return tf::run_all(); }
