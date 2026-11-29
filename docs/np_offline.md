@@ -25,6 +25,9 @@ were taken.
 | `SCE_NP_ERROR_SIGNED_OUT` | `0x80550006` | signed out | (not used yet) |
 | `SCE_NP_ERROR_USER_NOT_FOUND` | `0x80550007` | user not found | libSceNpManager, libSceNpTus, libSceNpScore, libSceNpAuth, libSceNpUtility, libSceNpMatching2, libSceNpWebApi |
 | `SCE_NP_ERROR_NOT_SIGNED_UP` | `0x8055000A` | called in the not signed-up state | libSceNpManager, libSceNpTus, libSceNpScore, libSceNpAuth, libSceNpUtility |
+| `SCE_NP_ERROR_CALLBACK_NOT_REGISTERED` | `0x80550009` | callback not registered | libSceNpManager |
+| `SCE_NP_ERROR_ABORTED` | `0x80550012` | aborted | libSceNpManager |
+| `SCE_NP_ERROR_REQUEST_NOT_FOUND` | `0x80550014` | request not found | libSceNpManager |
 | `SCE_NP_COMMUNITY_ERROR_INVALID_ARGUMENT` | `0x80550704` | invalid argument | libSceNpScore, libSceNpTus |
 | `SCE_NP_COMMUNITY_ERROR_INVALID_ID` | `0x8055070E` | invalid id | libSceNpScore, libSceNpTus |
 | `SCE_NP_AUTH_ERROR_INVALID_ARGUMENT` | `0x80550301` | invalid argument | libSceNpAuth |
@@ -43,6 +46,10 @@ were taken.
 | `SCE_NP_WEBAPI_ERROR_NOT_SIGNED_IN` | `0x80552907` | called an API that requires the user to be signed in | libSceNpWebApi |
 | `SCE_NP_WEBAPI_ERROR_PUSH_EVENT_FILTER_NOT_FOUND` | `0x8055290B` | push event filter not found | libSceNpWebApi |
 | `SCE_NP_WEBAPI_ERROR_HANDLE_NOT_FOUND` | `0x8055290D` | handle not found | libSceNpWebApi |
+| `SCE_NP_IN_GAME_MESSAGE_ERROR_INVALID_ARGUMENT` | `0x80552B02` | invalid argument | libSceNpManager |
+| `SCE_NP_IN_GAME_MESSAGE_ERROR_LIB_CONTEXT_NOT_FOUND` | `0x80552B03` | library context not found | libSceNpManager |
+| `SCE_NP_IN_GAME_MESSAGE_ERROR_NOT_SIGNED_IN` | `0x80552B04` | not signed in | libSceNpManager |
+| `SCE_NP_IN_GAME_MESSAGE_ERROR_HANDLE_NOT_FOUND` | `0x80552B05` | handle not found | libSceNpManager |
 
 | `SCE_NP_TROPHY_ERROR_INVALID_TROPHY_ID` | `0x8055160A` | invalid trophy id | libSceNpTrophy |
 | `SCE_NP_TROPHY_ERROR_TROPHY_ALREADY_UNLOCKED` | `0x8055160C` | trophy already unlocked | libSceNpTrophy |

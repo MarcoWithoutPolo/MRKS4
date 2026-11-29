@@ -5,54 +5,54 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 7/49 -->
+<!-- progress: 40/49 -->
 
-- [ ] `sceNpAbortRequest` `OzKvTvg3ZYU` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpAbortRequest` `OzKvTvg3ZYU`
 - [x] `sceNpCheckCallback` `3Zl8BePTh9Y` — noop: offline the sign-in state and game presence never change, so no callback event is ever pending
-- [ ] `sceNpCheckCallbackForLib` `JELHf4xPufo` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpCheckNpAvailability` `2rsFmlGWleQ` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpCheckNpAvailabilityA` `8Z2Jc5GvGDI` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpCheckPlus` `r6MyYJkryz8` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpCheckCallbackForLib` `JELHf4xPufo` — noop: offline the NP libraries' state never changes, so no library callback event is ever pending
+- [x] `sceNpCheckNpAvailability` `2rsFmlGWleQ`
+- [x] `sceNpCheckNpAvailabilityA` `8Z2Jc5GvGDI`
+- [x] `sceNpCheckPlus` `r6MyYJkryz8`
 - [ ] `sceNpCreateAsyncRequest` `eiqMCt9UshI`
-- [ ] `sceNpCreateRequest` `GpLQDNKICac` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpDeleteRequest` `S7QTn72PrDw` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetAccountCountry` `Ghz9iWDUtC4` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetAccountCountryA` `JT+t00a3TxA` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetAccountDateOfBirth` `8VBTeRf1ZwI` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetAccountDateOfBirthA` `q3M7XzBKC3s` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetAccountId` `a8R9-75u4iM` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetAccountIdA` `rbknaUjpqWo` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetAccountLanguage` `KZ1Mj9yEGYc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetAccountLanguageA` `TPMbgIxvog0` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetGamePresenceStatus` `IPb1hd1wAGc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetGamePresenceStatusA` `oPO9U42YpgI` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpGetNpId` `p-o74CnoNzY` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpCreateRequest` `GpLQDNKICac`
+- [x] `sceNpDeleteRequest` `S7QTn72PrDw`
+- [x] `sceNpGetAccountCountry` `Ghz9iWDUtC4`
+- [x] `sceNpGetAccountCountryA` `JT+t00a3TxA`
+- [x] `sceNpGetAccountDateOfBirth` `8VBTeRf1ZwI`
+- [x] `sceNpGetAccountDateOfBirthA` `q3M7XzBKC3s`
+- [x] `sceNpGetAccountId` `a8R9-75u4iM`
+- [x] `sceNpGetAccountIdA` `rbknaUjpqWo`
+- [x] `sceNpGetAccountLanguage` `KZ1Mj9yEGYc`
+- [x] `sceNpGetAccountLanguageA` `TPMbgIxvog0`
+- [x] `sceNpGetGamePresenceStatus` `IPb1hd1wAGc`
+- [x] `sceNpGetGamePresenceStatusA` `oPO9U42YpgI`
+- [x] `sceNpGetNpId` `p-o74CnoNzY`
 - [x] `sceNpGetOnlineId` `XDncXQIJUSk`
 - [ ] `sceNpGetParentalControlInfo` `ilwLM4zOmu4`
 - [x] `sceNpGetState` `eQH7nWPcAgc`
-- [ ] `sceNpGetUserIdByAccountId` `VgYczPGB5ss` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpInGameMessageAbortHandle` `BdykpTwq2bs` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpInGameMessageCreateHandle` `s4UEa5iBJdc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpInGameMessageDeleteHandle` `+anuSx2avHQ` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpInGameMessageGetMemoryPoolStatistics` `Ubv+fP58W1U` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpInGameMessageInitialize` `GFhVUpRmbHE` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpGetUserIdByAccountId` `VgYczPGB5ss`
+- [x] `sceNpInGameMessageAbortHandle` `BdykpTwq2bs`
+- [x] `sceNpInGameMessageCreateHandle` `s4UEa5iBJdc`
+- [x] `sceNpInGameMessageDeleteHandle` `+anuSx2avHQ`
+- [x] `sceNpInGameMessageGetMemoryPoolStatistics` `Ubv+fP58W1U`
+- [x] `sceNpInGameMessageInitialize` `GFhVUpRmbHE`
 - [ ] `sceNpInGameMessagePrepare` `Vh1bhUG6mSs`
-- [ ] `sceNpInGameMessagePrepareA` `IkL62FMpIpo` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpInGameMessagePrepareA` `IkL62FMpIpo`
 - [ ] `sceNpInGameMessageSendData` `ON7Sf5XEMmI`
-- [ ] `sceNpInGameMessageSendDataA` `PQDFxcnqxtw` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpInGameMessageTerminate` `bMG3cVmUmuk` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpInGameMessageSendDataA` `PQDFxcnqxtw`
+- [x] `sceNpInGameMessageTerminate` `bMG3cVmUmuk`
 - [ ] `sceNpNotifyPlusFeature` `Gaxrp3EWY-M`
 - [ ] `sceNpPollAsync` `uqcPJLWL08M`
-- [ ] `sceNpRegisterGamePresenceCallback` `uFJpaKNBAj4` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpRegisterGamePresenceCallback` `uFJpaKNBAj4`
 - [x] `sceNpRegisterGamePresenceCallbackA` `KswxLxk4c1Y`
 - [ ] `sceNpRegisterPlusEventCallback` `GImICnh+boA`
-- [ ] `sceNpRegisterStateCallback` `VfRSmPmj8Q8` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpRegisterStateCallback` `VfRSmPmj8Q8`
 - [x] `sceNpRegisterStateCallbackA` `qQJfO8HAiaY`
-- [ ] `sceNpRegisterStateCallbackForToolkit` `0c7HbXRKUt4` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpRegisterStateCallbackForToolkit` `0c7HbXRKUt4`
 - [x] `sceNpSetContentRestriction` `A2CQ3kgSopQ`
 - [x] `sceNpSetNpTitleId` `Ec63y59l9tw`
-- [ ] `sceNpSetTimeout` `-QglDeRr8D8` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpSetTimeout` `-QglDeRr8D8`
 - [ ] `sceNpUnregisterPlusEventCallback` `xViqJdDgKl0`
-- [ ] `sceNpUnregisterStateCallback` `mjjTXh+NHWY` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpUnregisterStateCallbackForToolkit` `YIvqqvJyjEc` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpUnregisterStateCallback` `mjjTXh+NHWY`
+- [x] `sceNpUnregisterStateCallbackForToolkit` `YIvqqvJyjEc`
 - [ ] `sceNpWaitAsync` `jyi5p9XWUSs`
