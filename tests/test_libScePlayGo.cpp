@@ -39,6 +39,24 @@ TEST_CASE(scePlayGo_reports_a_fully_installed_title) {
     CHECK_EQ(pg::scePlayGoOpen(&handle, nullptr), PS4_OK);  // scePlayGoOpen
     CHECK_EQ(handle, pg::kHandle);
 
+    // Chunk ids come from the title's manifest; without one, loud.
+    uint16_t chunk_ids[100];
+    uint32_t got = 99;
+    CHECK_THROWS_WITH(pg::scePlayGoGetChunkId(handle, chunk_ids, 100, &got), "playgo-manifest.xml");
+    std::filesystem::create_directories(app0 / "sce_sys");
+    std::FILE* m = std::fopen((app0 / "sce_sys" / "playgo-manifest.xml").string().c_str(), "wb");
+    std::fputs("<psproject fmt=\"playgo-manifest\"><volume><chunk_info chunk_count=\"3\" scenario_count=\"1\">"
+               "</chunk_info></volume></psproject>",
+               m);
+    std::fclose(m);
+    CHECK_EQ(pg::scePlayGoGetChunkId(handle, chunk_ids, 100, &got), PS4_OK);  // scePlayGoGetChunkId (Bloodborne: 100)
+    CHECK_EQ(got, 3u);
+    CHECK(chunk_ids[0] == 0 && chunk_ids[1] == 1 && chunk_ids[2] == 2);
+    CHECK_EQ(pg::scePlayGoGetChunkId(handle, chunk_ids, 2, &got), PS4_OK);
+    CHECK_EQ(got, 2u);
+    CHECK_EQ(pg::scePlayGoGetChunkId(handle, nullptr, 0, &got), PS4_OK);  // only the count
+    CHECK_EQ(got, 3u);
+    CHECK_THROWS_WITH(pg::scePlayGoGetChunkId(handle, chunk_ids, 2, nullptr), "null entries");
     const uint16_t ids[3] = {0, 1, 7};
     int8_t loci[3] = {0, 0, 0};
     CHECK_EQ(pg::scePlayGoGetLocus(handle, ids, 3, loci), PS4_OK);  // scePlayGoGetLocus
@@ -46,7 +64,7 @@ TEST_CASE(scePlayGo_reports_a_fully_installed_title) {
 
     pg::Progress progress{};
     CHECK_EQ(pg::scePlayGoGetProgress(handle, ids, 3, &progress), PS4_OK);  // scePlayGoGetProgress
-    CHECK_EQ(progress.total_size, uint64_t{10});
+    CHECK_EQ(progress.total_size, uint64_t{10} + std::filesystem::file_size(app0 / "sce_sys" / "playgo-manifest.xml"));
     CHECK_EQ(progress.progress_size, progress.total_size);
     int64_t eta = -1;
     CHECK_EQ(pg::scePlayGoGetEta(handle, ids, 3, &eta), PS4_OK);  // scePlayGoGetEta
@@ -79,7 +97,7 @@ TEST_CASE(scePlayGo_reports_a_fully_installed_title) {
     for (const char* n : {"scePlayGoInitialize", "scePlayGoTerminate", "scePlayGoOpen", "scePlayGoClose",
                           "scePlayGoGetLocus", "scePlayGoGetProgress", "scePlayGoGetEta", "scePlayGoSetToDoList",
                           "scePlayGoGetToDoList", "scePlayGoSetLanguageMask", "scePlayGoGetInstallSpeed",
-                          "scePlayGoGetLanguageMask"}) {
+                          "scePlayGoGetLanguageMask", "scePlayGoGetChunkId"}) {
         const ps4::NidEntry* e = find_entry(n);
         CHECK(e != nullptr && e->implemented);
     }

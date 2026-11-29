@@ -7,9 +7,6 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_scePlayGoGetChunkId() { PS4_UNIMPLEMENTED("libScePlayGo", "scePlayGoGetChunkId", "73fF1MFU8hA"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePlayGoGetChunkId() { return ::ps4::guest_call<&impl_scePlayGoGetChunkId>("scePlayGoGetChunkId"); }
-PS4_REGISTER_STUB("73fF1MFU8hA", "scePlayGoGetChunkId", scePlayGoGetChunkId);
 namespace { int64_t impl_scePlayGoPrefetch() { PS4_UNIMPLEMENTED("libScePlayGo", "scePlayGoPrefetch", "-Q1-u1a7p0g"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePlayGoPrefetch() { return ::ps4::guest_call<&impl_scePlayGoPrefetch>("scePlayGoPrefetch"); }
 PS4_REGISTER_STUB("-Q1-u1a7p0g", "scePlayGoPrefetch", scePlayGoPrefetch);

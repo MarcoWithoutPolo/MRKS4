@@ -43,6 +43,14 @@ PS4_API int32_t scePlayGoOpen(uint32_t* handle, const void* param);
 PS4_API int32_t scePlayGoClose(uint32_t handle);
 /// Every chunk: kLocusLocalFast.
 PS4_API int32_t scePlayGoGetLocus(uint32_t handle, const uint16_t* chunk_ids, uint32_t count, int8_t* loci);
+/// The title's chunk ids, 0 .. N-1, N from the chunk_count of its own
+/// /app0/sce_sys/playgo-manifest.xml (Bloodborne's: 3). Writes at most `count` ids and sets
+/// *entries to how many were written; NULL `chunk_ids`: *entries = N. A title without a
+/// readable manifest throws: its chunk list is in playgo-chunk.dat, whose format is not in
+/// our references.
+PS4_API int32_t scePlayGoGetChunkId(uint32_t handle, uint16_t* chunk_ids, uint32_t count, uint32_t* entries);
+/// The chunk count scePlayGoGetChunkId reports (for tests).
+PS4_API uint32_t chunk_count();
 /// Complete: progress == total == the size of /app0 (never 0, so ratios are safe).
 PS4_API int32_t scePlayGoGetProgress(uint32_t handle, const uint16_t* chunk_ids, uint32_t count, Progress* out);
 /// Nothing left to install: 0 seconds.
