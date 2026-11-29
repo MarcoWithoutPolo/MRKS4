@@ -36,6 +36,127 @@ TEST_CASE(sceNpTssCreateNpTitleCtxA_the_user_has_no_psn_account) {
     CHECK(e != nullptr && e->implemented);
 }
 
+TEST_CASE(sceNpTusCreateNpTitleCtxA_the_user_has_no_psn_account) {
+    CHECK_EQ(tus::sceNpTusCreateNpTitleCtxA(0, 1), tus::kErrorNotSignedUp);
+    CHECK_EQ(tus::sceNpTusCreateNpTitleCtxA(0, 7), tus::kErrorUserNotFound);
+    const uint8_t np_id[36] = {};
+    CHECK_EQ(tus::sceNpTusCreateNpTitleCtx(0, np_id), tus::kErrorNotSignedUp);
+    CHECK_EQ(tus::sceNpTssCreateNpTitleCtx(0, np_id), tus::kErrorNotSignedUp);
+    CHECK_EQ(tus::sceNpTusCreateNpTitleCtx(0, nullptr), tus::kErrorInvalidArgument);
+    CHECK_EQ(tus::sceNpTssCreateNpTitleCtx(0, nullptr), tus::kErrorInvalidArgument);
+    CHECK_EQ(tus::kErrorInvalidArgument, static_cast<int32_t>(0x80550704u));
+    CHECK_EQ(tus::sceNpTusCreateTitleCtx(), tus::kErrorNotSignedUp);
+    for (const char* name : {"sceNpTusCreateNpTitleCtxA", "sceNpTusCreateNpTitleCtx", "sceNpTssCreateNpTitleCtx",
+                             "sceNpTusCreateTitleCtx"}) {
+        const ps4::NidEntry* e = find_entry(name);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
+TEST_CASE(tus_ids_never_exist) {
+    struct Fn {
+        const char* name;
+        int32_t (*fn)(int32_t);
+    };
+    const Fn fns[] = {
+        {"sceNpTssGetData", &tus::sceNpTssGetData},
+        {"sceNpTssGetDataAsync", &tus::sceNpTssGetDataAsync},
+        {"sceNpTssGetSmallStorage", &tus::sceNpTssGetSmallStorage},
+        {"sceNpTssGetSmallStorageAsync", &tus::sceNpTssGetSmallStorageAsync},
+        {"sceNpTssGetStorage", &tus::sceNpTssGetStorage},
+        {"sceNpTssGetStorageAsync", &tus::sceNpTssGetStorageAsync},
+        {"sceNpTusAbortRequest", &tus::sceNpTusAbortRequest},
+        {"sceNpTusAddAndGetVariable", &tus::sceNpTusAddAndGetVariable},
+        {"sceNpTusAddAndGetVariableA", &tus::sceNpTusAddAndGetVariableA},
+        {"sceNpTusAddAndGetVariableAsync", &tus::sceNpTusAddAndGetVariableAsync},
+        {"sceNpTusAddAndGetVariableAVUser", &tus::sceNpTusAddAndGetVariableAVUser},
+        {"sceNpTusAddAndGetVariableForCrossSave", &tus::sceNpTusAddAndGetVariableForCrossSave},
+        {"sceNpTusAddAndGetVariableForCrossSaveVUser", &tus::sceNpTusAddAndGetVariableForCrossSaveVUser},
+        {"sceNpTusAddAndGetVariableVUser", &tus::sceNpTusAddAndGetVariableVUser},
+        {"sceNpTusAddAndGetVariableVUserAsync", &tus::sceNpTusAddAndGetVariableVUserAsync},
+        {"sceNpTusCreateRequest", &tus::sceNpTusCreateRequest},
+        {"sceNpTusDeleteMultiSlotData", &tus::sceNpTusDeleteMultiSlotData},
+        {"sceNpTusDeleteMultiSlotDataA", &tus::sceNpTusDeleteMultiSlotDataA},
+        {"sceNpTusDeleteMultiSlotDataAsync", &tus::sceNpTusDeleteMultiSlotDataAsync},
+        {"sceNpTusDeleteMultiSlotDataVUser", &tus::sceNpTusDeleteMultiSlotDataVUser},
+        {"sceNpTusDeleteMultiSlotDataVUserAsync", &tus::sceNpTusDeleteMultiSlotDataVUserAsync},
+        {"sceNpTusDeleteMultiSlotVariable", &tus::sceNpTusDeleteMultiSlotVariable},
+        {"sceNpTusDeleteMultiSlotVariableAsync", &tus::sceNpTusDeleteMultiSlotVariableAsync},
+        {"sceNpTusDeleteMultiSlotVariableVUser", &tus::sceNpTusDeleteMultiSlotVariableVUser},
+        {"sceNpTusDeleteMultiSlotVariableVUserAsync", &tus::sceNpTusDeleteMultiSlotVariableVUserAsync},
+        {"sceNpTusDeleteNpTitleCtx", &tus::sceNpTusDeleteNpTitleCtx},
+        {"sceNpTusDeleteRequest", &tus::sceNpTusDeleteRequest},
+        {"sceNpTusGetData", &tus::sceNpTusGetData},
+        {"sceNpTusGetDataA", &tus::sceNpTusGetDataA},
+        {"sceNpTusGetDataAsync", &tus::sceNpTusGetDataAsync},
+        {"sceNpTusGetDataAVUser", &tus::sceNpTusGetDataAVUser},
+        {"sceNpTusGetDataForCrossSave", &tus::sceNpTusGetDataForCrossSave},
+        {"sceNpTusGetDataForCrossSaveVUser", &tus::sceNpTusGetDataForCrossSaveVUser},
+        {"sceNpTusGetDataVUser", &tus::sceNpTusGetDataVUser},
+        {"sceNpTusGetDataVUserAsync", &tus::sceNpTusGetDataVUserAsync},
+        {"sceNpTusGetFriendsDataStatusA", &tus::sceNpTusGetFriendsDataStatusA},
+        {"sceNpTusGetFriendsDataStatusForCrossSave", &tus::sceNpTusGetFriendsDataStatusForCrossSave},
+        {"sceNpTusGetFriendsVariableA", &tus::sceNpTusGetFriendsVariableA},
+        {"sceNpTusGetFriendsVariableForCrossSave", &tus::sceNpTusGetFriendsVariableForCrossSave},
+        {"sceNpTusGetMultiSlotDataStatus", &tus::sceNpTusGetMultiSlotDataStatus},
+        {"sceNpTusGetMultiSlotDataStatusAsync", &tus::sceNpTusGetMultiSlotDataStatusAsync},
+        {"sceNpTusGetMultiSlotDataStatusVUser", &tus::sceNpTusGetMultiSlotDataStatusVUser},
+        {"sceNpTusGetMultiSlotDataStatusVUserAsync", &tus::sceNpTusGetMultiSlotDataStatusVUserAsync},
+        {"sceNpTusGetMultiSlotVariable", &tus::sceNpTusGetMultiSlotVariable},
+        {"sceNpTusGetMultiSlotVariableA", &tus::sceNpTusGetMultiSlotVariableA},
+        {"sceNpTusGetMultiSlotVariableAsync", &tus::sceNpTusGetMultiSlotVariableAsync},
+        {"sceNpTusGetMultiSlotVariableAVUser", &tus::sceNpTusGetMultiSlotVariableAVUser},
+        {"sceNpTusGetMultiSlotVariableForCrossSave", &tus::sceNpTusGetMultiSlotVariableForCrossSave},
+        {"sceNpTusGetMultiSlotVariableForCrossSaveVUser", &tus::sceNpTusGetMultiSlotVariableForCrossSaveVUser},
+        {"sceNpTusGetMultiSlotVariableVUser", &tus::sceNpTusGetMultiSlotVariableVUser},
+        {"sceNpTusGetMultiSlotVariableVUserAsync", &tus::sceNpTusGetMultiSlotVariableVUserAsync},
+        {"sceNpTusGetMultiUserDataStatus", &tus::sceNpTusGetMultiUserDataStatus},
+        {"sceNpTusGetMultiUserDataStatusA", &tus::sceNpTusGetMultiUserDataStatusA},
+        {"sceNpTusGetMultiUserDataStatusAsync", &tus::sceNpTusGetMultiUserDataStatusAsync},
+        {"sceNpTusGetMultiUserDataStatusAVUser", &tus::sceNpTusGetMultiUserDataStatusAVUser},
+        {"sceNpTusGetMultiUserDataStatusForCrossSave", &tus::sceNpTusGetMultiUserDataStatusForCrossSave},
+        {"sceNpTusGetMultiUserDataStatusForCrossSaveVUser", &tus::sceNpTusGetMultiUserDataStatusForCrossSaveVUser},
+        {"sceNpTusGetMultiUserDataStatusVUser", &tus::sceNpTusGetMultiUserDataStatusVUser},
+        {"sceNpTusGetMultiUserDataStatusVUserAsync", &tus::sceNpTusGetMultiUserDataStatusVUserAsync},
+        {"sceNpTusGetMultiUserVariable", &tus::sceNpTusGetMultiUserVariable},
+        {"sceNpTusGetMultiUserVariableA", &tus::sceNpTusGetMultiUserVariableA},
+        {"sceNpTusGetMultiUserVariableAsync", &tus::sceNpTusGetMultiUserVariableAsync},
+        {"sceNpTusGetMultiUserVariableAVUser", &tus::sceNpTusGetMultiUserVariableAVUser},
+        {"sceNpTusGetMultiUserVariableForCrossSave", &tus::sceNpTusGetMultiUserVariableForCrossSave},
+        {"sceNpTusGetMultiUserVariableForCrossSaveVUser", &tus::sceNpTusGetMultiUserVariableForCrossSaveVUser},
+        {"sceNpTusGetMultiUserVariableVUser", &tus::sceNpTusGetMultiUserVariableVUser},
+        {"sceNpTusGetMultiUserVariableVUserAsync", &tus::sceNpTusGetMultiUserVariableVUserAsync},
+        {"sceNpTusPollAsync", &tus::sceNpTusPollAsync},
+        {"sceNpTusSetData", &tus::sceNpTusSetData},
+        {"sceNpTusSetDataA", &tus::sceNpTusSetDataA},
+        {"sceNpTusSetDataAsync", &tus::sceNpTusSetDataAsync},
+        {"sceNpTusSetDataAVUser", &tus::sceNpTusSetDataAVUser},
+        {"sceNpTusSetDataVUser", &tus::sceNpTusSetDataVUser},
+        {"sceNpTusSetDataVUserAsync", &tus::sceNpTusSetDataVUserAsync},
+        {"sceNpTusSetMultiSlotVariable", &tus::sceNpTusSetMultiSlotVariable},
+        {"sceNpTusSetMultiSlotVariableA", &tus::sceNpTusSetMultiSlotVariableA},
+        {"sceNpTusSetMultiSlotVariableAsync", &tus::sceNpTusSetMultiSlotVariableAsync},
+        {"sceNpTusSetMultiSlotVariableVUser", &tus::sceNpTusSetMultiSlotVariableVUser},
+        {"sceNpTusSetMultiSlotVariableVUserAsync", &tus::sceNpTusSetMultiSlotVariableVUserAsync},
+        {"sceNpTusSetTimeout", &tus::sceNpTusSetTimeout},
+        {"sceNpTusTryAndSetVariable", &tus::sceNpTusTryAndSetVariable},
+        {"sceNpTusTryAndSetVariableA", &tus::sceNpTusTryAndSetVariableA},
+        {"sceNpTusTryAndSetVariableAsync", &tus::sceNpTusTryAndSetVariableAsync},
+        {"sceNpTusTryAndSetVariableAVUser", &tus::sceNpTusTryAndSetVariableAVUser},
+        {"sceNpTusTryAndSetVariableForCrossSave", &tus::sceNpTusTryAndSetVariableForCrossSave},
+        {"sceNpTusTryAndSetVariableForCrossSaveVUser", &tus::sceNpTusTryAndSetVariableForCrossSaveVUser},
+        {"sceNpTusTryAndSetVariableVUser", &tus::sceNpTusTryAndSetVariableVUser},
+        {"sceNpTusTryAndSetVariableVUserAsync", &tus::sceNpTusTryAndSetVariableVUserAsync},
+        {"sceNpTusWaitAsync", &tus::sceNpTusWaitAsync},
+    };
+    CHECK_EQ(tus::kErrorInvalidId, static_cast<int32_t>(0x8055070Eu));
+    for (const Fn& f : fns) {
+        for (int32_t id : {0, 1, 7, -1}) CHECK_EQ(f.fn(id), tus::kErrorInvalidId);
+        const ps4::NidEntry* e = find_entry(f.name);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(tus_nid_table_lists_every_function) {
     std::size_t count = 0;
     const ps4::NidEntry* table = ps4_libSceNpTus_nid_table(&count);

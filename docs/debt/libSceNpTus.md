@@ -5,100 +5,100 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 2/95 -->
+<!-- progress: 95/95 -->
 
-- [ ] `sceNpTssCreateNpTitleCtx` `sRVb2Cf0GHg` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpTssCreateNpTitleCtx` `sRVb2Cf0GHg`
 - [x] `sceNpTssCreateNpTitleCtxA` `lBtrk+7lk14`
-- [ ] `sceNpTssGetData` `-SUR+UoLS6c` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTssGetDataAsync` `DS2yu3Sjj1o` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTssGetSmallStorage` `lL+Z3zCKNTs` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTssGetSmallStorageAsync` `f2Pe4LGS2II` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTssGetStorage` `IVSbAEOxJ6I` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTssGetStorageAsync` `k5NZIzggbuk` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusAbortRequest` `2eq1bMwgZYo` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusAddAndGetVariable` `cRVmNrJDbG8` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusAddAndGetVariableA` `wPFah4-5Xec` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusAddAndGetVariableAsync` `Q2UmHdK04c8` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusAddAndGetVariableAVUser` `Nt1runsPVJc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusAddAndGetVariableForCrossSave` `EPeq43CQKxY` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusAddAndGetVariableForCrossSaveVUser` `4VLlu7EIjzk` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusAddAndGetVariableVUser` `ukr6FBSrkJw` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusAddAndGetVariableVUserAsync` `lliK9T6ylJg` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusCreateNpTitleCtx` `BIkMmUfNKWM` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusCreateNpTitleCtxA` `1n-dGukBgnY` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusCreateRequest` `3bh2aBvvmvM` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusCreateTitleCtx` `hhy8+oecGac` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteMultiSlotData` `0DT5bP6YzBo` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteMultiSlotDataA` `iXzUOM9sXU0` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteMultiSlotDataAsync` `OCozl1ZtxRY` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteMultiSlotDataVUser` `xutwCvsydkk` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteMultiSlotDataVUserAsync` `zDeH4tr+0cQ` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteMultiSlotVariable` `mYhbiRtkE1Y` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteMultiSlotVariableAsync` `0nDVqcYECoM` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteMultiSlotVariableVUser` `o02Mtf8G6V0` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteMultiSlotVariableVUserAsync` `WCzd3cxhubo` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteNpTitleCtx` `H3uq7x0sZOI` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusDeleteRequest` `CcIH40dYS88` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetData` `XOzszO4ONWU` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetDataA` `yWEHUFkY1qI` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetDataAsync` `uHtKS5V1T5k` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetDataAVUser` `iaH+Sxlw32k` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetDataForCrossSave` `1TE3OvH61qo` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetDataForCrossSaveVUser` `-LxFGYCJwww` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetDataVUser` `GQHCksS7aLs` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetDataVUserAsync` `5R6kI-8f+Hk` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetFriendsDataStatusA` `yixh7HDKWfk` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetFriendsDataStatusForCrossSave` `TDoqRD+CE+M` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetFriendsVariableA` `C8TY-UnQoXg` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetFriendsVariableForCrossSave` `mD6s8HtMdpk` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotDataStatus` `pgcNwFHoOL4` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotDataStatusAsync` `Qyek420uZmM` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotDataStatusVUser` `NGCeFUl5ckM` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotDataStatusVUserAsync` `bHWFSg6jvXc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotVariable` `F+eQlfcka98` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotVariableA` `GDXlRTxgd+M` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotVariableAsync` `bcPB2rnhQqo` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotVariableAVUser` `AsziNQ9X2uk` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotVariableForCrossSave` `m9XZnxw9AmE` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotVariableForCrossSaveVUser` `wTuuw4-6HI8` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotVariableVUser` `uFxVYJEkcmc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiSlotVariableVUserAsync` `qp-rTrq1klk` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserDataStatus` `NvHjFkx2rnU` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserDataStatusA` `lxNDPDnWfMc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserDataStatusAsync` `0zkr0T+NYvI` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserDataStatusAVUser` `fJU2TZId210` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserDataStatusForCrossSave` `cVeBif6zdZ4` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserDataStatusForCrossSaveVUser` `w-c7U0MW2KY` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserDataStatusVUser` `xwJIlK0bHgA` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserDataStatusVUserAsync` `I5dlIKkHNkQ` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserVariable` `6G9+4eIb+cY` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserVariableA` `Gjixv5hqRVY` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserVariableAsync` `YRje5yEXS0U` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserVariableAVUser` `fVvocpq4mG4` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserVariableForCrossSave` `Q5uQeScvTPE` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserVariableForCrossSaveVUser` `Djuj2+1VNL0` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserVariableVUser` `zB0vaHTzA6g` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusGetMultiUserVariableVUserAsync` `xZXQuNSTC6o` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusPollAsync` `t7b6dmpQNiI` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetData` `4NrufkNCkiE` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetDataA` `VzxN3tOouj8` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetDataAsync` `G68xdfQuiyU` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetDataAVUser` `kbWqOt3QjKU` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetDataVUser` `+RhzSuuXwxo` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetDataVUserAsync` `E4BCVfx-YfM` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetMultiSlotVariable` `c6aYoa47YgI` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetMultiSlotVariableA` `cf-WMA0jYCc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetMultiSlotVariableAsync` `5J9GGMludxY` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetMultiSlotVariableVUser` `1Cz0hTJFyh4` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusSetMultiSlotVariableVUserAsync` `CJAxTxQdwHM` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpTssGetData` `-SUR+UoLS6c`
+- [x] `sceNpTssGetDataAsync` `DS2yu3Sjj1o`
+- [x] `sceNpTssGetSmallStorage` `lL+Z3zCKNTs`
+- [x] `sceNpTssGetSmallStorageAsync` `f2Pe4LGS2II`
+- [x] `sceNpTssGetStorage` `IVSbAEOxJ6I`
+- [x] `sceNpTssGetStorageAsync` `k5NZIzggbuk`
+- [x] `sceNpTusAbortRequest` `2eq1bMwgZYo`
+- [x] `sceNpTusAddAndGetVariable` `cRVmNrJDbG8`
+- [x] `sceNpTusAddAndGetVariableA` `wPFah4-5Xec`
+- [x] `sceNpTusAddAndGetVariableAsync` `Q2UmHdK04c8`
+- [x] `sceNpTusAddAndGetVariableAVUser` `Nt1runsPVJc`
+- [x] `sceNpTusAddAndGetVariableForCrossSave` `EPeq43CQKxY`
+- [x] `sceNpTusAddAndGetVariableForCrossSaveVUser` `4VLlu7EIjzk`
+- [x] `sceNpTusAddAndGetVariableVUser` `ukr6FBSrkJw`
+- [x] `sceNpTusAddAndGetVariableVUserAsync` `lliK9T6ylJg`
+- [x] `sceNpTusCreateNpTitleCtx` `BIkMmUfNKWM`
+- [x] `sceNpTusCreateNpTitleCtxA` `1n-dGukBgnY`
+- [x] `sceNpTusCreateRequest` `3bh2aBvvmvM`
+- [x] `sceNpTusCreateTitleCtx` `hhy8+oecGac`
+- [x] `sceNpTusDeleteMultiSlotData` `0DT5bP6YzBo`
+- [x] `sceNpTusDeleteMultiSlotDataA` `iXzUOM9sXU0`
+- [x] `sceNpTusDeleteMultiSlotDataAsync` `OCozl1ZtxRY`
+- [x] `sceNpTusDeleteMultiSlotDataVUser` `xutwCvsydkk`
+- [x] `sceNpTusDeleteMultiSlotDataVUserAsync` `zDeH4tr+0cQ`
+- [x] `sceNpTusDeleteMultiSlotVariable` `mYhbiRtkE1Y`
+- [x] `sceNpTusDeleteMultiSlotVariableAsync` `0nDVqcYECoM`
+- [x] `sceNpTusDeleteMultiSlotVariableVUser` `o02Mtf8G6V0`
+- [x] `sceNpTusDeleteMultiSlotVariableVUserAsync` `WCzd3cxhubo`
+- [x] `sceNpTusDeleteNpTitleCtx` `H3uq7x0sZOI`
+- [x] `sceNpTusDeleteRequest` `CcIH40dYS88`
+- [x] `sceNpTusGetData` `XOzszO4ONWU`
+- [x] `sceNpTusGetDataA` `yWEHUFkY1qI`
+- [x] `sceNpTusGetDataAsync` `uHtKS5V1T5k`
+- [x] `sceNpTusGetDataAVUser` `iaH+Sxlw32k`
+- [x] `sceNpTusGetDataForCrossSave` `1TE3OvH61qo`
+- [x] `sceNpTusGetDataForCrossSaveVUser` `-LxFGYCJwww`
+- [x] `sceNpTusGetDataVUser` `GQHCksS7aLs`
+- [x] `sceNpTusGetDataVUserAsync` `5R6kI-8f+Hk`
+- [x] `sceNpTusGetFriendsDataStatusA` `yixh7HDKWfk`
+- [x] `sceNpTusGetFriendsDataStatusForCrossSave` `TDoqRD+CE+M`
+- [x] `sceNpTusGetFriendsVariableA` `C8TY-UnQoXg`
+- [x] `sceNpTusGetFriendsVariableForCrossSave` `mD6s8HtMdpk`
+- [x] `sceNpTusGetMultiSlotDataStatus` `pgcNwFHoOL4`
+- [x] `sceNpTusGetMultiSlotDataStatusAsync` `Qyek420uZmM`
+- [x] `sceNpTusGetMultiSlotDataStatusVUser` `NGCeFUl5ckM`
+- [x] `sceNpTusGetMultiSlotDataStatusVUserAsync` `bHWFSg6jvXc`
+- [x] `sceNpTusGetMultiSlotVariable` `F+eQlfcka98`
+- [x] `sceNpTusGetMultiSlotVariableA` `GDXlRTxgd+M`
+- [x] `sceNpTusGetMultiSlotVariableAsync` `bcPB2rnhQqo`
+- [x] `sceNpTusGetMultiSlotVariableAVUser` `AsziNQ9X2uk`
+- [x] `sceNpTusGetMultiSlotVariableForCrossSave` `m9XZnxw9AmE`
+- [x] `sceNpTusGetMultiSlotVariableForCrossSaveVUser` `wTuuw4-6HI8`
+- [x] `sceNpTusGetMultiSlotVariableVUser` `uFxVYJEkcmc`
+- [x] `sceNpTusGetMultiSlotVariableVUserAsync` `qp-rTrq1klk`
+- [x] `sceNpTusGetMultiUserDataStatus` `NvHjFkx2rnU`
+- [x] `sceNpTusGetMultiUserDataStatusA` `lxNDPDnWfMc`
+- [x] `sceNpTusGetMultiUserDataStatusAsync` `0zkr0T+NYvI`
+- [x] `sceNpTusGetMultiUserDataStatusAVUser` `fJU2TZId210`
+- [x] `sceNpTusGetMultiUserDataStatusForCrossSave` `cVeBif6zdZ4`
+- [x] `sceNpTusGetMultiUserDataStatusForCrossSaveVUser` `w-c7U0MW2KY`
+- [x] `sceNpTusGetMultiUserDataStatusVUser` `xwJIlK0bHgA`
+- [x] `sceNpTusGetMultiUserDataStatusVUserAsync` `I5dlIKkHNkQ`
+- [x] `sceNpTusGetMultiUserVariable` `6G9+4eIb+cY`
+- [x] `sceNpTusGetMultiUserVariableA` `Gjixv5hqRVY`
+- [x] `sceNpTusGetMultiUserVariableAsync` `YRje5yEXS0U`
+- [x] `sceNpTusGetMultiUserVariableAVUser` `fVvocpq4mG4`
+- [x] `sceNpTusGetMultiUserVariableForCrossSave` `Q5uQeScvTPE`
+- [x] `sceNpTusGetMultiUserVariableForCrossSaveVUser` `Djuj2+1VNL0`
+- [x] `sceNpTusGetMultiUserVariableVUser` `zB0vaHTzA6g`
+- [x] `sceNpTusGetMultiUserVariableVUserAsync` `xZXQuNSTC6o`
+- [x] `sceNpTusPollAsync` `t7b6dmpQNiI`
+- [x] `sceNpTusSetData` `4NrufkNCkiE`
+- [x] `sceNpTusSetDataA` `VzxN3tOouj8`
+- [x] `sceNpTusSetDataAsync` `G68xdfQuiyU`
+- [x] `sceNpTusSetDataAVUser` `kbWqOt3QjKU`
+- [x] `sceNpTusSetDataVUser` `+RhzSuuXwxo`
+- [x] `sceNpTusSetDataVUserAsync` `E4BCVfx-YfM`
+- [x] `sceNpTusSetMultiSlotVariable` `c6aYoa47YgI`
+- [x] `sceNpTusSetMultiSlotVariableA` `cf-WMA0jYCc`
+- [x] `sceNpTusSetMultiSlotVariableAsync` `5J9GGMludxY`
+- [x] `sceNpTusSetMultiSlotVariableVUser` `1Cz0hTJFyh4`
+- [x] `sceNpTusSetMultiSlotVariableVUserAsync` `CJAxTxQdwHM`
 - [x] `sceNpTusSetThreadParam` `6GKDdRCFx8c`
-- [ ] `sceNpTusSetTimeout` `KMlHj+tgfdQ` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusTryAndSetVariable` `ukC55HsotJ4` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusTryAndSetVariableA` `0up4MP1wNtc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusTryAndSetVariableAsync` `xQfR51i4kck` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusTryAndSetVariableAVUser` `oGIcxlUabSA` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusTryAndSetVariableForCrossSave` `MGvSJEHwyL8` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusTryAndSetVariableForCrossSaveVUser` `fcCwKpi4CbU` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusTryAndSetVariableVUser` `ZbitD262GhY` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusTryAndSetVariableVUserAsync` `trZ6QGW6jHs` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpTusWaitAsync` `hYPJFWzFPjA` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpTusSetTimeout` `KMlHj+tgfdQ`
+- [x] `sceNpTusTryAndSetVariable` `ukC55HsotJ4`
+- [x] `sceNpTusTryAndSetVariableA` `0up4MP1wNtc`
+- [x] `sceNpTusTryAndSetVariableAsync` `xQfR51i4kck`
+- [x] `sceNpTusTryAndSetVariableAVUser` `oGIcxlUabSA`
+- [x] `sceNpTusTryAndSetVariableForCrossSave` `MGvSJEHwyL8`
+- [x] `sceNpTusTryAndSetVariableForCrossSaveVUser` `fcCwKpi4CbU`
+- [x] `sceNpTusTryAndSetVariableVUser` `ZbitD262GhY`
+- [x] `sceNpTusTryAndSetVariableVUserAsync` `trZ6QGW6jHs`
+- [x] `sceNpTusWaitAsync` `hYPJFWzFPjA`
