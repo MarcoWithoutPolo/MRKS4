@@ -105,6 +105,13 @@ static_assert(sizeof(CsStageRegisters) == 28);
 /// 25) and returns 0. Shader modifiers (non-zero) throw: not modelled yet.
 PS4_API int32_t sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32_t num_dwords, const CsStageRegisters* regs,
                                               uint32_t modifier);
+/// The same without a modifier (SetCsShaderWithModifier with 0).
+PS4_API int32_t sceGnmSetCsShader(uint32_t* cmd, uint32_t num_dwords, const CsStageRegisters* regs);
+/// Debug markers: one NOP over the `num_dwords` reserved, body a zero dword then the label's
+/// bytes (cut short if they do not fit); no effect on rendering. Throw below 2 dwords.
+PS4_API int32_t sceGnmInsertPushMarker(uint32_t* cmd, uint32_t num_dwords, const char* label);
+PS4_API int32_t sceGnmInsertSetMarker(uint32_t* cmd, uint32_t num_dwords, const char* label);
+PS4_API int32_t sceGnmInsertPopMarker(uint32_t* cmd, uint32_t num_dwords);
 
 /// sceGnmDrawIndex's last argument, as the test title's two call patterns show it: 1 = the
 /// indices are in a separate index buffer, 2 = they are stored in the command buffer right

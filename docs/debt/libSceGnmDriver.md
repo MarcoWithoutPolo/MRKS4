@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 23/96 -->
+<!-- progress: 27/96 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -53,11 +53,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmGetShaderStatus` `k7iGTvDQPLQ`
 - [x] `sceGnmGetTheTessellationFactorRingBufferBaseAddress` `ln33zjBrfjk`
 - [ ] `sceGnmInsertDingDongMarker` `NfvOrNzy6sk`
-- [ ] `sceGnmInsertPopMarker` `7qZVNgEu+SY`
+- [x] `sceGnmInsertPopMarker` `7qZVNgEu+SY`
 - [ ] `sceGnmInsertPushColorMarker` `aPIZJTXC+cU`
-- [ ] `sceGnmInsertPushMarker` `W1Etj-jlW7Y`
+- [x] `sceGnmInsertPushMarker` `W1Etj-jlW7Y`
 - [ ] `sceGnmInsertSetColorMarker` `aj3L-iaFmyk`
-- [ ] `sceGnmInsertSetMarker` `jiItzS6+22g`
+- [x] `sceGnmInsertSetMarker` `jiItzS6+22g`
 - [ ] `sceGnmInsertThreadTraceMarker` `URDgJcXhQOs`
 - [x] `sceGnmInsertWaitFlipDone` `1qXLHIpROPE`
 - [ ] `sceGnmIsUserPaEnabled` `jg33rEKLfVs`
@@ -70,7 +70,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmRequestFlipAndSubmitDoneForWorkload` `6YRHhh5mHCs`
 - [ ] `sceGnmRequestMipStatsReportAndReset` `f85orjx7qts`
 - [ ] `sceGnmResetVgtControl` `MYRtYhojKdA`
-- [ ] `sceGnmSetCsShader` `KXltnCwEJHQ`
+- [x] `sceGnmSetCsShader` `KXltnCwEJHQ`
 - [x] `sceGnmSetCsShaderWithModifier` `Kx-h-nWQJ8A`
 - [ ] `sceGnmSetEmbeddedPsShader` `X9Omw9dwv5M`
 - [ ] `sceGnmSetEmbeddedVsShader` `+AFvOEXrKJk`
