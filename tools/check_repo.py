@@ -52,6 +52,10 @@ REGISTER_RE = re.compile(
     r'PS4_REGISTER_(?P<kind>NID|STUB|DATA)\(\s*(?:PS4_NID_PENDING|"(?P<nid>[^"]*)")\s*,\s*"(?P<name>[^"]+)"'
     r"\s*,\s*(?P<fn>\w+)\s*\)"
 )
+# libkernel runtime hooks that relinker-emitted stubs jump to by symbol name
+# (ps4/runtime_abi.hpp). They are System V because they may return to guest code, but they are
+# not PS4 functions, so they have no NID registration. They still forward via guest_call.
+RUNTIME_HOOKS = {"ps4_unresolved_import"}
 TRIVIAL_BODY_RE = re.compile(r"^\s*return\s+(?:0|PS4_OK|SCE_OK|ORBIS_OK)\s*;\s*$")
 
 
@@ -204,7 +208,7 @@ def check_libs(root: Path, rep: Report) -> None:
         # Guest entry points: exported ones are registered; every System V function (exported
         # or an internal callback handed to guest code) forwards through ps4::guest_call only.
         for fn, (body, rel) in guest_defs.items():
-            if fn in exported_guest and fn not in registered:
+            if fn in exported_guest and fn not in registered and fn not in RUNTIME_HOOKS:
                 rep.error(f"{rel}: guest entry point {fn} is not registered "
                           "(PS4_REGISTER_NID / PS4_REGISTER_STUB)")
             if not GUEST_CALL_RE.search(body):

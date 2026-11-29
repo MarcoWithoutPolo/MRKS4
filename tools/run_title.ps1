@@ -14,12 +14,19 @@
   powershell -File tools/run_title.ps1 -Title games/ExtractedGame
   powershell -File tools/run_title.ps1 -Title games/ExtractedGame -NoBuild -TimeoutSeconds 60
   powershell -File tools/run_title.ps1 -Title games/ExtractedGame -Release   # optimized build in build-release/
+  powershell -File tools/run_title.ps1 -Title games/ExtractedGame -NoBuild -Survey  # list many blockers
+
+  -Survey runs the title with PS4RL_SURVEY=1 (docs/survey.md): unimplemented functions and
+  unresolved imports return a failure value instead of aborting, and the summary of every one
+  that was called is printed at the end. Only its first entry is reliable. A survey run is not
+  recorded in the README progress table.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Title,
     [switch]$NoBuild,
     [switch]$Release,
     [int]$TimeoutSeconds = 60,
+    [switch]$Survey,
     [string]$MinGwBin = "C:\msys64\ucrt64\bin"
 )
 $ErrorActionPreference = 'Continue'
@@ -67,6 +74,14 @@ $r | Where-Object { $_ -match '^patch sites|^PE:|bound statically|imported funct
 $out = Join-Path $env:TEMP "ps4rl_title_out.txt"
 $err = Join-Path $env:TEMP "ps4rl_title_err.txt"
 $env:PS4RL_STATS = '1'  # frame-rate / draw counts every 5 s (libSceGnmDriver)
+$surveyFile = Join-Path $env:TEMP "ps4rl_survey.txt"
+if ($Survey) {
+    $env:PS4RL_SURVEY = '1'
+    $env:PS4RL_SURVEY_FILE = $surveyFile
+    Remove-Item $surveyFile -ErrorAction SilentlyContinue
+} else {
+    Remove-Item Env:PS4RL_SURVEY -ErrorAction SilentlyContinue  # a normal run always aborts loudly
+}
 $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -NoNewWindow -PassThru `
     -RedirectStandardOutput $out -RedirectStandardError $err
 $null = $p.Handle  # keep the handle so ExitCode stays readable
@@ -75,6 +90,13 @@ if ($timedOut) { $p.Kill(); $p.WaitForExit() }
 "--- run: " + $(if ($timedOut) { "TIMEOUT after $TimeoutSeconds s (killed)" } else { "exit 0x{0:X8}" -f $p.ExitCode })
 "--- stdout (tail)"; Get-Content $out -Tail 15
 "--- stderr (tail)"; Get-Content $err -Tail 25
+
+if ($Survey) {
+    "--- survey summary ($surveyFile)"
+    if (Test-Path $surveyFile) { Get-Content $surveyFile } else { "(no summary written)" }
+    if ($timedOut -or $p.ExitCode -ne 0) { exit 2 }
+    exit 0
+}
 
 # ---- 5. Progress (README "Title progress") --------------------------------------------------
 $stop = Get-Content $err | Select-String -Pattern 'UNIMPLEMENTED: (\S+)' | Select-Object -First 1
