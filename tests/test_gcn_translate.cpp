@@ -596,6 +596,11 @@ TEST_CASE(image_stores_follow_the_channel_select) {
         CHECK(swapped[1] > swapped[2] && swapped[1] < swapped[0]);
         CHECK(swapped[3] > swapped[0]);
     }
+    // A store to a cube (Bloodborne): (x, y, face) in v[2:4] onto a cube storage image.
+    const auto cube = image_shader(mimg(8, 0xF, 8, 2), 10u << 20, (11u << 28) | kRgba, "ps_store_cube");
+    const gcn::ShaderBinding* b = find_binding(cube, gcn::ShaderBinding::Kind::StorageImage);
+    CHECK(b != nullptr && b->view == gcn::ImageView::Cube);
+    CHECK_EQ(written_texel(cube.spirv).size(), std::size_t{4});
 }
 
 TEST_CASE(narrow_vertex_components_follow_the_bound_offset) {
