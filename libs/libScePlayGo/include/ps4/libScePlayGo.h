@@ -55,8 +55,11 @@ PS4_API uint32_t chunk_count();
 PS4_API int32_t scePlayGoGetProgress(uint32_t handle, const uint16_t* chunk_ids, uint32_t count, Progress* out);
 /// Nothing left to install: 0 seconds.
 PS4_API int32_t scePlayGoGetEta(uint32_t handle, const uint16_t* chunk_ids, uint32_t count, int64_t* eta);
-/// Nothing installs in the background, so nothing is throttled: kInstallSpeedFull.
+/// The background install speed: kInstallSpeedFull until the title sets another (nothing
+/// installs in the background, so the setting changes nothing else).
 PS4_API int32_t scePlayGoGetInstallSpeed(uint32_t handle, int32_t* speed);
+/// Records kInstallSpeedSuspended / Trickle / Full (Bloodborne sets one); other values throw.
+PS4_API int32_t scePlayGoSetInstallSpeed(uint32_t handle, int32_t speed);
 /// Nothing to schedule: the list is accepted and stays empty.
 PS4_API int32_t scePlayGoSetToDoList(uint32_t handle, const ToDo* list, uint32_t count);
 PS4_API int32_t scePlayGoGetToDoList(uint32_t handle, ToDo* list, uint32_t count, uint32_t* entries);

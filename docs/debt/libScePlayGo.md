@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 13/15 -->
+<!-- progress: 14/15 -->
 
 - [x] `scePlayGoClose` `Uco1I0dlDi8`
 - [x] `scePlayGoGetChunkId` `73fF1MFU8hA`
@@ -18,7 +18,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `scePlayGoInitialize` `ts6GlZOKRrE`
 - [x] `scePlayGoOpen` `M1Gma1ocrGE`
 - [ ] `scePlayGoPrefetch` `-Q1-u1a7p0g`
-- [ ] `scePlayGoSetInstallSpeed` `4AAcTU9R3XM` — claimed: gow-libs-14c234
+- [x] `scePlayGoSetInstallSpeed` `4AAcTU9R3XM`
 - [x] `scePlayGoSetLanguageMask` `LosLlHOpNqQ`
 - [x] `scePlayGoSetToDoList` `gUPGiOQ1tmQ`
 - [x] `scePlayGoTerminate` `MPe0EeBGM-E`

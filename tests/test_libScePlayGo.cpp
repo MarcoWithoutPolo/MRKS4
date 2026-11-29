@@ -73,6 +73,10 @@ TEST_CASE(scePlayGo_reports_a_fully_installed_title) {
     CHECK_EQ(pg::scePlayGoGetInstallSpeed(handle, &speed), PS4_OK);  // scePlayGoGetInstallSpeed
     CHECK_EQ(speed, pg::kInstallSpeedFull);
     CHECK_THROWS_WITH(pg::scePlayGoGetInstallSpeed(handle, nullptr), "null output");
+    CHECK_EQ(pg::scePlayGoSetInstallSpeed(handle, pg::kInstallSpeedTrickle), PS4_OK);  // scePlayGoSetInstallSpeed
+    CHECK_EQ(pg::scePlayGoGetInstallSpeed(handle, &speed), PS4_OK);
+    CHECK_EQ(speed, pg::kInstallSpeedTrickle);
+    CHECK_THROWS_WITH(pg::scePlayGoSetInstallSpeed(handle, 3), "install speed 3");
 
     const pg::ToDo todo[1] = {{7, 0, 0}};
     CHECK_EQ(pg::scePlayGoSetToDoList(handle, todo, 1), PS4_OK);  // scePlayGoSetToDoList
@@ -97,7 +101,7 @@ TEST_CASE(scePlayGo_reports_a_fully_installed_title) {
     for (const char* n : {"scePlayGoInitialize", "scePlayGoTerminate", "scePlayGoOpen", "scePlayGoClose",
                           "scePlayGoGetLocus", "scePlayGoGetProgress", "scePlayGoGetEta", "scePlayGoSetToDoList",
                           "scePlayGoGetToDoList", "scePlayGoSetLanguageMask", "scePlayGoGetInstallSpeed",
-                          "scePlayGoGetLanguageMask", "scePlayGoGetChunkId"}) {
+                          "scePlayGoGetLanguageMask", "scePlayGoGetChunkId", "scePlayGoSetInstallSpeed"}) {
         const ps4::NidEntry* e = find_entry(n);
         CHECK(e != nullptr && e->implemented);
     }

@@ -18,6 +18,7 @@ struct State {
     bool initialized = false;
     bool open = false;
     uint64_t language_mask = ps4::libScePlayGo::kAllLanguages;
+    int32_t install_speed = ps4::libScePlayGo::kInstallSpeedFull;
     uint64_t app0_bytes = 0;  // cached on first progress query
 };
 
@@ -165,7 +166,18 @@ int32_t scePlayGoGetInstallSpeed(uint32_t handle, int32_t* speed) {
     const std::lock_guard<std::mutex> guard(s.lock);
     require_open(s, handle, "scePlayGoGetInstallSpeed");
     if (speed == nullptr) throw std::invalid_argument("scePlayGoGetInstallSpeed: null output");
-    *speed = kInstallSpeedFull;
+    *speed = s.install_speed;
+    return PS4_OK;
+}
+
+int32_t scePlayGoSetInstallSpeed(uint32_t handle, int32_t speed) {
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    require_open(s, handle, "scePlayGoSetInstallSpeed");
+    if (speed != kInstallSpeedSuspended && speed != kInstallSpeedTrickle && speed != kInstallSpeedFull) {
+        throw std::invalid_argument("scePlayGoSetInstallSpeed: install speed " + std::to_string(speed));
+    }
+    s.install_speed = speed;
     return PS4_OK;
 }
 
@@ -265,6 +277,11 @@ PS4_API int32_t PS4_SYSV_ABI scePlayGoGetInstallSpeed(uint32_t handle, int32_t* 
     return ps4::guest_call<&pg::scePlayGoGetInstallSpeed>("scePlayGoGetInstallSpeed", handle, speed);
 }
 PS4_REGISTER_NID("rvBSfTimejE", "scePlayGoGetInstallSpeed", scePlayGoGetInstallSpeed);
+
+PS4_API int32_t PS4_SYSV_ABI scePlayGoSetInstallSpeed(uint32_t handle, int32_t speed) {
+    return ps4::guest_call<&pg::scePlayGoSetInstallSpeed>("scePlayGoSetInstallSpeed", handle, speed);
+}
+PS4_REGISTER_NID("4AAcTU9R3XM", "scePlayGoSetInstallSpeed", scePlayGoSetInstallSpeed);
 
 PS4_API int32_t PS4_SYSV_ABI scePlayGoSetToDoList(uint32_t handle, const pg::ToDo* list, uint32_t count) {
     return ps4::guest_call<&pg::scePlayGoSetToDoList>("scePlayGoSetToDoList", handle, list, count);

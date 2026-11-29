@@ -10,6 +10,3 @@
 namespace { int64_t impl_scePlayGoPrefetch() { PS4_UNIMPLEMENTED("libScePlayGo", "scePlayGoPrefetch", "-Q1-u1a7p0g"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI scePlayGoPrefetch() { return ::ps4::guest_call<&impl_scePlayGoPrefetch>("scePlayGoPrefetch"); }
 PS4_REGISTER_STUB("-Q1-u1a7p0g", "scePlayGoPrefetch", scePlayGoPrefetch);
-namespace { int64_t impl_scePlayGoSetInstallSpeed() { PS4_UNIMPLEMENTED("libScePlayGo", "scePlayGoSetInstallSpeed", "4AAcTU9R3XM"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI scePlayGoSetInstallSpeed() { return ::ps4::guest_call<&impl_scePlayGoSetInstallSpeed>("scePlayGoSetInstallSpeed"); }
-PS4_REGISTER_STUB("4AAcTU9R3XM", "scePlayGoSetInstallSpeed", scePlayGoSetInstallSpeed);
