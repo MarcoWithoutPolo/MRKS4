@@ -77,6 +77,18 @@ add_test(NAME test_guest_boundary
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
 set_tests_properties(test_guest_boundary PROPERTIES TIMEOUT 60)
 
+# Survey mode (docs/survey.md): unit tests, and a death test that a real error still aborts
+# while survey mode is on.
+ps4rl_add_test(test_survey libkernel)
+add_test(NAME test_survey_real_error_aborts
+  COMMAND ${CMAKE_COMMAND}
+    -DEXE=$<TARGET_FILE:test_survey>
+    "-DEXPECT=survey on.*FATAL: sceTestBoom: boom"
+    -DFORBID=NOT_ABORTED
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
+set_tests_properties(test_survey_real_error_aborts PROPERTIES TIMEOUT 60
+  ENVIRONMENT "PS4RL_SURVEY=1;TEST_SURVEY_DIE=1;PS4RL_SURVEY_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_survey_real_error_aborts.txt")
+
 # CLI smoke tests
 add_test(NAME cli_help COMMAND ps4-relinker --help)
 add_test(NAME cli_missing_input COMMAND ps4-relinker does-not-exist.elf --dump-imports)
@@ -104,8 +116,20 @@ if(WIN32)
   add_test(NAME e2e_bundled_module_runs
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=module -DEXPECT_EXIT=42
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
+  # Survey mode (docs/survey.md): the same guests run on past the missing function.
+  add_test(NAME e2e_unresolved_import_survey
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=unresolved -DSURVEY=ON -DEXPECT_EXIT=42
+      "-DEXPECT=SURVEY: UNIMPLEMENTED: libSceNoNativeLib::nid_AAAAAAAAAAA \\(AAAAAAAAAAA\\) \\[unresolved import\\]"
+      "-DEXPECT_SUMMARY=process exit.*UNRELIABLE PAST THE FIRST ENTRY.*1 +[0-9.]+ +1  libSceNoNativeLib::nid_AAAAAAAAAAA"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
+  add_test(NAME e2e_stubbed_import_survey
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=stub -DSURVEY=ON -DEXPECT_EXIT=42
+      "-DEXPECT=SURVEY: UNIMPLEMENTED: libkernel::sceKernelReportUnpatchedFunctionCall \\(M0z6Dr6TNnM\\)"
+      "-DEXPECT_SUMMARY=process exit.*1 +[0-9.]+ +1  libkernel::sceKernelReportUnpatchedFunctionCall \\(M0z6Dr6TNnM\\)"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
   set_tests_properties(e2e_run_translated_guest e2e_unresolved_import_aborts
-    e2e_stubbed_import_aborts e2e_bundled_module_runs PROPERTIES TIMEOUT 60)
+    e2e_stubbed_import_aborts e2e_bundled_module_runs
+    e2e_unresolved_import_survey e2e_stubbed_import_survey PROPERTIES TIMEOUT 60)
 endif()
 
 # Python tooling + repository guard

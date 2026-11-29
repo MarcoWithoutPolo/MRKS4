@@ -35,6 +35,8 @@ emulator. Guest x86-64 code runs natively; we only relink and patch it.
   function whose line in `docs/debt/<library>.md` carries a `— noop: <reason>` annotation.
 - Relinker code paths that are not done yet throw `UNIMPLEMENTED: relinker::<what>`
   (see `relinker/unimplemented.hpp`). Never emit a half-valid binary silently.
+- Survey mode (`PS4RL_SURVEY=1`, docs/survey.md) is an opt-in diagnostic that logs and
+  counts stubs instead of aborting. It is off by default and never a reason to weaken a stub.
 
 ## 3. Library conventions (`libs/`)
 

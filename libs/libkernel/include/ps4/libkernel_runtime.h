@@ -80,6 +80,9 @@ extern "C" {
 PS4_API void ps4_start(const ps4::rt::StartInfo* info);
 PS4_API void ps4_trap_syscall(ps4::rt::GuestFrame* frame, std::uint64_t site);
 PS4_API void ps4_trap_fs_load(ps4::rt::GuestFrame* frame, std::uint64_t info);
-PS4_API void ps4_unresolved_import(const char* what);
+/// Target of the relinker's per-import stub (message in rcx and rdi, guest return address on
+/// the stack). System V so that survey mode (ps4/survey.h) can return to the guest: it then
+/// yields ps4::kSurveyFailure sign-extended; otherwise it logs and aborts.
+PS4_API std::int64_t PS4_SYSV_ABI ps4_unresolved_import(const char* what);
 
 }  // extern "C"

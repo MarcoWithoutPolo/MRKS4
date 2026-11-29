@@ -4,6 +4,7 @@
 #include "ps4/libkernel_runtime.h"
 
 #include "ps4/libkernel.h"
+#include "ps4/survey.h"
 
 #include <algorithm>
 #include <atomic>
@@ -321,11 +322,30 @@ void* sceKernelGetProcParam() { return g_proc_param.load(); }
 
 }  // namespace ps4::libkernel
 
+namespace {
+
+/// Host-ABI half of ps4_unresolved_import. Normally logs and aborts (AGENTS.md §2); in survey
+/// mode records the call and returns ps4::kSurveyFailure sign-extended to 64 bits. The import's
+/// real return type is unknown: a pointer result sees a non-null bad value, not nullptr.
+PS4_NOINLINE std::int64_t unresolved_import(const char* what) noexcept {
+    const char* text = what != nullptr ? what : "?";
+    if (ps4::libkernel::survey::enabled()) {
+        ps4_survey_hit(nullptr, text, nullptr, nullptr);
+        return static_cast<std::int64_t>(ps4::kSurveyFailure);
+    }
+    const std::string msg = std::string("UNIMPLEMENTED: ") + text;
+    std::fprintf(stderr, "[ps4] %s\n", msg.c_str());
+    ps4::guest_fatal("unresolved import", msg.c_str());
+}
+
+}  // namespace
+
 extern "C" {
 
 PS4_API void ps4_start(const ps4::rt::StartInfo* info) {
     int code = 0;
     try {
+        ps4::libkernel::survey::start();  // no-op unless PS4RL_SURVEY is set
         code = ps4::libkernel::rt::run(info);
     } catch (const std::exception& e) {
         ps4::guest_fatal("ps4_start", e.what());
@@ -361,10 +381,13 @@ PS4_API void* PS4_SYSV_ABI ps4___tls_get_addr(const ps4::rt::TlsIndex* index) {
 }
 PS4_REGISTER_NID("vNe1w4diLCs", "__tls_get_addr", ps4___tls_get_addr);
 
-PS4_API void ps4_unresolved_import(const char* what) {
-    const std::string msg = std::string("UNIMPLEMENTED: ") + (what != nullptr ? what : "?");
-    std::fprintf(stderr, "[ps4] %s\n", msg.c_str());
-    ps4::guest_fatal("unresolved import", msg.c_str());
+// The relinker's stub loads the message into both rcx and rdi and jumps here with the guest's
+// return address on the stack (no Win64 shadow space), so this entry is System V: it may
+// return to the guest. It holds no C++ objects (MinGW emits no SEH tables for sysv_abi);
+// the work is in the host-ABI unresolved_import(). Not a PS4 function: no NID registration
+// (tools/check_repo.py RUNTIME_HOOKS).
+PS4_API std::int64_t PS4_SYSV_ABI ps4_unresolved_import(const char* what) {
+    return ps4::guest_call<&unresolved_import>("ps4_unresolved_import", what);
 }
 
 }  // extern "C"

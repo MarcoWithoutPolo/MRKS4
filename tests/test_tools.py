@@ -308,6 +308,26 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("entry.cpp: neither PS4_UNIMPLEMENTED stubs nor PS4_REGISTER_NID/DATA", out)
 
+    def test_runtime_hooks_need_no_registration_but_must_use_guest_call(self):
+        self.gen_stubs("--normalize")
+        src = self.root / "libs" / "libScePad" / "src" / "libScePad.cpp"
+        hook = ('extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_unresolved_import(const char* w) '
+                '{ return ps4::guest_call<&unresolved_import>("ps4_unresolved_import", w); }\n')
+        src.write_text(HANDWRITTEN + hook)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        # Any other exported System V function still needs a registration ...
+        src.write_text(HANDWRITTEN + hook.replace("ps4_unresolved_import(", "ps4_other_hook("))
+        rc, out = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("guest entry point ps4_other_hook is not registered", out)
+        # ... and the hook itself must still forward through guest_call.
+        src.write_text(HANDWRITTEN + 'extern "C" PS4_API int64_t PS4_SYSV_ABI '
+                       'ps4_unresolved_import(const char* w) { return helper(w); }\n')
+        rc, out = self.check()
+        self.assertEqual(rc, 1)
+        self.assertIn("guest entry point ps4_unresolved_import must forward via ps4::guest_call", out)
+
     def test_debt_format_errors_are_reported(self):
         self.gen_stubs("--db", str(self.db))
         with self.debt.open("a", encoding="utf-8") as fh:
