@@ -370,6 +370,21 @@ void ElfImage::parse_dynamic() {
 
             const std::string name = str_at(st_name, "symbol");
             const auto parsed = split_nid_name(name);
+            if (!parsed && (st_info >> 4) == elf::STB_WEAK) {
+                // e.g. a weak "module_stop" reference in bundled modules: unresolvable, binds to 0.
+                ImportedSymbol s;
+                s.nid = name;
+                s.plain_name = true;
+                s.weak = true;
+                s.reloc_type = type;
+                s.reloc_offset = r_offset;
+                s.addend = r_addend;
+                s.symbol_type = static_cast<std::uint8_t>(st_info & 0x0F);
+                rel.import_index = static_cast<std::int32_t>(imports_.size());
+                imports_.push_back(std::move(s));
+                relocations_.push_back(rel);
+                continue;
+            }
             if (!parsed) throw ElfError("imported symbol '" + name + "' is not in NID#lib#mod form");
 
             ImportedSymbol s;

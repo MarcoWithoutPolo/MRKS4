@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -314,6 +315,27 @@ TEST_CASE(build_links_a_bundled_module_statically) {
     const std::uint64_t mods = pe.read(si + 80, 8);
     CHECK_EQ(pe.cstr(pe.read(mods, 8)), std::string("libSceVideoOut"));
     CHECK_EQ(pe.read(mods + 8, 8) == 0 ? std::string() : pe.cstr(pe.read(mods + 8, 8)), prx.soname());
+}
+
+TEST_CASE(weak_plain_named_import_binds_to_zero) {
+    auto bytes = synth::build_prx();
+    const std::string from = "TestNidWeak#B#B";
+    const auto it = std::search(bytes.begin(), bytes.end(), from.begin(), from.end());
+    CHECK(it != bytes.end());
+    if (it == bytes.end()) return;
+    std::fill(it, it + static_cast<std::ptrdiff_t>(from.size()), 0);
+    const std::string to = "module_stop";
+    std::copy(to.begin(), to.end(), it);
+    const auto exe = ElfImage::from_bytes(synth::build());
+    const auto prx = ElfImage::from_bytes(bytes);
+    const ElfImage* images[] = {&exe, &prx};
+    EmitReport report;
+    const LoadedPe pe(PeEmitter().build(std::span<const ElfImage* const>(images), test_resolver(), &report));
+    const std::uint64_t mbase = 0x410000;
+    CHECK_EQ(pe.read(mbase + 0x4018, 8), std::uint64_t{0});  // the plain weak reference -> 0
+    bool reported = false;
+    for (const auto& u : report.unresolved) reported = reported || u.find("module_stop (weak, plain name)") != std::string::npos;
+    CHECK(reported);
 }
 
 TEST_CASE(start_info_carries_the_app0_folder) {

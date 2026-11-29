@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -175,6 +176,37 @@ TEST_CASE(parses_prx_exports_module_info_and_init) {
         if (rel.type == elf::R_X86_64_DTPMOD64) saw_local_dtpmod = rel.symbol_defined && rel.import_index < 0;
     }
     CHECK(saw_local_dtpmod);
+}
+
+namespace {
+/// Overwrites a string in the synthetic PRX's string table (same length, NUL padded).
+void rename_symbol(std::vector<std::uint8_t>& bytes, const std::string& from, const std::string& to) {
+    CHECK(to.size() <= from.size());
+    const auto it = std::search(bytes.begin(), bytes.end(), from.begin(), from.end());
+    CHECK(it != bytes.end());
+    if (it == bytes.end() || to.size() > from.size()) return;
+    std::fill(it, it + static_cast<std::ptrdiff_t>(from.size()), 0);
+    std::copy(to.begin(), to.end(), it);
+}
+}  // namespace
+
+TEST_CASE(weak_plain_named_imports_are_kept_unresolvable) {
+    // Bundled modules (Bloodborne's Fios2, Face, ...) carry a weak JUMP_SLOT reference named
+    // plainly "module_stop": never resolvable by NID, so it binds to 0.
+    auto bytes = synth::build_prx();
+    rename_symbol(bytes, "TestNidWeak#B#B", "module_stop");
+    const auto img = ElfImage::from_bytes(bytes);
+    CHECK_EQ(img.imports().size(), std::size_t{2});
+    const auto& plain = img.imports()[1];
+    CHECK(plain.plain_name && plain.weak);
+    CHECK_EQ(plain.nid, std::string("module_stop"));
+    CHECK(plain.library.empty() && plain.module.empty());
+    CHECK(!img.imports()[0].plain_name);
+
+    // A strong reference must still be a NID.
+    auto strong = synth::build_prx();
+    rename_symbol(strong, "TestNidKern#B#B", "plain_func");
+    CHECK_THROWS_WITH(ElfImage::from_bytes(strong), "not in NID#lib#mod form");
 }
 
 TEST_CASE(executables_have_no_exports) {

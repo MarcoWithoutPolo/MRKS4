@@ -176,6 +176,10 @@ struct ImportedSymbol {
     std::int64_t addend = 0;         ///< r_addend
     std::uint8_t symbol_type = 0;    ///< STT_* of the symbol
     bool weak = false;               ///< STB_WEAK: may stay unresolved (binds to 0)
+    /// A weak reference by plain name ("module_stop") instead of "<nid>#<lib>#<mod>": the PS4
+    /// linker resolves imports by NID only, so it never resolves (nid holds the plain name,
+    /// library / module are empty). Only weak references may be plain; strong ones are rejected.
+    bool plain_name = false;
 
     bool is_function() const {
         return reloc_type == elf::R_X86_64_JUMP_SLOT || symbol_type == elf::STT_FUNC;

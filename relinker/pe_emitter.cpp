@@ -596,6 +596,10 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
                                        : !imp.library.empty() ? imp.library
                                        : "<module id " + std::to_string(imp.module_id) + ">";
             const std::string msg = module + "::nid_" + imp.nid + " (" + imp.nid + ")";
+            if (imp.plain_name) {  // only weak references are plain; the PS4 linker never resolves them
+                unresolved(b, imp, imp.nid + " (weak, plain name)", "not a NID: never resolved");
+                continue;
+            }
 
             if (auto pv = provider_of.find(module); pv != provider_of.end() && pv->second != m) {
                 const ExportedSymbol* e = exports[pv->second].find(imp.library, imp.nid);
