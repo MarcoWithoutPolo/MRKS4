@@ -619,6 +619,18 @@ TEST_CASE(sceKernelVirtualQuery_describes_direct_and_flexible_mappings) {
     CHECK(e != nullptr && e->implemented);
 }
 
+TEST_CASE(sceKernelUuidCreate_makes_distinct_random_uuids) {
+    kernel::KernelUuid a{}, b{};
+    CHECK_EQ(kernel::sceKernelUuidCreate(&a), PS4_OK);  // sceKernelUuidCreate
+    CHECK_EQ(kernel::sceKernelUuidCreate(&b), PS4_OK);
+    CHECK(std::memcmp(&a, &b, sizeof a) != 0);
+    for (const auto& u : {a, b}) {
+        CHECK_EQ(u.time_hi_and_version >> 12, 4);            // version 4
+        CHECK_EQ(u.clock_seq_hi_and_reserved & 0xC0, 0x80);  // RFC 4122 variant
+    }
+    CHECK_EQ(kernel::sceKernelUuidCreate(nullptr), sce_err(kernel::kEFAULT));
+}
+
 TEST_CASE(sceKernelMtypeprotect_sets_protection_and_memory_type) {
     const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
     int64_t phys = -1;

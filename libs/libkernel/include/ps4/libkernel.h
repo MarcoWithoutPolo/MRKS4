@@ -579,6 +579,19 @@ PS4_API void report_thread_atexits(int32_t module_handle);
 /// A fresh stack-protector canary: 64 random bits with the low byte zeroed, so a string
 /// overflow that reaches the canary cannot copy it out (the NUL ends the string first).
 PS4_API uint64_t make_stack_guard();
+/// SceKernelUuid: FreeBSD's struct uuid (16 bytes).
+struct KernelUuid {
+    uint32_t time_low;
+    uint16_t time_mid;
+    uint16_t time_hi_and_version;
+    uint8_t clock_seq_hi_and_reserved;
+    uint8_t clock_seq_low;
+    uint8_t node[6];
+};
+static_assert(sizeof(KernelUuid) == 16);
+/// A new random UUID (RFC 4122 version 4). EFAULT for a NULL pointer (FreeBSD's uuidgen(2)
+/// answers EFAULT for an address it cannot store to).
+PS4_API int32_t sceKernelUuidCreate(KernelUuid* uuid);
 
 // ---- Event queues (src/equeue.cpp): user events and events native libraries post. ----
 inline constexpr int16_t kEvfiltUser = -11;     // EVFILT_USER

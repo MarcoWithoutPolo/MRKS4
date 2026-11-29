@@ -100,6 +100,25 @@ uint64_t make_stack_guard() {
     return v & ~uint64_t{0xFF};
 }
 
+int32_t sceKernelUuidCreate(KernelUuid* uuid) {
+    if (uuid == nullptr) return static_cast<int32_t>(kSceKernelErrorBase | static_cast<uint32_t>(kEFAULT));
+    std::random_device rd;
+    KernelUuid u{};
+    u.time_low = rd();
+    const uint32_t mid_hi = rd();
+    u.time_mid = static_cast<uint16_t>(mid_hi);
+    u.time_hi_and_version = static_cast<uint16_t>(((mid_hi >> 16) & 0x0FFFu) | 0x4000u);  // version 4: random
+    const uint32_t seq = rd();
+    u.clock_seq_hi_and_reserved = static_cast<uint8_t>(((seq >> 8) & 0x3Fu) | 0x80u);  // RFC 4122 variant
+    u.clock_seq_low = static_cast<uint8_t>(seq);
+    const uint32_t n0 = rd(), n1 = rd();
+    for (int i = 0; i < 4; ++i) u.node[i] = static_cast<uint8_t>(n0 >> (8 * i));
+    u.node[4] = static_cast<uint8_t>(n1);
+    u.node[5] = static_cast<uint8_t>(n1 >> 8);
+    *uuid = u;
+    return PS4_OK;
+}
+
 }  // namespace ps4::libkernel
 
 // ---- Guest entry points -------------------------------------------------------
@@ -171,6 +190,11 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelIsNeoMode(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelIsNeoMode>("sceKernelIsNeoMode");
 }
 PS4_REGISTER_NID("WslcK1FQcGI", "sceKernelIsNeoMode", sceKernelIsNeoMode);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelUuidCreate(ps4::libkernel::KernelUuid* uuid) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelUuidCreate>("sceKernelUuidCreate", uuid);
+}
+PS4_REGISTER_NID("Xjoosiw+XPI", "sceKernelUuidCreate", sceKernelUuidCreate);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsProspero(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelIsProspero>("sceKernelIsProspero");

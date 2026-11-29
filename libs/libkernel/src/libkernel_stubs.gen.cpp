@@ -592,9 +592,6 @@ PS4_REGISTER_STUB("uvT2iYBBnkY", "sceKernelSync", sceKernelSync);
 namespace { int64_t impl_sceKernelUtimes() { PS4_UNIMPLEMENTED("libkernel", "sceKernelUtimes", "0Cq8ipKr9n0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelUtimes() { return ::ps4::guest_call<&impl_sceKernelUtimes>("sceKernelUtimes"); }
 PS4_REGISTER_STUB("0Cq8ipKr9n0", "sceKernelUtimes", sceKernelUtimes);
-namespace { int64_t impl_sceKernelUuidCreate() { PS4_UNIMPLEMENTED("libkernel", "sceKernelUuidCreate", "Xjoosiw+XPI"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelUuidCreate() { return ::ps4::guest_call<&impl_sceKernelUuidCreate>("sceKernelUuidCreate"); }
-PS4_REGISTER_STUB("Xjoosiw+XPI", "sceKernelUuidCreate", sceKernelUuidCreate);
 namespace { int64_t impl_sceKernelWritev() { PS4_UNIMPLEMENTED("libkernel", "sceKernelWritev", "kAt6VDbHmro"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelWritev() { return ::ps4::guest_call<&impl_sceKernelWritev>("sceKernelWritev"); }
 PS4_REGISTER_STUB("kAt6VDbHmro", "sceKernelWritev", sceKernelWritev);
