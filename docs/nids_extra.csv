@@ -2,6 +2,7 @@ module,nid,name
 libkernel,p5EcQeEeJAE,_sceKernelRtldSetApplicationHeapAPI
 libSceLibcInternal,NWtTN10cJzE,sceLibcHeapGetTraceInfo
 libScePlayGo,-RJWNMK3fC8,scePlayGoGetProgress
+libScePlayGo,73fF1MFU8hA,scePlayGoGetChunkId
 libSceSystemService,SsC-m-S9JTA,sceSystemServiceParamGetString
 libkernel,-YTW+qXc3CQ,sceKernelInternalMemoryGetModuleSegmentInfo
 libkernel,6Z83sYWFlA8,_exit
