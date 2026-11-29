@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 170/464 -->
+<!-- progress: 175/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -197,11 +197,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelAddTimerEvent` `57ZK+ODEXWY`
 - [x] `sceKernelAddUserEvent` `4R6-OvI2cEA`
 - [ ] `sceKernelAddWriteEvent` `R-tyYMpYaxY`
-- [ ] `sceKernelAioCancelRequest` `fR521KIGgb8` — claimed: gow-libs-14c234
-- [ ] `sceKernelAioDeleteRequest` `5TgME6AYty4` — claimed: gow-libs-14c234
-- [ ] `sceKernelAioPollRequest` `2pOuoWoCxdk` — claimed: gow-libs-14c234
-- [ ] `sceKernelAioSubmitReadCommands` `HgX7+AORI58` — claimed: gow-libs-14c234
-- [ ] `sceKernelAioWaitRequest` `KOF-oJbQVvc` — claimed: gow-libs-14c234
+- [x] `sceKernelAioCancelRequest` `fR521KIGgb8`
+- [x] `sceKernelAioDeleteRequest` `5TgME6AYty4`
+- [x] `sceKernelAioPollRequest` `2pOuoWoCxdk`
+- [x] `sceKernelAioSubmitReadCommands` `HgX7+AORI58`
+- [x] `sceKernelAioWaitRequest` `KOF-oJbQVvc`
 - [x] `sceKernelAllocateDirectMemory` `rTXw65xmLIA`
 - [ ] `sceKernelAvailableFlexibleMemorySize` `aNz11fnnzi4`
 - [ ] `sceKernelBatchMap` `2SKEx6bSq-4`

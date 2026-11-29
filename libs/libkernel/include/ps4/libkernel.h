@@ -626,6 +626,49 @@ PS4_API int32_t equeue_add_event(KernelEqueue* eq, int16_t filter, uint64_t iden
 PS4_API int32_t equeue_trigger_event(KernelEqueue* eq, int16_t filter, uint64_t ident, int64_t data);
 PS4_API int32_t equeue_delete_event(KernelEqueue* eq, int16_t filter, uint64_t ident);
 
+// ---- Asynchronous file I/O (src/aio.cpp) ----
+// No reference documents these. Layouts and the completed state are derived from how God of
+// War's own I/O batch class calls them (it is the only caller among the titles we run).
+// A submission completes before SubmitReadCommands returns, which is a valid order for
+// asynchronous I/O: poll and wait then always find it done.
+
+/// SceKernelAioResult: the first 16 bytes of the record a request points at. The library
+/// writes only these (titles keep their own data right after).
+struct KernelAioResult {
+    int64_t return_value;  ///< bytes read, or a negative sce error
+    uint32_t state;        ///< kAioStateCompleted once done
+    uint32_t reserved;
+};
+static_assert(sizeof(KernelAioResult) == 16);
+/// SceKernelAioRWRequest (40 bytes). `fd` is 4 bytes; titles leave the 4 after it unset.
+struct KernelAioRWRequest {
+    int64_t offset;
+    uint64_t nbyte;
+    void* buf;
+    KernelAioResult* result;
+    int32_t fd;
+    uint32_t reserved;
+};
+static_assert(sizeof(KernelAioRWRequest) == 40);
+/// The state God of War waits for (it writes 0 before submitting and compares with 3 only).
+inline constexpr uint32_t kAioStateCompleted = 3;
+
+/// Reads `count` requests (each a positioned read, sceKernelPread) and writes a new request id
+/// (int32, > 0). Every result gets its return value and kAioStateCompleted before this returns;
+/// a failed read is a completed result with a negative return value. `priority` is recorded
+/// only: requests run in order. EINVAL for count < 1; NULL pointers throw.
+PS4_API int32_t sceKernelAioSubmitReadCommands(KernelAioRWRequest* requests, int32_t count, int32_t priority,
+                                               int32_t* id);
+/// The state of request `id` (kAioStateCompleted: submissions complete when made). ESRCH for an
+/// id that is not live (chosen: titles ignore it); a NULL state throws.
+PS4_API int32_t sceKernelAioPollRequest(int32_t id, uint32_t* state);
+/// Waits for request `id` (already complete, so `timeout_us` never runs out). ESRCH.
+PS4_API int32_t sceKernelAioWaitRequest(int32_t id, uint32_t* state, uint32_t* timeout_us);
+/// Cancels request `id`: it has completed, so nothing is cancelled and *state is completed. ESRCH.
+PS4_API int32_t sceKernelAioCancelRequest(int32_t id, uint32_t* state);
+/// Forgets request `id` (its results stay as written). ESRCH; *state = its last state.
+PS4_API int32_t sceKernelAioDeleteRequest(int32_t id, uint32_t* state);
+
 // ---- Event flags (src/event_flag.cpp) ----
 // SCE_KERNEL_EVF_ATTR_* and SCE_KERNEL_EVF_WAITMODE_* bits.
 inline constexpr uint32_t kEvfAttrThFifo = 0x01, kEvfAttrThPrio = 0x02, kEvfAttrSingle = 0x10, kEvfAttrMulti = 0x20;

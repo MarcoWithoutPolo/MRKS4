@@ -1306,6 +1306,75 @@ struct TempTree {
 int32_t fs_err(int32_t err) { return static_cast<int32_t>(kernel::kSceKernelErrorBase | static_cast<uint32_t>(err)); }
 }  // namespace
 
+TEST_CASE(sceKernelAioSubmitReadCommands_reads_a_batch_like_god_of_war) {
+    TempTree tree;
+    const int32_t fd = kernel::sceKernelOpen("/app0/a.txt", kernel::kOpenReadOnly, 0);
+    CHECK(fd >= 3);
+    // God of War's batch: 40-byte requests, and 40-byte result records whose first 16 bytes
+    // are the kernel's; the rest is the title's own data, which must stay untouched.
+    struct GameResult {
+        kernel::KernelAioResult kernel;
+        unsigned char title_data[24];
+    };
+    char a[8] = {}, b[8] = {}, c[8] = {};
+    GameResult results[3];
+    std::memset(results, 0x5A, sizeof results);
+    for (auto& r : results) r.kernel.state = 0;  // what the title writes before submitting
+    kernel::KernelAioRWRequest reqs[3] = {
+        {0, 5, a, &results[0].kernel, fd, 0xDEADBEEF},  // "hello"; padding left as garbage
+        {7, 8, b, &results[1].kernel, fd, 0},           // "ps4": a short read
+        {0, 4, c, &results[2].kernel, 999, 0},          // a bad fd
+    };
+    int32_t id = -1;
+    CHECK_EQ(kernel::sceKernelAioSubmitReadCommands(reqs, 3, 0, &id), PS4_OK);  // sceKernelAioSubmitReadCommands
+    CHECK(id > 0);
+    CHECK_EQ(std::string(a, 5), std::string("hello"));
+    CHECK_EQ(std::string(b, 3), std::string("ps4"));
+    CHECK_EQ(results[0].kernel.return_value, int64_t{5});
+    CHECK_EQ(results[1].kernel.return_value, int64_t{3});  // the title compares with nbyte
+    CHECK_EQ(results[2].kernel.return_value, int64_t{fs_err(kernel::kEBADF)});
+    for (const auto& r : results) {
+        CHECK_EQ(r.kernel.state, kernel::kAioStateCompleted);
+        for (const unsigned char x : r.title_data) CHECK_EQ(x, 0x5A);
+    }
+    CHECK_EQ(kernel::sceKernelLseek(fd, 0, 1), int64_t{0});  // positioned reads
+
+    // Poll reports it done; Wait returns at once; Delete forgets the id. The state outputs are
+    // 4-byte locals in the title, next to its stack canary.
+    struct {
+        uint32_t state;
+        uint32_t canary;
+    } local{0, 0xC0FFEEu};
+    CHECK_EQ(kernel::sceKernelAioPollRequest(id, &local.state), PS4_OK);  // sceKernelAioPollRequest
+    CHECK_EQ(local.state, kernel::kAioStateCompleted);
+    CHECK_EQ(local.canary, 0xC0FFEEu);
+    local.state = 0;
+    CHECK_EQ(kernel::sceKernelAioWaitRequest(id, &local.state, nullptr), PS4_OK);  // sceKernelAioWaitRequest
+    CHECK_EQ(local.state, kernel::kAioStateCompleted);
+    CHECK_EQ(kernel::sceKernelAioCancelRequest(id, &local.state), PS4_OK);  // sceKernelAioCancelRequest
+    CHECK_EQ(kernel::sceKernelAioDeleteRequest(id, &local.state), PS4_OK);  // sceKernelAioDeleteRequest
+    CHECK_EQ(local.canary, 0xC0FFEEu);
+    CHECK_EQ(results[0].kernel.state, kernel::kAioStateCompleted);  // results stay
+    CHECK_EQ(kernel::sceKernelAioPollRequest(id, &local.state), fs_err(kernel::kESRCH));
+    CHECK_EQ(kernel::sceKernelAioWaitRequest(id, &local.state, nullptr), fs_err(kernel::kESRCH));
+    CHECK_EQ(kernel::sceKernelAioCancelRequest(id, &local.state), fs_err(kernel::kESRCH));
+    CHECK_EQ(kernel::sceKernelAioDeleteRequest(id, &local.state), fs_err(kernel::kESRCH));
+
+    // Ids are distinct while live; errors.
+    int32_t id2 = -1, id3 = -1;
+    CHECK_EQ(kernel::sceKernelAioSubmitReadCommands(reqs, 1, 0, &id2), PS4_OK);
+    CHECK_EQ(kernel::sceKernelAioSubmitReadCommands(reqs, 1, 0, &id3), PS4_OK);
+    CHECK(id2 > 0 && id3 > 0 && id2 != id3);
+    CHECK_EQ(kernel::sceKernelAioDeleteRequest(id2, &local.state), PS4_OK);
+    CHECK_EQ(kernel::sceKernelAioDeleteRequest(id3, &local.state), PS4_OK);
+    CHECK_EQ(kernel::sceKernelAioSubmitReadCommands(reqs, 0, 0, &id2), fs_err(kernel::kEINVAL));
+    CHECK_THROWS_WITH(kernel::sceKernelAioSubmitReadCommands(nullptr, 1, 0, &id2), "null argument");
+    CHECK_THROWS_WITH(kernel::sceKernelAioPollRequest(id, nullptr), "null state");
+    kernel::KernelAioRWRequest orphan{0, 1, a, nullptr, fd, 0};
+    CHECK_THROWS_WITH(kernel::sceKernelAioSubmitReadCommands(&orphan, 1, 0, &id2), "no result record");
+    CHECK_EQ(kernel::sceKernelClose(fd), PS4_OK);
+}
+
 TEST_CASE(sceKernelOpen_read_lseek_pread_on_the_read_only_app0) {
     TempTree tree;
     const int32_t fd = kernel::sceKernelOpen("/app0/a.txt", kernel::kOpenReadOnly, 0);
