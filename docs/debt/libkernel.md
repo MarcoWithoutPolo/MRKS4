@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 177/464 -->
+<!-- progress: 189/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -116,12 +116,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_cond_signalto_np` `CI6Qy73ae10`
 - [ ] `pthread_cond_timedwait` `27bAgiJmOh0`
 - [x] `pthread_cond_wait` `Op8TBGY5KHg`
-- [ ] `pthread_condattr_destroy` `dJcuQVn6-Iw` — claimed: gow-libs-14c234
-- [ ] `pthread_condattr_getclock` `cTDYxTUNPhM` — claimed: gow-libs-14c234
-- [ ] `pthread_condattr_getpshared` `h0qUqSuOmC8` — claimed: gow-libs-14c234
-- [ ] `pthread_condattr_init` `mKoTx03HRWA` — claimed: gow-libs-14c234
-- [ ] `pthread_condattr_setclock` `EjllaAqAPZo` — claimed: gow-libs-14c234
-- [ ] `pthread_condattr_setpshared` `3BpP850hBT4` — claimed: gow-libs-14c234
+- [x] `pthread_condattr_destroy` `dJcuQVn6-Iw`
+- [x] `pthread_condattr_getclock` `cTDYxTUNPhM`
+- [x] `pthread_condattr_getpshared` `h0qUqSuOmC8`
+- [x] `pthread_condattr_init` `mKoTx03HRWA`
+- [x] `pthread_condattr_setclock` `EjllaAqAPZo`
+- [x] `pthread_condattr_setpshared` `3BpP850hBT4`
 - [x] `pthread_create` `OxhIB8LB-PQ`
 - [x] `pthread_create_name_np` `Jmi+9w9u0E4`
 - [ ] `pthread_detach` `+U1R4WtXvoc`
@@ -358,12 +358,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `scePthreadBarrierInit` `5dgOEPsEGqw`
 - [ ] `scePthreadBarrierWait` `t9vVyTglqHQ`
 - [ ] `scePthreadCancel` `qBDmpCyGssE`
-- [ ] `scePthreadCondattrDestroy` `waPcxYiR3WA` — claimed: gow-libs-14c234
-- [ ] `scePthreadCondattrGetclock` `6qM3kO5S3Oo` — claimed: gow-libs-14c234
-- [ ] `scePthreadCondattrGetpshared` `Dn-DRWi9t54` — claimed: gow-libs-14c234
-- [ ] `scePthreadCondattrInit` `m5-2bsNfv7s` — claimed: gow-libs-14c234
-- [ ] `scePthreadCondattrSetclock` `c-bxj027czs` — claimed: gow-libs-14c234
-- [ ] `scePthreadCondattrSetpshared` `6xMew9+rZwI` — claimed: gow-libs-14c234
+- [x] `scePthreadCondattrDestroy` `waPcxYiR3WA`
+- [x] `scePthreadCondattrGetclock` `6qM3kO5S3Oo`
+- [x] `scePthreadCondattrGetpshared` `Dn-DRWi9t54`
+- [x] `scePthreadCondattrInit` `m5-2bsNfv7s`
+- [x] `scePthreadCondattrSetclock` `c-bxj027czs`
+- [x] `scePthreadCondattrSetpshared` `6xMew9+rZwI`
 - [x] `scePthreadCondBroadcast` `JGgj7Uvrl+A`
 - [x] `scePthreadCondDestroy` `g+PZd2hiacg`
 - [x] `scePthreadCondInit` `2Tb92quprl0`

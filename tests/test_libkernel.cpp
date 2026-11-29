@@ -1151,6 +1151,48 @@ TEST_CASE(scePthreadOnce_runs_the_routine_once) {
     CHECK_EQ(g_once.state, 1);
 }
 
+TEST_CASE(scePthreadCondattr_clock_and_pshared_reach_the_condition_variable) {
+    kernel::ScePthreadCondattr attr = nullptr;
+    CHECK_EQ(kernel::scePthreadCondattrInit(&attr), PS4_OK);  // scePthreadCondattrInit
+    int32_t v = -1;
+    CHECK_EQ(kernel::scePthreadCondattrGetclock(&attr, &v), PS4_OK);  // scePthreadCondattrGetclock
+    CHECK_EQ(v, kernel::kClockRealtime);
+    CHECK_EQ(kernel::scePthreadCondattrGetpshared(&attr, &v), PS4_OK);  // scePthreadCondattrGetpshared
+    CHECK_EQ(v, kernel::kProcessPrivate);
+    CHECK_EQ(kernel::scePthreadCondattrSetclock(&attr, kernel::kClockMonotonic), PS4_OK);  // scePthreadCondattrSetclock
+    CHECK_EQ(kernel::scePthreadCondattrSetclock(&attr, kernel::kClockUptime), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadCondattrSetpshared(&attr, kernel::kProcessShared), PS4_OK);  // scePthreadCondattrSetpshared
+    CHECK_EQ(kernel::scePthreadCondattrSetpshared(&attr, 2), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadCondattrGetpshared(&attr, &v), PS4_OK);
+    CHECK_EQ(v, kernel::kProcessShared);
+
+    kernel::ScePthreadCond cond = nullptr;
+    CHECK_EQ(kernel::scePthreadCondInit(&cond, &attr, "timed"), PS4_OK);
+    CHECK_EQ(kernel::cond_clock(&cond), kernel::kClockMonotonic);
+    CHECK_EQ(kernel::scePthreadCondDestroy(&cond), PS4_OK);
+    CHECK_EQ(kernel::scePthreadCondattrDestroy(&attr), PS4_OK);  // scePthreadCondattrDestroy
+    CHECK(attr == nullptr);
+    CHECK_EQ(kernel::scePthreadCondattrDestroy(&attr), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadCondattrGetclock(&attr, &v), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::scePthreadCondInit(&cond, &attr, "x"), sce_err(kernel::kEINVAL));  // destroyed attribute
+    CHECK_EQ(kernel::scePthreadCondInit(&cond, nullptr, "defaults"), PS4_OK);
+    CHECK_EQ(kernel::cond_clock(&cond), kernel::kClockRealtime);
+    CHECK_EQ(kernel::scePthreadCondDestroy(&cond), PS4_OK);
+
+    // POSIX forms return the errno itself.
+    kernel::ScePthreadCondattr p = nullptr;
+    CHECK_EQ(kernel::pthread_condattr_init(&p), 0);  // pthread_condattr_init
+    CHECK_EQ(kernel::pthread_condattr_setclock(&p, kernel::kClockMonotonic), 0);  // pthread_condattr_setclock
+    CHECK_EQ(kernel::pthread_condattr_getclock(&p, &v), 0);  // pthread_condattr_getclock
+    CHECK_EQ(v, kernel::kClockMonotonic);
+    CHECK_EQ(kernel::pthread_condattr_setpshared(&p, 7), kernel::kEINVAL);  // pthread_condattr_setpshared
+    CHECK_EQ(kernel::pthread_condattr_getpshared(&p, &v), 0);  // pthread_condattr_getpshared
+    CHECK_EQ(v, kernel::kProcessPrivate);
+    CHECK_EQ(kernel::pthread_condattr_getpshared(&p, nullptr), kernel::kEINVAL);
+    CHECK_EQ(kernel::pthread_condattr_destroy(&p), 0);  // pthread_condattr_destroy
+    CHECK_EQ(kernel::pthread_condattr_init(nullptr), kernel::kEINVAL);
+}
+
 TEST_CASE(scePthreadCond_wait_signal_and_timeout) {
     CHECK_EQ(kernel::scePthreadMutexInit(&g_cv_mutex, nullptr, "cv"), PS4_OK);
     kernel::ScePthread t = nullptr;

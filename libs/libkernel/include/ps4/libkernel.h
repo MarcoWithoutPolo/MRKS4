@@ -15,6 +15,7 @@ struct PthreadAttr;
 struct PthreadCond;
 struct PthreadRwlock;
 struct PthreadRwlockattr;
+struct PthreadCondattr;
 struct KernelEqueue;
 struct KernelEventFlag;
 struct KernelSema;  // opaque, libs/libkernel/src/semaphore.cpp (SceKernelSema)  // opaque, libs/libkernel/src/event_flag.cpp (SceKernelEventFlag)  // opaque, libs/libkernel/src/equeue.cpp (SceKernelEqueue)
@@ -106,7 +107,8 @@ inline constexpr int32_t kDestructorIterations = 4;   // SCE_PTHREAD_DESTRUCTOR_
 using ScePthread = PthreadThread*;
 using ScePthreadAttr = PthreadAttr*;
 using ScePthreadCond = PthreadCond*;
-using ScePthreadCondattr = void*;    // contents not modelled (clock / process-shared)
+using ScePthreadCondattr = PthreadCondattr*;  // clock and process-shared setting
+inline constexpr int32_t kProcessPrivate = 0, kProcessShared = 1;  // PTHREAD_PROCESS_*
 using ScePthreadRwlock = PthreadRwlock*;
 using ScePthreadRwlockattr = PthreadRwlockattr*;
 using ScePthreadKey = int32_t;       // 1..kKeysMax; 0 never names a key
@@ -158,7 +160,19 @@ PS4_API int32_t pthread_getprio(ScePthread thread, int32_t* priority);
 PS4_API int32_t pthread_setprio(ScePthread thread, int32_t priority);
 PS4_API int32_t pthread_getaffinity(ScePthread thread, uint64_t* mask);
 PS4_API int32_t pthread_setaffinity(ScePthread thread, uint64_t mask);
+/// Condition-variable attributes: the clock a timed wait measures (CLOCK_REALTIME by default;
+/// set to it or CLOCK_MONOTONIC, else EINVAL) and the process-shared setting (one process:
+/// both values behave alike). EINVAL for a NULL or destroyed attribute.
+PS4_API int32_t pthread_condattr_init(ScePthreadCondattr* attr);
+PS4_API int32_t pthread_condattr_destroy(ScePthreadCondattr* attr);
+PS4_API int32_t pthread_condattr_getclock(const ScePthreadCondattr* attr, int32_t* clock_id);
+PS4_API int32_t pthread_condattr_setclock(ScePthreadCondattr* attr, int32_t clock_id);
+PS4_API int32_t pthread_condattr_getpshared(const ScePthreadCondattr* attr, int32_t* pshared);
+PS4_API int32_t pthread_condattr_setpshared(ScePthreadCondattr* attr, int32_t pshared);
+/// `attr` may be NULL (defaults); its clock is kept with the condition variable (cond_clock).
 PS4_API int32_t pthread_cond_init(ScePthreadCond* cond, const ScePthreadCondattr* attr, const char* name);
+/// The clock a condition variable was created with (tests and diagnostics).
+PS4_API int32_t cond_clock(const ScePthreadCond* cond);
 PS4_API int32_t pthread_cond_destroy(ScePthreadCond* cond);
 PS4_API int32_t pthread_cond_signal(ScePthreadCond* cond);
 PS4_API int32_t pthread_cond_broadcast(ScePthreadCond* cond);
@@ -211,6 +225,12 @@ PS4_API int32_t scePthreadGetprio(ScePthread thread, int32_t* priority);
 PS4_API int32_t scePthreadSetprio(ScePthread thread, int32_t priority);
 PS4_API int32_t scePthreadGetaffinity(ScePthread thread, uint64_t* mask);
 PS4_API int32_t scePthreadSetaffinity(ScePthread thread, uint64_t mask);
+PS4_API int32_t scePthreadCondattrInit(ScePthreadCondattr* attr);
+PS4_API int32_t scePthreadCondattrDestroy(ScePthreadCondattr* attr);
+PS4_API int32_t scePthreadCondattrGetclock(const ScePthreadCondattr* attr, int32_t* clock_id);
+PS4_API int32_t scePthreadCondattrSetclock(ScePthreadCondattr* attr, int32_t clock_id);
+PS4_API int32_t scePthreadCondattrGetpshared(const ScePthreadCondattr* attr, int32_t* pshared);
+PS4_API int32_t scePthreadCondattrSetpshared(ScePthreadCondattr* attr, int32_t pshared);
 PS4_API int32_t scePthreadCondInit(ScePthreadCond* cond, const ScePthreadCondattr* attr, const char* name);
 PS4_API int32_t scePthreadCondDestroy(ScePthreadCond* cond);
 PS4_API int32_t scePthreadCondSignal(ScePthreadCond* cond);

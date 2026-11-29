@@ -75,6 +75,12 @@ struct PthreadCond {
     uint64_t generation = 0;
     uint32_t waiters = 0;
     std::string name;
+    int32_t clock = 0;  // CLOCK_REALTIME, or the attribute's clock
+};
+
+struct PthreadCondattr {
+    int32_t clock = 0;    // CLOCK_REALTIME
+    int32_t pshared = 0;  // PTHREAD_PROCESS_PRIVATE
 };
 
 struct PthreadRwlockattr {
@@ -432,13 +438,52 @@ int32_t cond_wait_for(ScePthreadCond* cond, ScePthreadMutex* mutex, const std::c
 }
 }  // namespace
 
-int32_t pthread_cond_init(ScePthreadCond* cond, const ScePthreadCondattr* /*attr: clock/pshared not modelled*/,
-                          const char* name) {
+int32_t pthread_condattr_init(ScePthreadCondattr* attr) {
+    if (attr == nullptr) return kEINVAL;
+    *attr = new PthreadCondattr;
+    return 0;
+}
+int32_t pthread_condattr_destroy(ScePthreadCondattr* attr) {
+    if (attr == nullptr || *attr == nullptr) return kEINVAL;
+    delete *attr;
+    *attr = nullptr;
+    return 0;
+}
+int32_t pthread_condattr_getclock(const ScePthreadCondattr* attr, int32_t* clock_id) {
+    if (attr == nullptr || *attr == nullptr || clock_id == nullptr) return kEINVAL;
+    *clock_id = (*attr)->clock;
+    return 0;
+}
+int32_t pthread_condattr_setclock(ScePthreadCondattr* attr, int32_t clock_id) {
+    if (attr == nullptr || *attr == nullptr) return kEINVAL;
+    if (clock_id != kClockRealtime && clock_id != kClockMonotonic) return kEINVAL;
+    (*attr)->clock = clock_id;
+    return 0;
+}
+int32_t pthread_condattr_getpshared(const ScePthreadCondattr* attr, int32_t* pshared) {
+    if (attr == nullptr || *attr == nullptr || pshared == nullptr) return kEINVAL;
+    *pshared = (*attr)->pshared;
+    return 0;
+}
+int32_t pthread_condattr_setpshared(ScePthreadCondattr* attr, int32_t pshared) {
+    if (attr == nullptr || *attr == nullptr) return kEINVAL;
+    if (pshared != kProcessPrivate && pshared != kProcessShared) return kEINVAL;
+    (*attr)->pshared = pshared;
+    return 0;
+}
+
+int32_t pthread_cond_init(ScePthreadCond* cond, const ScePthreadCondattr* attr, const char* name) {
     if (cond == nullptr) return kEINVAL;
+    if (attr != nullptr && *attr == nullptr) return kEINVAL;  // a destroyed attribute
     auto* c = new PthreadCond;
     if (name != nullptr) c->name = name;
+    if (attr != nullptr) c->clock = (*attr)->clock;
     *cond = c;
     return 0;
+}
+int32_t cond_clock(const ScePthreadCond* cond) {
+    if (cond == nullptr || *cond == nullptr) throw std::invalid_argument("cond_clock: no condition variable");
+    return (*cond)->clock;
 }
 int32_t pthread_cond_destroy(ScePthreadCond* cond) {
     if (cond == nullptr) return kEINVAL;
@@ -662,6 +707,18 @@ int32_t scePthreadGetprio(ScePthread t, int32_t* p) { return sce_error(pthread_g
 int32_t scePthreadSetprio(ScePthread t, int32_t p) { return sce_error(pthread_setprio(t, p)); }
 int32_t scePthreadGetaffinity(ScePthread t, uint64_t* m) { return sce_error(pthread_getaffinity(t, m)); }
 int32_t scePthreadSetaffinity(ScePthread t, uint64_t m) { return sce_error(pthread_setaffinity(t, m)); }
+int32_t scePthreadCondattrInit(ScePthreadCondattr* a) { return sce_error(pthread_condattr_init(a)); }
+int32_t scePthreadCondattrDestroy(ScePthreadCondattr* a) { return sce_error(pthread_condattr_destroy(a)); }
+int32_t scePthreadCondattrGetclock(const ScePthreadCondattr* a, int32_t* c) {
+    return sce_error(pthread_condattr_getclock(a, c));
+}
+int32_t scePthreadCondattrSetclock(ScePthreadCondattr* a, int32_t c) { return sce_error(pthread_condattr_setclock(a, c)); }
+int32_t scePthreadCondattrGetpshared(const ScePthreadCondattr* a, int32_t* p) {
+    return sce_error(pthread_condattr_getpshared(a, p));
+}
+int32_t scePthreadCondattrSetpshared(ScePthreadCondattr* a, int32_t p) {
+    return sce_error(pthread_condattr_setpshared(a, p));
+}
 int32_t scePthreadCondInit(ScePthreadCond* c, const ScePthreadCondattr* a, const char* n) {
     return sce_error(pthread_cond_init(c, a, n));
 }
@@ -991,6 +1048,66 @@ PS4_API int32_t PS4_SYSV_ABI ps4_pthread_cond_init(k::ScePthreadCond* c, const k
     return ps4::guest_call<&k::pthread_cond_init>("pthread_cond_init", c, a, static_cast<const char*>(nullptr));
 }
 PS4_REGISTER_NID("0TyVk4MSLt0", "pthread_cond_init", ps4_pthread_cond_init);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadCondattrInit(k::ScePthreadCondattr* a) {
+    return ps4::guest_call<&k::scePthreadCondattrInit>("scePthreadCondattrInit", a);
+}
+PS4_REGISTER_NID("m5-2bsNfv7s", "scePthreadCondattrInit", scePthreadCondattrInit);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadCondattrDestroy(k::ScePthreadCondattr* a) {
+    return ps4::guest_call<&k::scePthreadCondattrDestroy>("scePthreadCondattrDestroy", a);
+}
+PS4_REGISTER_NID("waPcxYiR3WA", "scePthreadCondattrDestroy", scePthreadCondattrDestroy);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadCondattrGetclock(const k::ScePthreadCondattr* a, int32_t* c) {
+    return ps4::guest_call<&k::scePthreadCondattrGetclock>("scePthreadCondattrGetclock", a, c);
+}
+PS4_REGISTER_NID("6qM3kO5S3Oo", "scePthreadCondattrGetclock", scePthreadCondattrGetclock);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadCondattrSetclock(k::ScePthreadCondattr* a, int32_t c) {
+    return ps4::guest_call<&k::scePthreadCondattrSetclock>("scePthreadCondattrSetclock", a, c);
+}
+PS4_REGISTER_NID("c-bxj027czs", "scePthreadCondattrSetclock", scePthreadCondattrSetclock);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadCondattrGetpshared(const k::ScePthreadCondattr* a, int32_t* p) {
+    return ps4::guest_call<&k::scePthreadCondattrGetpshared>("scePthreadCondattrGetpshared", a, p);
+}
+PS4_REGISTER_NID("Dn-DRWi9t54", "scePthreadCondattrGetpshared", scePthreadCondattrGetpshared);
+
+PS4_API int32_t PS4_SYSV_ABI scePthreadCondattrSetpshared(k::ScePthreadCondattr* a, int32_t p) {
+    return ps4::guest_call<&k::scePthreadCondattrSetpshared>("scePthreadCondattrSetpshared", a, p);
+}
+PS4_REGISTER_NID("6xMew9+rZwI", "scePthreadCondattrSetpshared", scePthreadCondattrSetpshared);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_condattr_init(k::ScePthreadCondattr* a) {
+    return ps4::guest_call<&k::pthread_condattr_init>("pthread_condattr_init", a);
+}
+PS4_REGISTER_NID("mKoTx03HRWA", "pthread_condattr_init", ps4_pthread_condattr_init);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_condattr_destroy(k::ScePthreadCondattr* a) {
+    return ps4::guest_call<&k::pthread_condattr_destroy>("pthread_condattr_destroy", a);
+}
+PS4_REGISTER_NID("dJcuQVn6-Iw", "pthread_condattr_destroy", ps4_pthread_condattr_destroy);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_condattr_getclock(const k::ScePthreadCondattr* a, int32_t* c) {
+    return ps4::guest_call<&k::pthread_condattr_getclock>("pthread_condattr_getclock", a, c);
+}
+PS4_REGISTER_NID("cTDYxTUNPhM", "pthread_condattr_getclock", ps4_pthread_condattr_getclock);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_condattr_setclock(k::ScePthreadCondattr* a, int32_t c) {
+    return ps4::guest_call<&k::pthread_condattr_setclock>("pthread_condattr_setclock", a, c);
+}
+PS4_REGISTER_NID("EjllaAqAPZo", "pthread_condattr_setclock", ps4_pthread_condattr_setclock);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_condattr_getpshared(const k::ScePthreadCondattr* a, int32_t* p) {
+    return ps4::guest_call<&k::pthread_condattr_getpshared>("pthread_condattr_getpshared", a, p);
+}
+PS4_REGISTER_NID("h0qUqSuOmC8", "pthread_condattr_getpshared", ps4_pthread_condattr_getpshared);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_condattr_setpshared(k::ScePthreadCondattr* a, int32_t p) {
+    return ps4::guest_call<&k::pthread_condattr_setpshared>("pthread_condattr_setpshared", a, p);
+}
+PS4_REGISTER_NID("3BpP850hBT4", "pthread_condattr_setpshared", ps4_pthread_condattr_setpshared);
 
 PS4_API int32_t PS4_SYSV_ABI ps4_pthread_cond_signal(k::ScePthreadCond* c) {
     return ps4::guest_call<&k::pthread_cond_signal>("pthread_cond_signal", c);
