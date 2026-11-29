@@ -6,6 +6,7 @@
 #include "ps4/libSceHttp.h"
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -32,8 +33,13 @@ struct Template {
     bool nonblocking = false;
 };
 
+struct Epoll {
+    int32_t context = 0;
+};
+
 std::mutex g_lock;
 std::map<int32_t, Context> g_contexts;
+std::map<Epoll*, std::unique_ptr<Epoll>> g_epolls;
 std::map<int32_t, Template> g_templates;
 int32_t g_next_id = 1;  // one id space for contexts and templates, as titles store them alike
 
@@ -72,7 +78,41 @@ int32_t sceHttpTerm(int32_t context) {
     for (auto it = g_templates.begin(); it != g_templates.end();) {
         it = it->second.context == context ? g_templates.erase(it) : std::next(it);
     }
+    for (auto it = g_epolls.begin(); it != g_epolls.end();) {
+        it = it->second->context == context ? g_epolls.erase(it) : std::next(it);
+    }
     return PS4_OK;
+}
+
+int32_t sceHttpCreateEpoll(int32_t context, EpollHandle* handle) {
+    if (handle == nullptr) throw std::invalid_argument("sceHttpCreateEpoll: null handle output");
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (g_contexts.count(context) == 0) {
+        throw std::invalid_argument("sceHttpCreateEpoll: context " + std::to_string(context) + " does not exist");
+    }
+    auto e = std::make_unique<Epoll>();
+    e->context = context;
+    Epoll* raw = e.get();
+    g_epolls.emplace(raw, std::move(e));
+    *handle = raw;
+    return PS4_OK;
+}
+
+int32_t sceHttpDestroyEpoll(int32_t context, EpollHandle handle) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_epolls.find(static_cast<Epoll*>(handle));
+    if (it == g_epolls.end() || it->second->context != context) {
+        throw std::invalid_argument("sceHttpDestroyEpoll: not an epoll handle of context " + std::to_string(context));
+    }
+    g_epolls.erase(it);
+    return PS4_OK;
+}
+
+std::size_t epoll_handles(int32_t context) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    std::size_t n = 0;
+    for (const auto& [p, e] : g_epolls) n += e->context == context ? 1 : 0;
+    return n;
 }
 
 int32_t sceHttpCreateTemplate(int32_t context, const char* user_agent, int32_t version, int32_t auto_proxy) {
@@ -209,6 +249,16 @@ PS4_API int32_t PS4_SYSV_ABI sceHttpSetResolveRetry(int32_t id, int32_t retry) {
     return ps4::guest_call<&http::sceHttpSetResolveRetry>("sceHttpSetResolveRetry", id, retry);
 }
 PS4_REGISTER_NID("K1d1LqZRQHQ", "sceHttpSetResolveRetry", sceHttpSetResolveRetry);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpCreateEpoll(int32_t context, http::EpollHandle* handle) {
+    return ps4::guest_call<&http::sceHttpCreateEpoll>("sceHttpCreateEpoll", context, handle);
+}
+PS4_REGISTER_NID("6381dWF+xsQ", "sceHttpCreateEpoll", sceHttpCreateEpoll);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpDestroyEpoll(int32_t context, http::EpollHandle handle) {
+    return ps4::guest_call<&http::sceHttpDestroyEpoll>("sceHttpDestroyEpoll", context, handle);
+}
+PS4_REGISTER_NID("wYhXVfS2Et4", "sceHttpDestroyEpoll", sceHttpDestroyEpoll);
 
 PS4_API int32_t PS4_SYSV_ABI sceHttpSetNonblock(int32_t id, int32_t enable) {
     return ps4::guest_call<&http::sceHttpSetNonblock>("sceHttpSetNonblock", id, enable);

@@ -43,9 +43,6 @@ PS4_REGISTER_STUB("Kiwv9r4IZCc", "sceHttpCreateConnection", sceHttpCreateConnect
 namespace { int64_t impl_sceHttpCreateConnectionWithURL() { PS4_UNIMPLEMENTED("libSceHttp", "sceHttpCreateConnectionWithURL", "qgxDBjorUxs"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceHttpCreateConnectionWithURL() { return ::ps4::guest_call<&impl_sceHttpCreateConnectionWithURL>("sceHttpCreateConnectionWithURL"); }
 PS4_REGISTER_STUB("qgxDBjorUxs", "sceHttpCreateConnectionWithURL", sceHttpCreateConnectionWithURL);
-namespace { int64_t impl_sceHttpCreateEpoll() { PS4_UNIMPLEMENTED("libSceHttp", "sceHttpCreateEpoll", "6381dWF+xsQ"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceHttpCreateEpoll() { return ::ps4::guest_call<&impl_sceHttpCreateEpoll>("sceHttpCreateEpoll"); }
-PS4_REGISTER_STUB("6381dWF+xsQ", "sceHttpCreateEpoll", sceHttpCreateEpoll);
 namespace { int64_t impl_sceHttpCreateRequest() { PS4_UNIMPLEMENTED("libSceHttp", "sceHttpCreateRequest", "tsGVru3hCe8"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceHttpCreateRequest() { return ::ps4::guest_call<&impl_sceHttpCreateRequest>("sceHttpCreateRequest"); }
 PS4_REGISTER_STUB("tsGVru3hCe8", "sceHttpCreateRequest", sceHttpCreateRequest);
@@ -64,9 +61,6 @@ PS4_REGISTER_STUB("P6A3ytpsiYc", "sceHttpDeleteConnection", sceHttpDeleteConnect
 namespace { int64_t impl_sceHttpDeleteRequest() { PS4_UNIMPLEMENTED("libSceHttp", "sceHttpDeleteRequest", "qe7oZ+v4PWA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceHttpDeleteRequest() { return ::ps4::guest_call<&impl_sceHttpDeleteRequest>("sceHttpDeleteRequest"); }
 PS4_REGISTER_STUB("qe7oZ+v4PWA", "sceHttpDeleteRequest", sceHttpDeleteRequest);
-namespace { int64_t impl_sceHttpDestroyEpoll() { PS4_UNIMPLEMENTED("libSceHttp", "sceHttpDestroyEpoll", "wYhXVfS2Et4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceHttpDestroyEpoll() { return ::ps4::guest_call<&impl_sceHttpDestroyEpoll>("sceHttpDestroyEpoll"); }
-PS4_REGISTER_STUB("wYhXVfS2Et4", "sceHttpDestroyEpoll", sceHttpDestroyEpoll);
 namespace { int64_t impl_sceHttpGetAllResponseHeaders() { PS4_UNIMPLEMENTED("libSceHttp", "sceHttpGetAllResponseHeaders", "aCYPMSUIaP8"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceHttpGetAllResponseHeaders() { return ::ps4::guest_call<&impl_sceHttpGetAllResponseHeaders>("sceHttpGetAllResponseHeaders"); }
 PS4_REGISTER_STUB("aCYPMSUIaP8", "sceHttpGetAllResponseHeaders", sceHttpGetAllResponseHeaders);

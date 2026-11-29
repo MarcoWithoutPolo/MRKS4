@@ -42,6 +42,16 @@ PS4_API int32_t sceHttpSetResolveRetry(int32_t id, int32_t retry);
 /// Non-blocking mode of a template (0 off, anything else on): recorded. Connections and
 /// requests made from it inherit it once they are modelled.
 PS4_API int32_t sceHttpSetNonblock(int32_t id, int32_t enable);
+/// SceHttpEpollHandle: an opaque handle titles wait on for non-blocking requests.
+using EpollHandle = void*;
+/// Creates an epoll handle on a context and writes it to *handle. Throws for an unknown
+/// context or a NULL output.
+PS4_API int32_t sceHttpCreateEpoll(int32_t context, EpollHandle* handle);
+/// Destroys an epoll handle of `context`. Throws for an unknown handle or one of another
+/// context. sceHttpTerm destroys a context's remaining handles.
+PS4_API int32_t sceHttpDestroyEpoll(int32_t context, EpollHandle handle);
+/// The live epoll handles of a context (tests, diagnostics).
+PS4_API std::size_t epoll_handles(int32_t context);
 /// Adds `ca_count` CA certificates to a context. Client certificates throw (not modelled).
 PS4_API int32_t sceHttpsLoadCert(int32_t context, int32_t ca_count, const SslData* const* ca_list,
                                  const SslData* cert, const SslData* private_key);

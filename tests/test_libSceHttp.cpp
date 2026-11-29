@@ -18,7 +18,21 @@ TEST_CASE(sceHttpInit_and_sceHttpTerm) {
     CHECK(h > 0);
     CHECK_THROWS_WITH(http::sceHttpInit(pool + 100, ssl, 0x40000), "network pool");
     CHECK_THROWS_WITH(http::sceHttpInit(pool, ssl + 100, 0x40000), "SSL context");
+    // Epoll handles (Bloodborne creates one per context and destroys it at shutdown).
+    http::EpollHandle e1 = nullptr, e2 = nullptr;
+    CHECK_EQ(http::sceHttpCreateEpoll(h, &e1), PS4_OK);  // sceHttpCreateEpoll
+    CHECK_EQ(http::sceHttpCreateEpoll(h, &e2), PS4_OK);
+    CHECK(e1 != nullptr && e2 != nullptr && e1 != e2);
+    CHECK_EQ(http::epoll_handles(h), std::size_t{2});
+    CHECK_EQ(http::sceHttpDestroyEpoll(h, e1), PS4_OK);  // sceHttpDestroyEpoll
+    CHECK_THROWS_WITH(http::sceHttpDestroyEpoll(h, e1), "not an epoll handle");
+    CHECK_THROWS_WITH(http::sceHttpDestroyEpoll(h + 99, e2), "not an epoll handle");
+    CHECK_THROWS_WITH(http::sceHttpCreateEpoll(h + 99, &e1), "does not exist");
+    CHECK_THROWS_WITH(http::sceHttpCreateEpoll(h, nullptr), "null handle output");
+    CHECK_EQ(http::epoll_handles(h), std::size_t{1});
+
     CHECK_EQ(http::sceHttpTerm(h), PS4_OK);  // sceHttpTerm
+    CHECK_EQ(http::epoll_handles(h), std::size_t{0});  // the context's handles went with it
     CHECK_THROWS_WITH(http::sceHttpTerm(h), "does not exist");
     CHECK_EQ(ps4::libSceSsl::sceSslTerm(ssl), PS4_OK);
     CHECK_EQ(ps4::libSceNet::sceNetPoolDestroy(pool), PS4_OK);
