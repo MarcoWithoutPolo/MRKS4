@@ -69,7 +69,14 @@ summary is written:
 - when the title starts (empty),
 - every `PS4RL_SURVEY_INTERVAL` seconds while new calls come in (a title killed by a timeout
   still leaves one),
-- before a FATAL abort, and at exit (also printed to stderr).
+- before a FATAL abort (`guest_fatal`),
+- when the process crashes (Windows: access violation, illegal instruction, divide error,
+  ...): a vectored exception handler, added last so libkernel's guest_watch handler still
+  takes its own faults first, writes `crash: <code> at <address>` and lets the crash go on.
+  It writes once, and again only if new calls came in since, so a fault something else
+  handles cannot use up the write. Not on stack overflow (no stack left to write with), and
+  not yet on Linux (the last periodic summary stays),
+- and at exit (also printed to stderr).
 
 It lists the functions in first-seen order (with the time of the first call) and by hit
 count.
@@ -81,5 +88,7 @@ and batch work, then confirm each item with a normal run.
 
 ## Tests
 
-`tests/test_survey.cpp` (on and off), `test_survey_real_error_aborts` (a real error still
-aborts with survey on), and the `e2e_*_survey` end-to-end runs next to the aborting ones.
+`tests/test_survey.cpp` (on and off, simulated crashes, guest_watch faults left alone),
+`test_survey_real_error_aborts` (a real error still aborts with survey on, and the FATAL path
+writes the summary), `test_survey_crash_writes_summary` (a real access violation writes it),
+and the `e2e_*_survey` end-to-end runs next to the aborting ones.

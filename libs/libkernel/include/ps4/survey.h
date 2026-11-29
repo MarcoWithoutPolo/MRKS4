@@ -29,6 +29,19 @@ PS4_API void set_enabled(bool on);
 /// writes the summary at exit and every PS4RL_SURVEY_INTERVAL seconds.
 PS4_API void start();
 
+/// Adds the crash hook (Windows: a vectored exception handler, last in the chain, so
+/// guest_watch's handler still takes its own faults first). It writes the summary when an
+/// exception that kills the process (access violation, illegal instruction, ...) comes in and
+/// lets handling go on unchanged. start() calls it. False where there is none.
+PS4_API bool install_crash_handler();
+
+/// The crash hook's work: when survey mode is on, writes the summary with the reason
+/// "crash: <code> at <address>" - the first time, and later only if calls were recorded since.
+/// Returns whether it wrote. Does nothing when survey mode is off.
+PS4_API bool crash(std::uint32_t code, std::uint64_t address);
+/// How many times crash() wrote the summary (unit tests).
+PS4_API std::uint64_t crash_writes();
+
 /// Records one call let through to the guest. `key` is "lib::name (NID)"; `entry` is the
 /// guest entry point it was reached through (empty or equal to the name: not shown).
 PS4_API void record(const std::string& key, const std::string& kind, const std::string& entry);

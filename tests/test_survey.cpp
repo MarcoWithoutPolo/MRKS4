@@ -15,6 +15,8 @@
 #include <string>
 
 #include "ps4/common.hpp"
+#include "ps4/guest_watch.h"
+#include "ps4/libkernel.h"
 #include "ps4/libkernel_runtime.h"
 #include "ps4/survey.h"
 #include "test_framework.hpp"
@@ -206,9 +208,89 @@ TEST_CASE(survey_write_summary_writes_the_file) {
     survey::set_enabled(false);
 }
 
+TEST_CASE(survey_crash_writes_summary_once_then_only_for_new_calls) {
+    survey::set_enabled(true);
+    survey::reset();
+    const auto path = std::filesystem::temp_directory_path() / "ps4rl_test_survey_crash.txt";
+    std::filesystem::remove(path);
+    set_env("PS4RL_SURVEY_FILE", path.string());
+    auto read = [&] {
+        std::ifstream in(path);
+        std::stringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    entry_i32();
+    const auto writes = survey::crash_writes();
+    CHECK(survey::crash(0xC0000005u, 0x1234));  // a simulated access violation
+    const std::string first = read();
+    CHECK(first.find("crash: 0xC0000005 at 0x1234") != std::string::npos);
+    CHECK(first.find(kKeyI32) != std::string::npos);
+    CHECK(first.find("UNRELIABLE PAST THE FIRST ENTRY") != std::string::npos);
+    // Nothing new since: a second fault (one something else then handles) writes nothing.
+    CHECK(!survey::crash(0xC0000005u, 0x5678));
+    CHECK(read().find("at 0x5678") == std::string::npos);
+    // New calls since: the next crash writes again.
+    entry_ptr();
+    CHECK(survey::crash(0xC000001Du, 0x9ABC));
+    CHECK(read().find("crash: 0xC000001D at 0x9ABC") != std::string::npos);
+    CHECK_EQ(survey::crash_writes(), writes + 2);
+    std::filesystem::remove(path);
+    set_env("PS4RL_SURVEY_FILE", "");
+    survey::set_enabled(false);
+}
+
+TEST_CASE(survey_off_crash_writes_nothing) {
+    survey::set_enabled(false);
+    survey::reset();
+    const auto writes = survey::crash_writes();
+    CHECK(!survey::crash(0xC0000005u, 0x1234));
+    CHECK_EQ(survey::crash_writes(), writes);
+}
+
+#if defined(_WIN32)
+TEST_CASE(survey_crash_handler_leaves_guest_watch_faults_to_guest_watch) {
+    namespace gw = ps4::libkernel::guest_watch;
+    namespace kernel = ps4::libkernel;
+    survey::set_enabled(true);
+    survey::reset();
+    void* p = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&p, 0x20000, kernel::kProtCpuRead | kernel::kProtCpuWrite,
+                                                     0, "survey"),
+             PS4_OK);
+    auto* bytes = static_cast<volatile std::uint8_t*>(p);
+    const auto a = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(p));
+    std::uint64_t g = 0;
+    // guest_watch's handler first (registered by watch), then the survey hook (always last).
+    CHECK(gw::watch(a, a + 0x100, &g));
+    CHECK(survey::install_crash_handler());
+    const auto writes = survey::crash_writes();
+    bytes[0x10] = 7;  // faults; guest_watch records it and the write goes through
+    CHECK_EQ(bytes[0x10], std::uint8_t{7});
+    CHECK(gw::written_since(a, a + 0x100, g));
+    // Watched again after the survey hook is in: still guest_watch's.
+    CHECK(gw::watch(a + 0x10000, a + 0x10100, &g));
+    bytes[0x10010] = 9;
+    CHECK_EQ(bytes[0x10010], std::uint8_t{9});
+    CHECK(gw::written_since(a + 0x10000, a + 0x10100, g));
+    CHECK_EQ(survey::crash_writes(), writes);  // the survey hook never treated them as crashes
+    CHECK_EQ(kernel::sceKernelMunmap(p, 0x20000), PS4_OK);
+    survey::set_enabled(false);
+}
+#endif
+
 int main() {
     if (const char* die = std::getenv("TEST_SURVEY_DIE"); die != nullptr && *die != '\0') {
         std::setvbuf(stdout, nullptr, _IONBF, 0);
+        survey::start();  // as ps4_start does: banner, exit/crash hooks
+        entry_i32();      // one call let through, so the summary has something to show
+        if (std::string(die) == "crash") {
+            std::printf("survey %s; crashing with an access violation...\n", survey::enabled() ? "on" : "off");
+            volatile std::uintptr_t address = 0x10;
+            *reinterpret_cast<volatile int*>(address) = 1;
+            std::printf("NOT_ABORTED after the access violation\n");  // reaching here is a failure
+            return 0;
+        }
         std::printf("survey %s; calling an entry that throws a real error...\n",
                     survey::enabled() ? "on" : "off");
         const int rc = entry_boom();
