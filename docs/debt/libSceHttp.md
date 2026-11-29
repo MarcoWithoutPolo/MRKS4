@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 10/83 -->
+<!-- progress: 11/83 -->
 
 - [ ] `sceHttpAbortRequest` `hvG6GfBMXg8`
 - [ ] `sceHttpAbortWaitRequest` `sWQiqKvYTVA`
@@ -66,7 +66,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpSetCookieTotalMaxSize` `pHc3bxUzivU`
 - [ ] `sceHttpSetEpoll` `-xm7kZQNpHI`
 - [ ] `sceHttpSetEpollId` `LG1YW1Uhkgo`
-- [ ] `sceHttpSetNonblock` `s2-NPIvz+iA` — claimed: gow-libs-14c234
+- [x] `sceHttpSetNonblock` `s2-NPIvz+iA`
 - [x] `sceHttpSetRecvTimeOut` `yigr4V0-HTM`
 - [ ] `sceHttpSetRedirectCallback` `h9wmFZX4i-4`
 - [ ] `sceHttpSetRequestContentLength` `PTiFIUxCpJc`

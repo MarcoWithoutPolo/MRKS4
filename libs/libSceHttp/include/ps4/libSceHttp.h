@@ -39,6 +39,9 @@ PS4_API int32_t sceHttpSetRecvTimeOut(int32_t id, uint32_t usec);
 /// Name resolution of a template: timeout in microseconds and how many retries.
 PS4_API int32_t sceHttpSetResolveTimeOut(int32_t id, uint32_t usec);
 PS4_API int32_t sceHttpSetResolveRetry(int32_t id, int32_t retry);
+/// Non-blocking mode of a template (0 off, anything else on): recorded. Connections and
+/// requests made from it inherit it once they are modelled.
+PS4_API int32_t sceHttpSetNonblock(int32_t id, int32_t enable);
 /// Adds `ca_count` CA certificates to a context. Client certificates throw (not modelled).
 PS4_API int32_t sceHttpsLoadCert(int32_t context, int32_t ca_count, const SslData* const* ca_list,
                                  const SslData* cert, const SslData* private_key);
@@ -52,6 +55,7 @@ struct TemplateInfo {
     uint32_t connect_timeout_us, send_timeout_us, recv_timeout_us;
     uint32_t resolve_timeout_us;
     int32_t resolve_retry;
+    bool nonblocking;
 };
 PS4_API TemplateInfo template_info(int32_t id);
 PS4_API int32_t ca_certificates(int32_t context);

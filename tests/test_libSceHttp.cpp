@@ -44,6 +44,12 @@ TEST_CASE(templates_timeouts_and_certificates) {
     CHECK_EQ(info.send_timeout_us, 20000000u);
     CHECK_EQ(info.resolve_timeout_us, 5000000u);
     CHECK_EQ(info.resolve_retry, 2);
+    CHECK(!info.nonblocking);
+    CHECK_EQ(http::sceHttpSetNonblock(t, 1), PS4_OK);  // sceHttpSetNonblock, as Bloodborne does
+    CHECK(http::template_info(t).nonblocking);
+    CHECK_EQ(http::sceHttpSetNonblock(t, 0), PS4_OK);
+    CHECK(!http::template_info(t).nonblocking);
+    CHECK_THROWS_WITH(http::sceHttpSetNonblock(ctx, 1), "not a template");
     CHECK_THROWS_WITH(http::sceHttpSetResolveTimeOut(ctx, 1), "not a template");
     CHECK_THROWS_WITH(http::sceHttpSetResolveRetry(t, -1), "negative retry");
     CHECK_THROWS_WITH(http::sceHttpSetConnectTimeOut(ctx, 1), "not a template");

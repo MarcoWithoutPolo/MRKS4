@@ -172,9 +172,6 @@ PS4_REGISTER_STUB("-xm7kZQNpHI", "sceHttpSetEpoll", sceHttpSetEpoll);
 namespace { int64_t impl_sceHttpSetEpollId() { PS4_UNIMPLEMENTED("libSceHttp", "sceHttpSetEpollId", "LG1YW1Uhkgo"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceHttpSetEpollId() { return ::ps4::guest_call<&impl_sceHttpSetEpollId>("sceHttpSetEpollId"); }
 PS4_REGISTER_STUB("LG1YW1Uhkgo", "sceHttpSetEpollId", sceHttpSetEpollId);
-namespace { int64_t impl_sceHttpSetNonblock() { PS4_UNIMPLEMENTED("libSceHttp", "sceHttpSetNonblock", "s2-NPIvz+iA"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceHttpSetNonblock() { return ::ps4::guest_call<&impl_sceHttpSetNonblock>("sceHttpSetNonblock"); }
-PS4_REGISTER_STUB("s2-NPIvz+iA", "sceHttpSetNonblock", sceHttpSetNonblock);
 namespace { int64_t impl_sceHttpSetRedirectCallback() { PS4_UNIMPLEMENTED("libSceHttp", "sceHttpSetRedirectCallback", "h9wmFZX4i-4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceHttpSetRedirectCallback() { return ::ps4::guest_call<&impl_sceHttpSetRedirectCallback>("sceHttpSetRedirectCallback"); }
 PS4_REGISTER_STUB("h9wmFZX4i-4", "sceHttpSetRedirectCallback", sceHttpSetRedirectCallback);

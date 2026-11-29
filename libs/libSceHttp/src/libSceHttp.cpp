@@ -29,6 +29,7 @@ struct Template {
     uint32_t connect_timeout_us = 0, send_timeout_us = 0, recv_timeout_us = 0;
     uint32_t resolve_timeout_us = 0;
     int32_t resolve_retry = 0;
+    bool nonblocking = false;
 };
 
 std::mutex g_lock;
@@ -130,6 +131,12 @@ int32_t sceHttpSetResolveRetry(int32_t id, int32_t retry) {
     return PS4_OK;
 }
 
+int32_t sceHttpSetNonblock(int32_t id, int32_t enable) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    template_of("sceHttpSetNonblock", id).nonblocking = enable != 0;
+    return PS4_OK;
+}
+
 int32_t sceHttpsLoadCert(int32_t context, int32_t ca_count, const SslData* const* ca_list, const SslData* cert,
                          const SslData* private_key) {
     if (cert != nullptr || private_key != nullptr) {
@@ -157,7 +164,7 @@ TemplateInfo template_info(int32_t id) {
     const std::lock_guard<std::mutex> guard(g_lock);
     const Template& t = template_of("template_info", id);
     return TemplateInfo{t.context, t.user_agent, t.version, t.auto_proxy, t.connect_timeout_us, t.send_timeout_us,
-                        t.recv_timeout_us, t.resolve_timeout_us, t.resolve_retry};
+                        t.recv_timeout_us, t.resolve_timeout_us, t.resolve_retry, t.nonblocking};
 }
 
 int32_t ca_certificates(int32_t context) {
@@ -202,6 +209,11 @@ PS4_API int32_t PS4_SYSV_ABI sceHttpSetResolveRetry(int32_t id, int32_t retry) {
     return ps4::guest_call<&http::sceHttpSetResolveRetry>("sceHttpSetResolveRetry", id, retry);
 }
 PS4_REGISTER_NID("K1d1LqZRQHQ", "sceHttpSetResolveRetry", sceHttpSetResolveRetry);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpSetNonblock(int32_t id, int32_t enable) {
+    return ps4::guest_call<&http::sceHttpSetNonblock>("sceHttpSetNonblock", id, enable);
+}
+PS4_REGISTER_NID("s2-NPIvz+iA", "sceHttpSetNonblock", sceHttpSetNonblock);
 
 PS4_API int32_t PS4_SYSV_ABI sceHttpSetConnectTimeOut(int32_t id, uint32_t usec) {
     return ps4::guest_call<&http::sceHttpSetConnectTimeOut>("sceHttpSetConnectTimeOut", id, usec);
