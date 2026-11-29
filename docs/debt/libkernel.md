@@ -204,7 +204,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelAioWaitRequest` `KOF-oJbQVvc`
 - [x] `sceKernelAllocateDirectMemory` `rTXw65xmLIA`
 - [ ] `sceKernelAvailableFlexibleMemorySize` `aNz11fnnzi4`
-- [ ] `sceKernelBatchMap` `2SKEx6bSq-4`
+- [ ] `sceKernelBatchMap` `2SKEx6bSq-4` — claimed: gow-libs-14c234
 - [ ] `sceKernelCancelEventFlag` `PZku4ZrXJqg`
 - [ ] `sceKernelCancelSema` `4DM06U2BNEY`
 - [x] `sceKernelCheckedReleaseDirectMemory` `hwVSPCmp5tM`
