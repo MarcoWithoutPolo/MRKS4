@@ -109,9 +109,15 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 4 / 64 | `█░░░░░░░░░░░░░░░░░░░` 6.2% |
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
-| [libSceNpManager](docs/debt/libSceNpManager.md) | 7 / 46 | `███░░░░░░░░░░░░░░░░░` 15.2% |
+| [libSceNpAuth](docs/debt/libSceNpAuth.md) | 7 / 10 | `██████████████░░░░░░` 70.0% |
+| [libSceNpCommerce](docs/debt/libSceNpCommerce.md) | 4 / 9 | `█████████░░░░░░░░░░░` 44.4% |
+| [libSceNpManager](docs/debt/libSceNpManager.md) | 40 / 49 | `████████████████░░░░` 81.6% |
+| [libSceNpMatching2](docs/debt/libSceNpMatching2.md) | 54 / 55 | `████████████████████` 98.2% |
+| [libSceNpScore](docs/debt/libSceNpScore.md) | 38 / 38 | `████████████████████` 100.0% |
 | [libSceNpTrophy](docs/debt/libSceNpTrophy.md) | 7 / 16 | `█████████░░░░░░░░░░░` 43.8% |
-| [libSceNpTus](docs/debt/libSceNpTus.md) | 2 / 89 | `█░░░░░░░░░░░░░░░░░░░` 2.2% |
+| [libSceNpTus](docs/debt/libSceNpTus.md) | 95 / 95 | `████████████████████` 100.0% |
+| [libSceNpUtility](docs/debt/libSceNpUtility.md) | 3 / 26 | `██░░░░░░░░░░░░░░░░░░` 11.5% |
+| [libSceNpWebApi](docs/debt/libSceNpWebApi.md) | 29 / 35 | `█████████████████░░░` 82.9% |
 | [libScePad](docs/debt/libScePad.md) | 13 / 14 | `███████████████████░` 92.9% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 12 / 14 | `█████████████████░░░` 85.7% |
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 8 / 18 | `█████████░░░░░░░░░░░` 44.4% |
@@ -122,7 +128,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceUserService](docs/debt/libSceUserService.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 13 / 36 | `███████░░░░░░░░░░░░░` 36.1% |
-| **All libraries** | **352 / 3181** | `██░░░░░░░░░░░░░░░░░░` 11.1% |
+| **All libraries** | **613 / 3363** | `████░░░░░░░░░░░░░░░░` 18.2% |
 <!-- library-progress:end -->
 
 ## Build

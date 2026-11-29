@@ -7,120 +7,30 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_sceNpAbortRequest() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpAbortRequest", "OzKvTvg3ZYU"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpAbortRequest() { return ::ps4::guest_call<&impl_sceNpAbortRequest>("sceNpAbortRequest"); }
-PS4_REGISTER_STUB("OzKvTvg3ZYU", "sceNpAbortRequest", sceNpAbortRequest);
-namespace { int64_t impl_sceNpCheckCallbackForLib() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpCheckCallbackForLib", "JELHf4xPufo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpCheckCallbackForLib() { return ::ps4::guest_call<&impl_sceNpCheckCallbackForLib>("sceNpCheckCallbackForLib"); }
-PS4_REGISTER_STUB("JELHf4xPufo", "sceNpCheckCallbackForLib", sceNpCheckCallbackForLib);
-namespace { int64_t impl_sceNpCheckNpAvailability() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpCheckNpAvailability", "2rsFmlGWleQ"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpCheckNpAvailability() { return ::ps4::guest_call<&impl_sceNpCheckNpAvailability>("sceNpCheckNpAvailability"); }
-PS4_REGISTER_STUB("2rsFmlGWleQ", "sceNpCheckNpAvailability", sceNpCheckNpAvailability);
-namespace { int64_t impl_sceNpCheckNpAvailabilityA() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpCheckNpAvailabilityA", "8Z2Jc5GvGDI"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpCheckNpAvailabilityA() { return ::ps4::guest_call<&impl_sceNpCheckNpAvailabilityA>("sceNpCheckNpAvailabilityA"); }
-PS4_REGISTER_STUB("8Z2Jc5GvGDI", "sceNpCheckNpAvailabilityA", sceNpCheckNpAvailabilityA);
-namespace { int64_t impl_sceNpCheckPlus() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpCheckPlus", "r6MyYJkryz8"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpCheckPlus() { return ::ps4::guest_call<&impl_sceNpCheckPlus>("sceNpCheckPlus"); }
-PS4_REGISTER_STUB("r6MyYJkryz8", "sceNpCheckPlus", sceNpCheckPlus);
 namespace { int64_t impl_sceNpCreateAsyncRequest() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpCreateAsyncRequest", "eiqMCt9UshI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpCreateAsyncRequest() { return ::ps4::guest_call<&impl_sceNpCreateAsyncRequest>("sceNpCreateAsyncRequest"); }
 PS4_REGISTER_STUB("eiqMCt9UshI", "sceNpCreateAsyncRequest", sceNpCreateAsyncRequest);
-namespace { int64_t impl_sceNpCreateRequest() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpCreateRequest", "GpLQDNKICac"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpCreateRequest() { return ::ps4::guest_call<&impl_sceNpCreateRequest>("sceNpCreateRequest"); }
-PS4_REGISTER_STUB("GpLQDNKICac", "sceNpCreateRequest", sceNpCreateRequest);
-namespace { int64_t impl_sceNpDeleteRequest() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpDeleteRequest", "S7QTn72PrDw"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpDeleteRequest() { return ::ps4::guest_call<&impl_sceNpDeleteRequest>("sceNpDeleteRequest"); }
-PS4_REGISTER_STUB("S7QTn72PrDw", "sceNpDeleteRequest", sceNpDeleteRequest);
-namespace { int64_t impl_sceNpGetAccountCountry() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetAccountCountry", "Ghz9iWDUtC4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetAccountCountry() { return ::ps4::guest_call<&impl_sceNpGetAccountCountry>("sceNpGetAccountCountry"); }
-PS4_REGISTER_STUB("Ghz9iWDUtC4", "sceNpGetAccountCountry", sceNpGetAccountCountry);
-namespace { int64_t impl_sceNpGetAccountCountryA() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetAccountCountryA", "JT+t00a3TxA"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetAccountCountryA() { return ::ps4::guest_call<&impl_sceNpGetAccountCountryA>("sceNpGetAccountCountryA"); }
-PS4_REGISTER_STUB("JT+t00a3TxA", "sceNpGetAccountCountryA", sceNpGetAccountCountryA);
-namespace { int64_t impl_sceNpGetAccountDateOfBirth() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetAccountDateOfBirth", "8VBTeRf1ZwI"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetAccountDateOfBirth() { return ::ps4::guest_call<&impl_sceNpGetAccountDateOfBirth>("sceNpGetAccountDateOfBirth"); }
-PS4_REGISTER_STUB("8VBTeRf1ZwI", "sceNpGetAccountDateOfBirth", sceNpGetAccountDateOfBirth);
-namespace { int64_t impl_sceNpGetAccountDateOfBirthA() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetAccountDateOfBirthA", "q3M7XzBKC3s"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetAccountDateOfBirthA() { return ::ps4::guest_call<&impl_sceNpGetAccountDateOfBirthA>("sceNpGetAccountDateOfBirthA"); }
-PS4_REGISTER_STUB("q3M7XzBKC3s", "sceNpGetAccountDateOfBirthA", sceNpGetAccountDateOfBirthA);
-namespace { int64_t impl_sceNpGetAccountId() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetAccountId", "a8R9-75u4iM"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetAccountId() { return ::ps4::guest_call<&impl_sceNpGetAccountId>("sceNpGetAccountId"); }
-PS4_REGISTER_STUB("a8R9-75u4iM", "sceNpGetAccountId", sceNpGetAccountId);
-namespace { int64_t impl_sceNpGetAccountIdA() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetAccountIdA", "rbknaUjpqWo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetAccountIdA() { return ::ps4::guest_call<&impl_sceNpGetAccountIdA>("sceNpGetAccountIdA"); }
-PS4_REGISTER_STUB("rbknaUjpqWo", "sceNpGetAccountIdA", sceNpGetAccountIdA);
-namespace { int64_t impl_sceNpGetAccountLanguage() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetAccountLanguage", "KZ1Mj9yEGYc"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetAccountLanguage() { return ::ps4::guest_call<&impl_sceNpGetAccountLanguage>("sceNpGetAccountLanguage"); }
-PS4_REGISTER_STUB("KZ1Mj9yEGYc", "sceNpGetAccountLanguage", sceNpGetAccountLanguage);
-namespace { int64_t impl_sceNpGetAccountLanguageA() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetAccountLanguageA", "TPMbgIxvog0"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetAccountLanguageA() { return ::ps4::guest_call<&impl_sceNpGetAccountLanguageA>("sceNpGetAccountLanguageA"); }
-PS4_REGISTER_STUB("TPMbgIxvog0", "sceNpGetAccountLanguageA", sceNpGetAccountLanguageA);
-namespace { int64_t impl_sceNpGetGamePresenceStatus() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetGamePresenceStatus", "IPb1hd1wAGc"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetGamePresenceStatus() { return ::ps4::guest_call<&impl_sceNpGetGamePresenceStatus>("sceNpGetGamePresenceStatus"); }
-PS4_REGISTER_STUB("IPb1hd1wAGc", "sceNpGetGamePresenceStatus", sceNpGetGamePresenceStatus);
-namespace { int64_t impl_sceNpGetGamePresenceStatusA() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetGamePresenceStatusA", "oPO9U42YpgI"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetGamePresenceStatusA() { return ::ps4::guest_call<&impl_sceNpGetGamePresenceStatusA>("sceNpGetGamePresenceStatusA"); }
-PS4_REGISTER_STUB("oPO9U42YpgI", "sceNpGetGamePresenceStatusA", sceNpGetGamePresenceStatusA);
-namespace { int64_t impl_sceNpGetNpId() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetNpId", "p-o74CnoNzY"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetNpId() { return ::ps4::guest_call<&impl_sceNpGetNpId>("sceNpGetNpId"); }
-PS4_REGISTER_STUB("p-o74CnoNzY", "sceNpGetNpId", sceNpGetNpId);
 namespace { int64_t impl_sceNpGetParentalControlInfo() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetParentalControlInfo", "ilwLM4zOmu4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetParentalControlInfo() { return ::ps4::guest_call<&impl_sceNpGetParentalControlInfo>("sceNpGetParentalControlInfo"); }
 PS4_REGISTER_STUB("ilwLM4zOmu4", "sceNpGetParentalControlInfo", sceNpGetParentalControlInfo);
-namespace { int64_t impl_sceNpGetUserIdByAccountId() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpGetUserIdByAccountId", "VgYczPGB5ss"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpGetUserIdByAccountId() { return ::ps4::guest_call<&impl_sceNpGetUserIdByAccountId>("sceNpGetUserIdByAccountId"); }
-PS4_REGISTER_STUB("VgYczPGB5ss", "sceNpGetUserIdByAccountId", sceNpGetUserIdByAccountId);
-namespace { int64_t impl_sceNpInGameMessageAbortHandle() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpInGameMessageAbortHandle", "BdykpTwq2bs"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpInGameMessageAbortHandle() { return ::ps4::guest_call<&impl_sceNpInGameMessageAbortHandle>("sceNpInGameMessageAbortHandle"); }
-PS4_REGISTER_STUB("BdykpTwq2bs", "sceNpInGameMessageAbortHandle", sceNpInGameMessageAbortHandle);
-namespace { int64_t impl_sceNpInGameMessageCreateHandle() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpInGameMessageCreateHandle", "s4UEa5iBJdc"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpInGameMessageCreateHandle() { return ::ps4::guest_call<&impl_sceNpInGameMessageCreateHandle>("sceNpInGameMessageCreateHandle"); }
-PS4_REGISTER_STUB("s4UEa5iBJdc", "sceNpInGameMessageCreateHandle", sceNpInGameMessageCreateHandle);
-namespace { int64_t impl_sceNpInGameMessageDeleteHandle() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpInGameMessageDeleteHandle", "+anuSx2avHQ"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpInGameMessageDeleteHandle() { return ::ps4::guest_call<&impl_sceNpInGameMessageDeleteHandle>("sceNpInGameMessageDeleteHandle"); }
-PS4_REGISTER_STUB("+anuSx2avHQ", "sceNpInGameMessageDeleteHandle", sceNpInGameMessageDeleteHandle);
-namespace { int64_t impl_sceNpInGameMessageInitialize() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpInGameMessageInitialize", "GFhVUpRmbHE"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpInGameMessageInitialize() { return ::ps4::guest_call<&impl_sceNpInGameMessageInitialize>("sceNpInGameMessageInitialize"); }
-PS4_REGISTER_STUB("GFhVUpRmbHE", "sceNpInGameMessageInitialize", sceNpInGameMessageInitialize);
 namespace { int64_t impl_sceNpInGameMessagePrepare() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpInGameMessagePrepare", "Vh1bhUG6mSs"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpInGameMessagePrepare() { return ::ps4::guest_call<&impl_sceNpInGameMessagePrepare>("sceNpInGameMessagePrepare"); }
 PS4_REGISTER_STUB("Vh1bhUG6mSs", "sceNpInGameMessagePrepare", sceNpInGameMessagePrepare);
-namespace { int64_t impl_sceNpInGameMessagePrepareA() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpInGameMessagePrepareA", "IkL62FMpIpo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpInGameMessagePrepareA() { return ::ps4::guest_call<&impl_sceNpInGameMessagePrepareA>("sceNpInGameMessagePrepareA"); }
-PS4_REGISTER_STUB("IkL62FMpIpo", "sceNpInGameMessagePrepareA", sceNpInGameMessagePrepareA);
 namespace { int64_t impl_sceNpInGameMessageSendData() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpInGameMessageSendData", "ON7Sf5XEMmI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpInGameMessageSendData() { return ::ps4::guest_call<&impl_sceNpInGameMessageSendData>("sceNpInGameMessageSendData"); }
 PS4_REGISTER_STUB("ON7Sf5XEMmI", "sceNpInGameMessageSendData", sceNpInGameMessageSendData);
-namespace { int64_t impl_sceNpInGameMessageSendDataA() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpInGameMessageSendDataA", "PQDFxcnqxtw"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpInGameMessageSendDataA() { return ::ps4::guest_call<&impl_sceNpInGameMessageSendDataA>("sceNpInGameMessageSendDataA"); }
-PS4_REGISTER_STUB("PQDFxcnqxtw", "sceNpInGameMessageSendDataA", sceNpInGameMessageSendDataA);
-namespace { int64_t impl_sceNpInGameMessageTerminate() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpInGameMessageTerminate", "bMG3cVmUmuk"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpInGameMessageTerminate() { return ::ps4::guest_call<&impl_sceNpInGameMessageTerminate>("sceNpInGameMessageTerminate"); }
-PS4_REGISTER_STUB("bMG3cVmUmuk", "sceNpInGameMessageTerminate", sceNpInGameMessageTerminate);
 namespace { int64_t impl_sceNpNotifyPlusFeature() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpNotifyPlusFeature", "Gaxrp3EWY-M"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpNotifyPlusFeature() { return ::ps4::guest_call<&impl_sceNpNotifyPlusFeature>("sceNpNotifyPlusFeature"); }
 PS4_REGISTER_STUB("Gaxrp3EWY-M", "sceNpNotifyPlusFeature", sceNpNotifyPlusFeature);
 namespace { int64_t impl_sceNpPollAsync() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpPollAsync", "uqcPJLWL08M"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpPollAsync() { return ::ps4::guest_call<&impl_sceNpPollAsync>("sceNpPollAsync"); }
 PS4_REGISTER_STUB("uqcPJLWL08M", "sceNpPollAsync", sceNpPollAsync);
-namespace { int64_t impl_sceNpRegisterGamePresenceCallback() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpRegisterGamePresenceCallback", "uFJpaKNBAj4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpRegisterGamePresenceCallback() { return ::ps4::guest_call<&impl_sceNpRegisterGamePresenceCallback>("sceNpRegisterGamePresenceCallback"); }
-PS4_REGISTER_STUB("uFJpaKNBAj4", "sceNpRegisterGamePresenceCallback", sceNpRegisterGamePresenceCallback);
 namespace { int64_t impl_sceNpRegisterPlusEventCallback() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpRegisterPlusEventCallback", "GImICnh+boA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpRegisterPlusEventCallback() { return ::ps4::guest_call<&impl_sceNpRegisterPlusEventCallback>("sceNpRegisterPlusEventCallback"); }
 PS4_REGISTER_STUB("GImICnh+boA", "sceNpRegisterPlusEventCallback", sceNpRegisterPlusEventCallback);
-namespace { int64_t impl_sceNpRegisterStateCallback() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpRegisterStateCallback", "VfRSmPmj8Q8"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpRegisterStateCallback() { return ::ps4::guest_call<&impl_sceNpRegisterStateCallback>("sceNpRegisterStateCallback"); }
-PS4_REGISTER_STUB("VfRSmPmj8Q8", "sceNpRegisterStateCallback", sceNpRegisterStateCallback);
-namespace { int64_t impl_sceNpSetTimeout() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpSetTimeout", "-QglDeRr8D8"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpSetTimeout() { return ::ps4::guest_call<&impl_sceNpSetTimeout>("sceNpSetTimeout"); }
-PS4_REGISTER_STUB("-QglDeRr8D8", "sceNpSetTimeout", sceNpSetTimeout);
 namespace { int64_t impl_sceNpUnregisterPlusEventCallback() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpUnregisterPlusEventCallback", "xViqJdDgKl0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpUnregisterPlusEventCallback() { return ::ps4::guest_call<&impl_sceNpUnregisterPlusEventCallback>("sceNpUnregisterPlusEventCallback"); }
 PS4_REGISTER_STUB("xViqJdDgKl0", "sceNpUnregisterPlusEventCallback", sceNpUnregisterPlusEventCallback);
-namespace { int64_t impl_sceNpUnregisterStateCallback() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpUnregisterStateCallback", "mjjTXh+NHWY"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpUnregisterStateCallback() { return ::ps4::guest_call<&impl_sceNpUnregisterStateCallback>("sceNpUnregisterStateCallback"); }
-PS4_REGISTER_STUB("mjjTXh+NHWY", "sceNpUnregisterStateCallback", sceNpUnregisterStateCallback);
 namespace { int64_t impl_sceNpWaitAsync() { PS4_UNIMPLEMENTED("libSceNpManager", "sceNpWaitAsync", "jyi5p9XWUSs"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpWaitAsync() { return ::ps4::guest_call<&impl_sceNpWaitAsync>("sceNpWaitAsync"); }
 PS4_REGISTER_STUB("jyi5p9XWUSs", "sceNpWaitAsync", sceNpWaitAsync);

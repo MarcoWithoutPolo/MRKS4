@@ -5,94 +5,100 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 2/89 -->
+<!-- progress: 95/95 -->
 
-- [ ] `sceNpTssCreateNpTitleCtx` `sRVb2Cf0GHg`
+- [x] `sceNpTssCreateNpTitleCtx` `sRVb2Cf0GHg`
 - [x] `sceNpTssCreateNpTitleCtxA` `lBtrk+7lk14`
-- [ ] `sceNpTssGetData` `-SUR+UoLS6c`
-- [ ] `sceNpTssGetDataAsync` `DS2yu3Sjj1o`
-- [ ] `sceNpTssGetSmallStorage` `lL+Z3zCKNTs`
-- [ ] `sceNpTssGetSmallStorageAsync` `f2Pe4LGS2II`
-- [ ] `sceNpTssGetStorage` `IVSbAEOxJ6I`
-- [ ] `sceNpTssGetStorageAsync` `k5NZIzggbuk`
-- [ ] `sceNpTusAbortRequest` `2eq1bMwgZYo`
-- [ ] `sceNpTusAddAndGetVariable` `cRVmNrJDbG8`
-- [ ] `sceNpTusAddAndGetVariableA` `wPFah4-5Xec`
-- [ ] `sceNpTusAddAndGetVariableAsync` `Q2UmHdK04c8`
-- [ ] `sceNpTusAddAndGetVariableAVUser` `Nt1runsPVJc`
-- [ ] `sceNpTusAddAndGetVariableForCrossSave` `EPeq43CQKxY`
-- [ ] `sceNpTusAddAndGetVariableVUser` `ukr6FBSrkJw`
-- [ ] `sceNpTusAddAndGetVariableVUserAsync` `lliK9T6ylJg`
-- [ ] `sceNpTusCreateNpTitleCtx` `BIkMmUfNKWM`
-- [ ] `sceNpTusCreateNpTitleCtxA` `1n-dGukBgnY`
-- [ ] `sceNpTusCreateRequest` `3bh2aBvvmvM`
-- [ ] `sceNpTusCreateTitleCtx` `hhy8+oecGac`
-- [ ] `sceNpTusDeleteMultiSlotData` `0DT5bP6YzBo`
-- [ ] `sceNpTusDeleteMultiSlotDataA` `iXzUOM9sXU0`
-- [ ] `sceNpTusDeleteMultiSlotDataAsync` `OCozl1ZtxRY`
-- [ ] `sceNpTusDeleteMultiSlotDataVUser` `xutwCvsydkk`
-- [ ] `sceNpTusDeleteMultiSlotDataVUserAsync` `zDeH4tr+0cQ`
-- [ ] `sceNpTusDeleteMultiSlotVariable` `mYhbiRtkE1Y`
-- [ ] `sceNpTusDeleteMultiSlotVariableAsync` `0nDVqcYECoM`
-- [ ] `sceNpTusDeleteMultiSlotVariableVUser` `o02Mtf8G6V0`
-- [ ] `sceNpTusDeleteMultiSlotVariableVUserAsync` `WCzd3cxhubo`
-- [ ] `sceNpTusDeleteNpTitleCtx` `H3uq7x0sZOI`
-- [ ] `sceNpTusDeleteRequest` `CcIH40dYS88`
-- [ ] `sceNpTusGetData` `XOzszO4ONWU`
-- [ ] `sceNpTusGetDataA` `yWEHUFkY1qI`
-- [ ] `sceNpTusGetDataAsync` `uHtKS5V1T5k`
-- [ ] `sceNpTusGetDataAVUser` `iaH+Sxlw32k`
-- [ ] `sceNpTusGetDataForCrossSave` `1TE3OvH61qo`
-- [ ] `sceNpTusGetDataVUser` `GQHCksS7aLs`
-- [ ] `sceNpTusGetDataVUserAsync` `5R6kI-8f+Hk`
-- [ ] `sceNpTusGetFriendsDataStatusA` `yixh7HDKWfk`
-- [ ] `sceNpTusGetFriendsDataStatusForCrossSave` `TDoqRD+CE+M`
-- [ ] `sceNpTusGetFriendsVariableA` `C8TY-UnQoXg`
-- [ ] `sceNpTusGetFriendsVariableForCrossSave` `mD6s8HtMdpk`
-- [ ] `sceNpTusGetMultiSlotDataStatus` `pgcNwFHoOL4`
-- [ ] `sceNpTusGetMultiSlotDataStatusAsync` `Qyek420uZmM`
-- [ ] `sceNpTusGetMultiSlotDataStatusVUser` `NGCeFUl5ckM`
-- [ ] `sceNpTusGetMultiSlotDataStatusVUserAsync` `bHWFSg6jvXc`
-- [ ] `sceNpTusGetMultiSlotVariable` `F+eQlfcka98`
-- [ ] `sceNpTusGetMultiSlotVariableA` `GDXlRTxgd+M`
-- [ ] `sceNpTusGetMultiSlotVariableAsync` `bcPB2rnhQqo`
-- [ ] `sceNpTusGetMultiSlotVariableAVUser` `AsziNQ9X2uk`
-- [ ] `sceNpTusGetMultiSlotVariableForCrossSave` `m9XZnxw9AmE`
-- [ ] `sceNpTusGetMultiSlotVariableVUser` `uFxVYJEkcmc`
-- [ ] `sceNpTusGetMultiSlotVariableVUserAsync` `qp-rTrq1klk`
-- [ ] `sceNpTusGetMultiUserDataStatus` `NvHjFkx2rnU`
-- [ ] `sceNpTusGetMultiUserDataStatusA` `lxNDPDnWfMc`
-- [ ] `sceNpTusGetMultiUserDataStatusAsync` `0zkr0T+NYvI`
-- [ ] `sceNpTusGetMultiUserDataStatusAVUser` `fJU2TZId210`
-- [ ] `sceNpTusGetMultiUserDataStatusForCrossSave` `cVeBif6zdZ4`
-- [ ] `sceNpTusGetMultiUserDataStatusVUser` `xwJIlK0bHgA`
-- [ ] `sceNpTusGetMultiUserDataStatusVUserAsync` `I5dlIKkHNkQ`
-- [ ] `sceNpTusGetMultiUserVariable` `6G9+4eIb+cY`
-- [ ] `sceNpTusGetMultiUserVariableA` `Gjixv5hqRVY`
-- [ ] `sceNpTusGetMultiUserVariableAsync` `YRje5yEXS0U`
-- [ ] `sceNpTusGetMultiUserVariableAVUser` `fVvocpq4mG4`
-- [ ] `sceNpTusGetMultiUserVariableForCrossSave` `Q5uQeScvTPE`
-- [ ] `sceNpTusGetMultiUserVariableVUser` `zB0vaHTzA6g`
-- [ ] `sceNpTusGetMultiUserVariableVUserAsync` `xZXQuNSTC6o`
-- [ ] `sceNpTusPollAsync` `t7b6dmpQNiI`
-- [ ] `sceNpTusSetData` `4NrufkNCkiE`
-- [ ] `sceNpTusSetDataA` `VzxN3tOouj8`
-- [ ] `sceNpTusSetDataAsync` `G68xdfQuiyU`
-- [ ] `sceNpTusSetDataAVUser` `kbWqOt3QjKU`
-- [ ] `sceNpTusSetDataVUser` `+RhzSuuXwxo`
-- [ ] `sceNpTusSetDataVUserAsync` `E4BCVfx-YfM`
-- [ ] `sceNpTusSetMultiSlotVariable` `c6aYoa47YgI`
-- [ ] `sceNpTusSetMultiSlotVariableA` `cf-WMA0jYCc`
-- [ ] `sceNpTusSetMultiSlotVariableAsync` `5J9GGMludxY`
-- [ ] `sceNpTusSetMultiSlotVariableVUser` `1Cz0hTJFyh4`
-- [ ] `sceNpTusSetMultiSlotVariableVUserAsync` `CJAxTxQdwHM`
+- [x] `sceNpTssGetData` `-SUR+UoLS6c`
+- [x] `sceNpTssGetDataAsync` `DS2yu3Sjj1o`
+- [x] `sceNpTssGetSmallStorage` `lL+Z3zCKNTs`
+- [x] `sceNpTssGetSmallStorageAsync` `f2Pe4LGS2II`
+- [x] `sceNpTssGetStorage` `IVSbAEOxJ6I`
+- [x] `sceNpTssGetStorageAsync` `k5NZIzggbuk`
+- [x] `sceNpTusAbortRequest` `2eq1bMwgZYo`
+- [x] `sceNpTusAddAndGetVariable` `cRVmNrJDbG8`
+- [x] `sceNpTusAddAndGetVariableA` `wPFah4-5Xec`
+- [x] `sceNpTusAddAndGetVariableAsync` `Q2UmHdK04c8`
+- [x] `sceNpTusAddAndGetVariableAVUser` `Nt1runsPVJc`
+- [x] `sceNpTusAddAndGetVariableForCrossSave` `EPeq43CQKxY`
+- [x] `sceNpTusAddAndGetVariableForCrossSaveVUser` `4VLlu7EIjzk`
+- [x] `sceNpTusAddAndGetVariableVUser` `ukr6FBSrkJw`
+- [x] `sceNpTusAddAndGetVariableVUserAsync` `lliK9T6ylJg`
+- [x] `sceNpTusCreateNpTitleCtx` `BIkMmUfNKWM`
+- [x] `sceNpTusCreateNpTitleCtxA` `1n-dGukBgnY`
+- [x] `sceNpTusCreateRequest` `3bh2aBvvmvM`
+- [x] `sceNpTusCreateTitleCtx` `hhy8+oecGac`
+- [x] `sceNpTusDeleteMultiSlotData` `0DT5bP6YzBo`
+- [x] `sceNpTusDeleteMultiSlotDataA` `iXzUOM9sXU0`
+- [x] `sceNpTusDeleteMultiSlotDataAsync` `OCozl1ZtxRY`
+- [x] `sceNpTusDeleteMultiSlotDataVUser` `xutwCvsydkk`
+- [x] `sceNpTusDeleteMultiSlotDataVUserAsync` `zDeH4tr+0cQ`
+- [x] `sceNpTusDeleteMultiSlotVariable` `mYhbiRtkE1Y`
+- [x] `sceNpTusDeleteMultiSlotVariableAsync` `0nDVqcYECoM`
+- [x] `sceNpTusDeleteMultiSlotVariableVUser` `o02Mtf8G6V0`
+- [x] `sceNpTusDeleteMultiSlotVariableVUserAsync` `WCzd3cxhubo`
+- [x] `sceNpTusDeleteNpTitleCtx` `H3uq7x0sZOI`
+- [x] `sceNpTusDeleteRequest` `CcIH40dYS88`
+- [x] `sceNpTusGetData` `XOzszO4ONWU`
+- [x] `sceNpTusGetDataA` `yWEHUFkY1qI`
+- [x] `sceNpTusGetDataAsync` `uHtKS5V1T5k`
+- [x] `sceNpTusGetDataAVUser` `iaH+Sxlw32k`
+- [x] `sceNpTusGetDataForCrossSave` `1TE3OvH61qo`
+- [x] `sceNpTusGetDataForCrossSaveVUser` `-LxFGYCJwww`
+- [x] `sceNpTusGetDataVUser` `GQHCksS7aLs`
+- [x] `sceNpTusGetDataVUserAsync` `5R6kI-8f+Hk`
+- [x] `sceNpTusGetFriendsDataStatusA` `yixh7HDKWfk`
+- [x] `sceNpTusGetFriendsDataStatusForCrossSave` `TDoqRD+CE+M`
+- [x] `sceNpTusGetFriendsVariableA` `C8TY-UnQoXg`
+- [x] `sceNpTusGetFriendsVariableForCrossSave` `mD6s8HtMdpk`
+- [x] `sceNpTusGetMultiSlotDataStatus` `pgcNwFHoOL4`
+- [x] `sceNpTusGetMultiSlotDataStatusAsync` `Qyek420uZmM`
+- [x] `sceNpTusGetMultiSlotDataStatusVUser` `NGCeFUl5ckM`
+- [x] `sceNpTusGetMultiSlotDataStatusVUserAsync` `bHWFSg6jvXc`
+- [x] `sceNpTusGetMultiSlotVariable` `F+eQlfcka98`
+- [x] `sceNpTusGetMultiSlotVariableA` `GDXlRTxgd+M`
+- [x] `sceNpTusGetMultiSlotVariableAsync` `bcPB2rnhQqo`
+- [x] `sceNpTusGetMultiSlotVariableAVUser` `AsziNQ9X2uk`
+- [x] `sceNpTusGetMultiSlotVariableForCrossSave` `m9XZnxw9AmE`
+- [x] `sceNpTusGetMultiSlotVariableForCrossSaveVUser` `wTuuw4-6HI8`
+- [x] `sceNpTusGetMultiSlotVariableVUser` `uFxVYJEkcmc`
+- [x] `sceNpTusGetMultiSlotVariableVUserAsync` `qp-rTrq1klk`
+- [x] `sceNpTusGetMultiUserDataStatus` `NvHjFkx2rnU`
+- [x] `sceNpTusGetMultiUserDataStatusA` `lxNDPDnWfMc`
+- [x] `sceNpTusGetMultiUserDataStatusAsync` `0zkr0T+NYvI`
+- [x] `sceNpTusGetMultiUserDataStatusAVUser` `fJU2TZId210`
+- [x] `sceNpTusGetMultiUserDataStatusForCrossSave` `cVeBif6zdZ4`
+- [x] `sceNpTusGetMultiUserDataStatusForCrossSaveVUser` `w-c7U0MW2KY`
+- [x] `sceNpTusGetMultiUserDataStatusVUser` `xwJIlK0bHgA`
+- [x] `sceNpTusGetMultiUserDataStatusVUserAsync` `I5dlIKkHNkQ`
+- [x] `sceNpTusGetMultiUserVariable` `6G9+4eIb+cY`
+- [x] `sceNpTusGetMultiUserVariableA` `Gjixv5hqRVY`
+- [x] `sceNpTusGetMultiUserVariableAsync` `YRje5yEXS0U`
+- [x] `sceNpTusGetMultiUserVariableAVUser` `fVvocpq4mG4`
+- [x] `sceNpTusGetMultiUserVariableForCrossSave` `Q5uQeScvTPE`
+- [x] `sceNpTusGetMultiUserVariableForCrossSaveVUser` `Djuj2+1VNL0`
+- [x] `sceNpTusGetMultiUserVariableVUser` `zB0vaHTzA6g`
+- [x] `sceNpTusGetMultiUserVariableVUserAsync` `xZXQuNSTC6o`
+- [x] `sceNpTusPollAsync` `t7b6dmpQNiI`
+- [x] `sceNpTusSetData` `4NrufkNCkiE`
+- [x] `sceNpTusSetDataA` `VzxN3tOouj8`
+- [x] `sceNpTusSetDataAsync` `G68xdfQuiyU`
+- [x] `sceNpTusSetDataAVUser` `kbWqOt3QjKU`
+- [x] `sceNpTusSetDataVUser` `+RhzSuuXwxo`
+- [x] `sceNpTusSetDataVUserAsync` `E4BCVfx-YfM`
+- [x] `sceNpTusSetMultiSlotVariable` `c6aYoa47YgI`
+- [x] `sceNpTusSetMultiSlotVariableA` `cf-WMA0jYCc`
+- [x] `sceNpTusSetMultiSlotVariableAsync` `5J9GGMludxY`
+- [x] `sceNpTusSetMultiSlotVariableVUser` `1Cz0hTJFyh4`
+- [x] `sceNpTusSetMultiSlotVariableVUserAsync` `CJAxTxQdwHM`
 - [x] `sceNpTusSetThreadParam` `6GKDdRCFx8c`
-- [ ] `sceNpTusSetTimeout` `KMlHj+tgfdQ`
-- [ ] `sceNpTusTryAndSetVariable` `ukC55HsotJ4`
-- [ ] `sceNpTusTryAndSetVariableA` `0up4MP1wNtc`
-- [ ] `sceNpTusTryAndSetVariableAsync` `xQfR51i4kck`
-- [ ] `sceNpTusTryAndSetVariableAVUser` `oGIcxlUabSA`
-- [ ] `sceNpTusTryAndSetVariableForCrossSave` `MGvSJEHwyL8`
-- [ ] `sceNpTusTryAndSetVariableVUser` `ZbitD262GhY`
-- [ ] `sceNpTusTryAndSetVariableVUserAsync` `trZ6QGW6jHs`
-- [ ] `sceNpTusWaitAsync` `hYPJFWzFPjA`
+- [x] `sceNpTusSetTimeout` `KMlHj+tgfdQ`
+- [x] `sceNpTusTryAndSetVariable` `ukC55HsotJ4`
+- [x] `sceNpTusTryAndSetVariableA` `0up4MP1wNtc`
+- [x] `sceNpTusTryAndSetVariableAsync` `xQfR51i4kck`
+- [x] `sceNpTusTryAndSetVariableAVUser` `oGIcxlUabSA`
+- [x] `sceNpTusTryAndSetVariableForCrossSave` `MGvSJEHwyL8`
+- [x] `sceNpTusTryAndSetVariableForCrossSaveVUser` `fcCwKpi4CbU`
+- [x] `sceNpTusTryAndSetVariableVUser` `ZbitD262GhY`
+- [x] `sceNpTusTryAndSetVariableVUserAsync` `trZ6QGW6jHs`
+- [x] `sceNpTusWaitAsync` `hYPJFWzFPjA`
