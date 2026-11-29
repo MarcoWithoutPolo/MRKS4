@@ -319,7 +319,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelUnlink` `AUXVxWeJU-A`
 - [x] `sceKernelUsleep` `1jfXLRVzisc`
 - [ ] `sceKernelUtimes` `0Cq8ipKr9n0`
-- [ ] `sceKernelUuidCreate` `Xjoosiw+XPI`
+- [ ] `sceKernelUuidCreate` `Xjoosiw+XPI` — claimed: gow-libs-14c234
 - [x] `sceKernelVirtualQuery` `rVjRvHJ0X6c`
 - [x] `sceKernelWaitEqueue` `fzyMKs9kim0`
 - [x] `sceKernelWaitEventFlag` `JTvBflhYazQ`
