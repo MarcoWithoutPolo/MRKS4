@@ -192,7 +192,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceCoredumpSetUserDataType` `Uxqkdta7wEg`
 - [ ] `sceCoredumpWriteUserData` `Dbbkj6YHWdo`
 - [ ] `sceKernelAddFileEvent` `cG3t15OK4Ow`
-- [ ] `sceKernelAddHRTimerEvent` `R74tt43xP6k`
+- [ ] `sceKernelAddHRTimerEvent` `R74tt43xP6k` — claimed: gow-libs-14c234
 - [ ] `sceKernelAddReadEvent` `VHCS3rCd0PM`
 - [ ] `sceKernelAddTimerEvent` `57ZK+ODEXWY`
 - [x] `sceKernelAddUserEvent` `4R6-OvI2cEA`
