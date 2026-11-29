@@ -9,7 +9,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 - [x] `scePadClose` `6ncge5+l5Qs`
 - [x] `scePadGetControllerInformation` `gjP9-KQzoUk`
-- [ ] `scePadGetHandle` `u1GRHp+oWoY`
+- [ ] `scePadGetHandle` `u1GRHp+oWoY` — claimed: gow-libs-14c234
 - [x] `scePadInit` `hv1luiJrqQM`
 - [x] `scePadOpen` `xk0AcarP3V4`
 - [x] `scePadRead` `q1cHNfGycLI`
