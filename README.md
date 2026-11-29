@@ -67,7 +67,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 20 / 85 | `█████░░░░░░░░░░░░░░░` 23.5% |
 | [libSceHttp](docs/debt/libSceHttp.md) | 8 / 18 | `█████████░░░░░░░░░░░` 44.4% |
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 17 | `█░░░░░░░░░░░░░░░░░░░` 5.9% |
-| libSceMsgDialog (no library yet) | 0 / 3 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceMsgDialog](docs/debt/libSceMsgDialog.md) | 0 / 3 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 4 / 30 | `███░░░░░░░░░░░░░░░░░` 13.3% |
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceNpManager](docs/debt/libSceNpManager.md) | 6 / 14 | `█████████░░░░░░░░░░░` 42.9% |
@@ -107,6 +107,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 22 / 95 | `█████░░░░░░░░░░░░░░░` 23.2% |
 | [libSceHttp](docs/debt/libSceHttp.md) | 30 / 83 | `███████░░░░░░░░░░░░░` 36.1% |
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
+| [libSceMsgDialog](docs/debt/libSceMsgDialog.md) | 0 / 10 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 4 / 64 | `█░░░░░░░░░░░░░░░░░░░` 6.2% |
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
 | [libSceNpAuth](docs/debt/libSceNpAuth.md) | 7 / 10 | `██████████████░░░░░░` 70.0% |
@@ -128,7 +129,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceUserService](docs/debt/libSceUserService.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 13 / 36 | `███████░░░░░░░░░░░░░` 36.1% |
-| **All libraries** | **650 / 3363** | `████░░░░░░░░░░░░░░░░` 19.3% |
+| **All libraries** | **650 / 3373** | `████░░░░░░░░░░░░░░░░` 19.3% |
 <!-- library-progress:end -->
 
 ## Build
