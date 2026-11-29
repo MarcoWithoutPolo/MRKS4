@@ -5,11 +5,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 6/9 -->
+<!-- progress: 7/9 -->
 
 - [x] `sceAudioOutClose` `s1--uE9mBFw`
 - [ ] `sceAudioOutGetLastOutputTime` `Ptlts326pds`
-- [ ] `sceAudioOutGetPortState` `GrQ9s4IrNaQ` — claimed: gow-libs-14c234
+- [x] `sceAudioOutGetPortState` `GrQ9s4IrNaQ`
 - [x] `sceAudioOutInit` `JfEPXVxhFqA`
 - [x] `sceAudioOutOpen` `ekNvsT22rsY`
 - [x] `sceAudioOutOutput` `QOQtbeDqsT4`

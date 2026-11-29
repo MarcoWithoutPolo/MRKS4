@@ -237,6 +237,16 @@ int32_t sceAudioOutOutput(int32_t handle, const void* samples) {
     return sceAudioOutOutputs(&param, 1);
 }
 
+int32_t sceAudioOutGetPortState(int32_t handle, PortState* state) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (find(handle) == nullptr) return kErrorInvalidPort;
+    if (state == nullptr) return kErrorInvalidPointer;
+    *state = PortState{};
+    state->output = kStateOutputConnectedPrimary;  // the host's default device
+    state->channel = kStateChannel2;               // mixed as stereo
+    return PS4_OK;
+}
+
 int32_t sceAudioOutClose(int32_t handle) {
     std::unique_ptr<audioout::HostAudio> device;
     {
@@ -292,6 +302,11 @@ PS4_API int32_t PS4_SYSV_ABI sceAudioOutOutputs(const aol::OutputParam* params, 
     return ps4::guest_call<&aol::sceAudioOutOutputs>("sceAudioOutOutputs", params, count);
 }
 PS4_REGISTER_NID("w3PdaSTSwGE", "sceAudioOutOutputs", sceAudioOutOutputs);
+
+PS4_API int32_t PS4_SYSV_ABI sceAudioOutGetPortState(int32_t handle, ps4::libSceAudioOut::PortState* state) {
+    return ps4::guest_call<&ps4::libSceAudioOut::sceAudioOutGetPortState>("sceAudioOutGetPortState", handle, state);
+}
+PS4_REGISTER_NID("GrQ9s4IrNaQ", "sceAudioOutGetPortState", sceAudioOutGetPortState);
 
 PS4_API int32_t PS4_SYSV_ABI sceAudioOutClose(int32_t handle) {
     return ps4::guest_call<&aol::sceAudioOutClose>("sceAudioOutClose", handle);

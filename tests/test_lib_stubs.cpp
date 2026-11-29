@@ -70,7 +70,7 @@ TEST_CASE(audio_out_stubs_fail_loudly) {
     const auto* t = ps4_libSceAudioOut_nid_table(&n);
     check_all_stubs(t, n, 9, "sceAudioOutOutput", "QOQtbeDqsT4",
                     {"sceAudioOutInit", "sceAudioOutOpen", "sceAudioOutSetVolume", "sceAudioOutOutput",
-                     "sceAudioOutOutputs", "sceAudioOutClose"});
+                     "sceAudioOutOutputs", "sceAudioOutClose", "sceAudioOutGetPortState"});
 }
 
 TEST_CASE(pad_nid_table_lists_implemented_and_stubbed_functions) {

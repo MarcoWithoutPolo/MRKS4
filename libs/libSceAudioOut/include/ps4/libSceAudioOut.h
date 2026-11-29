@@ -56,6 +56,26 @@ PS4_API int32_t sceAudioOutOutput(int32_t handle, const void* samples);
 /// Closes a port; closing the last one stops the device. kErrorInvalidPort.
 PS4_API int32_t sceAudioOutClose(int32_t handle);
 
+/// SceAudioOutPortState (32 bytes) and its output / channel values. Not in our references:
+/// layout and numbers from the open-source GPCS4 project's sce_audioout_types.h (owner rule:
+/// numbers only, cited).
+struct PortState {
+    uint16_t output;  // kStateOutput* bits
+    uint8_t channel;  // kStateChannel*
+    uint8_t reserved8;
+    int16_t volume;
+    uint16_t reroute_counter;
+    uint64_t flag;
+    uint64_t reserved64[2];
+};
+static_assert(sizeof(PortState) == 32);
+inline constexpr uint16_t kStateOutputUnknown = 0, kStateOutputConnectedPrimary = 1u << 0;
+inline constexpr uint8_t kStateChannel2 = 2;
+/// Where a port plays: the host's default audio device, mixed as stereo, so the primary
+/// output is connected with 2 channels; nothing is ever rerouted and no state flag is set.
+/// The system output volume is not modelled (0). kErrorInvalidPort / kErrorInvalidPointer.
+PS4_API int32_t sceAudioOutGetPortState(int32_t handle, PortState* state);
+
 /// A port as the mixer sees it: the frames it has queued and how long ago it last queued any
 /// (a large value if never).
 struct PortFill {

@@ -3,6 +3,7 @@
 // Ports run headless (PS4RL_HEADLESS=1: a clock consumes audio at 48 kHz). One test then opens
 // the real device; on a machine without one the library falls back to the clock by design.
 
+#include <cstring>
 #include <chrono>
 #include <cstdlib>
 #include <string>
@@ -46,7 +47,15 @@ TEST_CASE(sceAudioOutOpen_validates_its_arguments) {
                       "cannot open");  // the controller speaker belongs to a user
     const int32_t pad = ao::sceAudioOutOpen(1, ao::kPortTypePadSpeaker, 0, 1024, 48000, ao::kFormatFloat8ch);
     CHECK(pad > 0);  // mixed into the main output
+    ao::PortState st;
+    std::memset(&st, 0xAB, sizeof st);
+    CHECK_EQ(ao::sceAudioOutGetPortState(pad, &st), PS4_OK);  // sceAudioOutGetPortState
+    CHECK_EQ(st.output, ao::kStateOutputConnectedPrimary);   // Bloodborne mutes itself on 0
+    CHECK_EQ(st.channel, ao::kStateChannel2);
+    CHECK(st.volume == 0 && st.reroute_counter == 0 && st.flag == 0 && st.reserved64[0] == 0);
+    CHECK_EQ(ao::sceAudioOutGetPortState(pad, nullptr), ao::kErrorInvalidPointer);
     CHECK_EQ(ao::sceAudioOutClose(pad), PS4_OK);
+    CHECK_EQ(ao::sceAudioOutGetPortState(pad, &st), ao::kErrorInvalidPort);
     CHECK_EQ(ao::sceAudioOutClose(12345), ao::kErrorInvalidPort);
 }
 
