@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <cstdlib>
 #include <bit>
 #include <cstring>
 #include <map>
@@ -120,7 +121,14 @@ private:
     // ---- lanes and masks (programs with compares, branches or EXEC changes) ----
     // EXEC, VCC and SGPR-pair masks hold the real per-lane bits of the subgroup (ballots); a
     // lane's own bit is tested with SubgroupLocalInvocationId. Scalar values stay uniform.
-    uint32_t lane() { return m_.op(spv::OpLoad, u32_, {lane_var_}); }
+    // PS4RL_LANES_ALONE=1 (diagnosis): non-compute stages run as waves of one lane - lane 0,
+    // and a ballot is the invocation's own bit. A misdrawn picture that this changes owes to how
+    // a wave's lanes are combined (masks, ballots), not to each lane's arithmetic or its data.
+    bool lanes_alone() const {
+        static const bool on = std::getenv("PS4RL_LANES_ALONE") != nullptr;
+        return on && opt_.kind != ShaderKind::Compute;
+    }
+    uint32_t lane() { return lanes_alone() ? u(0) : m_.op(spv::OpLoad, u32_, {lane_var_}); }
     uint32_t lane_bit(uint32_t lo, uint32_t hi) {
         const uint32_t l = lane();
         const uint32_t word = select(m_.op(spv::OpUGreaterThanEqual, bool_, {l, u(32)}), hi, lo, u32_);
@@ -131,6 +139,7 @@ private:
     uint32_t load_reg(uint32_t code, const char* name) { return m_.op(spv::OpLoad, u32_, {reg_var(sgprs_, code, name)}); }
     uint32_t active() { return lane_bit(load_reg(op::kExecLo, "exec_lo"), load_reg(op::kExecHi, "exec_hi")); }
     std::pair<uint32_t, uint32_t> ballot(uint32_t cond) {
+        if (lanes_alone()) return {select(cond, u(1), u(0), u32_), u(0)};
         if (wave_emu_) {
             // Over the emulated 64-lane wave: every lane ORs its bit into a shared pair.
             workgroup_barrier();
@@ -159,6 +168,7 @@ private:
             workgroup_barrier();
             return r;
         }
+        if (lanes_alone()) return value;  // (the one lane)
         return m_.op(spv::OpGroupNonUniformShuffle, u32_, {u(spv::ScopeSubgroup), value, src});
     }
     void workgroup_barrier() {
