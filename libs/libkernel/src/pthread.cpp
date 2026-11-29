@@ -294,8 +294,11 @@ int32_t pthread_create(ScePthread* thread, const ScePthreadAttr* attr, GuestThre
     *thread = raw;  // visible before the thread runs, as titles expect
 #if defined(_WIN32)
     // Suspended until the handle is stored, so a fast detached thread cannot free itself first.
+    // The stack size is the commit size: the whole stack is committed up front, because PS4
+    // code allocates big frames with a plain `sub rsp` and no stack probes, and Windows only
+    // grows a stack one guard page at a time (God of War's main loop takes 80 KiB at once).
     const uintptr_t h = _beginthreadex(nullptr, static_cast<unsigned>(t->stack_size), &thread_main, raw,
-                                       CREATE_SUSPENDED | STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+                                       CREATE_SUSPENDED, nullptr);
     if (h == 0) {
         *thread = nullptr;
         return kEAGAIN;

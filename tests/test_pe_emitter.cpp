@@ -102,6 +102,9 @@ TEST_CASE(headers_disable_aslr_and_pin_image_base) {
     CHECK_EQ(le(h, oh, 2), std::uint64_t{pe::IMAGE_NT_OPTIONAL_HDR64_MAGIC});
     CHECK_EQ(le(h, oh + 16, 4), std::uint64_t{0x10000});  // AddressOfEntryPoint
     CHECK_EQ(le(h, oh + 24, 8), std::uint64_t{0x3F0000});  // ImageBase
+    // The main thread's stack is committed whole: guest code takes big frames without probes.
+    CHECK_EQ(le(h, oh + 72, 8), std::uint64_t{0x800000});  // SizeOfStackReserve
+    CHECK_EQ(le(h, oh + 80, 8), le(h, oh + 72, 8));        // SizeOfStackCommit
     const auto dll_chars = le(h, oh + 70, 2);
     CHECK((dll_chars & pe::IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) == 0);
     CHECK((dll_chars & pe::IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) == 0);

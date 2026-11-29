@@ -1005,6 +1005,26 @@ void* PS4_SYSV_ABI producer(void*) {
 }
 }  // namespace
 
+namespace {
+// A frame like God of War's main loop: 80 KiB below the stack pointer in one step, with no
+// probe in between (written through the stack pointer, so the compiler adds no probes either).
+void* PS4_SYSV_ABI touches_far_below_its_stack_pointer(void*) {
+    char* sp = nullptr;
+    asm volatile("mov %%rsp, %0" : "=r"(sp));
+    volatile char* far_below = sp - 0x14068;
+    *far_below = 1;
+    return reinterpret_cast<void*>(static_cast<std::uintptr_t>(*far_below + 1));
+}
+}  // namespace
+
+TEST_CASE(guest_thread_stacks_take_big_frames_without_probes) {
+    kernel::ScePthread t = nullptr;
+    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &touches_far_below_its_stack_pointer, nullptr, "big-frame"), PS4_OK);
+    void* result = nullptr;
+    CHECK_EQ(kernel::scePthreadJoin(t, &result), PS4_OK);
+    CHECK_EQ(reinterpret_cast<std::uintptr_t>(result), std::uintptr_t{2});
+}
+
 TEST_CASE(scePthreadCreate_scePthreadJoin_and_scePthreadSelf) {
     kernel::ScePthread t = nullptr;
     CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &double_it, reinterpret_cast<void*>(21), "worker"), PS4_OK);

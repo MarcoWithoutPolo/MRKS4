@@ -71,7 +71,10 @@ struct PeEmitOptions {
     std::uint32_t file_alignment = 0x200;
     std::uint16_t subsystem = pe::IMAGE_SUBSYSTEM_WINDOWS_CUI;
     std::uint64_t stack_reserve = 0x800000;  ///< 8 MiB: the guest runs on the main thread stack
-    std::uint64_t stack_commit = 0x10000;
+    /// All of it committed: PS4 code allocates large stack frames with a plain `sub rsp` and no
+    /// probes (its stacks are fully mapped). Windows grows a stack one guard page at a time,
+    /// so the first touch past the guard page would be an access violation.
+    std::uint64_t stack_commit = 0x800000;
     /// Sites the patcher cannot rewrite safely become `ud2` (crash loudly if reached)
     /// instead of failing the relink.
     bool allow_unpatched = false;
