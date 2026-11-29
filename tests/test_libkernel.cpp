@@ -1141,6 +1141,48 @@ TEST_CASE(posix_pthread_cond_and_rwlock_entries_return_errno) {
     }
 }
 
+namespace {
+std::atomic<int> g_posix_create_ran{0};
+void* PS4_SYSV_ABI posix_created(void* arg) {
+    ++g_posix_create_ran;
+    if (arg == reinterpret_cast<void*>(2)) kernel::pthread_exit(reinterpret_cast<void*>(42));
+    return arg;
+}
+}  // namespace
+
+TEST_CASE(posix_pthread_create_attr_cond_entries) {
+    // pthread_attr_destroy / pthread_attr_setschedparam / pthread_attr_setstacksize: errno results.
+    kernel::ScePthreadAttr attr = nullptr;
+    CHECK_EQ(kernel::pthread_attr_init(&attr), 0);
+    const kernel::SceSchedParam prio{700};
+    CHECK_EQ(kernel::pthread_attr_setschedparam(&attr, &prio), 0);
+    CHECK_EQ(kernel::pthread_attr_setstacksize(&attr, 0x40000), 0);
+    CHECK_EQ(kernel::pthread_attr_setstacksize(&attr, 0), kernel::kEINVAL);
+    // pthread_create (no name) and pthread_exit.
+    kernel::ScePthread t = nullptr;
+    void* result = nullptr;
+    CHECK_EQ(kernel::pthread_create(&t, &attr, &posix_created, reinterpret_cast<void*>(1), nullptr), 0);
+    CHECK_EQ(kernel::pthread_join(t, &result), 0);
+    CHECK(result == reinterpret_cast<void*>(1));
+    CHECK_EQ(kernel::pthread_create(&t, nullptr, &posix_created, reinterpret_cast<void*>(2), nullptr), 0);
+    CHECK_EQ(kernel::pthread_join(t, &result), 0);
+    CHECK(result == reinterpret_cast<void*>(42));  // ended by pthread_exit
+    CHECK_EQ(g_posix_create_ran.load(), 2);
+    CHECK_EQ(kernel::pthread_attr_destroy(&attr), 0);
+    CHECK_EQ(kernel::pthread_attr_destroy(&attr), kernel::kEINVAL);
+    // pthread_cond_init / pthread_cond_signal / pthread_cond_destroy.
+    kernel::ScePthreadCond cond = nullptr;
+    CHECK_EQ(kernel::pthread_cond_init(&cond, nullptr, nullptr), 0);
+    CHECK_EQ(kernel::pthread_cond_signal(&cond), 0);  // nobody waiting: fine
+    CHECK_EQ(kernel::pthread_cond_destroy(&cond), 0);
+    for (const char* n : {"pthread_attr_destroy", "pthread_attr_setschedparam", "pthread_attr_setstacksize",
+                          "pthread_cond_destroy", "pthread_cond_init", "pthread_cond_signal", "pthread_create",
+                          "pthread_exit"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(thread_functions_are_registered_as_implemented) {
     for (const char* n :
          {"scePthreadAttrInit", "scePthreadAttrDestroy", "scePthreadAttrSetdetachstate", "scePthreadAttrSetstacksize",

@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 157/464 -->
+<!-- progress: 165/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -79,7 +79,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `open` `wuCroIGjt2g`
 - [ ] `pread` `ezv-RSBNKqI`
 - [ ] `preadv` `ZaRzaapAZwM`
-- [ ] `pthread_attr_destroy` `zHchY8ft5pk` — claimed: gow-libs-14c234
+- [x] `pthread_attr_destroy` `zHchY8ft5pk`
 - [ ] `pthread_attr_getdetachstate` `VUT1ZSrHT0I`
 - [ ] `pthread_attr_getguardsize` `JNkVVsVDmOk`
 - [ ] `pthread_attr_getinheritsched` `oLjPqUKhzes`
@@ -93,12 +93,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `pthread_attr_setdetachstate` `E+tyo3lp5Lw`
 - [ ] `pthread_attr_setguardsize` `JKyG3SWyA10`
 - [ ] `pthread_attr_setinheritsched` `7ZlAakEf0Qg`
-- [ ] `pthread_attr_setschedparam` `euKRgm0Vn2M` — claimed: gow-libs-14c234
+- [x] `pthread_attr_setschedparam` `euKRgm0Vn2M`
 - [ ] `pthread_attr_setschedpolicy` `JarMIy8kKEY`
 - [ ] `pthread_attr_setscope` `xesmlSI-KCI`
 - [ ] `pthread_attr_setstack` `-SrbXpGR1f0`
 - [ ] `pthread_attr_setstackaddr` `suCrEbr0xIQ`
-- [ ] `pthread_attr_setstacksize` `2Q0z6rnBrTE` — claimed: gow-libs-14c234
+- [x] `pthread_attr_setstacksize` `2Q0z6rnBrTE`
 - [ ] `pthread_barrier_destroy` `+Pqub9HZCPo`
 - [ ] `pthread_barrier_init` `ZsXLFtd2jqQ`
 - [ ] `pthread_barrier_wait` `CawZgCYqXWk`
@@ -110,9 +110,9 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_cleanup_pop` `RVxb0Ssa5t0`
 - [ ] `pthread_cleanup_push` `4ZeZWcMsAV0`
 - [x] `pthread_cond_broadcast` `mkx2fVhNMsg`
-- [ ] `pthread_cond_destroy` `RXXqi4CtF8w` — claimed: gow-libs-14c234
-- [ ] `pthread_cond_init` `0TyVk4MSLt0` — claimed: gow-libs-14c234
-- [ ] `pthread_cond_signal` `2MOy+rUfuhQ` — claimed: gow-libs-14c234
+- [x] `pthread_cond_destroy` `RXXqi4CtF8w`
+- [x] `pthread_cond_init` `0TyVk4MSLt0`
+- [x] `pthread_cond_signal` `2MOy+rUfuhQ`
 - [ ] `pthread_cond_signalto_np` `CI6Qy73ae10`
 - [ ] `pthread_cond_timedwait` `27bAgiJmOh0`
 - [x] `pthread_cond_wait` `Op8TBGY5KHg`
@@ -122,11 +122,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `pthread_condattr_init` `mKoTx03HRWA`
 - [ ] `pthread_condattr_setclock` `EjllaAqAPZo`
 - [ ] `pthread_condattr_setpshared` `3BpP850hBT4`
-- [ ] `pthread_create` `OxhIB8LB-PQ` — claimed: gow-libs-14c234
+- [x] `pthread_create` `OxhIB8LB-PQ`
 - [x] `pthread_create_name_np` `Jmi+9w9u0E4`
 - [ ] `pthread_detach` `+U1R4WtXvoc`
 - [ ] `pthread_equal` `7Xl257M4VNI`
-- [ ] `pthread_exit` `FJrT5LuUBAU` — claimed: gow-libs-14c234
+- [x] `pthread_exit` `FJrT5LuUBAU`
 - [ ] `pthread_getconcurrency` `s+QHU9RLHS4`
 - [ ] `pthread_getcpuclockid` `nnoxZUHK+SA`
 - [ ] `pthread_getprio` `aO+WS2xWuo4`

@@ -967,6 +967,46 @@ PS4_API int32_t PS4_SYSV_ABI ps4_pthread_rwlock_unlock(k::ScePthreadRwlock* r) {
 }
 PS4_REGISTER_NID("EgmLo6EWgso", "pthread_rwlock_unlock", ps4_pthread_rwlock_unlock);
 
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_attr_destroy(k::ScePthreadAttr* a) {
+    return ps4::guest_call<&k::pthread_attr_destroy>("pthread_attr_destroy", a);
+}
+PS4_REGISTER_NID("zHchY8ft5pk", "pthread_attr_destroy", ps4_pthread_attr_destroy);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_attr_setschedparam(k::ScePthreadAttr* a, const k::SceSchedParam* p) {
+    return ps4::guest_call<&k::pthread_attr_setschedparam>("pthread_attr_setschedparam", a, p);
+}
+PS4_REGISTER_NID("euKRgm0Vn2M", "pthread_attr_setschedparam", ps4_pthread_attr_setschedparam);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_attr_setstacksize(k::ScePthreadAttr* a, uint64_t s) {
+    return ps4::guest_call<&k::pthread_attr_setstacksize>("pthread_attr_setstacksize", a, s);
+}
+PS4_REGISTER_NID("2Q0z6rnBrTE", "pthread_attr_setstacksize", ps4_pthread_attr_setstacksize);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_cond_destroy(k::ScePthreadCond* c) {
+    return ps4::guest_call<&k::pthread_cond_destroy>("pthread_cond_destroy", c);
+}
+PS4_REGISTER_NID("RXXqi4CtF8w", "pthread_cond_destroy", ps4_pthread_cond_destroy);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_cond_init(k::ScePthreadCond* c, const k::ScePthreadCondattr* a) {
+    return ps4::guest_call<&k::pthread_cond_init>("pthread_cond_init", c, a, static_cast<const char*>(nullptr));
+}
+PS4_REGISTER_NID("0TyVk4MSLt0", "pthread_cond_init", ps4_pthread_cond_init);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_cond_signal(k::ScePthreadCond* c) {
+    return ps4::guest_call<&k::pthread_cond_signal>("pthread_cond_signal", c);
+}
+PS4_REGISTER_NID("2MOy+rUfuhQ", "pthread_cond_signal", ps4_pthread_cond_signal);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_pthread_create(k::ScePthread* t, const k::ScePthreadAttr* a, k::GuestThreadEntry e, void* arg) {
+    return ps4::guest_call<&k::pthread_create>("pthread_create", t, a, e, arg, static_cast<const char*>(nullptr));
+}
+PS4_REGISTER_NID("OxhIB8LB-PQ", "pthread_create", ps4_pthread_create);
+
+PS4_API void PS4_SYSV_ABI ps4_pthread_exit(void* value) {
+    ps4::guest_call<&k::pthread_exit>("pthread_exit", value);
+}
+PS4_REGISTER_NID("FJrT5LuUBAU", "pthread_exit", ps4_pthread_exit);
+
 PS4_API k::ScePthread PS4_SYSV_ABI ps4_pthread_self(void) {
     return ps4::guest_call<&k::pthread_self>("pthread_self");
 }
