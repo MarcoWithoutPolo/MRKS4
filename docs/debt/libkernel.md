@@ -463,7 +463,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sigreturn` `mo0bFmWppIw`
 - [ ] `sleep` `0wu33hunNdE`
 - [ ] `socket` `TU-d9PfIHPM`
-- [ ] `stat` `E6ao34wPw+U`
+- [ ] `stat` `E6ao34wPw+U` — claimed: gow-libs-14c234
 - [ ] `swapcontext` `EXH1U-UBywI`
 - [ ] `sync` `Y2OqwJQ3lr8`
 - [ ] `truncate` `ayrtszI7GBg`
