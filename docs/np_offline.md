@@ -62,11 +62,36 @@ Add a row whenever another code is used, with the library that returns it.
 Trophies work without PSN (owner decision: a local trophy store that never reads or decrypts
 the title's trophy pack; see libs/libSceNpTrophy/include/ps4/libSceNpTrophy.h).
 
+## What each library answers
+
+Local objects work everywhere (library contexts, requests, handles, filters, callbacks): they
+need no server. Anything that needs the user's PSN identity fails at its first step, so the
+objects built on it (title contexts, user contexts, matching contexts) never exist and every call
+that takes their ids answers the library's "not found / invalid id" code.
+
+| Library | Works | Fails as "no PSN account" | Ids that can never exist | Still loud (why) |
+|---|---|---|---|---|
+| libSceNpManager | requests, callbacks, in-game message contexts / handles / PrepareA | account queries, CheckNpAvailabilityA, CheckPlus: `NOT_SIGNED_UP`; in-game SendDataA: `IN_GAME_MESSAGE_ERROR_NOT_SIGNED_IN` | — | async requests, parental control, Plus events, pre-A in-game Prepare / SendData (signatures not seen); pool statistics on a live context (layout) |
+| libSceNpTus | SetThreadParam | TUS / TSS title contexts: `NOT_SIGNED_UP` | every title-context / request id: `COMMUNITY_ERROR_INVALID_ID` | — |
+| libSceNpScore | — | title contexts: `NOT_SIGNED_UP` | every title-context / request id: `COMMUNITY_ERROR_INVALID_ID` | — |
+| libSceNpMatching2 | Initialize / Terminate | CreateContextA: `MATCHING2_ERROR_NOT_NP_SIGN_IN` | every context id: `MATCHING2_ERROR_CONTEXT_NOT_FOUND` | memory queries once started (layout); SignalingGetLocalNetInfo |
+| libSceNpWebApi | library contexts, handles, extended push filters | CreateContextA: `WEBAPI_ERROR_NOT_SIGNED_IN` | user contexts: `USER_CONTEXT_NOT_FOUND`; requests: `REQUEST_NOT_FOUND` | pool statistics (layout), UtilityParseNpId (npId text format), GetErrorCode, plain / service push filters |
+| libSceNpAuth | requests, abort, time-outs | authorization code, ID token: `NOT_SIGNED_UP` (NP_AUTH has no sign-in code) | — | async request, poll, wait |
+| libSceNpUtility | — | word-filter / lookup title contexts: `NOT_SIGNED_UP` | — | requests on those contexts (NP_UTIL documents no "invalid id" code); bandwidth test |
+| libSceNpCommerce | dialog Initialize / Terminate, store icon (recorded) | — | — | dialog Open / UpdateStatus / GetResult: how the dialog ends without PSN is not documented |
+
+Unknown user ids get `SCE_NP_ERROR_USER_NOT_FOUND` in every library.
+
 ## Seen in titles
 
 - God of War creates its title-small-storage context with `sceNpTssCreateNpTitleCtxA(0, user)`.
   It treats `SCE_NP_ERROR_NOT_SIGNED_UP` (and `0x80550016`, `SCE_NP_ERROR_NP_TITLE_DAT_NOT_FOUND`)
   as "no online storage" and carries on, which is what a console without a PSN account answers.
+  Its NpToolkit2 creates the TUS and ranking title contexts the same way
+  (`CreateNpTitleCtxA(service label, user id)`) and creates requests only when that succeeds.
+- NpToolkit2 starts matching (`sceNpMatching2Initialize`, result unchecked), the Web API over its
+  HTTP context and in-game messages when it starts those services; user and matching contexts come
+  later, per user.
 
 ## Other codes from the same table
 
