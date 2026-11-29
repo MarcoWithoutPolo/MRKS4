@@ -21,6 +21,28 @@
 
 namespace ps4::videodec {
 
+std::vector<uint8_t> crop_nv12(const uint8_t* surface, size_t bytes, int pitch, int rows, int x, int y, int width, int height) {
+    if (pitch <= 0 || rows <= 0 || x < 0 || y < 0 || width <= 0 || height <= 0 || x % 2 != 0 || y % 2 != 0 || height % 2 != 0 ||
+        x + width > pitch || y + height > rows || bytes < static_cast<size_t>(pitch) * static_cast<size_t>(rows) * 3 / 2) {
+        throw std::invalid_argument("crop_nv12: a " + std::to_string(width) + "x" + std::to_string(height) + " area at (" +
+                                    std::to_string(x) + ", " + std::to_string(y) + ") is not inside a " + std::to_string(pitch) +
+                                    "-byte by " + std::to_string(rows) + "-row NV12 surface of " + std::to_string(bytes) + " bytes");
+    }
+    const size_t p = static_cast<size_t>(pitch);
+    std::vector<uint8_t> out(p * static_cast<size_t>(height) * 3 / 2, 0);
+    for (int r = 0; r < height; ++r) {  // luma
+        std::memcpy(out.data() + static_cast<size_t>(r) * p, surface + static_cast<size_t>(y + r) * p + static_cast<size_t>(x),
+                    static_cast<size_t>(width));
+    }
+    const uint8_t* chroma = surface + p * static_cast<size_t>(rows);
+    uint8_t* chroma_out = out.data() + p * static_cast<size_t>(height);
+    for (int r = 0; r < height / 2; ++r) {  // interleaved U V, half the rows
+        std::memcpy(chroma_out + static_cast<size_t>(r) * p, chroma + static_cast<size_t>(y / 2 + r) * p + static_cast<size_t>(x),
+                    static_cast<size_t>(width));
+    }
+    return out;
+}
+
 #if defined(_WIN32)
 namespace {
 
@@ -131,6 +153,21 @@ private:
                 height_ = static_cast<int>(h);
                 UINT32 stride = 0;
                 pitch_ = SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride)) ? static_cast<int>(stride) : width_;
+                // The picture within the decoded surface: the surface is whole macroblocks
+                // (1080 rows decode as 1088), the stream's cropping says which part is picture.
+                area_x_ = area_y_ = 0;
+                area_w_ = width_;
+                area_h_ = height_;
+                MFVideoArea area{};
+                UINT32 got = 0;
+                if (SUCCEEDED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, reinterpret_cast<UINT8*>(&area), sizeof area, &got)) &&
+                    got == sizeof area && area.Area.cx > 0 && area.Area.cy > 0 && area.OffsetX.value >= 0 && area.OffsetY.value >= 0 &&
+                    area.OffsetX.value + area.Area.cx <= width_ && area.OffsetY.value + area.Area.cy <= height_) {
+                    area_x_ = area.OffsetX.value & ~1;
+                    area_y_ = area.OffsetY.value & ~1;
+                    area_w_ = static_cast<int>(area.Area.cx);
+                    area_h_ = static_cast<int>(area.Area.cy) & ~1;
+                }
                 return;
             }
         }
@@ -162,8 +199,8 @@ private:
             check(hr, "ProcessOutput");
             IMFSample* produced = data.pSample;
             Frame f;
-            f.width = width_;
-            f.height = height_;
+            f.width = area_w_;
+            f.height = area_h_;
             f.pitch = pitch_;
             LONGLONG time = 0;
             produced->GetSampleTime(&time);
@@ -173,7 +210,16 @@ private:
             BYTE* bytes = nullptr;
             DWORD length = 0;
             check(contiguous->Lock(&bytes, nullptr, &length), "locking the output");
-            f.nv12.assign(bytes, bytes + length);
+            if (area_x_ == 0 && area_y_ == 0 && area_w_ == width_ && area_h_ == height_) {
+                f.nv12.assign(bytes, bytes + length);
+            } else {
+                try {  // only the picture: no padding rows (shown, they are a green band)
+                    f.nv12 = crop_nv12(bytes, length, pitch_, height_, area_x_, area_y_, area_w_, area_h_);
+                } catch (...) {
+                    contiguous->Unlock();
+                    throw;
+                }
+            }
             contiguous->Unlock();
             if (!provide) produced->Release();  // the decoder allocated it
             out.push_back(std::move(f));
@@ -181,7 +227,8 @@ private:
     }
 
     int max_width_, max_height_;
-    int width_ = 0, height_ = 0, pitch_ = 0;
+    int width_ = 0, height_ = 0, pitch_ = 0;  // the decoded surface
+    int area_x_ = 0, area_y_ = 0, area_w_ = 0, area_h_ = 0;  // the picture in it
     Com<IMFTransform> mft_;
 };
 

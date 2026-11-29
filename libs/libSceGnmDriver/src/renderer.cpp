@@ -505,7 +505,11 @@ bool traced_program(uint64_t program) {
     }();
     return !watched.empty() && watched.count(program) != 0;
 }
+// (While a frame is traced, PS4RL_TRACE_FRAME, every draw of those programs is listed - what one
+// draw among many of a frame was given - and not only the first with each address.)
+bool g_trace_program_every = false;
 bool trace_program(uint64_t program, std::size_t binding, uint64_t base, const std::string& outcome) {
+    if (g_trace_program_every) return true;
     static auto& seen = *new std::set<std::tuple<uint64_t, std::size_t, uint64_t, std::string>>();
     return seen.size() < 1024 && seen.insert({program, binding, base, outcome}).second;
 }
@@ -1753,22 +1757,40 @@ struct Renderer::Impl {
     // same shaders and first colour target, with its draw count and the render state of its
     // first draw, and each run of one compute program.
     long frames_read = 0;
+    long pass_index = 0;  // passes traced in this frame so far
     uint64_t pass_a = 0, pass_b = 0, pass_target = 0, pass_draws = 0, pass_indirect = 0;
     std::string pass_state;
-    static std::pair<long, long> traced_frames() {
-        static const std::pair<long, long> range = [] {
+    // PS4RL_TRACE_FRAME=@<seconds>[+<frames>] instead: that many frames (1) from the first one
+    // starting that long after the first frame was counted - a moment of a scripted run
+    // (PS4RL_PAD_SCRIPT), whose frame numbers differ from run to run with the frame rate.
+    struct TraceRange {
+        long first = -1, last = -1;
+        double after = -1.0;  // seconds; the range is set when they have passed (count_frame)
+        long frames = 1;
+    };
+    static constexpr long kTraceNotYet = 0x7FFFFFFFL;
+    static TraceRange& trace_range() {
+        static TraceRange range = [] {
+            TraceRange r;
             const char* v = std::getenv("PS4RL_TRACE_FRAME");
-            if (v == nullptr) return std::pair<long, long>{-1L, -1L};
+            if (v == nullptr) return r;
             // Thousands of lines a frame: stderr is buffered while tracing (unbuffered, the
             // writes alone slow the title to a few frames a second).
             std::setvbuf(stderr, nullptr, _IOFBF, 1u << 20);
             char* end = nullptr;
-            const long first = std::strtol(v, &end, 10);
-            const long last = end != nullptr && *end == '-' ? std::strtol(end + 1, nullptr, 10) : first;
-            return std::pair<long, long>{first, std::max(first, last)};
+            if (*v == '@') {
+                r.after = std::max(0.0, std::strtod(v + 1, &end));
+                r.frames = end != nullptr && *end == '+' ? std::max(1L, std::strtol(end + 1, nullptr, 10)) : 1;
+                r.first = r.last = kTraceNotYet;
+                return r;
+            }
+            r.first = std::strtol(v, &end, 10);
+            r.last = std::max(r.first, end != nullptr && *end == '-' ? std::strtol(end + 1, nullptr, 10) : r.first);
+            return r;
         }();
         return range;
     }
+    static std::pair<long, long> traced_frames() { return {trace_range().first, trace_range().last}; }
     static long traced_frame() { return traced_frames().first; }
     bool frame_traced() const {
         return traced_frame() >= 0 && frames_read >= traced_frames().first && frames_read <= traced_frames().second;
@@ -1792,6 +1814,22 @@ struct Renderer::Impl {
             return;
         }
         end_pass_trace();
+        // PS4RL_DUMP_TARGETS_PASSES=<every> (with PS4RL_DUMP_TARGETS=<dir>): in traced frames, the
+        // targets before every <every>-th pass, into <dir>/p<frame>_<pass> (passes counted from 0
+        // in each frame, in the order PS4RL_TRACE_FRAME lists them) - where in a frame something
+        // first appears.
+        static const long every_pass = [] {
+            const char* v = std::getenv("PS4RL_DUMP_TARGETS_PASSES");
+            return v != nullptr ? std::max(1L, std::strtol(v, nullptr, 10)) : 0L;
+        }();
+        if (every_pass > 0 && pass_index % every_pass == 0) {
+            if (const char* dir = std::getenv("PS4RL_DUMP_TARGETS"); dir != nullptr && *dir != '\0') {
+                char name[48];
+                std::snprintf(name, sizeof name, "/p%ld_%04ld", frames_read, pass_index);
+                dump_targets(std::string(dir) + name);
+            }
+        }
+        ++pass_index;
         pass_a = a;
         pass_b = b;
         pass_target = target;
@@ -1803,6 +1841,17 @@ struct Renderer::Impl {
         if (traced_frame() < 0) return;
         if (frame_traced()) end_pass_trace();
         ++frames_read;
+        pass_index = 0;
+        pass_draws = 0;  // (a pass is counted in the frame it starts in)
+        if (TraceRange& r = trace_range(); r.after >= 0.0 && r.first == kTraceNotYet) {
+            static const auto started = std::chrono::steady_clock::now();
+            if (std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() >= r.after) {
+                r.first = frames_read;
+                r.last = frames_read + r.frames - 1;
+            }
+        }
+        g_trace_program_every = frame_traced();
+        if (frames_read - 1 == traced_frames().second) std::fflush(stderr);  // (buffered: a run stopped later keeps the trace)
     }
 
     // PS4RL_DUMP_TARGETS_BEFORE=<program hash> (with PS4RL_DUMP_TARGETS=<dir>): the targets as
@@ -1813,6 +1862,40 @@ struct Renderer::Impl {
             const char* v = std::getenv("PS4RL_DUMP_TARGETS_BEFORE");
             return v != nullptr ? std::strtoull(v, nullptr, 16) : 0ull;
         }();
+        static uint64_t previous = 0;  // the draw before's vertex program: a run of the program starts where it differs
+        const bool run_starts = previous != a;
+        previous = a;
+        // PS4RL_DUMP_TARGETS_EACH=<runs> (with PS4RL_DUMP_TARGETS_FRAMES=traced): from the first
+        // run of the program (as vertex program) that starts in a traced frame, that many runs,
+        // each draw by draw - the targets before every draw of the run into <dir>/r<run>_<n>,
+        // and as the run ended (before the next draw of another program) into <dir>/r<run>_end:
+        // which of a pass's draws paints what.
+        static const long each = [] {
+            const char* v = std::getenv("PS4RL_DUMP_TARGETS_EACH");
+            return v != nullptr ? std::max(1L, std::strtol(v, nullptr, 10)) : 0L;
+        }();
+        if (each > 0 && program != 0) {
+            static long run = -1, n = 0;
+            static bool in_run = false;
+            const char* dir = std::getenv("PS4RL_DUMP_TARGETS");
+            if (dir == nullptr || *dir == '\0') return;
+            char name[48];
+            if (in_run && a != program) {
+                std::snprintf(name, sizeof name, "/r%ld_end", run);
+                dump_targets(std::string(dir) + name);
+                in_run = false;
+            }
+            if (a != program) return;
+            if (run_starts && run + 1 < each && (run >= 0 || frame_traced())) {
+                ++run;
+                n = 0;
+                in_run = true;
+            }
+            if (!in_run) return;
+            std::snprintf(name, sizeof name, "/r%ld_%03ld", run, n++);
+            dump_targets(std::string(dir) + name);
+            return;
+        }
         if (program == 0 || (a != program && b != program)) return;
         static const long at = [] {
             const char* v = std::getenv("PS4RL_DUMP_TARGETS_AT");
@@ -1831,6 +1914,19 @@ struct Renderer::Impl {
             const long last = end != nullptr && *end == '-' ? std::strtol(end + 1, nullptr, 10) : first;
             return std::pair<long, long>{first, last};
         }();
+        // PS4RL_DUMP_TARGETS_FRAMES=traced: in each traced frame (PS4RL_TRACE_FRAME, which can
+        // name a moment of the run instead of a frame number).
+        static const bool with_trace = [] {
+            const char* v = std::getenv("PS4RL_DUMP_TARGETS_FRAMES");
+            return v != nullptr && std::strcmp(v, "traced") == 0;
+        }();
+        if (with_trace) {
+            static long dumped_traced = -1;
+            if (!frame_traced() || frames_read == dumped_traced) return;
+            dumped_traced = frames_read;
+            dump_targets(std::string(dir) + "/f" + std::to_string(frames_read));
+            return;
+        }
         if (frames.first >= 0) {
             static long dumped = -1;
             if (frames_read < frames.first || frames_read > frames.second || frames_read == dumped) return;
@@ -2179,7 +2275,30 @@ struct Renderer::Impl {
         Block block;
         uint64_t generation = 0;  // guest_watch generation the copy is known clean at
         uint64_t used = 0;        // last submission binding it
+        uint64_t print = 0;       // PS4RL_VERIFY_COPIES: its bytes' hash when it was made
     };
+    // PS4RL_VERIFY_COPIES=1: every time a video-memory copy is bound again, the memory it was
+    // made from is hashed and compared with what it was then - a difference is a write the guest
+    // watch did not see (the copy is stale: said, counted, and made again). Slow; to find out
+    // whether a misdrawn frame owes to one.
+    const bool verify_copies = [] {
+        const char* v = std::getenv("PS4RL_VERIFY_COPIES");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    uint64_t stale_copies = 0;
+    static uint64_t bytes_hash(uint64_t base, uint64_t bytes) {
+        const auto* p = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base));
+        uint64_t h = 0xCBF29CE484222325ull;
+        uint64_t i = 0;
+        for (; i + 8 <= bytes; i += 8) {
+            uint64_t w;
+            std::memcpy(&w, p + i, 8);
+            h = (h ^ w) * 0x100000001B3ull;
+            h ^= h >> 32;
+        }
+        for (; i < bytes; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
+        return h;
+    }
     FlatMap<ResidentKey, Resident, ResidentHash> residents;
     std::unordered_map<uint64_t, std::vector<ResidentKey>> resident_pages;  // 64 KiB page -> copies there
     std::vector<uint64_t> resident_bits = std::vector<uint64_t>((uint64_t{1} << (40 - kPageShift)) / 64, 0);  // pages in it (40 bits)
@@ -2291,7 +2410,15 @@ struct Renderer::Impl {
         if (Resident* found = residents.find(key); found != nullptr) {
             Resident& r = *found;
             const uint64_t now = gw::generation();
-            if (r.generation == now || !gw::written_since(base, base + bytes, r.generation)) {
+            bool clean = r.generation == now || !gw::written_since(base, base + bytes, r.generation);
+            if (clean && verify_copies && bytes_hash(base, bytes) != r.print) {
+                clean = false;
+                if (++stale_copies <= 64) {
+                    std::fprintf(stderr, "[ps4] GPU: the video-memory copy of 0x%llx (%llu bytes) is stale: the memory changed unseen by the guest watch\n",
+                                 static_cast<unsigned long long>(base), static_cast<unsigned long long>(bytes));
+                }
+            }
+            if (clean) {
                 r.generation = now;
                 r.used = epoch;
                 *out = {resident_chunks[r.block.chunk].buffer, r.block.offset};
@@ -2313,7 +2440,7 @@ struct Renderer::Impl {
         if (!resident_alloc(bytes, &b)) return false;
         const VkBuffer chunk = resident_chunks[b.chunk].buffer;
         cache_regions[{src.buffer, chunk}].push_back(VkBufferCopy{src.offset, b.offset, bytes});
-        residents.assign(key, Resident{b, generation, epoch});
+        residents.assign(key, Resident{b, generation, epoch, verify_copies ? bytes_hash(base, bytes) : 0});
         for (uint64_t p = base >> kPageShift; p <= (base + bytes - 1) >> kPageShift; ++p) {
             resident_pages[p].push_back(key);
             if (p < (uint64_t{1} << (40 - kPageShift))) resident_bits[p >> 6] |= uint64_t{1} << (p & 63);
@@ -2384,7 +2511,9 @@ struct Renderer::Impl {
         };
         std::array<Verified, 8> verified{};
         uint32_t verified_next = 0;
+        bool use_verified = true;
         const Verified* verified_at(std::size_t p0, std::size_t p1, uint64_t now) const {
+            if (!use_verified) return nullptr;
             for (const Verified& v : verified) {
                 if (v.generation == now && now != 0 && v.p0 == p0 && v.p1 == p1) return &v;
             }
@@ -2397,6 +2526,15 @@ struct Renderer::Impl {
     };
     std::map<uint64_t, Shadow> shadows;  // by base
     bool shadows_on = false;
+    // PS4RL_SHADOW_OFF=<letters>: parts of the shadow rules left out, to find which one a
+    // misdrawn frame owes to: r records and edges (such stores stay in place), v the verified
+    // ranges, c the whole-window check, b keeping bounced pages in guest memory, w wide reads in
+    // place, e the renderer's own early fetches (it waits instead).
+    const std::string shadow_off = [] {
+        const char* v = std::getenv("PS4RL_SHADOW_OFF");
+        return std::string(v != nullptr ? v : "");
+    }();
+    bool shadow_part_off(char c) const { return shadow_off.find(c) != std::string::npos; }
     uint32_t shadow_type = 0;
     VkDeviceSize shadow_budget = 0, shadow_bytes = 0;
     std::set<uint64_t> shadow_refused;  // window bases that will not get one
@@ -2437,6 +2575,31 @@ struct Renderer::Impl {
     PageEpochs inplace_written;
     void mark_inplace(uint64_t address, uint64_t bytes) {
         for (uint64_t p = address >> kPageShift; bytes != 0 && p <= (address + bytes - 1) >> kPageShift; ++p) inplace_written.set(p, epoch + 1);
+    }
+    // Records and edges overlapping [address, address + bytes) whose copy back to guest memory
+    // may not have happened yet (their submission unfinished): guest memory there is older than
+    // the shadow until it has. Those copies are small ranges on pages the CPU writes too, so
+    // they are not marked GPU-written page-wide (mark_gpu_written): the CPU's bytes around them
+    // stay usable as they are.
+    bool backs_pending(uint64_t address, uint64_t bytes) const {
+        if (bytes == 0 || shadows.empty()) return false;
+        auto it = shadows.upper_bound(address);
+        if (it == shadows.begin()) return false;
+        --it;
+        const Shadow& sh = it->second;
+        if (address >= sh.end || address + bytes <= sh.base) return false;
+        const uint64_t lo = std::max(address, sh.base), hi = std::min(address + bytes, sh.end);
+        for (std::size_t p = (lo - sh.base) / kShadowPage; p <= (hi - 1 - sh.base) / kShadowPage; ++p) {
+            const ShadowPage& pg = sh.pages[p];
+            if (pg.records) return true;  // (copied back only at the next flush_writebacks)
+            if (pg.rec_set && pg.rec_epoch >= finished && lo < pg.rec_hi && pg.rec_lo < hi) return true;
+            if (pg.edge_set && pg.edge_epoch >= finished && lo < pg.edge_hi && pg.edge_lo < hi) return true;
+        }
+        return false;
+    }
+    // Whether something the GPU has still to do writes guest memory in [address, address + bytes).
+    bool guest_write_pending(uint64_t address, uint64_t bytes) const {
+        return gpu_write_pending(address, bytes) || backs_pending(address, bytes);
     }
     bool inplace_pending(uint64_t address, uint64_t bytes) const {
         for (uint64_t p = address >> kPageShift; p <= (address + bytes - 1) >> kPageShift; ++p) {
@@ -2580,6 +2743,7 @@ struct Renderer::Impl {
         sh.source = imp->second.buffer;
         sh.source_offset = base - imp->first;
         sh.pages.resize((end - base + kShadowPage - 1) / kShadowPage);
+        sh.use_verified = !shadow_part_off('v');
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.size = end - base;
         bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
@@ -2616,7 +2780,7 @@ struct Renderer::Impl {
         const uint64_t bytes = std::min<uint64_t>(kShadowPage, sh.end - at);
         const VkBufferCopy region{sh.source_offset + p * kShadowPage, p * kShadowPage, bytes};
         if (sh.pages[p].records) flush_writebacks();  // (the copy would put guest memory's older bytes over them)
-        if (gpu_write_pending(at, bytes)) {
+        if (guest_write_pending(at, bytes)) {
             // GPU writes to guest memory recorded earlier: the copy follows them.
             before_transfer();
             d.vkCmdCopyBuffer(cmd, sh.source, sh.buffer, 1, &region);
@@ -2631,7 +2795,7 @@ struct Renderer::Impl {
     void shadow_current(Shadow& sh, std::size_t p0, std::size_t p1) {
         namespace gw = ps4::libkernel::guest_watch;
         const uint64_t now = gw::generation();
-        const bool unchanged = sh.checked == now;
+        const bool unchanged = sh.checked == now && !shadow_part_off('c');
         for (std::size_t p = p0; p <= p1; ++p) {
             ShadowPage& pg = sh.pages[p];
             const uint64_t at = sh.base + p * kShadowPage, end = std::min<uint64_t>(at + kShadowPage, sh.end);
@@ -2686,10 +2850,14 @@ struct Renderer::Impl {
                 pg.bounce_epoch = epoch;
                 pg.bounces = 0;
             }
-            if (++pg.bounces >= kBounces && !pg.hot) {
+            if (++pg.bounces >= kBounces && !pg.hot && !shadow_part_off('b')) {
                 pg.hot = true;
                 ++stats.shadow_kept_out;
             }
+            // (A GPU write to guest memory like any: what copies guest memory in - the
+            // submission's prologue, the CPU into the ring, video-memory copies - must come
+            // after it, or it takes the bytes from before and carries them back.)
+            mark_gpu_written(at, region.size);
             mark_inplace(at, region.size);
             ++stats.shadow_pages_back;
         }
@@ -2731,7 +2899,7 @@ struct Renderer::Impl {
                     newer = true;
                 } else if (pg.state == PageState::Gpu) {
                     const uint64_t at = sh->base + p * kShadowPage, end = std::min<uint64_t>(at + kShadowPage, sh->end);
-                    if (sh->checked == now || gw::owned_since(at, end, pg.generation)) {
+                    if ((sh->checked == now && !shadow_part_off('c')) || gw::owned_since(at, end, pg.generation)) {
                         newer = true;
                         ++gpu_pages;
                     } else {
@@ -2760,7 +2928,7 @@ struct Renderer::Impl {
                 if (pg.state == PageState::Host && pg.uploaded_epoch != epoch) ++uploads;
                 else if (pg.state == PageState::Gpu || pg.state == PageState::Hot) ++backs;
             }
-            if (uploads >= kWideRead * backs) {
+            if (uploads >= kWideRead * backs && !shadow_part_off('w')) {
                 flush_writebacks();  // (Hot pages: whole, and Host after it)
                 pages_to_guest(*sh, p0, p1);
                 sh->unverify();
@@ -2799,7 +2967,7 @@ struct Renderer::Impl {
                 ShadowPage& pg = sh->pages[p];
                 if (pg.hot) continue;
                 const uint64_t at = sh->base + p * kShadowPage, end = std::min<uint64_t>(at + kShadowPage, sh->end);
-                if (pg.state == PageState::Gpu && (sh->checked == now || gw::owned_since(at, end, pg.generation))) continue;
+                if (pg.state == PageState::Gpu && ((sh->checked == now && !shadow_part_off('c')) || gw::owned_since(at, end, pg.generation))) continue;
                 if (pg.state == PageState::Gpu) pg.state = PageState::Host;  // fetched by the CPU since
                 if (pg.state == PageState::Both && gw::written_since(at, end, pg.generation)) pg.state = PageState::Host;
                 uint64_t generation = 0;
@@ -2820,7 +2988,7 @@ struct Renderer::Impl {
         if (!any_hot) own_pages();  // (which may find hot ones)
         if (any_hot) {
             sh->checked = 0;
-            if (taken.empty() && record_span(*sh, address, bytes, p0, p1)) {
+            if (taken.empty() && !shadow_part_off('r') && record_span(*sh, address, bytes, p0, p1)) {
                 *out = {sh->buffer, address - sh->base};
                 return true;
             }
@@ -2842,7 +3010,7 @@ struct Renderer::Impl {
                 }
                 return ownable;
             };
-            shadowed = bytes > kRecordBytes && edges_possible();
+            shadowed = bytes > kRecordBytes && !shadow_part_off('r') && edges_possible();
             if (shadowed && taken.empty()) {
                 own_pages();  // (the rest; a page turning out hot now is checked as an edge too)
                 shadowed = edges_possible();
@@ -2921,7 +3089,11 @@ struct Renderer::Impl {
                 ShadowPage& pg = w.shadow->pages[p];
                 if (pg.state == PageState::Hot) {  // (a whole page: guest memory's bytes there were replaced)
                     pg.state = PageState::Host;
+                    mark_gpu_written(w.shadow->base + p * kShadowPage, kShadowPage);  // (see pages_to_guest)
                     mark_inplace(w.shadow->base + p * kShadowPage, kShadowPage);
+                } else if (const uint64_t page = (w.shadow->base + p * kShadowPage) >> kPageShift;
+                           !resident_pages.empty() && may_have_residents(page)) {
+                    drop_residents(page);  // (copies of guest memory there are older than the record now)
                 }
                 pg.records = false;
             }
@@ -4262,7 +4434,7 @@ struct Renderer::Impl {
             const auto& b = bindings[fresh[2 * k] >> 8];
             const uint64_t bytes = fresh[2 * k + 1];
             const uint64_t base = gcn::buffer_base(source_value(st, b.descriptor[0]), source_value(st, b.descriptor[1]));
-            if (base == 0 || gpu_write_pending(base, bytes) || !guest_current(base, bytes) || !guest_readable(base, bytes)) return false;
+            if (base == 0 || guest_write_pending(base, bytes) || !guest_current(base, bytes) || !guest_readable(base, bytes)) return false;
             bases[copies++] = base;
         }
         copies = 0;
@@ -4381,14 +4553,19 @@ struct Renderer::Impl {
                     if (base != 0 && bytes != 0 && traced_program(st.program) && trace_program(st.program, i, base, "buffer")) {
                         std::string line;
                         char item[40];
-                        for (uint64_t k = 0; k < std::min<uint64_t>(bytes / 4, 96); ++k) {
+                        for (uint64_t k = 0; k < std::min<uint64_t>(bytes / 4, g_trace_program_every ? 2048 : 96); ++k) {
                             uint32_t word;
                             float f;
                             std::memcpy(&word, reinterpret_cast<const uint8_t*>(base) + k * 4, 4);
                             std::memcpy(&f, &word, 4);
-                            std::snprintf(item, sizeof item, k % 4 == 0 ? "\n    %02llx: %08x (%g)" : " %08x (%g)",
-                                          static_cast<unsigned long long>(k), word, static_cast<double>(f));
-                            if (k % 4 != 0) std::snprintf(item, sizeof item, " %08x (%g)", word, static_cast<double>(f));
+                            if (g_trace_program_every) {  // (every draw of a frame: the words alone)
+                                if (k % 8 == 0) std::snprintf(item, sizeof item, "\n    %02llx: %08x", static_cast<unsigned long long>(k), word);
+                                else std::snprintf(item, sizeof item, " %08x", word);
+                            } else if (k % 4 == 0) {
+                                std::snprintf(item, sizeof item, "\n    %02llx: %08x (%g)", static_cast<unsigned long long>(k), word, static_cast<double>(f));
+                            } else {
+                                std::snprintf(item, sizeof item, " %08x (%g)", word, static_cast<double>(f));
+                            }
                             line += item;
                         }
                         // V#: stride [61:48], records (word 2), channel selects [107:96], number
@@ -4421,7 +4598,7 @@ struct Renderer::Impl {
                             span = shadowed;
                             stays = !b.written && last_shadow_all_gpu;
                             if (b.written) mark_gpu_written(base, bytes);
-                        } else if (buffer_cache && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !gpu_write_pending(base, bytes)) {
+                        } else if (buffer_cache && !b.written && bytes <= kCachedBufferBytes && span.buffer != ring && !guest_write_pending(base, bytes)) {
                             // Read only: a video-memory copy. It starts at the base, so a base that
                             // is not dword-aligned in memory is in the copy, and dword loads from it
                             // do not straddle two words.
@@ -4454,6 +4631,29 @@ struct Renderer::Impl {
                             stays = span.buffer != ring && shadow_of(base, bytes, false) == nullptr;
                         }
                         access_buffer(base, bytes, b.read || !b.written, b.written);
+                        if (g_trace_program_every && traced_program(st.program)) {
+                            // How the binding reaches the GPU (every draw of a traced frame).
+                            const Shadow* in_shadow = nullptr;
+                            for (const auto& [sbase, sh] : shadows) {
+                                if (sh.buffer == span.buffer) in_shadow = &sh;
+                            }
+                            bool resident = false;
+                            for (const ResidentChunk& ch : resident_chunks) resident = resident || ch.buffer == span.buffer;
+                            std::string pages;
+                            if (const Shadow* sh = shadow_of(base, bytes, false)) {
+                                static const char* const names[] = {"Host", "Both", "Gpu", "Hot"};
+                                for (std::size_t p = (base - sh->base) / kShadowPage; p <= (base + bytes - 1 - sh->base) / kShadowPage && pages.size() < 80; ++p) {
+                                    const ShadowPage& pg = sh->pages[p];
+                                    pages += std::string(" ") + names[static_cast<int>(pg.state)] + (pg.hot ? "/hot" : "") + (pg.records ? "/records" : "") +
+                                             (pg.back ? "/back" : "");
+                                }
+                            }
+                            std::fprintf(stderr, "[ps4] program %016llx route %zu: 0x%llx %llu bytes -> %s%s%s; shadow pages:%s\n",
+                                         static_cast<unsigned long long>(st.program), i, static_cast<unsigned long long>(base),
+                                         static_cast<unsigned long long>(bytes),
+                                         span.buffer == ring ? "the ring (copied now)" : in_shadow != nullptr ? "its shadow" : resident ? "a video-memory copy" : "in place",
+                                         stays ? ", stays" : "", copied ? ", copied" : "", pages.empty() ? " none" : pages.c_str());
+                        }
                         const VkDeviceSize align = std::max<VkDeviceSize>(d.properties.limits.minStorageBufferOffsetAlignment, 4);
                         const VkDeviceSize extra = span.offset % align;
                         buffers[i] = {span.buffer, span.offset - extra, bytes + extra};
@@ -4711,6 +4911,29 @@ struct Renderer::Impl {
         if (!skipped.empty() && (skipped.count(p.vs.program) != 0 || skipped.count(p.ps.program) != 0)) return;
         dump_before(p.vs.program, p.ps.program);
         if (frame_traced()) trace_pass(p.vs.program, p.ps.program, s.targets[0].address, &s, call.indirect != 0);
+        if (g_trace_program_every && (traced_program(p.vs.program) || traced_program(p.ps.program))) {
+            // The call of each traced draw of a traced frame, and its indices (up to 2048).
+            std::string indices;
+            if (call.indexed && call.indirect == 0) {
+                const uint32_t n = std::min<uint32_t>(call.count, 2048);
+                const uint32_t size = call.index_type ? 4 : 2;
+                if (guest_readable(call.index_address, uint64_t{n} * size)) {
+                    char item[16];
+                    for (uint32_t i = 0; i < n; ++i) {
+                        uint32_t v = 0;
+                        std::memcpy(&v, reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(call.index_address)) + i * size, size);
+                        std::snprintf(item, sizeof item, " %x", v);
+                        indices += item;
+                    }
+                } else {
+                    indices = " (not readable)";
+                }
+            }
+            std::fprintf(stderr, "[ps4] program %016llx draw: count %u indexed %d type %u at 0x%llx instances %u indirect 0x%llx prim 0x%x:%s\n",
+                         static_cast<unsigned long long>(p.vs.program), call.count, call.indexed ? 1 : 0, call.index_type,
+                         static_cast<unsigned long long>(call.index_address), call.instances, static_cast<unsigned long long>(call.indirect),
+                         s.primitive, indices.c_str());
+        }
         // Colour targets the draw writes: a CB_TARGET_MASK nibble, a format and an address.
         Attachments at;
         std::vector<uint64_t>& drawing_to = draw_targets;  // (kept between draws)
@@ -4866,7 +5089,7 @@ struct Renderer::Impl {
             if (span.buffer != ring && shadow_span(dc.index_address, (index_bytes + 3) & ~uint64_t{3}, false, &shadowed)) {
                 span = shadowed;
             } else if (buffer_cache && dc.indirect == 0 && index_bytes <= kCachedBufferBytes && span.buffer != ring &&
-                !gpu_write_pending(dc.index_address, index_bytes)) {
+                !guest_write_pending(dc.index_address, index_bytes)) {
                 Span copy;
                 if (buffer_copy(dc.index_address, span, (index_bytes + 3) & ~uint64_t{3}, &copy)) span = copy;
             }

@@ -55,6 +55,8 @@ PS4_API uint64_t sceGnmGetTheTessellationFactorRingBufferBaseAddress();
 PS4_API uint32_t sceGnmDispatchInitDefaultHardwareState(uint32_t* cmd, uint32_t num_dwords);
 /// Resets the graphics register state (shader + context registers). As above.
 PS4_API uint32_t sceGnmDrawInitDefaultHardwareState350(uint32_t* cmd, uint32_t num_dwords);
+/// The SDK 2.00 name of DrawInitDefaultHardwareState350: the same packet.
+PS4_API uint32_t sceGnmDrawInitDefaultHardwareState200(uint32_t* cmd, uint32_t num_dwords);
 /// Resets the context registers. As above.
 PS4_API uint32_t sceGnmDrawInitToDefaultContextState400(uint32_t* cmd, uint32_t num_dwords);
 

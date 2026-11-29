@@ -43,13 +43,16 @@ vd::ConfigInfo title_config() {
 #if defined(_WIN32)
 constexpr int kW = 320, kH = 256, kFrames = 6;
 
-/// A moving gradient in NV12.
-std::vector<uint8_t> frame_pixels(int n) {
-    std::vector<uint8_t> f(static_cast<size_t>(kW * kH * 3 / 2));
-    for (int y = 0; y < kH; ++y) {
-        for (int x = 0; x < kW; ++x) f[static_cast<size_t>(y * kW + x)] = static_cast<uint8_t>((x + y + n * 8) & 0xFF);
+/// A moving gradient in NV12, of one colour (chroma `u`, `v`).
+std::vector<uint8_t> frame_pixels(int n, int w = kW, int h = kH, uint8_t u = 128, uint8_t v = 128) {
+    std::vector<uint8_t> f(static_cast<size_t>(w * h * 3 / 2));
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) f[static_cast<size_t>(y * w + x)] = static_cast<uint8_t>((x + y + n * 8) & 0xFF);
     }
-    std::memset(f.data() + kW * kH, 128, static_cast<size_t>(kW * kH / 2));
+    for (size_t i = static_cast<size_t>(w * h); i < f.size(); i += 2) {
+        f[i] = u;
+        f[i + 1] = v;
+    }
     return f;
 }
 
@@ -62,7 +65,7 @@ std::vector<int64_t> g_unit_times;
 
 /// Encodes kFrames synthetic frames with Windows' H.264 encoder: one Annex B unit per output,
 /// in decode order; their presentation times go to g_unit_times.
-std::vector<std::vector<uint8_t>> encode_stream() {
+std::vector<std::vector<uint8_t>> encode_stream(int kW = ::kW, int kH = ::kH, uint8_t u = 128, uint8_t v = 128) {
     g_unit_times.clear();
     ok(CoInitializeEx(nullptr, COINIT_MULTITHREADED) == RPC_E_CHANGED_MODE ? S_OK : S_OK, "CoInitializeEx");
     ok(MFStartup(MF_VERSION, MFSTARTUP_LITE), "MFStartup");
@@ -122,7 +125,7 @@ std::vector<std::vector<uint8_t>> encode_stream() {
         }
     };
     for (int i = 0; i < kFrames; ++i) {
-        const std::vector<uint8_t> px = frame_pixels(i);
+        const std::vector<uint8_t> px = frame_pixels(i, kW, kH, u, v);
         IMFSample* s = nullptr;
         IMFMediaBuffer* b = nullptr;
         MFCreateSample(&s);
@@ -207,7 +210,61 @@ TEST_CASE(media_foundation_backend_decodes_h264) {
 }
 #endif
 
+TEST_CASE(crop_nv12_keeps_only_the_picture) {
+    // A 6-byte-pitch surface of 6 rows (luma 0x10 + row, chroma 0x80 + row); the picture is
+    // 4 x 4 at (2, 0), as a decoder pads 4 rows to 6.
+    std::vector<uint8_t> s(6 * 6 * 3 / 2);
+    for (int r = 0; r < 6; ++r) std::memset(s.data() + r * 6, 0x10 + r, 6);
+    for (int r = 0; r < 3; ++r) std::memset(s.data() + 36 + r * 6, 0x80 + r, 6);
+    const std::vector<uint8_t> c = ps4::videodec::crop_nv12(s.data(), s.size(), 6, 6, 2, 0, 4, 4);  // crop_nv12
+    CHECK_EQ(c.size(), std::size_t{6 * 4 * 3 / 2});
+    CHECK_EQ(int{c[0 * 6 + 0]}, 0x10);
+    CHECK_EQ(int{c[3 * 6 + 3]}, 0x13);
+    CHECK_EQ(int{c[24 + 0]}, 0x80);  // chroma right after the 4 picture rows, not the 6 surface rows
+    CHECK_EQ(int{c[24 + 6 + 3]}, 0x81);
+    // 4 rows from row 2: luma rows 2-5, chroma rows 1-2.
+    const std::vector<uint8_t> d = ps4::videodec::crop_nv12(s.data(), s.size(), 6, 6, 0, 2, 6, 4);
+    CHECK_EQ(int{d[0]}, 0x12);
+    CHECK_EQ(int{d[24]}, 0x81);
+    CHECK_THROWS_WITH(ps4::videodec::crop_nv12(s.data(), s.size(), 6, 6, 0, 4, 6, 4), "not inside");
+    CHECK_THROWS_WITH(ps4::videodec::crop_nv12(s.data(), 10, 6, 6, 0, 0, 6, 4), "not inside");
+}
+
 #if defined(_WIN32)
+TEST_CASE(pictures_padded_to_macroblocks_come_out_cropped) {
+    // 200 rows decode as 208 (whole macroblocks): the title gets the 200 picture rows and the
+    // chroma of those right after them - no padding rows, which show as a green band.
+    constexpr int w = 320, h = 200;
+    const auto units = encode_stream(w, h, 90, 200);
+    auto backend = ps4::videodec::make_backend(1920, 1088);
+    std::vector<ps4::videodec::Frame> frames;
+    int64_t pts = 0;
+    for (const auto& u : units) backend->decode(u.data(), u.size(), pts++ * 333333LL, frames);
+    backend->flush(frames);
+    CHECK_EQ(static_cast<int>(frames.size()), kFrames);
+    for (size_t i = 0; i < frames.size(); ++i) {
+        const auto& f = frames[i];
+        CHECK_EQ(f.width, w);
+        CHECK_EQ(f.height, h);
+        CHECK_EQ(f.nv12.size(), static_cast<size_t>(f.pitch) * h * 3 / 2);
+        // The last picture row is picture (the gradient as encoded), and so is the last chroma
+        // row (the colour encoded, not the padding's zeros).
+        const std::vector<uint8_t> want = frame_pixels(static_cast<int>(i), w, h, 90, 200);
+        double luma_error = 0, chroma_error = 0;
+        for (int x = 8; x < w - 8; ++x) {  // (away from the gradient's wrap to 0)
+            const int expect = want[static_cast<size_t>((h - 1) * w + x)];
+            if (expect < 16 || expect > 240) continue;
+            luma_error += std::abs(int{f.nv12[static_cast<size_t>((h - 1) * f.pitch + x)]} - expect);
+        }
+        const size_t last_chroma = static_cast<size_t>(f.pitch) * h + static_cast<size_t>(h / 2 - 1) * f.pitch;
+        for (int x = 0; x < w; x += 2) {
+            chroma_error += std::abs(int{f.nv12[last_chroma + x]} - 90) + std::abs(int{f.nv12[last_chroma + x + 1]} - 200);
+        }
+        CHECK(luma_error / w < 10.0);
+        CHECK(chroma_error / w < 10.0);
+    }
+}
+
 TEST_CASE(decode_and_flush_through_the_title_api) {
     const auto units = encode_stream();
     const vd::ConfigInfo config = title_config();
