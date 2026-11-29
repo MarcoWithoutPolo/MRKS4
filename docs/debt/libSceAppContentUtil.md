@@ -11,7 +11,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceAppContentAddcontEnqueueDownload` `7gxh+5QubhY`
 - [ ] `sceAppContentAddcontMount` `VANhIWcqYak`
 - [ ] `sceAppContentAddcontUnmount` `3rHWaV-1KC4`
-- [ ] `sceAppContentAppParamGetInt` `99b82IKXpH4`
+- [ ] `sceAppContentAppParamGetInt` `99b82IKXpH4` — claimed: gow-libs-14c234
 - [ ] `sceAppContentDownloadDataFormat` `CN7EbEV7MFU`
 - [ ] `sceAppContentDownloadDataGetAvailableSpaceKb` `Gl6w5i0JokY`
 - [ ] `sceAppContentGetAddcontDownloadProgress` `5bvvbUSiFs4`
