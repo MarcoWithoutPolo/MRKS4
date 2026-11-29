@@ -5,40 +5,40 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 0/35 -->
+<!-- progress: 29/35 -->
 
-- [ ] `sceNpWebApiAbortHandle` `WKcm4PeyJww` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiAbortRequest` `JzhYTP2fG18` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiAddHttpRequestHeader` `joRjtRXTFoc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiCreateContext` `x1Y7yiYSk7c` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiCreateContextA` `zk6c65xoyO0` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiCreateExtdPushEventFilter` `M2BUB+DNEGE` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiCreateHandle` `79M-JqvvGo0` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpWebApiAbortHandle` `WKcm4PeyJww`
+- [x] `sceNpWebApiAbortRequest` `JzhYTP2fG18`
+- [x] `sceNpWebApiAddHttpRequestHeader` `joRjtRXTFoc`
+- [x] `sceNpWebApiCreateContext` `x1Y7yiYSk7c`
+- [x] `sceNpWebApiCreateContextA` `zk6c65xoyO0`
+- [x] `sceNpWebApiCreateExtdPushEventFilter` `M2BUB+DNEGE`
+- [x] `sceNpWebApiCreateHandle` `79M-JqvvGo0`
 - [ ] `sceNpWebApiCreatePushEventFilter` `y5Ta5JCzQHY`
-- [ ] `sceNpWebApiCreateRequest` `rdgs5Z1MyFw` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpWebApiCreateRequest` `rdgs5Z1MyFw`
 - [ ] `sceNpWebApiCreateServicePushEventFilter` `sIFx734+xys`
-- [ ] `sceNpWebApiDeleteContext` `XUjdsSTTZ3U` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiDeleteExtdPushEventFilter` `pfaJtb7SQ80` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiDeleteHandle` `5Mn7TYwpl30` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpWebApiDeleteContext` `XUjdsSTTZ3U`
+- [x] `sceNpWebApiDeleteExtdPushEventFilter` `pfaJtb7SQ80`
+- [x] `sceNpWebApiDeleteHandle` `5Mn7TYwpl30`
 - [ ] `sceNpWebApiDeletePushEventFilter` `zE+R6Rcx3W0`
-- [ ] `sceNpWebApiDeleteRequest` `noQgleu+KLE` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpWebApiDeleteRequest` `noQgleu+KLE`
 - [ ] `sceNpWebApiDeleteServicePushEventFilter` `PfQ+f6ws764`
 - [ ] `sceNpWebApiGetErrorCode` `2qSZ0DgwTsc`
-- [ ] `sceNpWebApiGetHttpResponseHeaderValue` `VwJ5L0Higg0` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiGetHttpResponseHeaderValueLength` `743ZzEBzlV8` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiGetHttpStatusCode` `k210oKgP80Y` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiGetMemoryPoolStats` `3OnubUs02UM` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiInitialize` `G3AnLNdRBjE` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiReadData` `CQtPRSF6Ds8` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiRegisterExtdPushEventCallbackA` `jhXKGQJ4egI` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiRegisterNotificationCallback` `HVgWmGIOKdk` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiRegisterPushEventCallback` `PfSTDCgNMgc` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiRegisterServicePushEventCallback` `kJQJE0uKm5w` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiSendRequest` `kVbL4hL3K7w` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiSendRequest2` `KjNeZ-29ysQ` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiTerminate` `asz3TtIqGF8` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiUnregisterExtdPushEventCallback` `PqCY25FMzPs` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiUnregisterNotificationCallback` `wjYEvo4xbcA` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiUnregisterPushEventCallback` `qK4o2656W4w` — claimed: nice-varahamihira-9cb891
-- [ ] `sceNpWebApiUnregisterServicePushEventCallback` `2edrkr0c-wg` — claimed: nice-varahamihira-9cb891
+- [x] `sceNpWebApiGetHttpResponseHeaderValue` `VwJ5L0Higg0`
+- [x] `sceNpWebApiGetHttpResponseHeaderValueLength` `743ZzEBzlV8`
+- [x] `sceNpWebApiGetHttpStatusCode` `k210oKgP80Y`
+- [x] `sceNpWebApiGetMemoryPoolStats` `3OnubUs02UM`
+- [x] `sceNpWebApiInitialize` `G3AnLNdRBjE`
+- [x] `sceNpWebApiReadData` `CQtPRSF6Ds8`
+- [x] `sceNpWebApiRegisterExtdPushEventCallbackA` `jhXKGQJ4egI`
+- [x] `sceNpWebApiRegisterNotificationCallback` `HVgWmGIOKdk`
+- [x] `sceNpWebApiRegisterPushEventCallback` `PfSTDCgNMgc`
+- [x] `sceNpWebApiRegisterServicePushEventCallback` `kJQJE0uKm5w`
+- [x] `sceNpWebApiSendRequest` `kVbL4hL3K7w`
+- [x] `sceNpWebApiSendRequest2` `KjNeZ-29ysQ`
+- [x] `sceNpWebApiTerminate` `asz3TtIqGF8`
+- [x] `sceNpWebApiUnregisterExtdPushEventCallback` `PqCY25FMzPs`
+- [x] `sceNpWebApiUnregisterNotificationCallback` `wjYEvo4xbcA`
+- [x] `sceNpWebApiUnregisterPushEventCallback` `qK4o2656W4w`
+- [x] `sceNpWebApiUnregisterServicePushEventCallback` `2edrkr0c-wg`
 - [ ] `sceNpWebApiUtilityParseNpId` `or0e885BlXo`
