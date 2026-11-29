@@ -344,6 +344,8 @@ PS4_API int32_t* errno_location();
 /// write to the host's stdout / stderr.
 PS4_API int64_t posix_read(int32_t fd, void* buf, uint64_t n);
 PS4_API int64_t posix_write(int32_t fd, const void* buf, uint64_t n);
+/// stat: as sceKernelStat, but -1 + errno on failure.
+PS4_API int32_t posix_stat(const char* path, KernelStat* st);
 
 // ---- Time (src/time.cpp) ----
 // FreeBSD clock IDs.

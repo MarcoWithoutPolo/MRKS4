@@ -1677,11 +1677,18 @@ TEST_CASE(_write_and__read_set_errno_and_reach_the_std_streams) {
     CHECK_EQ(kernel::posix_write(fd, "x", 1), int64_t{-1});  // opened read-only
     CHECK(*kernel::errno_location() != 0);
     CHECK_EQ(kernel::sceKernelClose(fd), PS4_OK);
+    // stat: the POSIX form of sceKernelStat.
+    kernel::KernelStat st{};
+    CHECK_EQ(kernel::posix_stat("/app0/a.txt", &st), 0);  // stat
+    CHECK_EQ(st.st_size, int64_t{10});                    // "hello, ps4"
+    *kernel::errno_location() = 0;
+    CHECK_EQ(kernel::posix_stat("/app0/missing.txt", &st), -1);
+    CHECK_EQ(*kernel::errno_location(), 2);  // ENOENT
     CHECK_THROWS_WITH(kernel::sceKernelRead(0, buf, 1), "standard input");
     int32_t other_thread_errno = -1;
     std::thread([&] { other_thread_errno = *kernel::errno_location(); }).join();
     CHECK_EQ(other_thread_errno, 0);  // errno is per thread
-    for (const char* n : {"__error", "_read", "_write"}) {
+    for (const char* n : {"__error", "_read", "_write", "stat"}) {
         const ps4::NidEntry* e = find_entry(n);
         CHECK(e != nullptr && e->implemented);
     }

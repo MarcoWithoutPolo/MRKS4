@@ -512,6 +512,9 @@ int32_t sceKernelTruncate(const char* path, int64_t length) {
 
 int64_t posix_read(int32_t fd, void* buf, uint64_t n) { return posix_result(sceKernelRead(fd, buf, n)); }
 int64_t posix_write(int32_t fd, const void* buf, uint64_t n) { return posix_result(sceKernelWrite(fd, buf, n)); }
+int32_t posix_stat(const char* path, KernelStat* st) {
+    return static_cast<int32_t>(posix_result(sceKernelStat(path, st)));
+}
 
 }  // namespace ps4::libkernel
 
@@ -532,6 +535,11 @@ PS4_API int64_t PS4_SYSV_ABI ps4__write(int32_t fd, const void* buf, uint64_t n)
     return ps4::guest_call<&k::posix_write>("_write", fd, buf, n);
 }
 PS4_REGISTER_NID("FxVZqBAA7ks", "_write", ps4__write);
+
+PS4_API int32_t PS4_SYSV_ABI ps4_stat(const char* path, k::KernelStat* st) {
+    return ps4::guest_call<&k::posix_stat>("stat", path, st);
+}
+PS4_REGISTER_NID("E6ao34wPw+U", "stat", ps4_stat);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelOpen(const char* path, int32_t flags, uint16_t mode) {
     return ps4::guest_call<&k::sceKernelOpen>("sceKernelOpen", path, flags, mode);

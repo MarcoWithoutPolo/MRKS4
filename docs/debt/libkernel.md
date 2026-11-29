@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 190/464 -->
+<!-- progress: 191/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -463,7 +463,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sigreturn` `mo0bFmWppIw`
 - [ ] `sleep` `0wu33hunNdE`
 - [ ] `socket` `TU-d9PfIHPM`
-- [ ] `stat` `E6ao34wPw+U` — claimed: gow-libs-14c234
+- [x] `stat` `E6ao34wPw+U`
 - [ ] `swapcontext` `EXH1U-UBywI`
 - [ ] `sync` `Y2OqwJQ3lr8`
 - [ ] `truncate` `ayrtszI7GBg`

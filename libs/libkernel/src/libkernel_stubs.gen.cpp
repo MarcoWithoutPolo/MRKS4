@@ -805,9 +805,6 @@ PS4_REGISTER_STUB("0wu33hunNdE", "sleep", ps4_sleep);
 namespace { int64_t impl_ps4_socket() { PS4_UNIMPLEMENTED("libkernel", "socket", "TU-d9PfIHPM"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_socket() { return ::ps4::guest_call<&impl_ps4_socket>("socket"); }
 PS4_REGISTER_STUB("TU-d9PfIHPM", "socket", ps4_socket);
-namespace { int64_t impl_ps4_stat() { PS4_UNIMPLEMENTED("libkernel", "stat", "E6ao34wPw+U"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_stat() { return ::ps4::guest_call<&impl_ps4_stat>("stat"); }
-PS4_REGISTER_STUB("E6ao34wPw+U", "stat", ps4_stat);
 namespace { int64_t impl_ps4_swapcontext() { PS4_UNIMPLEMENTED("libkernel", "swapcontext", "EXH1U-UBywI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_swapcontext() { return ::ps4::guest_call<&impl_ps4_swapcontext>("swapcontext"); }
 PS4_REGISTER_STUB("EXH1U-UBywI", "swapcontext", ps4_swapcontext);
