@@ -117,6 +117,18 @@ TEST_CASE(sceAppContentAppParamGetInt_sku_flag_and_user_params) {
     CHECK_EQ(ac::sceAppContentAppParamGetInt(0, nullptr), ac::kErrorParameter);
     const ps4::NidEntry* e = find_entry("sceAppContentAppParamGetInt");
     CHECK(e != nullptr && e->implemented);
+
+    // No add-on content: zero hits, the list untouched.
+    unsigned char list[64];
+    for (auto& b : list) b = 0x5A;
+    uint32_t hits = 99;
+    CHECK_EQ(ac::sceAppContentGetAddcontInfoList(0, list, 4, &hits), PS4_OK);  // sceAppContentGetAddcontInfoList
+    CHECK_EQ(hits, 0u);
+    for (unsigned char b : list) CHECK_EQ(b, 0x5A);
+    CHECK_EQ(ac::sceAppContentGetAddcontInfoList(0, nullptr, 0, &hits), PS4_OK);
+    CHECK_EQ(ac::sceAppContentGetAddcontInfoList(0, list, 4, nullptr), ac::kErrorParameter);
+    const ps4::NidEntry* d = find_entry("sceAppContentGetAddcontInfoList");
+    CHECK(d != nullptr && d->implemented);
     ps4::libkernel::unmount_all();
     fs::remove_all(app0);
 }

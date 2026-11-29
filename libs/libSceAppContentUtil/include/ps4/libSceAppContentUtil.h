@@ -57,6 +57,13 @@ inline constexpr const char* kParamSfoPath = "/app0/sce_sys/param.sfo";
 /// kErrorNotInitialized. A missing or broken param.sfo throws.
 PS4_API int32_t sceAppContentAppParamGetInt(int32_t param_id, int32_t* value);
 
+/// The add-on content (DLC) installed for `service_label`: none, since a relinked title runs
+/// from its base dump. *hit_num = 0 and `list` is not touched (its record layout does not
+/// matter here). kErrorParameter for a NULL hit_num; before sceAppContentInitialize:
+/// kErrorNotInitialized.
+PS4_API int32_t sceAppContentGetAddcontInfoList(uint32_t service_label, void* list, uint32_t list_num,
+                                                uint32_t* hit_num);
+
 /// param.sfo (the public PSF format): integer (format 0x0404) and string (0x0204) entries by
 /// key. Every offset is bounds-checked (the file comes from the dump); bad files throw.
 inline constexpr uint16_t kSfoBytes = 0x0004, kSfoString = 0x0204, kSfoInteger = 0x0404;

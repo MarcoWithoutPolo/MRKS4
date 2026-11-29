@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 2/17 -->
+<!-- progress: 3/17 -->
 
 - [ ] `_Z5dummyv` `AS45QoYHjc4`
 - [ ] `sceAppContentAddcontEnqueueDownload` `7gxh+5QubhY`
@@ -16,7 +16,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceAppContentDownloadDataGetAvailableSpaceKb` `Gl6w5i0JokY`
 - [ ] `sceAppContentGetAddcontDownloadProgress` `5bvvbUSiFs4`
 - [ ] `sceAppContentGetAddcontInfo` `m47juOmH0VE`
-- [ ] `sceAppContentGetAddcontInfoList` `xnd8BJzAxmk` — claimed: gow-libs-14c234
+- [x] `sceAppContentGetAddcontInfoList` `xnd8BJzAxmk`
 - [ ] `sceAppContentGetEntitlementKey` `XTWR0UXvcgs`
 - [x] `sceAppContentInitialize` `R9lA82OraNs`
 - [ ] `sceAppContentTemporaryDataFormat` `a5N7lAG0y2Q`

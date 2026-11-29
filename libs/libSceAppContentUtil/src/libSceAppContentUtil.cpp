@@ -30,6 +30,14 @@ int32_t sceAppContentInitialize(const InitParam* init, BootParam* boot) {
 
 bool initialized() { return g_initialized.load(); }
 
+int32_t sceAppContentGetAddcontInfoList(uint32_t /*service_label*/, void* /*list*/, uint32_t /*list_num*/,
+                                        uint32_t* hit_num) {
+    if (!g_initialized.load()) return kErrorNotInitialized;
+    if (hit_num == nullptr) return kErrorParameter;
+    *hit_num = 0;  // no add-on content is installed
+    return PS4_OK;
+}
+
 int32_t sceAppContentAppParamGetInt(int32_t param_id, int32_t* value) {
     if (!g_initialized.load()) return kErrorNotInitialized;
     if (value == nullptr) return kErrorParameter;
@@ -62,6 +70,13 @@ PS4_API int32_t PS4_SYSV_ABI sceAppContentAppParamGetInt(int32_t param_id, int32
                                                                                     param_id, value);
 }
 PS4_REGISTER_NID("99b82IKXpH4", "sceAppContentAppParamGetInt", sceAppContentAppParamGetInt);
+
+PS4_API int32_t PS4_SYSV_ABI sceAppContentGetAddcontInfoList(uint32_t service_label, void* list, uint32_t list_num,
+                                                             uint32_t* hit_num) {
+    return ps4::guest_call<&ps4::libSceAppContentUtil::sceAppContentGetAddcontInfoList>(
+        "sceAppContentGetAddcontInfoList", service_label, list, list_num, hit_num);
+}
+PS4_REGISTER_NID("xnd8BJzAxmk", "sceAppContentGetAddcontInfoList", sceAppContentGetAddcontInfoList);
 
 }  // extern "C"
 
