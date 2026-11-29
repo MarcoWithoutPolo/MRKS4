@@ -121,9 +121,6 @@ PS4_REGISTER_STUB("aj3L-iaFmyk", "sceGnmInsertSetColorMarker", sceGnmInsertSetCo
 namespace { int64_t impl_sceGnmInsertThreadTraceMarker() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmInsertThreadTraceMarker", "URDgJcXhQOs"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmInsertThreadTraceMarker() { return ::ps4::guest_call<&impl_sceGnmInsertThreadTraceMarker>("sceGnmInsertThreadTraceMarker"); }
 PS4_REGISTER_STUB("URDgJcXhQOs", "sceGnmInsertThreadTraceMarker", sceGnmInsertThreadTraceMarker);
-namespace { int64_t impl_sceGnmIsUserPaEnabled() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmIsUserPaEnabled", "jg33rEKLfVs"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmIsUserPaEnabled() { return ::ps4::guest_call<&impl_sceGnmIsUserPaEnabled>("sceGnmIsUserPaEnabled"); }
-PS4_REGISTER_STUB("jg33rEKLfVs", "sceGnmIsUserPaEnabled", sceGnmIsUserPaEnabled);
 namespace { int64_t impl_sceGnmLogicalCuIndexToPhysicalCuIndex() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmLogicalCuIndexToPhysicalCuIndex", "26PM5Mzl8zc"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmLogicalCuIndexToPhysicalCuIndex() { return ::ps4::guest_call<&impl_sceGnmLogicalCuIndexToPhysicalCuIndex>("sceGnmLogicalCuIndexToPhysicalCuIndex"); }
 PS4_REGISTER_STUB("26PM5Mzl8zc", "sceGnmLogicalCuIndexToPhysicalCuIndex", sceGnmLogicalCuIndexToPhysicalCuIndex);

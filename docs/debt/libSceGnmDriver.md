@@ -5,11 +5,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 27/96 -->
+<!-- progress: 29/97 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
 - [ ] `sceGnmBeginWorkload` `ihxrbsoSKWc`
+- [x] `sceGnmComputeWaitOnAddress` `ffrNQOshows`
 - [ ] `sceGnmCreateWorkloadStream` `5udAm+6boVg`
 - [ ] `sceGnmDebugHardwareStatus` `qpGITzPE+Zc`
 - [ ] `sceGnmDeleteEqEvent` `PVT+fuoS9gU`
@@ -60,7 +61,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceGnmInsertSetMarker` `jiItzS6+22g`
 - [ ] `sceGnmInsertThreadTraceMarker` `URDgJcXhQOs`
 - [x] `sceGnmInsertWaitFlipDone` `1qXLHIpROPE`
-- [ ] `sceGnmIsUserPaEnabled` `jg33rEKLfVs`
+- [x] `sceGnmIsUserPaEnabled` `jg33rEKLfVs` — noop: answers 0 (off); user performance analysis is never enabled, as on a retail console
 - [ ] `sceGnmLogicalCuIndexToPhysicalCuIndex` `26PM5Mzl8zc`
 - [ ] `sceGnmLogicalCuMaskToPhysicalCuMask` `RU74kek-N0c`
 - [x] `sceGnmMapComputeQueue` `29oKvKXzEZo`

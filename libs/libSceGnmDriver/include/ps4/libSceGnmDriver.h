@@ -31,6 +31,8 @@ PS4_API uint64_t submit_done_calls();
 /// every packet itself and fails loudly on any it cannot), so it answers success; counted.
 PS4_API int32_t sceGnmValidateCommandBuffers();
 PS4_API uint64_t validate_calls();
+/// Whether the system's user performance-analysis mode is on: 0, never (as on a retail console).
+PS4_API int32_t sceGnmIsUserPaEnabled();
 /// Distinct shader programs the GPU has seen bound to draws and dispatches, and how often a
 /// bound address held another program than the last time (a title loads programs where others
 /// were; each is recognized by its words, never by its address alone).
@@ -107,6 +109,11 @@ PS4_API int32_t sceGnmSetCsShaderWithModifier(uint32_t* cmd, uint32_t num_dwords
                                               uint32_t modifier);
 /// The same without a modifier (SetCsShaderWithModifier with 0).
 PS4_API int32_t sceGnmSetCsShader(uint32_t* cmd, uint32_t num_dwords, const CsStageRegisters* regs);
+/// A compute queue's wait until (*address & mask) compare reference holds (compare 0-6:
+/// always, <, <=, ==, !=, >=, >): one WAIT_REG_MEM, padded to `num_dwords`. Throws for an
+/// address that is null, unaligned or beyond 48 bits, and for compare functions above 6.
+PS4_API int32_t sceGnmComputeWaitOnAddress(uint32_t* cmd, uint32_t num_dwords, uint64_t address, uint32_t mask, uint32_t compare,
+                                           uint32_t reference);
 /// Debug markers: one NOP over the `num_dwords` reserved, body a zero dword then the label's
 /// bytes (cut short if they do not fit); no effect on rendering. Throw below 2 dwords.
 PS4_API int32_t sceGnmInsertPushMarker(uint32_t* cmd, uint32_t num_dwords, const char* label);
