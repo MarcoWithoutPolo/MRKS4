@@ -132,6 +132,24 @@ static_assert(sizeof(Delete) == 64);
 /// do not know throw: a save mounted twice, and the DESTRUCT_OFF / COPY_ICON modes (not
 /// modelled yet).
 PS4_API int32_t sceSaveDataMount2(const Mount2* mount, MountResult* result);
+
+/// SceSaveDataMount, the older record (80 bytes; layout read from Bloodborne's call, which
+/// copies a 10-byte title id, a 32-byte directory name and a 65-byte fingerprint into it).
+struct Mount {
+    int32_t user_id;
+    uint32_t padding0;
+    const char* title_id;     ///< NULL or the running title's own TITLE_ID
+    const DirName* dir_name;
+    const char* fingerprint;  ///< the title's save-data passcode: not checked (saves are plain host files)
+    uint64_t blocks;
+    uint32_t mount_mode;
+    uint8_t reserved[32];
+    uint32_t padding1;
+};
+static_assert(sizeof(Mount) == 80);
+/// The older form: sceSaveDataMount2 with the same user, directory, blocks and mode. Another
+/// title's saves (a title id other than param.sfo's TITLE_ID) throw: not modelled yet.
+PS4_API int32_t sceSaveDataMount(const Mount* mount, MountResult* result);
 /// Unmounts a mount point returned by sceSaveDataMount2; unknown mount points throw.
 PS4_API int32_t sceSaveDataUmount(const MountPoint* mount_point);
 /// Deletes a save directory of this title. kErrorNotFound for a missing save; a mounted one

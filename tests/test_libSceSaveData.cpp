@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
+#include "ps4/libSceAppContentUtil.h"
 #include "ps4/libSceSaveData.h"
 #include "ps4/libkernel.h"
 #include "test_framework.hpp"
@@ -30,7 +32,7 @@ TEST_CASE(sceSaveDataInitialize3_and_sceSaveDataTerminate) {
     const ps4::NidEntry* table = ps4_libSceSaveData_nid_table(&count);
     int implemented = 0;
     for (std::size_t i = 0; i < count; ++i) implemented += table[i].implemented ? 1 : 0;
-    CHECK_EQ(implemented, 9);  // Initialize, Initialize3, Terminate, DirNameSearch, Mount2, Umount, Delete, SaveIcon, SetParam
+    CHECK_EQ(implemented, 10);  // Initialize, Initialize3, Terminate, Mount, DirNameSearch, Mount2, Umount, Delete, SaveIcon, SetParam
 }
 
 TEST_CASE(sceSaveDataDirNameSearch_lists_save_directories) {
@@ -228,6 +230,79 @@ TEST_CASE(sceSaveDataMount2_refuses_a_17th_mount_with_MOUNT_FULL) {
     for (int i = 0; i < sd::kMaxMounts; ++i) CHECK_EQ(sd::sceSaveDataUmount(&results[i].mount_point), PS4_OK);
     CHECK_EQ(sd::sceSaveDataTerminate(), PS4_OK);
     sd::set_save_root({});
+    fs::remove_all(root);
+}
+
+namespace {
+/// A minimal param.sfo with TITLE_ID = `title` (the public PSF layout).
+std::vector<uint8_t> title_sfo(const std::string& title) {
+    namespace ac = ps4::libSceAppContentUtil;
+    const std::string key = std::string("TITLE_ID") + '\0';
+    std::vector<uint8_t> d(20 + 16, 0);
+    const uint32_t key_table = static_cast<uint32_t>(d.size());
+    d.insert(d.end(), key.begin(), key.end());
+    while (d.size() % 4) d.push_back(0);
+    const uint32_t data_table = static_cast<uint32_t>(d.size());
+    d.insert(d.end(), title.begin(), title.end());
+    d.insert(d.end(), {0, 0, 0});  // NUL + padding to 12
+    auto put32 = [&](size_t at, uint32_t v) { for (int i = 0; i < 4; ++i) d[at + i] = static_cast<uint8_t>(v >> (8 * i)); };
+    std::memcpy(d.data(), "\0PSF", 4);
+    put32(4, 0x101);
+    put32(8, key_table);
+    put32(12, data_table);
+    put32(16, 1);
+    d[22] = static_cast<uint8_t>(ac::kSfoString);
+    d[23] = static_cast<uint8_t>(ac::kSfoString >> 8);
+    put32(24, 10);
+    put32(28, 12);
+    return d;
+}
+}  // namespace
+
+TEST_CASE(sceSaveDataMount_is_the_older_form_of_Mount2) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "ps4rl_savedata_old_mount";
+    fs::remove_all(root);
+    fs::create_directories(root / "app0" / "sce_sys");
+    {
+        const auto d = title_sfo("CUSA00000");
+        std::ofstream(root / "app0" / "sce_sys" / "param.sfo", std::ios::binary)
+            .write(reinterpret_cast<const char*>(d.data()), static_cast<std::streamsize>(d.size()));
+    }
+    ps4::libkernel::mount("/app0", root / "app0", true);
+    sd::set_save_root(root / "saves");
+    CHECK_EQ(sd::sceSaveDataInitialize(nullptr), PS4_OK);
+
+    // Bloodborne: its own title id, a fingerprint, read-only first; NOT_FOUND -> retry with CREATE.
+    sd::DirName name{};
+    std::strcpy(name.data, "SYSTEMDATA");
+    char fingerprint[65] = {};
+    std::memset(fingerprint, '0', 64);
+    sd::Mount m{};
+    m.user_id = 1;
+    m.title_id = "CUSA00000";
+    m.dir_name = &name;
+    m.fingerprint = fingerprint;
+    m.blocks = 96;
+    m.mount_mode = sd::kMountModeReadOnly;
+    sd::MountResult res{};
+    CHECK_EQ(sd::sceSaveDataMount(&m, &res), sd::kErrorNotFound);  // sceSaveDataMount
+    m.mount_mode = sd::kMountModeReadWrite | sd::kMountModeCreate;
+    CHECK_EQ(sd::sceSaveDataMount(&m, &res), PS4_OK);
+    CHECK_EQ(std::string(res.mount_point.data), std::string("/savedata0"));
+    CHECK(fs::is_directory(root / "saves" / "1" / "SYSTEMDATA"));
+    CHECK_EQ(sd::sceSaveDataUmount(&res.mount_point), PS4_OK);
+    m.title_id = nullptr;  // NULL: this title
+    m.mount_mode = sd::kMountModeReadOnly;
+    CHECK_EQ(sd::sceSaveDataMount(&m, &res), PS4_OK);
+    CHECK_EQ(sd::sceSaveDataUmount(&res.mount_point), PS4_OK);
+    m.title_id = "CUSA99999";
+    CHECK_THROWS_WITH(sd::sceSaveDataMount(&m, &res), "not modelled");
+    CHECK_THROWS_WITH(sd::sceSaveDataMount(nullptr, &res), "null argument");
+
+    CHECK_EQ(sd::sceSaveDataTerminate(), PS4_OK);
+    sd::set_save_root({});
+    ps4::libkernel::unmount_all();
     fs::remove_all(root);
 }
 
