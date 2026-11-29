@@ -50,6 +50,8 @@ int32_t sceSysmoduleUnloadModule(uint32_t id) {
     return PS4_OK;
 }
 
+int32_t sceSysmoduleIsLoaded(uint32_t id) { return load_count(id) > 0 ? PS4_OK : kErrorUnloaded; }
+
 uint32_t load_count(uint32_t id) {
     Loaded& l = loaded();
     const std::lock_guard<std::mutex> guard(l.lock);
@@ -71,6 +73,11 @@ PS4_API int32_t PS4_SYSV_ABI sceSysmoduleUnloadModule(uint32_t id) {
     return ps4::guest_call<&ps4::libSceSysmodule::sceSysmoduleUnloadModule>("sceSysmoduleUnloadModule", id);
 }
 PS4_REGISTER_NID("eR2bZFAAU0Q", "sceSysmoduleUnloadModule", sceSysmoduleUnloadModule);
+
+PS4_API int32_t PS4_SYSV_ABI sceSysmoduleIsLoaded(uint32_t id) {
+    return ps4::guest_call<&ps4::libSceSysmodule::sceSysmoduleIsLoaded>("sceSysmoduleIsLoaded", id);
+}
+PS4_REGISTER_NID("fMP5NHUOaMk", "sceSysmoduleIsLoaded", sceSysmoduleIsLoaded);
 
 }  // extern "C"
 

@@ -15,11 +15,16 @@
 // ---- Native C++ API (host ABI). Unimplemented functions throw UNIMPLEMENTED. ----
 namespace ps4::libSceSysmodule {
 
+/// SCE_SYSMODULE_ERROR_UNLOADED (psdevwiki's error-code table).
+inline constexpr int32_t kErrorUnloaded = static_cast<int32_t>(0x805A1001u);
+
 /// Takes a reference on system module `id`. Returns PS4_OK.
 PS4_API int32_t sceSysmoduleLoadModule(uint32_t id);
 /// Drops a reference taken by sceSysmoduleLoadModule. Returns PS4_OK; throws if the title
 /// unloads a module it never loaded (the PS4 error code for that is not documented here).
 PS4_API int32_t sceSysmoduleUnloadModule(uint32_t id);
+/// PS4_OK while the title holds a reference on `id`, otherwise kErrorUnloaded.
+PS4_API int32_t sceSysmoduleIsLoaded(uint32_t id);
 /// References currently held on `id` (diagnostics and tests).
 PS4_API uint32_t load_count(uint32_t id);
 
@@ -30,6 +35,7 @@ extern "C" {
 
 PS4_API int32_t PS4_SYSV_ABI sceSysmoduleLoadModule(uint32_t id);
 PS4_API int32_t PS4_SYSV_ABI sceSysmoduleUnloadModule(uint32_t id);
+PS4_API int32_t PS4_SYSV_ABI sceSysmoduleIsLoaded(uint32_t id);
 
 }  // extern "C"
 

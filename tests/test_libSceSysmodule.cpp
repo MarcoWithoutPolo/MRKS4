@@ -23,17 +23,20 @@ const ps4::NidEntry* find_entry(const char* name) {
 TEST_CASE(sceSysmoduleLoadModule_and_sceSysmoduleUnloadModule_count_references) {
     constexpr uint32_t kId = 0x00A4;
     CHECK_EQ(sm::load_count(kId), 0u);
+    CHECK_EQ(sm::sceSysmoduleIsLoaded(kId), sm::kErrorUnloaded);  // sceSysmoduleIsLoaded
     CHECK_EQ(sm::sceSysmoduleLoadModule(kId), PS4_OK);
+    CHECK_EQ(sm::sceSysmoduleIsLoaded(kId), PS4_OK);
     CHECK_EQ(sm::sceSysmoduleLoadModule(kId), PS4_OK);  // loading twice is fine
     CHECK_EQ(sm::load_count(kId), 2u);
     CHECK_EQ(sm::sceSysmoduleUnloadModule(kId), PS4_OK);
     CHECK_EQ(sm::load_count(kId), 1u);
     CHECK_EQ(sm::sceSysmoduleUnloadModule(kId), PS4_OK);
     CHECK_EQ(sm::load_count(kId), 0u);
+    CHECK_EQ(sm::sceSysmoduleIsLoaded(kId), sm::kErrorUnloaded);
     // Unloading what was never loaded is a title bug we cannot answer faithfully: loud.
     CHECK_THROWS_WITH(sm::sceSysmoduleUnloadModule(kId), "system module 0x00a4 was never loaded");
 
-    for (const char* n : {"sceSysmoduleLoadModule", "sceSysmoduleUnloadModule"}) {
+    for (const char* n : {"sceSysmoduleLoadModule", "sceSysmoduleUnloadModule", "sceSysmoduleIsLoaded"}) {
         const ps4::NidEntry* e = find_entry(n);
         CHECK(e != nullptr && e->implemented);
     }
