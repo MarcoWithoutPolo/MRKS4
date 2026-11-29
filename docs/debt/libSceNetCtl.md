@@ -11,7 +11,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNetCtlCheckCallbackForNpToolkit` `u5oqtlIP+Fw`
 - [ ] `sceNetCtlGetIfStat` `teuK4QnJTGg`
 - [x] `sceNetCtlGetInfo` `obuxdTiwkF8`
-- [ ] `sceNetCtlGetNatInfo` `JO4yuTuMoKI`
+- [ ] `sceNetCtlGetNatInfo` `JO4yuTuMoKI` — claimed: gow-libs-14c234
 - [ ] `sceNetCtlGetResult` `0cBgduPRR+M`
 - [x] `sceNetCtlGetState` `uBPlr0lbuiI`
 - [x] `sceNetCtlInit` `gky0+oaNM4k`
