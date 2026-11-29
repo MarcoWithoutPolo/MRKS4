@@ -663,6 +663,12 @@ TEST_CASE(raster_state_decodes_culling_and_polygon_offset) {
     CHECK(!raster_state(0, 0x100u | 0xE9u, values, true).bias);
 }
 
+TEST_CASE(sceGnmValidateCommandBuffers_answers_success) {
+    const uint64_t before = gd::validate_calls();
+    CHECK_EQ(gd::sceGnmValidateCommandBuffers(), PS4_OK);  // sceGnmValidateCommandBuffers
+    CHECK_EQ(gd::validate_calls(), before + 1);
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone

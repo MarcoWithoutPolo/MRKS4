@@ -211,9 +211,6 @@ PS4_REGISTER_STUB("nLM2i2+65hA", "sceGnmUpdateGsShader", sceGnmUpdateGsShader);
 namespace { int64_t impl_sceGnmUpdateHsShader() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmUpdateHsShader", "GNlx+y7xPdE"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmUpdateHsShader() { return ::ps4::guest_call<&impl_sceGnmUpdateHsShader>("sceGnmUpdateHsShader"); }
 PS4_REGISTER_STUB("GNlx+y7xPdE", "sceGnmUpdateHsShader", sceGnmUpdateHsShader);
-namespace { int64_t impl_sceGnmValidateCommandBuffers() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceGnmValidateCommandBuffers", "iCO804ZgzdA"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceGnmValidateCommandBuffers() { return ::ps4::guest_call<&impl_sceGnmValidateCommandBuffers>("sceGnmValidateCommandBuffers"); }
-PS4_REGISTER_STUB("iCO804ZgzdA", "sceGnmValidateCommandBuffers", sceGnmValidateCommandBuffers);
 namespace { int64_t impl_sceRazorCaptureCommandBuffersOnlyImmediate() { PS4_UNIMPLEMENTED("libSceGnmDriver", "sceRazorCaptureCommandBuffersOnlyImmediate", "xeTLfxVIQO4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceRazorCaptureCommandBuffersOnlyImmediate() { return ::ps4::guest_call<&impl_sceRazorCaptureCommandBuffersOnlyImmediate>("sceRazorCaptureCommandBuffersOnlyImmediate"); }
 PS4_REGISTER_STUB("xeTLfxVIQO4", "sceRazorCaptureCommandBuffersOnlyImmediate", sceRazorCaptureCommandBuffersOnlyImmediate);
