@@ -7,36 +7,6 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_sceAudio3dAudioOutClose() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dAudioOutClose", "pZlOm1aF3aA"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dAudioOutClose() { return ::ps4::guest_call<&impl_sceAudio3dAudioOutClose>("sceAudio3dAudioOutClose"); }
-PS4_REGISTER_STUB("pZlOm1aF3aA", "sceAudio3dAudioOutClose", sceAudio3dAudioOutClose);
-namespace { int64_t impl_sceAudio3dAudioOutOpen() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dAudioOutOpen", "ucEsi62soTo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dAudioOutOpen() { return ::ps4::guest_call<&impl_sceAudio3dAudioOutOpen>("sceAudio3dAudioOutOpen"); }
-PS4_REGISTER_STUB("ucEsi62soTo", "sceAudio3dAudioOutOpen", sceAudio3dAudioOutOpen);
-namespace { int64_t impl_sceAudio3dAudioOutOutput() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dAudioOutOutput", "7NYEzJ9SJbM"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dAudioOutOutput() { return ::ps4::guest_call<&impl_sceAudio3dAudioOutOutput>("sceAudio3dAudioOutOutput"); }
-PS4_REGISTER_STUB("7NYEzJ9SJbM", "sceAudio3dAudioOutOutput", sceAudio3dAudioOutOutput);
-namespace { int64_t impl_sceAudio3dBedWrite() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dBedWrite", "9tEwE0GV0qo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dBedWrite() { return ::ps4::guest_call<&impl_sceAudio3dBedWrite>("sceAudio3dBedWrite"); }
-PS4_REGISTER_STUB("9tEwE0GV0qo", "sceAudio3dBedWrite", sceAudio3dBedWrite);
-namespace { int64_t impl_sceAudio3dInitialize() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dInitialize", "UmCvjSmuZIw"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dInitialize() { return ::ps4::guest_call<&impl_sceAudio3dInitialize>("sceAudio3dInitialize"); }
-PS4_REGISTER_STUB("UmCvjSmuZIw", "sceAudio3dInitialize", sceAudio3dInitialize);
-namespace { int64_t impl_sceAudio3dObjectReserve() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dObjectReserve", "jO2tec4dJ2M"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dObjectReserve() { return ::ps4::guest_call<&impl_sceAudio3dObjectReserve>("sceAudio3dObjectReserve"); }
-PS4_REGISTER_STUB("jO2tec4dJ2M", "sceAudio3dObjectReserve", sceAudio3dObjectReserve);
-namespace { int64_t impl_sceAudio3dObjectSetAttributes() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dObjectSetAttributes", "4uyHN9q4ZeU"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dObjectSetAttributes() { return ::ps4::guest_call<&impl_sceAudio3dObjectSetAttributes>("sceAudio3dObjectSetAttributes"); }
-PS4_REGISTER_STUB("4uyHN9q4ZeU", "sceAudio3dObjectSetAttributes", sceAudio3dObjectSetAttributes);
-namespace { int64_t impl_sceAudio3dObjectUnreserve() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dObjectUnreserve", "1HXxo-+1qCw"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dObjectUnreserve() { return ::ps4::guest_call<&impl_sceAudio3dObjectUnreserve>("sceAudio3dObjectUnreserve"); }
-PS4_REGISTER_STUB("1HXxo-+1qCw", "sceAudio3dObjectUnreserve", sceAudio3dObjectUnreserve);
-namespace { int64_t impl_sceAudio3dPortAdvance() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortAdvance", "lw0qrdSjZt8"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortAdvance() { return ::ps4::guest_call<&impl_sceAudio3dPortAdvance>("sceAudio3dPortAdvance"); }
-PS4_REGISTER_STUB("lw0qrdSjZt8", "sceAudio3dPortAdvance", sceAudio3dPortAdvance);
-namespace { int64_t impl_sceAudio3dPortClose() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortClose", "OyVqOeVNtSk"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortClose() { return ::ps4::guest_call<&impl_sceAudio3dPortClose>("sceAudio3dPortClose"); }
-PS4_REGISTER_STUB("OyVqOeVNtSk", "sceAudio3dPortClose", sceAudio3dPortClose);
 namespace { int64_t impl_sceAudio3dPortCreate() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortCreate", "UHFOgVNz0kk"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortCreate() { return ::ps4::guest_call<&impl_sceAudio3dPortCreate>("sceAudio3dPortCreate"); }
 PS4_REGISTER_STUB("UHFOgVNz0kk", "sceAudio3dPortCreate", sceAudio3dPortCreate);
@@ -46,27 +16,12 @@ PS4_REGISTER_STUB("Mw9mRQtWepY", "sceAudio3dPortDestroy", sceAudio3dPortDestroy)
 namespace { int64_t impl_sceAudio3dPortFlush() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortFlush", "ZOGrxWLgQzE"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortFlush() { return ::ps4::guest_call<&impl_sceAudio3dPortFlush>("sceAudio3dPortFlush"); }
 PS4_REGISTER_STUB("ZOGrxWLgQzE", "sceAudio3dPortFlush", sceAudio3dPortFlush);
-namespace { int64_t impl_sceAudio3dPortGetAttributesSupported() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortGetAttributesSupported", "9ZA23Ia46Po"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortGetAttributesSupported() { return ::ps4::guest_call<&impl_sceAudio3dPortGetAttributesSupported>("sceAudio3dPortGetAttributesSupported"); }
-PS4_REGISTER_STUB("9ZA23Ia46Po", "sceAudio3dPortGetAttributesSupported", sceAudio3dPortGetAttributesSupported);
-namespace { int64_t impl_sceAudio3dPortGetQueueLevel() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortGetQueueLevel", "YaaDbDwKpFM"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortGetQueueLevel() { return ::ps4::guest_call<&impl_sceAudio3dPortGetQueueLevel>("sceAudio3dPortGetQueueLevel"); }
-PS4_REGISTER_STUB("YaaDbDwKpFM", "sceAudio3dPortGetQueueLevel", sceAudio3dPortGetQueueLevel);
 namespace { int64_t impl_sceAudio3dPortGetStatus() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortGetStatus", "iRX6GJs9tvE"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortGetStatus() { return ::ps4::guest_call<&impl_sceAudio3dPortGetStatus>("sceAudio3dPortGetStatus"); }
 PS4_REGISTER_STUB("iRX6GJs9tvE", "sceAudio3dPortGetStatus", sceAudio3dPortGetStatus);
-namespace { int64_t impl_sceAudio3dPortOpen() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortOpen", "XeDDK0xJWQA"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortOpen() { return ::ps4::guest_call<&impl_sceAudio3dPortOpen>("sceAudio3dPortOpen"); }
-PS4_REGISTER_STUB("XeDDK0xJWQA", "sceAudio3dPortOpen", sceAudio3dPortOpen);
-namespace { int64_t impl_sceAudio3dPortPush() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortPush", "VEVhZ9qd4ZY"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortPush() { return ::ps4::guest_call<&impl_sceAudio3dPortPush>("sceAudio3dPortPush"); }
-PS4_REGISTER_STUB("VEVhZ9qd4ZY", "sceAudio3dPortPush", sceAudio3dPortPush);
 namespace { int64_t impl_sceAudio3dPortSetAttribute() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dPortSetAttribute", "Yq9bfUQ0uJg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dPortSetAttribute() { return ::ps4::guest_call<&impl_sceAudio3dPortSetAttribute>("sceAudio3dPortSetAttribute"); }
 PS4_REGISTER_STUB("Yq9bfUQ0uJg", "sceAudio3dPortSetAttribute", sceAudio3dPortSetAttribute);
 namespace { int64_t impl_sceAudio3dStrError() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dStrError", "Aacl5qkRU6U"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dStrError() { return ::ps4::guest_call<&impl_sceAudio3dStrError>("sceAudio3dStrError"); }
 PS4_REGISTER_STUB("Aacl5qkRU6U", "sceAudio3dStrError", sceAudio3dStrError);
-namespace { int64_t impl_sceAudio3dTerminate() { PS4_UNIMPLEMENTED("libSceAudio3d", "sceAudio3dTerminate", "WW1TS2iz5yc"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAudio3dTerminate() { return ::ps4::guest_call<&impl_sceAudio3dTerminate>("sceAudio3dTerminate"); }
-PS4_REGISTER_STUB("WW1TS2iz5yc", "sceAudio3dTerminate", sceAudio3dTerminate);
