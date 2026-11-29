@@ -46,9 +46,6 @@ PS4_REGISTER_STUB("rWUTcKdkUzQ", "sceVideoOutGetEventData", sceVideoOutGetEventD
 namespace { int64_t impl_sceVideoOutGetEventId() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutGetEventId", "U2JJtSqNKZI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutGetEventId() { return ::ps4::guest_call<&impl_sceVideoOutGetEventId>("sceVideoOutGetEventId"); }
 PS4_REGISTER_STUB("U2JJtSqNKZI", "sceVideoOutGetEventId", sceVideoOutGetEventId);
-namespace { int64_t impl_sceVideoOutGetFlipStatus() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutGetFlipStatus", "SbU3dwp80lQ"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutGetFlipStatus() { return ::ps4::guest_call<&impl_sceVideoOutGetFlipStatus>("sceVideoOutGetFlipStatus"); }
-PS4_REGISTER_STUB("SbU3dwp80lQ", "sceVideoOutGetFlipStatus", sceVideoOutGetFlipStatus);
 namespace { int64_t impl_sceVideoOutGetResolutionStatus() { PS4_UNIMPLEMENTED("libSceVideoOut", "sceVideoOutGetResolutionStatus", "6kPnj51T62Y"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceVideoOutGetResolutionStatus() { return ::ps4::guest_call<&impl_sceVideoOutGetResolutionStatus>("sceVideoOutGetResolutionStatus"); }
 PS4_REGISTER_STUB("6kPnj51T62Y", "sceVideoOutGetResolutionStatus", sceVideoOutGetResolutionStatus);

@@ -82,8 +82,22 @@ TEST_CASE(sceVideoOutAddFlipEvent_posts_a_display_event_per_flip) {
     const uint32_t no_wait = 0;
     CHECK_EQ(lk::sceKernelWaitEqueue(eq, ev, 2, &n, &no_wait),
              static_cast<int32_t>(lk::kSceKernelErrorBase | lk::kETIMEDOUT));
+    vo::FlipStatus st;
+    std::memset(&st, 0xAB, sizeof st);
+    CHECK_EQ(vo::sceVideoOutGetFlipStatus(h, &st), PS4_OK);  // sceVideoOutGetFlipStatus
+    CHECK_EQ(st.count, uint64_t{0});
+    CHECK_EQ(st.current_buffer, -1);
+    CHECK_EQ(st.flip_pending, 0);
+    CHECK(st.reserved[0] == 0 && st.reserved[1] == 0 && st.reserved1 == 0);
     // A flip triggers it; reporting it would need the undocumented event id: loud.
     vo::complete_flip(h, 0, 77);
+    CHECK_EQ(vo::sceVideoOutGetFlipStatus(h, &st), PS4_OK);
+    CHECK_EQ(st.count, uint64_t{1});
+    CHECK_EQ(st.flip_arg, int64_t{77});  // what Bloodborne compares with the frame it waits for
+    CHECK_EQ(st.current_buffer, 0);
+    CHECK(st.process_time > 0 && st.tsc > 0);
+    CHECK_EQ(vo::sceVideoOutGetFlipStatus(h, nullptr), vo::kErrorInvalidAddress);
+    CHECK_EQ(vo::sceVideoOutGetFlipStatus(h + 1, &st), vo::kErrorInvalidHandle);
     CHECK_THROWS_WITH(lk::sceKernelWaitEqueue(eq, ev, 2, &n, &no_wait), "not documented");
 
     CHECK_EQ(vo::sceVideoOutDeleteFlipEvent(eq, h), PS4_OK);  // sceVideoOutDeleteFlipEvent

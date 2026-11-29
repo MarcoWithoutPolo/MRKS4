@@ -190,6 +190,22 @@ PS4_API void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg, const
 /// Flips submitted on the port and not shown yet (titles poll it to stay a few frames ahead
 /// of the display). kErrorInvalidHandle.
 PS4_API int32_t sceVideoOutIsFlipPending(int32_t handle);
+/// SceVideoOutFlipStatus (64 bytes; layout from the reference headers, whose field names are
+/// terse: the meanings of the two times are inferred).
+struct FlipStatus {
+    uint64_t count;          ///< flips completed
+    uint64_t process_time;   ///< when the last one was shown: sceKernelGetProcessTime (us)
+    uint64_t tsc;            ///< the same moment on sceKernelGetProcessTimeCounter
+    int64_t flip_arg;        ///< the last flip's argument (Bloodborne waits on it)
+    uint64_t reserved[2];
+    int32_t gpu_flip_pending;  ///< flips submitted and not shown yet (all go through the GPU here)
+    int32_t flip_pending;
+    int32_t current_buffer;  ///< the display buffer on screen, -1 before the first flip
+    uint32_t reserved1;
+};
+static_assert(sizeof(FlipStatus) == 64);
+/// The port's flip state. kErrorInvalidHandle, kErrorInvalidAddress for a NULL status.
+PS4_API int32_t sceVideoOutGetFlipStatus(int32_t handle, FlipStatus* status);
 /// Flips completed on the port and the argument of the last one.
 PS4_API uint64_t flip_count(int32_t handle);
 PS4_API int64_t last_flip_arg(int32_t handle);

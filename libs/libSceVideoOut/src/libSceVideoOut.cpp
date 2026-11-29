@@ -37,6 +37,8 @@ struct Port {
     int32_t pending = 0;     // flips submitted and not shown yet
     int32_t flip_rate = 0;   // kFlipRate*: flip at most every flip_rate + 1 vertical blanks
     int64_t last_vblank = -1;  // vertical blank of the last flip
+    uint64_t last_flip_time = 0;  // sceKernelGetProcessTime when the last flip was shown
+    uint64_t last_flip_tsc = 0;   // ... and sceKernelGetProcessTimeCounter
     std::vector<KernelEqueue*> flip_event_queues;  // sceVideoOutAddFlipEvent
 };
 
@@ -270,6 +272,8 @@ void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg, const uint32_
         replaced = g_main.on_screen;
         g_main.on_screen = slot;
         g_main.last_vblank = shown_at;
+        g_main.last_flip_time = libkernel::sceKernelGetProcessTime();
+        g_main.last_flip_tsc = libkernel::sceKernelGetProcessTimeCounter();
         flip_event_queues = g_main.flip_event_queues;
     }
     for (KernelEqueue* eq : flip_event_queues) {  // a queue deleted meanwhile is skipped (EBADF)
@@ -278,6 +282,22 @@ void complete_flip(int32_t handle, int32_t slot, int64_t flip_arg, const uint32_
     // The rendered frame (stage G3), or black when nothing was drawn into the display buffer.
     if (presenter != nullptr) presenter->present(rgba, rgba != nullptr ? width : 0, rgba != nullptr ? height : 0, width);
     if (replaced >= 0 && replaced != slot) g_flip_pending[replaced] = 0;  // no longer shown: free
+}
+
+int32_t sceVideoOutGetFlipStatus(int32_t handle, FlipStatus* status) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
+    if (status == nullptr) return kErrorInvalidAddress;
+    FlipStatus s{};
+    s.count = g_main.flips;
+    s.process_time = g_main.last_flip_time;
+    s.tsc = g_main.last_flip_tsc;
+    s.flip_arg = g_main.last_flip_arg;
+    s.gpu_flip_pending = g_main.pending;
+    s.flip_pending = g_main.pending;
+    s.current_buffer = g_main.on_screen;
+    *status = s;
+    return PS4_OK;
 }
 
 uint64_t flip_count(int32_t handle) {
@@ -448,6 +468,11 @@ PS4_API int32_t PS4_SYSV_ABI sceVideoOutIsFlipPending(int32_t handle) {
     return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutIsFlipPending>("sceVideoOutIsFlipPending", handle);
 }
 PS4_REGISTER_NID("zgXifHT9ErY", "sceVideoOutIsFlipPending", sceVideoOutIsFlipPending);
+
+PS4_API int32_t PS4_SYSV_ABI sceVideoOutGetFlipStatus(int32_t handle, ps4::libSceVideoOut::FlipStatus* status) {
+    return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutGetFlipStatus>("sceVideoOutGetFlipStatus", handle, status);
+}
+PS4_REGISTER_NID("SbU3dwp80lQ", "sceVideoOutGetFlipStatus", sceVideoOutGetFlipStatus);
 
 PS4_API int32_t PS4_SYSV_ABI sceVideoOutSetFlipRate(int32_t handle, int32_t rate) {
     return ps4::guest_call<&ps4::libSceVideoOut::sceVideoOutSetFlipRate>("sceVideoOutSetFlipRate", handle, rate);
