@@ -52,3 +52,17 @@ The libraries below take their codes from the same psdevwiki table (same source 
 | `SCE_APP_CONTENT_ERROR_NOT_INITIALIZED` | `0x80D90001` | libSceAppContentUtil |
 | `SCE_APP_CONTENT_ERROR_PARAMETER` | `0x80D90002` | libSceAppContentUtil |
 | `SCE_APP_CONTENT_ERROR_NOT_FOUND` | `0x80D90005` | libSceAppContentUtil |
+| `SCE_HTTP_ERROR_UNKNOWN_SCHEME` | `0x80431061` | libSceHttp (URL scheme other than http/https) |
+| `SCE_HTTP_ERROR_BEFORE_SEND` | `0x80431065` | libSceHttp (response queries: no response offline) |
+| `SCE_HTTP_ERROR_AFTER_SEND` | `0x80431066` | libSceHttp (request API after the send) |
+| `SCE_HTTP_ERROR_UNKNOWN_METHOD` | `0x8043106B` | libSceHttp |
+| `SCE_HTTP_ERROR_EAGAIN` | `0x80431082` | libSceHttp (first send of a non-blocking request) |
+| `SCE_HTTP_ERROR_INVALID_URL` | `0x80433060` | libSceHttp |
+| `SCE_HTTP_ERROR_RESOLVER_ENODNS` | `0x80436002` | libSceHttp: every send, see below |
+
+libSceHttp is offline like the rest of the network stack (libSceNetCtl reports "disconnected").
+A request's first step is resolving its host. With no network connection the console has no
+DNS server, so `sceHttpSendRequest` fails with `SCE_HTTP_ERROR_RESOLVER_ENODNS` ("DNS server not
+specified" in the table). A non-blocking request first answers `SCE_HTTP_ERROR_EAGAIN` and
+then completes with the same failure. No response is ever received, so the status code,
+content length and read calls answer `SCE_HTTP_ERROR_BEFORE_SEND`.

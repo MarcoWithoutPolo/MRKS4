@@ -95,4 +95,145 @@ TEST_CASE(templates_timeouts_and_certificates) {
     CHECK_EQ(ps4::libSceNet::sceNetPoolDestroy(pool), PS4_OK);
 }
 
+namespace {
+
+struct Stack {
+    int32_t pool, ssl, ctx, tmpl;
+    Stack() {
+        pool = ps4::libSceNet::sceNetPoolCreate("net", 0x4000, 0);
+        ssl = ps4::libSceSsl::sceSslInit(0x40000);
+        ctx = http::sceHttpInit(pool, ssl, 0x40000);
+        tmpl = http::sceHttpCreateTemplate(ctx, "agent/1.0", http::kVersion1_1, 1);
+    }
+    ~Stack() {
+        http::sceHttpTerm(ctx);
+        ps4::libSceSsl::sceSslTerm(ssl);
+        ps4::libSceNet::sceNetPoolDestroy(pool);
+    }
+};
+
+}  // namespace
+
+TEST_CASE(connections_and_requests_inherit_settings) {
+    Stack s;
+    CHECK_EQ(http::sceHttpSetConnectTimeOut(s.tmpl, 30000000), PS4_OK);
+    CHECK_EQ(http::sceHttpAddRequestHeader(s.tmpl, "Accept", "*/*", 0), PS4_OK);
+    CHECK_EQ(http::sceHttpsEnableOption(s.tmpl, 0x5), PS4_OK);  // sceHttpsEnableOption
+    CHECK_EQ(http::sceHttpsDisableOption(s.tmpl, 0x4), PS4_OK);  // sceHttpsDisableOption
+    CHECK_EQ(http::https_flags(s.tmpl), 0x1u);
+
+    // sceHttpCreateConnectionWithURL: host, port and path out of the URL; settings copied.
+    const int32_t c = http::sceHttpCreateConnectionWithURL(s.tmpl, "https://user@Example.com:8443/a/b?q=1", true);
+    CHECK(c > 0);
+    http::ObjectInfo ci = http::connection_info(c);
+    CHECK_EQ(ci.context, s.ctx);
+    CHECK_EQ(ci.parent, s.tmpl);
+    CHECK_EQ(ci.scheme, std::string("https"));
+    CHECK_EQ(ci.host, std::string("Example.com"));
+    CHECK_EQ(ci.port, uint16_t{8443});
+    CHECK_EQ(ci.path, std::string("/a/b?q=1"));
+    CHECK(ci.keep_alive);
+    CHECK_EQ(ci.settings.connect_timeout_us, 30000000u);
+    CHECK_EQ(ci.https_flags, 0x1u);
+    CHECK_EQ(ci.headers.size(), std::size_t{1});
+    // Default ports, a bracketed IPv6 host, a URL without path.
+    const int32_t c80 = http::sceHttpCreateConnectionWithURL(s.tmpl, "HTTP://host", false);
+    CHECK_EQ(http::connection_info(c80).port, uint16_t{80});
+    CHECK_EQ(http::connection_info(c80).path, std::string("/"));
+    const int32_t c6 = http::sceHttpCreateConnectionWithURL(s.tmpl, "https://[::1]/x", false);
+    CHECK_EQ(http::connection_info(c6).host, std::string("[::1]"));
+    CHECK_EQ(http::connection_info(c6).port, uint16_t{443});
+    // Bad URLs fail with the documented codes.
+    CHECK_EQ(http::sceHttpCreateConnectionWithURL(s.tmpl, "example.com/x", false), http::kErrorInvalidUrl);
+    CHECK_EQ(http::sceHttpCreateConnectionWithURL(s.tmpl, "https:///x", false), http::kErrorInvalidUrl);
+    CHECK_EQ(http::sceHttpCreateConnectionWithURL(s.tmpl, "http://h:0/", false), http::kErrorInvalidUrl);
+    CHECK_EQ(http::sceHttpCreateConnectionWithURL(s.tmpl, "http://h:70000/", false), http::kErrorInvalidUrl);
+    CHECK_EQ(http::sceHttpCreateConnectionWithURL(s.tmpl, "http://h:8a/", false), http::kErrorInvalidUrl);
+    CHECK_EQ(http::sceHttpCreateConnectionWithURL(s.tmpl, "ftp://h/", false), http::kErrorUnknownScheme);
+    CHECK_THROWS_WITH(http::sceHttpCreateConnectionWithURL(s.ctx, "http://h/", false), "not a template");
+    CHECK_THROWS_WITH(http::sceHttpCreateConnectionWithURL(s.tmpl, nullptr, false), "null URL");
+
+    // A connection keeps its own settings: changing it leaves the template alone.
+    CHECK_EQ(http::sceHttpSetConnectTimeOut(c, 1000), PS4_OK);
+    CHECK_EQ(http::sceHttpsEnableOption(c, 0x2), PS4_OK);
+    CHECK_EQ(http::template_info(s.tmpl).connect_timeout_us, 30000000u);
+    CHECK_EQ(http::https_flags(s.tmpl), 0x1u);
+
+    // sceHttpCreateRequestWithURL: copies the connection's settings.
+    const int32_t r = http::sceHttpCreateRequestWithURL(c, http::kMethodPost, "https://example.com/api", 12);
+    CHECK(r > 0);
+    http::ObjectInfo ri = http::request_info(r);
+    CHECK_EQ(ri.parent, c);
+    CHECK_EQ(ri.method, http::kMethodPost);
+    CHECK_EQ(ri.path, std::string("/api"));
+    CHECK_EQ(ri.content_length, uint64_t{12});
+    CHECK_EQ(ri.settings.connect_timeout_us, 1000u);
+    CHECK_EQ(ri.https_flags, 0x3u);
+    CHECK_EQ(http::sceHttpAddRequestHeader(r, "X-Req", "1", 0), PS4_OK);
+    CHECK_EQ(http::request_info(r).headers.size(), std::size_t{2});
+    CHECK_EQ(http::connection_info(c).headers.size(), std::size_t{1});
+    CHECK_EQ(http::sceHttpSetRequestContentLength(r, 64), PS4_OK);  // sceHttpSetRequestContentLength
+    CHECK_EQ(http::request_info(r).content_length, uint64_t{64});
+    CHECK_EQ(http::sceHttpCreateRequestWithURL(c, 8, "https://example.com/", 0), http::kErrorUnknownMethod);
+    CHECK_EQ(http::sceHttpCreateRequestWithURL(c, -1, "https://example.com/", 0), http::kErrorUnknownMethod);
+    CHECK_EQ(http::sceHttpCreateRequestWithURL(c, 0, "nope", 0), http::kErrorInvalidUrl);
+    CHECK_THROWS_WITH(http::sceHttpCreateRequestWithURL(s.tmpl, 0, "http://h/", 0), "not a connection");
+    CHECK_THROWS_WITH(http::sceHttpSetRequestContentLength(c, 1), "not a request");
+
+    // sceHttpDeleteConnection: the request stays usable.
+    CHECK_EQ(http::sceHttpDeleteConnection(c), PS4_OK);
+    CHECK_THROWS_WITH(http::sceHttpDeleteConnection(c), "not a connection");
+    CHECK_EQ(http::request_info(r).method, http::kMethodPost);
+    CHECK_EQ(http::sceHttpDeleteRequest(r), PS4_OK);  // sceHttpDeleteRequest
+    CHECK_THROWS_WITH(http::sceHttpDeleteRequest(r), "not a request");
+    CHECK_THROWS_WITH(http::sceHttpsEnableOption(r, 1), "not a template, connection or request");
+
+    // sceHttpTerm takes the context's connections and requests with it.
+    const int32_t r2 = http::sceHttpCreateRequestWithURL(c80, http::kMethodGet, "http://host/", 0);
+    CHECK(r2 > 0);
+    http::sceHttpTerm(s.ctx);
+    CHECK_THROWS_WITH(http::request_info(r2), "not a request");
+    CHECK_THROWS_WITH(http::connection_info(c80), "not a connection");
+    s.ctx = http::sceHttpInit(s.pool, s.ssl, 0x40000);  // for the destructor
+}
+
+TEST_CASE(sending_fails_offline) {
+    Stack s;
+    const int32_t c = http::sceHttpCreateConnectionWithURL(s.tmpl, "https://example.com/", true);
+    // Blocking: name resolution fails at once, there is no DNS server offline.
+    const int32_t r = http::sceHttpCreateRequestWithURL(c, http::kMethodGet, "https://example.com/x", 0);
+    int32_t status = 0, result = 0;
+    size_t length = 0;
+    char buf[16] = {};
+    CHECK_EQ(http::sceHttpGetStatusCode(r, &status), http::kErrorBeforeSend);  // sceHttpGetStatusCode
+    CHECK_EQ(http::sceHttpSendRequest(r, nullptr, 0), http::kErrorResolverNoDns);  // sceHttpSendRequest
+    CHECK_EQ(http::sceHttpSendRequest(r, nullptr, 0), http::kErrorAfterSend);
+    CHECK_EQ(http::sceHttpSetRequestContentLength(r, 4), http::kErrorAfterSend);
+    // No response arrived: the response queries still say "not sent".
+    CHECK_EQ(http::sceHttpGetStatusCode(r, &status), http::kErrorBeforeSend);
+    CHECK_EQ(http::sceHttpGetResponseContentLength(r, &result, &length),  // sceHttpGetResponseContentLength
+             http::kErrorBeforeSend);
+    CHECK_EQ(http::sceHttpReadData(r, buf, sizeof buf), http::kErrorBeforeSend);  // sceHttpReadData
+    CHECK_THROWS_WITH(http::sceHttpGetStatusCode(r, nullptr), "null output");
+    CHECK_THROWS_WITH(http::sceHttpGetResponseContentLength(r, &result, nullptr), "null output");
+    CHECK_THROWS_WITH(http::sceHttpReadData(r, nullptr, 4), "null buffer");
+    CHECK_THROWS_WITH(http::sceHttpReadData(c, buf, 4), "not a request");
+    CHECK_THROWS_WITH(http::sceHttpSendRequest(c, nullptr, 0), "not a request");
+
+    // POST data is accepted and dropped.
+    const char body[] = "{}";
+    const int32_t post = http::sceHttpCreateRequestWithURL(c, http::kMethodPost, "https://example.com/p", 2);
+    CHECK_EQ(http::sceHttpSendRequest(post, body, 2), http::kErrorResolverNoDns);
+    CHECK_THROWS_WITH(http::sceHttpSendRequest(post, nullptr, 2), "post data at NULL");
+
+    // Non-blocking (as Bloodborne sets its template): "try again", then the failure.
+    CHECK_EQ(http::sceHttpSetNonblock(c, 1), PS4_OK);
+    const int32_t nb = http::sceHttpCreateRequestWithURL(c, http::kMethodGet, "https://example.com/nb", 0);
+    CHECK_EQ(http::sceHttpSendRequest(nb, nullptr, 0), http::kErrorEagain);
+    CHECK_EQ(http::sceHttpSetRequestContentLength(nb, 1), http::kErrorAfterSend);
+    CHECK_EQ(http::sceHttpSendRequest(nb, nullptr, 0), http::kErrorResolverNoDns);
+    CHECK_EQ(http::sceHttpSendRequest(nb, nullptr, 0), http::kErrorAfterSend);
+    CHECK_EQ(http::sceHttpGetStatusCode(nb, &status), http::kErrorBeforeSend);
+}
+
 int main() { return tf::run_all(); }
