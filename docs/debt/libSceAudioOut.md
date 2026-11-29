@@ -9,7 +9,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 - [x] `sceAudioOutClose` `s1--uE9mBFw`
 - [ ] `sceAudioOutGetLastOutputTime` `Ptlts326pds`
-- [ ] `sceAudioOutGetPortState` `GrQ9s4IrNaQ`
+- [ ] `sceAudioOutGetPortState` `GrQ9s4IrNaQ` — claimed: gow-libs-14c234
 - [x] `sceAudioOutInit` `JfEPXVxhFqA`
 - [x] `sceAudioOutOpen` `ekNvsT22rsY`
 - [x] `sceAudioOutOutput` `QOQtbeDqsT4`
