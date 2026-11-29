@@ -18,15 +18,15 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpCookieFlush` `seCvUt91WHY`
 - [ ] `sceHttpCookieImport` `pFnXDxo3aog`
 - [ ] `sceHttpCreateConnection` `Kiwv9r4IZCc`
-- [ ] `sceHttpCreateConnectionWithURL` `qgxDBjorUxs`
+- [ ] `sceHttpCreateConnectionWithURL` `qgxDBjorUxs` — claimed: sweet-jones-a5263d
 - [x] `sceHttpCreateEpoll` `6381dWF+xsQ`
 - [ ] `sceHttpCreateRequest` `tsGVru3hCe8`
 - [ ] `sceHttpCreateRequest2` `rGNm+FjIXKk`
-- [ ] `sceHttpCreateRequestWithURL` `Aeu5wVKkF9w`
+- [ ] `sceHttpCreateRequestWithURL` `Aeu5wVKkF9w` — claimed: sweet-jones-a5263d
 - [ ] `sceHttpCreateRequestWithURL2` `Cnp77podkCU`
 - [x] `sceHttpCreateTemplate` `0gYjPTR-6cY`
-- [ ] `sceHttpDeleteConnection` `P6A3ytpsiYc`
-- [ ] `sceHttpDeleteRequest` `qe7oZ+v4PWA`
+- [ ] `sceHttpDeleteConnection` `P6A3ytpsiYc` — claimed: sweet-jones-a5263d
+- [ ] `sceHttpDeleteRequest` `qe7oZ+v4PWA` — claimed: sweet-jones-a5263d
 - [x] `sceHttpDeleteTemplate` `4I8vEpuEhZ8`
 - [x] `sceHttpDestroyEpoll` `wYhXVfS2Et4`
 - [ ] `sceHttpGetAllResponseHeaders` `aCYPMSUIaP8`
@@ -40,18 +40,18 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpGetLastErrno` `0onIrKx9NIE`
 - [ ] `sceHttpGetMemoryPoolStats` `16sMmVuOvgU`
 - [ ] `sceHttpGetNonblock` `Wq4RNB3snSQ`
-- [ ] `sceHttpGetResponseContentLength` `yuO2H2Uvnos`
-- [ ] `sceHttpGetStatusCode` `0a2TBNfE3BU`
+- [ ] `sceHttpGetResponseContentLength` `yuO2H2Uvnos` — claimed: sweet-jones-a5263d
+- [ ] `sceHttpGetStatusCode` `0a2TBNfE3BU` — claimed: sweet-jones-a5263d
 - [x] `sceHttpInit` `A9cVMUtEp4Y`
 - [ ] `sceHttpParseResponseHeader` `hPTXo3bICzI`
 - [ ] `sceHttpParseStatusLine` `Qq8SfuJJJqE`
-- [ ] `sceHttpReadData` `P5pdoykPYTk`
+- [ ] `sceHttpReadData` `P5pdoykPYTk` — claimed: sweet-jones-a5263d
 - [ ] `sceHttpRedirectCacheFlush` `u05NnI+P+KY`
 - [ ] `sceHttpRemoveRequestHeader` `zNGh-zoQTD0`
 - [ ] `sceHttpRequestGetAllHeaders` `4fgkfVeVsGU`
-- [ ] `sceHttpsDisableOption` `mSQCxzWTwVI`
-- [ ] `sceHttpsEnableOption` `f42K37mm5RM`
-- [ ] `sceHttpSendRequest` `1e2BNwI-XzE`
+- [ ] `sceHttpsDisableOption` `mSQCxzWTwVI` — claimed: sweet-jones-a5263d
+- [ ] `sceHttpsEnableOption` `f42K37mm5RM` — claimed: sweet-jones-a5263d
+- [ ] `sceHttpSendRequest` `1e2BNwI-XzE` — claimed: sweet-jones-a5263d
 - [ ] `sceHttpSetAuthEnabled` `qFg2SuyTJJY`
 - [ ] `sceHttpSetAuthInfoCallback` `jf4TB2nUO40`
 - [ ] `sceHttpSetAutoRedirect` `T-mGo9f3Pu4`
@@ -69,7 +69,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceHttpSetNonblock` `s2-NPIvz+iA`
 - [x] `sceHttpSetRecvTimeOut` `yigr4V0-HTM`
 - [ ] `sceHttpSetRedirectCallback` `h9wmFZX4i-4`
-- [ ] `sceHttpSetRequestContentLength` `PTiFIUxCpJc`
+- [ ] `sceHttpSetRequestContentLength` `PTiFIUxCpJc` — claimed: sweet-jones-a5263d
 - [x] `sceHttpSetResolveRetry` `K1d1LqZRQHQ`
 - [x] `sceHttpSetResolveTimeOut` `Tc-hAYDKtQc`
 - [x] `sceHttpSetSendTimeOut` `xegFfZKBVlw`
