@@ -34,6 +34,10 @@ int32_t sceGnmValidateCommandBuffers() {
 }
 uint64_t validate_calls() { return g_validate_calls.load(std::memory_order_relaxed); }
 
+// User performance analysis (the system's GPU profiling mode) is off on a retail console, and
+// there is no such mode here.
+int32_t sceGnmIsUserPaEnabled() { return 0; }
+
 uint64_t submit_done_calls() { return g_submit_done_calls.load(std::memory_order_relaxed); }
 
 uint64_t shaders_seen() { return ps4::gnm::shaders_seen(); }
@@ -63,6 +67,11 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmValidateCommandBuffers(void) {
     return ps4::guest_call<&ps4::libSceGnmDriver::sceGnmValidateCommandBuffers>("sceGnmValidateCommandBuffers");
 }
 PS4_REGISTER_NID("iCO804ZgzdA", "sceGnmValidateCommandBuffers", sceGnmValidateCommandBuffers);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmIsUserPaEnabled(void) {
+    return ps4::guest_call<&ps4::libSceGnmDriver::sceGnmIsUserPaEnabled>("sceGnmIsUserPaEnabled");
+}
+PS4_REGISTER_NID("jg33rEKLfVs", "sceGnmIsUserPaEnabled", sceGnmIsUserPaEnabled);
 
 }  // extern "C"
 

@@ -244,6 +244,27 @@ int32_t sceGnmInsertWaitFlipDone(uint32_t* cmd, uint32_t num_dwords, int32_t vid
     return PS4_OK;
 }
 
+int32_t sceGnmComputeWaitOnAddress(uint32_t* cmd, uint32_t num_dwords, uint64_t address, uint32_t mask, uint32_t compare,
+                                   uint32_t reference) {
+    namespace pm4 = gnm::pm4;
+    // No prototype in our references: the arguments are taken in the order of the compute
+    // command buffer's wait-on-address (address, mask, compare function, reference value), and
+    // each is checked so that another order fails loudly here instead of waiting on garbage.
+    if (address == 0 || address % 4 != 0 || (address >> 48) != 0) {
+        throw std::invalid_argument("sceGnmComputeWaitOnAddress: address 0x" + std::to_string(address) +
+                                    " is not a 4-byte aligned GPU address (arguments: " + std::to_string(num_dwords) + " dwords, mask " +
+                                    std::to_string(mask) + ", compare " + std::to_string(compare) + ", reference " +
+                                    std::to_string(reference) + ")");
+    }
+    if (compare > 6) throw std::invalid_argument("sceGnmComputeWaitOnAddress: compare function " + std::to_string(compare));
+    PacketWriter w("sceGnmComputeWaitOnAddress", cmd, num_dwords);
+    // WAIT_REG_MEM: MEM_SPACE memory [4], FUNCTION [2:0]; address; reference; mask; poll interval.
+    w.packet(pm4::kWaitRegMem, {0x10u | compare, static_cast<uint32_t>(address), static_cast<uint32_t>(address >> 32), reference,
+                                mask, kWaitPollInterval});
+    w.finish();
+    return PS4_OK;
+}
+
 int32_t sceGnmSetCsShader(uint32_t* cmd, uint32_t num_dwords, const CsStageRegisters* regs) {
     return sceGnmSetCsShaderWithModifier(cmd, num_dwords, regs, 0);
 }
@@ -341,6 +362,13 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSetCsShader(uint32_t* cmd, uint32_t num_dword
     return ps4::guest_call<&gd::sceGnmSetCsShader>("sceGnmSetCsShader", cmd, num_dwords, regs);
 }
 PS4_REGISTER_NID("KXltnCwEJHQ", "sceGnmSetCsShader", sceGnmSetCsShader);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmComputeWaitOnAddress(uint32_t* cmd, uint32_t num_dwords, uint64_t address, uint32_t mask,
+                                                        uint32_t compare, uint32_t reference) {
+    return ps4::guest_call<&gd::sceGnmComputeWaitOnAddress>("sceGnmComputeWaitOnAddress", cmd, num_dwords, address, mask, compare,
+                                                            reference);
+}
+PS4_REGISTER_NID("ffrNQOshows", "sceGnmComputeWaitOnAddress", sceGnmComputeWaitOnAddress);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmInsertPushMarker(uint32_t* cmd, uint32_t num_dwords, const char* label) {
     return ps4::guest_call<&gd::sceGnmInsertPushMarker>("sceGnmInsertPushMarker", cmd, num_dwords, label);

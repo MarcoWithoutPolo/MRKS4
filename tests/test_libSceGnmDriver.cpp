@@ -447,6 +447,35 @@ TEST_CASE(sceGnmSetCsShaderWithModifier_writes_register_packets) {
     CHECK_THROWS_WITH(gd::sceGnmSetCsShaderWithModifier(cmd, 25, &cs, 5), "modifiers");
 }
 
+TEST_CASE(sceGnmComputeWaitOnAddress_waits_for_the_label) {
+    CHECK_EQ(gd::sceGnmIsUserPaEnabled(), 0);  // sceGnmIsUserPaEnabled
+    static volatile uint32_t label = 0;
+    uint32_t cmd[9];
+    const auto at = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&label));
+    CHECK_EQ(gd::sceGnmComputeWaitOnAddress(cmd, 9, at, 0xFFu, 3, 7), PS4_OK);  // sceGnmComputeWaitOnAddress
+    CHECK_EQ(cmd[0], type3(kWaitRegMem, 6));
+    CHECK_EQ(cmd[1], 0x13u);  // memory, equal
+    CHECK_EQ(cmd[4], 7u);     // reference
+    CHECK_EQ(cmd[5], 0xFFu);  // mask
+    CHECK_EQ(cmd[7], type3(kNop, 1));  // the rest of the 9 dwords reserved: padding
+    CHECK_THROWS_WITH(gd::sceGnmComputeWaitOnAddress(cmd, 9, at + 2, 0xFFu, 3, 7), "aligned");
+    CHECK_THROWS_WITH(gd::sceGnmComputeWaitOnAddress(cmd, 9, at, 0xFFu, 9, 7), "compare function 9");
+    // The queue waits until the label holds the value, then goes on.
+    gd::set_gpu_errors_fatal(false);
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(3, 2, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    uint32_t wait[7];
+    CHECK_EQ(gd::sceGnmComputeWaitOnAddress(wait, 7, at, 0xFFu, 3, 7), PS4_OK);
+    for (uint32_t w : wait) ring.put({w});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(ring.read_ptr != ring.wp);  // still waiting
+    label = 0x307;                    // (masked to 7)
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
 TEST_CASE(sceGnmSetCsShader_is_the_unmodified_setter) {
     uint32_t a[25], b[25];
     const gd::CsStageRegisters cs{0x100, 0x2, 0x33, 0x44, 64, 1, 1};
