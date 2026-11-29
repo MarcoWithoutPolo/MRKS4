@@ -516,6 +516,26 @@ inline constexpr int32_t kMemoryTypeFirst = 0, kMemoryTypeLast = 10;
 /// type only describes GPU caching, which the host does not have: nothing else changes.
 /// God of War's allocator sets types 0 and 3 with CPU+GPU read/write. EINVAL for other types.
 PS4_API int32_t sceKernelMtypeprotect(const void* address, size_t length, int32_t memory_type, int32_t protection);
+
+/// SceKernelBatchMapEntry (32 bytes). No reference documents it: layout and the two operations
+/// are derived from God of War's PRT streaming, its only user here (src/batch_map.cpp).
+struct KernelBatchMapEntry {
+    void* start;         ///< virtual address (a fixed mapping, usually inside a reserved range)
+    int64_t offset;      ///< map: physical offset of the direct memory
+    uint64_t length;
+    uint8_t protection;  ///< map only (unmap entries leave it unset)
+    uint8_t type;        ///< map only: memory type
+    int16_t reserved;
+    int32_t operation;   ///< kBatchMapOp*
+};
+static_assert(sizeof(KernelBatchMapEntry) == 32);
+/// Map direct memory at `start` (as a fixed sceKernelMapDirectMemory, then the entry's memory
+/// type as sceKernelMtypeprotect), and unmap (sceKernelMunmap).
+inline constexpr int32_t kBatchMapOpMapDirect = 0, kBatchMapOpUnmap = 1;
+/// Runs `count` entries in order, stopping at the first that fails and returning its result.
+/// `processed` (may be NULL: God of War passes NULL) gets how many succeeded. EINVAL for a
+/// negative count or NULL entries with count > 0; count 0 succeeds. Other operations throw.
+PS4_API int32_t sceKernelBatchMap(const KernelBatchMapEntry* entries, int32_t count, int32_t* processed);
 /// Protection range containing `address`: *start = first byte, *end = last byte.
 PS4_API int32_t sceKernelQueryMemoryProtection(void* address, void** start, void** end, int32_t* protection);
 

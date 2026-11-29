@@ -433,9 +433,6 @@ PS4_REGISTER_STUB("R-tyYMpYaxY", "sceKernelAddWriteEvent", sceKernelAddWriteEven
 namespace { int64_t impl_sceKernelAvailableFlexibleMemorySize() { PS4_UNIMPLEMENTED("libkernel", "sceKernelAvailableFlexibleMemorySize", "aNz11fnnzi4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelAvailableFlexibleMemorySize() { return ::ps4::guest_call<&impl_sceKernelAvailableFlexibleMemorySize>("sceKernelAvailableFlexibleMemorySize"); }
 PS4_REGISTER_STUB("aNz11fnnzi4", "sceKernelAvailableFlexibleMemorySize", sceKernelAvailableFlexibleMemorySize);
-namespace { int64_t impl_sceKernelBatchMap() { PS4_UNIMPLEMENTED("libkernel", "sceKernelBatchMap", "2SKEx6bSq-4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelBatchMap() { return ::ps4::guest_call<&impl_sceKernelBatchMap>("sceKernelBatchMap"); }
-PS4_REGISTER_STUB("2SKEx6bSq-4", "sceKernelBatchMap", sceKernelBatchMap);
 namespace { int64_t impl_sceKernelCancelEventFlag() { PS4_UNIMPLEMENTED("libkernel", "sceKernelCancelEventFlag", "PZku4ZrXJqg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelCancelEventFlag() { return ::ps4::guest_call<&impl_sceKernelCancelEventFlag>("sceKernelCancelEventFlag"); }
 PS4_REGISTER_STUB("PZku4ZrXJqg", "sceKernelCancelEventFlag", sceKernelCancelEventFlag);

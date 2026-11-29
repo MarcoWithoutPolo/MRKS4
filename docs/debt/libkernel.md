@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 189/464 -->
+<!-- progress: 190/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -204,7 +204,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelAioWaitRequest` `KOF-oJbQVvc`
 - [x] `sceKernelAllocateDirectMemory` `rTXw65xmLIA`
 - [ ] `sceKernelAvailableFlexibleMemorySize` `aNz11fnnzi4`
-- [ ] `sceKernelBatchMap` `2SKEx6bSq-4` — claimed: gow-libs-14c234
+- [x] `sceKernelBatchMap` `2SKEx6bSq-4`
 - [ ] `sceKernelCancelEventFlag` `PZku4ZrXJqg`
 - [ ] `sceKernelCancelSema` `4DM06U2BNEY`
 - [x] `sceKernelCheckedReleaseDirectMemory` `hwVSPCmp5tM`

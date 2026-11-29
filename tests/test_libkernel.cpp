@@ -704,6 +704,65 @@ TEST_CASE(sceKernelVirtualQuery_reports_the_executables_own_segments) {
     CHECK_EQ(static_function(), 1);
 }
 
+TEST_CASE(sceKernelBatchMap_maps_and_unmaps_slots_of_a_reserved_range) {
+    // God of War's PRT streaming: 256 KiB slots in a reserved aperture, direct memory of type 3
+    // with CPU + GPU read/write mapped in (operation 0) and unmapped (operation 1) in batches.
+    void* r = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, 0x1000000, kernel::kMapFlagNoOverwrite, 0x4000), PS4_OK);
+    char* base = static_cast<char*>(r);
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x100000, 0x10000, 3, &phys), PS4_OK);
+    const int32_t prot = kernel::kProtCpuRead | kernel::kProtCpuWrite | kernel::kProtGpuRead | kernel::kProtGpuWrite;
+    kernel::KernelBatchMapEntry map[2]{};
+    for (int i = 0; i < 2; ++i) {
+        map[i].start = base + i * 0x40000;
+        map[i].offset = phys + i * 0x40000;
+        map[i].length = 0x40000;
+        map[i].protection = static_cast<uint8_t>(prot);
+        map[i].type = 3;
+        map[i].operation = kernel::kBatchMapOpMapDirect;
+    }
+    CHECK_EQ(kernel::sceKernelBatchMap(map, 2, nullptr), PS4_OK);  // sceKernelBatchMap; God of War passes NULL
+    base[0] = 7;
+    base[0x7FFFF] = 9;
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x40000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.is_direct && info.memory_type == 3 && info.protection == prot);
+    CHECK_EQ(info.offset, phys + 0x40000);
+
+    // Unmap the first slot (its protection / type bytes are left as garbage, as the title does).
+    kernel::KernelBatchMapEntry unmap{};
+    unmap.start = base;
+    unmap.length = 0x40000;
+    unmap.protection = 0xEE;
+    unmap.type = 0xEE;
+    unmap.operation = kernel::kBatchMapOpUnmap;
+    int32_t done = -1;
+    CHECK_EQ(kernel::sceKernelBatchMap(&unmap, 1, &done), PS4_OK);
+    CHECK_EQ(done, 1);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x40000, 0, &info, sizeof info), PS4_OK);  // the other stays
+    // ... and map the slot again: the same physical memory still holds what was written.
+    CHECK_EQ(kernel::sceKernelBatchMap(map, 1, &done), PS4_OK);
+    CHECK_EQ(base[0], 7);
+    CHECK_EQ(kernel::sceKernelBatchMap(nullptr, 0, &done), PS4_OK);  // an empty batch
+    CHECK_EQ(done, 0);
+
+    // The first failure stops the batch; *processed counts what was done before it.
+    kernel::KernelBatchMapEntry bad[2] = {unmap, unmap};
+    bad[1].start = base + 1;  // not page aligned
+    CHECK_EQ(kernel::sceKernelBatchMap(bad, 2, &done), sce_err(kernel::kEINVAL));
+    CHECK_EQ(done, 1);
+    CHECK_EQ(kernel::sceKernelBatchMap(nullptr, 1, &done), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelBatchMap(map, -1, &done), sce_err(kernel::kEINVAL));
+    kernel::KernelBatchMapEntry protect = unmap;
+    protect.operation = 2;
+    CHECK_THROWS_WITH(kernel::sceKernelBatchMap(&protect, 1, &done), "operation 2 is not modelled");
+    unmap.start = base + 0x40000;
+    CHECK_EQ(kernel::sceKernelBatchMap(&unmap, 1, nullptr), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x100000), PS4_OK);
+}
+
 TEST_CASE(sceKernelReserveVirtualRange_holds_space_for_fixed_mappings) {
     constexpr uint64_t kGiB = 0x40000000;
     void* r = nullptr;
