@@ -73,6 +73,24 @@ private:
     uint32_t used_ = 0;
 };
 
+// A title's debug marker: one NOP filling the `num_dwords` it reserved, whose body is a zero
+// dword (never the driver tag, so the command processor skips it) and then the label's bytes,
+// cut short if they do not fit. The label is for tools reading command buffers; it has no
+// effect on what is drawn.
+int32_t write_marker(const char* fn, uint32_t* cmd, uint32_t num_dwords, const char* label) {
+    namespace pm4 = ps4::gnm::pm4;
+    if (cmd == nullptr) throw std::invalid_argument(std::string(fn) + ": null command buffer");
+    if (num_dwords < 2) throw std::invalid_argument(std::string(fn) + ": " + std::to_string(num_dwords) + " dwords of space, 2 needed");
+    cmd[0] = pm4::make_type3(pm4::kNop, num_dwords - 1);
+    for (uint32_t k = 1; k < num_dwords; ++k) cmd[k] = 0;
+    if (label != nullptr) {
+        auto* bytes = reinterpret_cast<unsigned char*>(cmd + 2);
+        const std::size_t room = (num_dwords - 2) * 4u;
+        for (std::size_t i = 0; i + 1 < room && label[i] != 0; ++i) bytes[i] = static_cast<unsigned char>(label[i]);
+    }
+    return PS4_OK;
+}
+
 constexpr uint32_t kWaitMemoryEqual = 0x10u | 3u;  // WAIT_REG_MEM: MEM_SPACE memory, FUNCTION equal
 constexpr uint32_t kWaitPollInterval = 10;
 
@@ -226,6 +244,22 @@ int32_t sceGnmInsertWaitFlipDone(uint32_t* cmd, uint32_t num_dwords, int32_t vid
     return PS4_OK;
 }
 
+int32_t sceGnmSetCsShader(uint32_t* cmd, uint32_t num_dwords, const CsStageRegisters* regs) {
+    return sceGnmSetCsShaderWithModifier(cmd, num_dwords, regs, 0);
+}
+
+int32_t sceGnmInsertPushMarker(uint32_t* cmd, uint32_t num_dwords, const char* label) {
+    return write_marker("sceGnmInsertPushMarker", cmd, num_dwords, label);
+}
+
+int32_t sceGnmInsertSetMarker(uint32_t* cmd, uint32_t num_dwords, const char* label) {
+    return write_marker("sceGnmInsertSetMarker", cmd, num_dwords, label);
+}
+
+int32_t sceGnmInsertPopMarker(uint32_t* cmd, uint32_t num_dwords) {
+    return write_marker("sceGnmInsertPopMarker", cmd, num_dwords, nullptr);
+}
+
 uint32_t sceGnmDispatchInitDefaultHardwareState(uint32_t* cmd, uint32_t num_dwords) {
     return write_driver_packet("sceGnmDispatchInitDefaultHardwareState", cmd, num_dwords,
                                gnm::pm4::DriverCommand::ResetComputeState);
@@ -302,6 +336,26 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmInsertWaitFlipDone(uint32_t* cmd, uint32_t nu
                                                           video_out_handle, display_buffer_index);
 }
 PS4_REGISTER_NID("1qXLHIpROPE", "sceGnmInsertWaitFlipDone", sceGnmInsertWaitFlipDone);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetCsShader(uint32_t* cmd, uint32_t num_dwords, const gd::CsStageRegisters* regs) {
+    return ps4::guest_call<&gd::sceGnmSetCsShader>("sceGnmSetCsShader", cmd, num_dwords, regs);
+}
+PS4_REGISTER_NID("KXltnCwEJHQ", "sceGnmSetCsShader", sceGnmSetCsShader);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmInsertPushMarker(uint32_t* cmd, uint32_t num_dwords, const char* label) {
+    return ps4::guest_call<&gd::sceGnmInsertPushMarker>("sceGnmInsertPushMarker", cmd, num_dwords, label);
+}
+PS4_REGISTER_NID("W1Etj-jlW7Y", "sceGnmInsertPushMarker", sceGnmInsertPushMarker);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmInsertSetMarker(uint32_t* cmd, uint32_t num_dwords, const char* label) {
+    return ps4::guest_call<&gd::sceGnmInsertSetMarker>("sceGnmInsertSetMarker", cmd, num_dwords, label);
+}
+PS4_REGISTER_NID("jiItzS6+22g", "sceGnmInsertSetMarker", sceGnmInsertSetMarker);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmInsertPopMarker(uint32_t* cmd, uint32_t num_dwords) {
+    return ps4::guest_call<&gd::sceGnmInsertPopMarker>("sceGnmInsertPopMarker", cmd, num_dwords);
+}
+PS4_REGISTER_NID("7qZVNgEu+SY", "sceGnmInsertPopMarker", sceGnmInsertPopMarker);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmUpdateVsShader(uint32_t* cmd, uint32_t num_dwords, const gd::VsStageRegisters* regs,
                                                   uint32_t modifier) {

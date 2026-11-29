@@ -447,6 +447,37 @@ TEST_CASE(sceGnmSetCsShaderWithModifier_writes_register_packets) {
     CHECK_THROWS_WITH(gd::sceGnmSetCsShaderWithModifier(cmd, 25, &cs, 5), "modifiers");
 }
 
+TEST_CASE(sceGnmSetCsShader_is_the_unmodified_setter) {
+    uint32_t a[25], b[25];
+    const gd::CsStageRegisters cs{0x100, 0x2, 0x33, 0x44, 64, 1, 1};
+    CHECK_EQ(gd::sceGnmSetCsShader(a, 25, &cs), PS4_OK);  // sceGnmSetCsShader
+    CHECK_EQ(gd::sceGnmSetCsShaderWithModifier(b, 25, &cs, 0), PS4_OK);
+    for (int i = 0; i < 25; ++i) CHECK_EQ(a[i], b[i]);
+}
+
+TEST_CASE(debug_markers_are_nops_the_queue_skips) {
+    uint32_t cmd[16];
+    CHECK_EQ(gd::sceGnmInsertPushMarker(cmd, 6, "Shadows pass"), PS4_OK);  // sceGnmInsertPushMarker
+    CHECK_EQ(cmd[0], type3(kNop, 5));
+    CHECK_EQ(cmd[1], 0u);
+    CHECK_EQ(std::string(reinterpret_cast<const char*>(cmd + 2)), std::string("Shadows pass"));
+    CHECK_EQ(gd::sceGnmInsertSetMarker(cmd + 6, 4, "a label longer than its room"), PS4_OK);  // sceGnmInsertSetMarker
+    CHECK_EQ(cmd[6], type3(kNop, 3));
+    CHECK_EQ(std::string(reinterpret_cast<const char*>(cmd + 8)), std::string("a label"));  // cut short, still ended
+    CHECK_EQ(gd::sceGnmInsertPopMarker(cmd + 10, 2), PS4_OK);  // sceGnmInsertPopMarker
+    CHECK_EQ(cmd[10], type3(kNop, 1));
+    CHECK_THROWS_WITH(gd::sceGnmInsertPopMarker(cmd, 1), "2 needed");
+    // A queue runs past them.
+    gd::set_gpu_errors_fatal(false);
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(3, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t i = 0; i < 12; ++i) ring.put({cmd[i]});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
 TEST_CASE(sceGnmDispatchDirect_writes_a_dispatch_the_queue_counts) {
     gd::set_gpu_errors_fatal(false);
     uint32_t cmd[9];
