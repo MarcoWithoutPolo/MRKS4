@@ -5,12 +5,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 13/83 -->
+<!-- progress: 14/83 -->
 
 - [ ] `sceHttpAbortRequest` `hvG6GfBMXg8`
 - [ ] `sceHttpAbortWaitRequest` `sWQiqKvYTVA`
 - [ ] `sceHttpAddCookie` `mNan6QSnpeY`
-- [ ] `sceHttpAddRequestHeader` `EY28T2bkN7k` — claimed: gow-libs-14c234
+- [x] `sceHttpAddRequestHeader` `EY28T2bkN7k`
 - [ ] `sceHttpAuthCacheExport` `Y1DCjN-s2BA`
 - [ ] `sceHttpAuthCacheFlush` `zzB0StvRab4`
 - [ ] `sceHttpAuthCacheImport` `wF0KcxK20BE`

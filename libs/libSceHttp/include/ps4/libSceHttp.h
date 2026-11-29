@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "ps4/common.hpp"
 
@@ -42,6 +43,18 @@ PS4_API int32_t sceHttpSetResolveRetry(int32_t id, int32_t retry);
 /// Non-blocking mode of a template (0 off, anything else on): recorded. Connections and
 /// requests made from it inherit it once they are modelled.
 PS4_API int32_t sceHttpSetNonblock(int32_t id, int32_t enable);
+/// Adds a request header to a template: name, value and mode are recorded as given (the
+/// meaning of the mode values is not documented in our references; nothing is sent offline,
+/// so it is only interpreted once requests are modelled). Throws for an id that is not a
+/// template and for a NULL name or value.
+PS4_API int32_t sceHttpAddRequestHeader(int32_t id, const char* name, const char* value, uint32_t mode);
+struct RequestHeader {
+    std::string name;
+    std::string value;
+    uint32_t mode;
+};
+PS4_API std::vector<RequestHeader> request_headers(int32_t id);
+
 /// SceHttpEpollHandle: an opaque handle titles wait on for non-blocking requests.
 using EpollHandle = void*;
 /// Creates an epoll handle on a context and writes it to *handle. Throws for an unknown

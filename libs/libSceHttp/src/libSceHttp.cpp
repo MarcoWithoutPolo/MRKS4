@@ -10,6 +10,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "ps4/libSceNet.h"
 #include "ps4/libSceSsl.h"
@@ -31,6 +32,7 @@ struct Template {
     uint32_t resolve_timeout_us = 0;
     int32_t resolve_retry = 0;
     bool nonblocking = false;
+    std::vector<ps4::libSceHttp::RequestHeader> headers;
 };
 
 struct Epoll {
@@ -171,6 +173,18 @@ int32_t sceHttpSetResolveRetry(int32_t id, int32_t retry) {
     return PS4_OK;
 }
 
+int32_t sceHttpAddRequestHeader(int32_t id, const char* name, const char* value, uint32_t mode) {
+    if (name == nullptr || value == nullptr) throw std::invalid_argument("sceHttpAddRequestHeader: null name or value");
+    const std::lock_guard<std::mutex> guard(g_lock);
+    template_of("sceHttpAddRequestHeader", id).headers.push_back({name, value, mode});
+    return PS4_OK;
+}
+
+std::vector<RequestHeader> request_headers(int32_t id) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    return template_of("request_headers", id).headers;
+}
+
 int32_t sceHttpSetNonblock(int32_t id, int32_t enable) {
     const std::lock_guard<std::mutex> guard(g_lock);
     template_of("sceHttpSetNonblock", id).nonblocking = enable != 0;
@@ -249,6 +263,11 @@ PS4_API int32_t PS4_SYSV_ABI sceHttpSetResolveRetry(int32_t id, int32_t retry) {
     return ps4::guest_call<&http::sceHttpSetResolveRetry>("sceHttpSetResolveRetry", id, retry);
 }
 PS4_REGISTER_NID("K1d1LqZRQHQ", "sceHttpSetResolveRetry", sceHttpSetResolveRetry);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpAddRequestHeader(int32_t id, const char* name, const char* value, uint32_t mode) {
+    return ps4::guest_call<&http::sceHttpAddRequestHeader>("sceHttpAddRequestHeader", id, name, value, mode);
+}
+PS4_REGISTER_NID("EY28T2bkN7k", "sceHttpAddRequestHeader", sceHttpAddRequestHeader);
 
 PS4_API int32_t PS4_SYSV_ABI sceHttpCreateEpoll(int32_t context, http::EpollHandle* handle) {
     return ps4::guest_call<&http::sceHttpCreateEpoll>("sceHttpCreateEpoll", context, handle);

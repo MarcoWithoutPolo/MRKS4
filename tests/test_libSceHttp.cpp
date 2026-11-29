@@ -64,6 +64,15 @@ TEST_CASE(templates_timeouts_and_certificates) {
     CHECK_EQ(http::sceHttpSetNonblock(t, 0), PS4_OK);
     CHECK(!http::template_info(t).nonblocking);
     CHECK_THROWS_WITH(http::sceHttpSetNonblock(ctx, 1), "not a template");
+    // sceHttpAddRequestHeader: recorded as given (Bloodborne passes mode 0).
+    CHECK_EQ(http::sceHttpAddRequestHeader(t, "Content-Type", "application/json", 0), PS4_OK);
+    CHECK_EQ(http::sceHttpAddRequestHeader(t, "X-Id", "7", 1), PS4_OK);
+    const auto headers = http::request_headers(t);
+    CHECK_EQ(headers.size(), std::size_t{2});
+    CHECK(headers[0].name == "Content-Type" && headers[0].value == "application/json" && headers[0].mode == 0);
+    CHECK(headers[1].name == "X-Id" && headers[1].mode == 1u);
+    CHECK_THROWS_WITH(http::sceHttpAddRequestHeader(t, nullptr, "v", 0), "null name or value");
+    CHECK_THROWS_WITH(http::sceHttpAddRequestHeader(ctx, "a", "b", 0), "not a template");
     CHECK_THROWS_WITH(http::sceHttpSetResolveTimeOut(ctx, 1), "not a template");
     CHECK_THROWS_WITH(http::sceHttpSetResolveRetry(t, -1), "negative retry");
     CHECK_THROWS_WITH(http::sceHttpSetConnectTimeOut(ctx, 1), "not a template");
