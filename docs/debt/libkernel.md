@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 165/464 -->
+<!-- progress: 167/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -271,7 +271,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelLoadStartModule` `wzvqT4UqKX8`
 - [x] `sceKernelLseek` `oib76F-12fk`
 - [x] `sceKernelMapDirectMemory` `L-Q3LEjIbgA`
-- [ ] `sceKernelMapFlexibleMemory` `IWIBBdTHit4` — claimed: gow-libs-14c234
+- [x] `sceKernelMapFlexibleMemory` `IWIBBdTHit4`
 - [x] `sceKernelMapNamedDirectMemory` `NcaWUxfMNIQ`
 - [x] `sceKernelMapNamedFlexibleMemory` `mL8NDH86iQI`
 - [x] `sceKernelMkdir` `1-LFLmRFxxM`
@@ -298,7 +298,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelReadTsc` `-2IRUCO--PM`
 - [ ] `sceKernelReadv` `QqxBetgJH+g`
 - [x] `sceKernelReleaseDirectMemory` `MBuItvba6z8`
-- [ ] `sceKernelReleaseFlexibleMemory` `teiItL2boFw` — claimed: gow-libs-14c234
+- [x] `sceKernelReleaseFlexibleMemory` `teiItL2boFw`
 - [x] `sceKernelRename` `52NcYU9+lEo`
 - [ ] `sceKernelReportUnpatchedFunctionCall` `M0z6Dr6TNnM`
 - [x] `sceKernelReserveVirtualRange` `7oxv3PPCumo`

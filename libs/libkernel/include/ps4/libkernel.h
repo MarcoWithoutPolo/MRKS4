@@ -434,6 +434,11 @@ PS4_API int32_t sceKernelCheckedReleaseDirectMemory(int64_t start, size_t length
 /// Private anonymous memory (the C library's heap). The name is kept for sceKernelVirtualQuery.
 /// A fixed mapping inside a reserved range is committed in place at 16 KiB granularity; other
 /// fixed mappings must be 64 KiB aligned (host granularity).
+/// sceKernelMapNamedFlexibleMemory without a name.
+PS4_API int32_t sceKernelMapFlexibleMemory(void** address, size_t length, int32_t protection, int32_t flags);
+/// Releases flexible memory: sceKernelMunmap for ranges that hold only flexible memory; a range
+/// that touches direct memory or a bare reserved range fails loudly.
+PS4_API int32_t sceKernelReleaseFlexibleMemory(void* address, size_t length);
 PS4_API int32_t sceKernelMapNamedFlexibleMemory(void** address, size_t length, int32_t protection,
                                                 int32_t flags, const char* name);
 /// Reserves `length` bytes of address space with nothing behind them (inaccessible), for the

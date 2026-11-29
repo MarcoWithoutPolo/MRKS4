@@ -813,6 +813,33 @@ TEST_CASE(sceKernelSetVirtualRangeName_names_what_the_range_touches) {
     CHECK(e != nullptr && e->implemented);
 }
 
+TEST_CASE(sceKernelMapFlexibleMemory_and_sceKernelReleaseFlexibleMemory) {
+    void* p = nullptr;
+    // Bloodborne: CPU + GPU read/write (0x33), no flags.
+    CHECK_EQ(kernel::sceKernelMapFlexibleMemory(&p, 0x20000, 0x33, 0), PS4_OK);
+    CHECK(p != nullptr);
+    static_cast<volatile char*>(p)[0x1FFFF] = 5;
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(p, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.is_flexible && info.name[0] == '\0');  // no name
+    CHECK_EQ(kernel::sceKernelReleaseFlexibleMemory(p, 0x20000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(p, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    CHECK_EQ(kernel::sceKernelReleaseFlexibleMemory(p, 0x20000), PS4_OK);  // nothing there: fine
+    CHECK_EQ(kernel::sceKernelReleaseFlexibleMemory(p, 0), sce_err(kernel::kEINVAL));
+    // Direct memory is not released through it.
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x10000, 0x10000, 0, &phys), PS4_OK);
+    void* dm = nullptr;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&dm, 0x10000, kRW, 0, phys, 0), PS4_OK);
+    CHECK_THROWS_WITH(kernel::sceKernelReleaseFlexibleMemory(dm, 0x10000), "not flexible memory");
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x10000), PS4_OK);
+    for (const char* n : {"sceKernelMapFlexibleMemory", "sceKernelReleaseFlexibleMemory"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(sceKernelMapNamedFlexibleMemory_and_sceKernelMunmap) {
     void* p = nullptr;
     CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&p, 0x8000, kRW, 0, "heap"), PS4_OK);

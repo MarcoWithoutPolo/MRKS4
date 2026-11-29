@@ -565,9 +565,6 @@ PS4_REGISTER_STUB("-YTW+qXc3CQ", "sceKernelInternalMemoryGetModuleSegmentInfo", 
 namespace { int64_t impl_sceKernelIsStack() { PS4_UNIMPLEMENTED("libkernel", "sceKernelIsStack", "yDBwVAolDgg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelIsStack() { return ::ps4::guest_call<&impl_sceKernelIsStack>("sceKernelIsStack"); }
 PS4_REGISTER_STUB("yDBwVAolDgg", "sceKernelIsStack", sceKernelIsStack);
-namespace { int64_t impl_sceKernelMapFlexibleMemory() { PS4_UNIMPLEMENTED("libkernel", "sceKernelMapFlexibleMemory", "IWIBBdTHit4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelMapFlexibleMemory() { return ::ps4::guest_call<&impl_sceKernelMapFlexibleMemory>("sceKernelMapFlexibleMemory"); }
-PS4_REGISTER_STUB("IWIBBdTHit4", "sceKernelMapFlexibleMemory", sceKernelMapFlexibleMemory);
 namespace { int64_t impl_sceKernelMlock() { PS4_UNIMPLEMENTED("libkernel", "sceKernelMlock", "3k6kx-zOOSQ"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelMlock() { return ::ps4::guest_call<&impl_sceKernelMlock>("sceKernelMlock"); }
 PS4_REGISTER_STUB("3k6kx-zOOSQ", "sceKernelMlock", sceKernelMlock);
@@ -601,9 +598,6 @@ PS4_REGISTER_STUB("mBd4AfLP+u8", "sceKernelPwritev", sceKernelPwritev);
 namespace { int64_t impl_sceKernelReadv() { PS4_UNIMPLEMENTED("libkernel", "sceKernelReadv", "QqxBetgJH+g"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelReadv() { return ::ps4::guest_call<&impl_sceKernelReadv>("sceKernelReadv"); }
 PS4_REGISTER_STUB("QqxBetgJH+g", "sceKernelReadv", sceKernelReadv);
-namespace { int64_t impl_sceKernelReleaseFlexibleMemory() { PS4_UNIMPLEMENTED("libkernel", "sceKernelReleaseFlexibleMemory", "teiItL2boFw"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelReleaseFlexibleMemory() { return ::ps4::guest_call<&impl_sceKernelReleaseFlexibleMemory>("sceKernelReleaseFlexibleMemory"); }
-PS4_REGISTER_STUB("teiItL2boFw", "sceKernelReleaseFlexibleMemory", sceKernelReleaseFlexibleMemory);
 namespace { int64_t impl_sceKernelSendNotificationRequest() { PS4_UNIMPLEMENTED("libkernel", "sceKernelSendNotificationRequest", "zl7hupSO0C0"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelSendNotificationRequest() { return ::ps4::guest_call<&impl_sceKernelSendNotificationRequest>("sceKernelSendNotificationRequest"); }
 PS4_REGISTER_STUB("zl7hupSO0C0", "sceKernelSendNotificationRequest", sceKernelSendNotificationRequest);

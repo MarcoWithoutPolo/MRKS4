@@ -748,7 +748,10 @@ int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtu
     return PS4_OK;
 }
 
-int32_t sceKernelMunmap(void* address, size_t length) {
+namespace {
+/// Unmaps every mapping or reserved piece in [address, address+length) (see sceKernelMunmap).
+/// flexible_only: every piece must be flexible memory (sceKernelReleaseFlexibleMemory).
+int32_t unmap_range(const char* fn, void* address, size_t length, bool flexible_only) {
     const uint64_t at = reinterpret_cast<uint64_t>(address);
     if (length == 0 || at % kPage != 0) return sce(kEINVAL);
     const uint64_t end = at + align_up(length, kPage);
@@ -761,9 +764,13 @@ int32_t sceKernelMunmap(void* address, size_t length) {
     if (it == s.mappings.end()) it = s.mappings.lower_bound(at);
     for (; it != s.mappings.end() && it->first < end; ++it) {
         if (it->first < at || it->first + it->second.length > slack) {
-            throw std::runtime_error("sceKernelMunmap: unmapping " + hex(at) + ".." + hex(end) +
+            throw std::runtime_error(std::string(fn) + ": unmapping " + hex(at) + ".." + hex(end) +
                                      " covers only part of the mapping at " + hex(it->first) + " (" +
                                      hex(it->second.length) + " bytes; not supported yet)");
+        }
+        if (flexible_only && it->second.kind != Kind::Flexible) {
+            throw std::runtime_error(std::string(fn) + ": " + hex(it->first) +
+                                     " is not flexible memory (direct memory or a reserved range)");
         }
         hit.push_back(it->first);
     }
@@ -785,6 +792,19 @@ int32_t sceKernelMunmap(void* address, size_t length) {
         if (empty) host_release(base, len);  // the last piece is gone
     }
     return PS4_OK;
+}
+}  // namespace
+
+int32_t sceKernelMunmap(void* address, size_t length) {
+    return unmap_range("sceKernelMunmap", address, length, false);
+}
+
+int32_t sceKernelReleaseFlexibleMemory(void* address, size_t length) {
+    return unmap_range("sceKernelReleaseFlexibleMemory", address, length, true);
+}
+
+int32_t sceKernelMapFlexibleMemory(void** address, size_t length, int32_t protection, int32_t flags) {
+    return sceKernelMapNamedFlexibleMemory(address, length, protection, flags, nullptr);
 }
 
 // ---- Protection -------------------------------------------------------------------------
@@ -934,6 +954,18 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelMapNamedFlexibleMemory(void** address, siz
                                                                 protection, flags, name);
 }
 PS4_REGISTER_NID("mL8NDH86iQI", "sceKernelMapNamedFlexibleMemory", sceKernelMapNamedFlexibleMemory);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelMapFlexibleMemory(void** address, size_t length, int32_t protection,
+                                                        int32_t flags) {
+    return ps4::guest_call<&k::sceKernelMapFlexibleMemory>("sceKernelMapFlexibleMemory", address, length,
+                                                           protection, flags);
+}
+PS4_REGISTER_NID("IWIBBdTHit4", "sceKernelMapFlexibleMemory", sceKernelMapFlexibleMemory);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelReleaseFlexibleMemory(void* address, size_t length) {
+    return ps4::guest_call<&k::sceKernelReleaseFlexibleMemory>("sceKernelReleaseFlexibleMemory", address, length);
+}
+PS4_REGISTER_NID("teiItL2boFw", "sceKernelReleaseFlexibleMemory", sceKernelReleaseFlexibleMemory);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelMunmap(void* address, size_t length) {
     return ps4::guest_call<&k::sceKernelMunmap>("sceKernelMunmap", address, length);
