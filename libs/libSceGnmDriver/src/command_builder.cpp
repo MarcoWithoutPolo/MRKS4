@@ -236,6 +236,12 @@ uint32_t sceGnmDrawInitDefaultHardwareState350(uint32_t* cmd, uint32_t num_dword
                                gnm::pm4::DriverCommand::ResetGraphicsState);
 }
 
+// The SDK 2.00 name of the same call (Bloodborne): the same arguments and packet.
+uint32_t sceGnmDrawInitDefaultHardwareState200(uint32_t* cmd, uint32_t num_dwords) {
+    return write_driver_packet("sceGnmDrawInitDefaultHardwareState200", cmd, num_dwords,
+                               gnm::pm4::DriverCommand::ResetGraphicsState);
+}
+
 uint32_t sceGnmDrawInitToDefaultContextState400(uint32_t* cmd, uint32_t num_dwords) {
     return write_driver_packet("sceGnmDrawInitToDefaultContextState400", cmd, num_dwords,
                                gnm::pm4::DriverCommand::ResetContextState);
@@ -259,6 +265,12 @@ PS4_API uint32_t PS4_SYSV_ABI sceGnmDrawInitDefaultHardwareState350(uint32_t* cm
                                                                        num_dwords);
 }
 PS4_REGISTER_NID("yb2cRhagD1I", "sceGnmDrawInitDefaultHardwareState350", sceGnmDrawInitDefaultHardwareState350);
+
+PS4_API uint32_t PS4_SYSV_ABI sceGnmDrawInitDefaultHardwareState200(uint32_t* cmd, uint32_t num_dwords) {
+    return ps4::guest_call<&gd::sceGnmDrawInitDefaultHardwareState200>("sceGnmDrawInitDefaultHardwareState200", cmd,
+                                                                       num_dwords);
+}
+PS4_REGISTER_NID("0H2vBYbTLHI", "sceGnmDrawInitDefaultHardwareState200", sceGnmDrawInitDefaultHardwareState200);
 
 PS4_API uint32_t PS4_SYSV_ABI sceGnmDrawInitToDefaultContextState400(uint32_t* cmd, uint32_t num_dwords) {
     return ps4::guest_call<&gd::sceGnmDrawInitToDefaultContextState400>("sceGnmDrawInitToDefaultContextState400",

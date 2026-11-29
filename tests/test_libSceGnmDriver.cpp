@@ -187,6 +187,13 @@ TEST_CASE(init_default_state_builders_write_packets_the_queue_runs) {
     n += gd::sceGnmDrawInitDefaultHardwareState350(cmd + n, 256 - n);  // sceGnmDrawInitDefaultHardwareState350
     n += gd::sceGnmDrawInitToDefaultContextState400(cmd + n, 256 - n);  // sceGnmDrawInitToDefaultContextState400
     CHECK_EQ(n, 9u);
+    // The SDK 2.00 name writes the same packet as the 3.50 one.
+    uint32_t old_sdk[3] = {}, new_sdk[3] = {};
+    CHECK_EQ(gd::sceGnmDrawInitDefaultHardwareState200(old_sdk, 3), 3u);  // sceGnmDrawInitDefaultHardwareState200
+    CHECK_EQ(gd::sceGnmDrawInitDefaultHardwareState350(new_sdk, 3), 3u);
+    for (int i = 0; i < 3; ++i) CHECK_EQ(old_sdk[i], new_sdk[i]);
+    n += gd::sceGnmDrawInitDefaultHardwareState200(cmd + n, 256 - n);
+    CHECK_EQ(n, 12u);
     for (uint32_t i = 0; i < n; ++i) ring.put({cmd[i]});
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     gd::wait_gpu_idle();
