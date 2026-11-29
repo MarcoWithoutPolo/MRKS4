@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 8/18 -->
+<!-- progress: 9/18 -->
 
 - [ ] `sceSaveDataBackup` `z1JA8-iJt3k`
 - [ ] `sceSaveDataCheckBackupData` `RQOqDbk3bSU`
@@ -14,7 +14,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceSaveDataGetEventResult` `j8xKtiFj0SY`
 - [ ] `sceSaveDataGetMountInfo` `65VH0Qaaz6s`
 - [ ] `sceSaveDataGetParam` `XgvSuIdnMlw`
-- [ ] `sceSaveDataInitialize` `ZkZhskCPXFw` — claimed: gow-libs-14c234
+- [x] `sceSaveDataInitialize` `ZkZhskCPXFw`
 - [x] `sceSaveDataInitialize3` `TywrFKCoLGY`
 - [ ] `sceSaveDataLoadIcon` `cGjO3wM3V28`
 - [ ] `sceSaveDataMount` `32HQAQdwM2o`

@@ -22,11 +22,15 @@ TEST_CASE(sceSaveDataInitialize3_and_sceSaveDataTerminate) {
     CHECK_THROWS_WITH(sd::sceSaveDataInitialize3(nullptr), "already initialized");
     CHECK_EQ(sd::sceSaveDataTerminate(), PS4_OK);
     CHECK(!sd::initialized());
+    CHECK_EQ(sd::sceSaveDataInitialize(nullptr), PS4_OK);  // sceSaveDataInitialize: Bloodborne's older form
+    CHECK(sd::initialized());
+    CHECK_THROWS_WITH(sd::sceSaveDataInitialize3(nullptr), "already initialized");  // one service
+    CHECK_EQ(sd::sceSaveDataTerminate(), PS4_OK);
     std::size_t count = 0;
     const ps4::NidEntry* table = ps4_libSceSaveData_nid_table(&count);
     int implemented = 0;
     for (std::size_t i = 0; i < count; ++i) implemented += table[i].implemented ? 1 : 0;
-    CHECK_EQ(implemented, 8);  // Initialize3, Terminate, DirNameSearch, Mount2, Umount, Delete, SaveIcon, SetParam
+    CHECK_EQ(implemented, 9);  // Initialize, Initialize3, Terminate, DirNameSearch, Mount2, Umount, Delete, SaveIcon, SetParam
 }
 
 TEST_CASE(sceSaveDataDirNameSearch_lists_save_directories) {

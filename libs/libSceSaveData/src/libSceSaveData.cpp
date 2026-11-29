@@ -44,6 +44,8 @@ int32_t sceSaveDataInitialize3(const void* /*params: titles pass NULL*/) {
     return PS4_OK;
 }
 
+int32_t sceSaveDataInitialize(const void* params) { return sceSaveDataInitialize3(params); }
+
 int32_t sceSaveDataTerminate() {
     bool expected = true;
     if (!g_initialized.compare_exchange_strong(expected, false)) return kErrorNotInitialized;
@@ -343,6 +345,11 @@ PS4_API int32_t PS4_SYSV_ABI sceSaveDataInitialize3(const void* params) {
     return ps4::guest_call<&sd::sceSaveDataInitialize3>("sceSaveDataInitialize3", params);
 }
 PS4_REGISTER_NID("TywrFKCoLGY", "sceSaveDataInitialize3", sceSaveDataInitialize3);
+
+PS4_API int32_t PS4_SYSV_ABI sceSaveDataInitialize(const void* params) {
+    return ps4::guest_call<&sd::sceSaveDataInitialize>("sceSaveDataInitialize", params);
+}
+PS4_REGISTER_NID("ZkZhskCPXFw", "sceSaveDataInitialize", sceSaveDataInitialize);
 
 PS4_API int32_t PS4_SYSV_ABI sceSaveDataTerminate(void) {
     return ps4::guest_call<&sd::sceSaveDataTerminate>("sceSaveDataTerminate");

@@ -16,6 +16,8 @@ namespace ps4::libSceSaveData {
 
 /// Starts the service (titles pass NULL params). A second call before Terminate throws.
 PS4_API int32_t sceSaveDataInitialize3(const void* params);
+/// The older form (Bloodborne): the same service and state as sceSaveDataInitialize3.
+PS4_API int32_t sceSaveDataInitialize(const void* params);
 /// Stops the service. kErrorNotInitialized if it was not initialized.
 PS4_API int32_t sceSaveDataTerminate();
 PS4_API bool initialized();
