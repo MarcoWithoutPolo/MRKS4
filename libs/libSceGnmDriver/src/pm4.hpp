@@ -132,6 +132,10 @@ inline constexpr uint32_t kSpiPsInputEna = 0xA1B3;     // + SPI_PS_INPUT_ADDR
 inline constexpr uint32_t kSpiPsInControl = 0xA1B6;
 inline constexpr uint32_t kSpiBarycCntl = 0xA1B8;
 inline constexpr uint32_t kDbShaderControl = 0xA203;
+// IA_MULTI_VGT_PARAM: PRIMGROUP_SIZE [15:0] (minus one), PARTIAL_VS_WAVE_ON [16],
+// SWITCH_ON_EOP [17], PARTIAL_ES_WAVE_ON [18], SWITCH_ON_EOI [19], WD_SWITCH_ON_EOP [20].
+// How the hardware splits work between its geometry engines: nothing a draw's result depends on.
+inline constexpr uint32_t kIaMultiVgtParam = 0xA2AA;
 inline constexpr uint32_t kCbShaderMask = 0xA08F;
 
 // Register ranges the driver commands reset (dword register indexes, inclusive begin, exclusive end).
