@@ -37,24 +37,6 @@ PS4_REGISTER_STUB("xZ54Il-u1vs", "sceNetDumpDestroy", sceNetDumpDestroy);
 namespace { int64_t impl_sceNetDumpRead() { PS4_UNIMPLEMENTED("libSceNet", "sceNetDumpRead", "YWTpt45PxbI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetDumpRead() { return ::ps4::guest_call<&impl_sceNetDumpRead>("sceNetDumpRead"); }
 PS4_REGISTER_STUB("YWTpt45PxbI", "sceNetDumpRead", sceNetDumpRead);
-namespace { int64_t impl_sceNetEpollAbort() { PS4_UNIMPLEMENTED("libSceNet", "sceNetEpollAbort", "w21YgGGNtBk"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetEpollAbort() { return ::ps4::guest_call<&impl_sceNetEpollAbort>("sceNetEpollAbort"); }
-PS4_REGISTER_STUB("w21YgGGNtBk", "sceNetEpollAbort", sceNetEpollAbort);
-namespace { int64_t impl_sceNetEpollControl() { PS4_UNIMPLEMENTED("libSceNet", "sceNetEpollControl", "ZVw46bsasAk"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetEpollControl() { return ::ps4::guest_call<&impl_sceNetEpollControl>("sceNetEpollControl"); }
-PS4_REGISTER_STUB("ZVw46bsasAk", "sceNetEpollControl", sceNetEpollControl);
-namespace { int64_t impl_sceNetEpollCreate() { PS4_UNIMPLEMENTED("libSceNet", "sceNetEpollCreate", "SF47kB2MNTo"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetEpollCreate() { return ::ps4::guest_call<&impl_sceNetEpollCreate>("sceNetEpollCreate"); }
-PS4_REGISTER_STUB("SF47kB2MNTo", "sceNetEpollCreate", sceNetEpollCreate);
-namespace { int64_t impl_sceNetEpollDestroy() { PS4_UNIMPLEMENTED("libSceNet", "sceNetEpollDestroy", "Inp1lfL+Jdw"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetEpollDestroy() { return ::ps4::guest_call<&impl_sceNetEpollDestroy>("sceNetEpollDestroy"); }
-PS4_REGISTER_STUB("Inp1lfL+Jdw", "sceNetEpollDestroy", sceNetEpollDestroy);
-namespace { int64_t impl_sceNetEpollWait() { PS4_UNIMPLEMENTED("libSceNet", "sceNetEpollWait", "drjIbDbA7UQ"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetEpollWait() { return ::ps4::guest_call<&impl_sceNetEpollWait>("sceNetEpollWait"); }
-PS4_REGISTER_STUB("drjIbDbA7UQ", "sceNetEpollWait", sceNetEpollWait);
-namespace { int64_t impl_sceNetErrnoLoc() { PS4_UNIMPLEMENTED("libSceNet", "sceNetErrnoLoc", "HQOwnfMGipQ"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetErrnoLoc() { return ::ps4::guest_call<&impl_sceNetErrnoLoc>("sceNetErrnoLoc"); }
-PS4_REGISTER_STUB("HQOwnfMGipQ", "sceNetErrnoLoc", sceNetErrnoLoc);
 namespace { int64_t impl_sceNetEtherNtostr() { PS4_UNIMPLEMENTED("libSceNet", "sceNetEtherNtostr", "v6M4txecCuo"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNetEtherNtostr() { return ::ps4::guest_call<&impl_sceNetEtherNtostr>("sceNetEtherNtostr"); }
 PS4_REGISTER_STUB("v6M4txecCuo", "sceNetEtherNtostr", sceNetEtherNtostr);
