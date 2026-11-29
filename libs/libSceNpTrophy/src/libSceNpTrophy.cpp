@@ -3,6 +3,7 @@
 #include "ps4/libSceNpTrophy.h"
 
 #include <bitset>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -10,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "ps4/libSceUserService.h"
@@ -117,7 +119,16 @@ void save_store(const std::filesystem::path& file, const std::bitset<kMaxTrophie
         }
         if (!out) throw std::runtime_error("trophy store: cannot write " + tmp.string());
     }
-    std::filesystem::rename(tmp, file);  // replace atomically: a crash never leaves half a file
+    // Replace atomically: a crash never leaves half a file. On Windows another process (a virus
+    // scanner, the indexer) may briefly hold the new file open, so a failed rename is retried
+    // for up to about half a second before it fails loudly.
+    std::error_code rename_error;
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        std::filesystem::rename(tmp, file, rename_error);
+        if (!rename_error) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    throw std::runtime_error("trophy store: cannot replace " + file.string() + ": " + rename_error.message());
 }
 }  // namespace
 
