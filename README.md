@@ -109,7 +109,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceMsgDialog](docs/debt/libSceMsgDialog.md) | 4 / 10 | `████████░░░░░░░░░░░░` 40.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 4 / 64 | `█░░░░░░░░░░░░░░░░░░░` 6.2% |
-| [libSceNetCtl](docs/debt/libSceNetCtl.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
+| [libSceNetCtl](docs/debt/libSceNetCtl.md) | 8 / 13 | `████████████░░░░░░░░` 61.5% |
 | [libSceNpAuth](docs/debt/libSceNpAuth.md) | 7 / 10 | `██████████████░░░░░░` 70.0% |
 | [libSceNpCommerce](docs/debt/libSceNpCommerce.md) | 4 / 9 | `█████████░░░░░░░░░░░` 44.4% |
 | [libSceNpManager](docs/debt/libSceNpManager.md) | 40 / 49 | `████████████████░░░░` 81.6% |
@@ -130,7 +130,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceUserService](docs/debt/libSceUserService.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 14 / 36 | `████████░░░░░░░░░░░░` 38.9% |
-| **All libraries** | **679 / 3412** | `████░░░░░░░░░░░░░░░░` 19.9% |
+| **All libraries** | **680 / 3412** | `████░░░░░░░░░░░░░░░░` 19.9% |
 <!-- library-progress:end -->
 
 ## Build

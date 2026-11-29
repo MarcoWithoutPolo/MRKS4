@@ -49,6 +49,11 @@ int32_t sceNetCtlGetState(int32_t* state) {
     return PS4_OK;
 }
 
+int32_t sceNetCtlGetNatInfo(void* nat_info) {
+    if (nat_info == nullptr) return kErrorInvalidAddr;
+    return kErrorNotConnected;  // the adapter a title sees is not connected
+}
+
 int32_t sceNetCtlRegisterCallback(NetCtlCallback func, void* arg, int32_t* cid) {
     if (func == nullptr || cid == nullptr) throw std::invalid_argument("sceNetCtlRegisterCallback: null argument");
     const std::lock_guard<std::mutex> guard(g_callbacks_lock);
@@ -92,6 +97,11 @@ PS4_API int32_t PS4_SYSV_ABI sceNetCtlGetInfo(int32_t code, ps4::libSceNetCtl::N
     return ps4::guest_call<&ps4::libSceNetCtl::sceNetCtlGetInfo>("sceNetCtlGetInfo", code, info);
 }
 PS4_REGISTER_NID("obuxdTiwkF8", "sceNetCtlGetInfo", sceNetCtlGetInfo);
+
+PS4_API int32_t PS4_SYSV_ABI sceNetCtlGetNatInfo(void* nat_info) {
+    return ps4::guest_call<&ps4::libSceNetCtl::sceNetCtlGetNatInfo>("sceNetCtlGetNatInfo", nat_info);
+}
+PS4_REGISTER_NID("JO4yuTuMoKI", "sceNetCtlGetNatInfo", sceNetCtlGetNatInfo);
 
 PS4_API int32_t PS4_SYSV_ABI sceNetCtlInit(void) {
     return ps4::guest_call<&ps4::libSceNetCtl::sceNetCtlInit>("sceNetCtlInit");

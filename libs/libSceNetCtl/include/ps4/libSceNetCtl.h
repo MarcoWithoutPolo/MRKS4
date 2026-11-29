@@ -46,6 +46,14 @@ inline constexpr int32_t kStateIpObtained = 3;
 /// Throws for a NULL output.
 PS4_API int32_t sceNetCtlGetState(int32_t* state);
 
+/// SCE_NET_CTL_ERROR_* (psdevwiki's error-code table, docs/np_offline.md names it).
+inline constexpr int32_t kErrorInvalidAddr = static_cast<int32_t>(0x80412107u);
+inline constexpr int32_t kErrorNotConnected = static_cast<int32_t>(0x80412108u);
+/// NAT information (STUN status, NAT type, mapped address) of the connection: there is none,
+/// so kErrorNotConnected ("Network not connected"); kErrorInvalidAddr for a NULL record. The
+/// record is not touched, so its layout does not matter here.
+PS4_API int32_t sceNetCtlGetNatInfo(void* nat_info);
+
 /// State-change callback: (event, arg), called from sceNetCtlCheckCallback. Guest code: System V.
 using NetCtlCallback = void(PS4_SYSV_ABI*)(int32_t event, void* arg);
 /// Registers a callback and writes its id (1, 2, ...). Throws for NULL arguments.

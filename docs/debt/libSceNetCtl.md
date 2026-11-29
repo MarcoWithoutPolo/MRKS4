@@ -5,13 +5,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 7/13 -->
+<!-- progress: 8/13 -->
 
 - [x] `sceNetCtlCheckCallback` `iQw3iQPhvUQ` — noop: the connection state never changes (always disconnected), so no event is ever pending
 - [ ] `sceNetCtlCheckCallbackForNpToolkit` `u5oqtlIP+Fw`
 - [ ] `sceNetCtlGetIfStat` `teuK4QnJTGg`
 - [x] `sceNetCtlGetInfo` `obuxdTiwkF8`
-- [ ] `sceNetCtlGetNatInfo` `JO4yuTuMoKI` — claimed: gow-libs-14c234
+- [x] `sceNetCtlGetNatInfo` `JO4yuTuMoKI`
 - [ ] `sceNetCtlGetResult` `0cBgduPRR+M`
 - [x] `sceNetCtlGetState` `uBPlr0lbuiI`
 - [x] `sceNetCtlInit` `gky0+oaNM4k`

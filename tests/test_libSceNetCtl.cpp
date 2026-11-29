@@ -68,4 +68,12 @@ TEST_CASE(sceNetCtlGetState_reports_disconnected) {
     CHECK_THROWS_WITH(ps4::libSceNetCtl::sceNetCtlGetState(nullptr), "null state");
 }
 
+TEST_CASE(sceNetCtlGetNatInfo_has_no_connection_to_describe) {
+    unsigned char nat[64];
+    for (auto& b : nat) b = 0x5A;
+    CHECK_EQ(ps4::libSceNetCtl::sceNetCtlGetNatInfo(nat), ps4::libSceNetCtl::kErrorNotConnected);  // sceNetCtlGetNatInfo
+    for (unsigned char b : nat) CHECK_EQ(b, 0x5A);  // untouched
+    CHECK_EQ(ps4::libSceNetCtl::sceNetCtlGetNatInfo(nullptr), ps4::libSceNetCtl::kErrorInvalidAddr);
+}
+
 int main() { return tf::run_all(); }
