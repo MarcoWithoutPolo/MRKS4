@@ -23,16 +23,22 @@ const bool g_headless = (set_headless(true), true);
 
 TEST_CASE(scePadInit_scePadOpen_and_scePadClose) {
     CHECK_EQ(pad::scePadOpen(1, pad::kPortTypeStandard, 0, nullptr), pad::kErrorNotInitialized);
+    CHECK_EQ(pad::scePadGetHandle(1, pad::kPortTypeStandard, 0), pad::kErrorNotInitialized);
     CHECK_EQ(pad::scePadInit(), PS4_OK);  // scePadInit
+    CHECK(pad::scePadGetHandle(1, pad::kPortTypeStandard, 0) < 0);  // not open: God of War checks < 0
     CHECK_EQ(pad::scePadInit(), PS4_OK);  // again: harmless
     const int32_t h = pad::scePadOpen(1, pad::kPortTypeStandard, 0, nullptr);  // scePadOpen
     CHECK(h > 0);
     CHECK_EQ(pad::scePadOpen(1, pad::kPortTypeStandard, 0, nullptr), pad::kErrorAlreadyOpened);
+    CHECK_EQ(pad::scePadGetHandle(1, pad::kPortTypeStandard, 0), h);  // scePadGetHandle
+    CHECK_THROWS_WITH(pad::scePadGetHandle(2, pad::kPortTypeStandard, 0), "not logged in");
+    CHECK_THROWS_WITH(pad::scePadGetHandle(1, 2, 0), "not modelled");
     CHECK_THROWS_WITH(pad::scePadOpen(2, pad::kPortTypeStandard, 0, nullptr), "not logged in");
     CHECK_THROWS_WITH(pad::scePadOpen(1, 2, 0, nullptr), "not modelled");
     CHECK_EQ(pad::scePadClose(h + 1), pad::kErrorInvalidHandle);
     CHECK_EQ(pad::scePadClose(h), PS4_OK);  // scePadClose
     CHECK_EQ(pad::scePadClose(h), pad::kErrorInvalidHandle);
+    CHECK_EQ(pad::scePadGetHandle(1, pad::kPortTypeStandard, 0), pad::kErrorInvalidHandle);
     CHECK_EQ(pad::scePadOpen(1, pad::kPortTypeStandard, 0, nullptr), h);  // reopens
     CHECK_EQ(pad::scePadClose(h), PS4_OK);
 }

@@ -77,9 +77,9 @@ TEST_CASE(audio_out_stubs_fail_loudly) {
 TEST_CASE(pad_nid_table_lists_implemented_and_stubbed_functions) {
     std::size_t n = 0;
     const auto* t = ps4_libScePad_nid_table(&n);
-    // 13 NIDs from the reference database plus scePadGetHandle from docs/nids_extra.csv (a stub).
+    // 13 NIDs from the reference database plus scePadGetHandle from docs/nids_extra.csv.
     check_all_stubs(t, n, 14, "scePadReadState", "YndgXqQVV7c",
-                    {"scePadInit", "scePadOpen", "scePadClose", "scePadSetLightBar", "scePadReadState", "scePadSetVibration",
+                    {"scePadInit", "scePadOpen", "scePadGetHandle", "scePadClose", "scePadSetLightBar", "scePadReadState", "scePadSetVibration",
                      "scePadGetControllerInformation", "scePadRead", "scePadResetLightBar", "scePadResetOrientation",
                      "scePadSetAngularVelocityDeadbandState", "scePadSetMotionSensorState", "scePadSetTiltCorrectionState"});
 }

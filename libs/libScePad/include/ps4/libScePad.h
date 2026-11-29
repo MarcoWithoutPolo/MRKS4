@@ -22,6 +22,10 @@ PS4_API int32_t scePadInit();
 /// its handle (> 0). kErrorNotInitialized before scePadInit, kErrorAlreadyOpened for a port
 /// that is open. Other users, port types, indexes or a param throw: not modelled.
 PS4_API int32_t scePadOpen(int32_t user_id, int32_t type, int32_t index, const void* param);
+/// The handle of the port scePadOpen opened for these arguments. kErrorNotInitialized before
+/// scePadInit; kErrorInvalidHandle while that port is not open (no code is documented for that
+/// case; God of War only checks for a negative result). Other arguments throw like scePadOpen.
+PS4_API int32_t scePadGetHandle(int32_t user_id, int32_t type, int32_t index);
 /// Closes a port. kErrorInvalidHandle for anything but an open port's handle.
 PS4_API int32_t scePadClose(int32_t handle);
 

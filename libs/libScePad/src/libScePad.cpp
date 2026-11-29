@@ -60,6 +60,19 @@ int32_t scePadOpen(int32_t user_id, int32_t type, int32_t index, const void* par
     return kMainPadHandle;
 }
 
+int32_t scePadGetHandle(int32_t user_id, int32_t type, int32_t index) {
+    if (user_id != libSceUserService::kUserId) {
+        throw std::invalid_argument("scePadGetHandle: user " + std::to_string(user_id) + " is not logged in");
+    }
+    if (type != kPortTypeStandard || index != 0) {
+        throw std::runtime_error("scePadGetHandle: port type " + std::to_string(type) + " index " +
+                                 std::to_string(index) + " is not modelled yet");
+    }
+    const std::lock_guard<std::mutex> guard(g_lock);
+    if (!g_initialized) return kErrorNotInitialized;
+    return g_open ? kMainPadHandle : kErrorInvalidHandle;
+}
+
 int32_t scePadClose(int32_t handle) {
     const std::lock_guard<std::mutex> guard(g_lock);
     if (handle != kMainPadHandle || !g_open) return kErrorInvalidHandle;
@@ -288,6 +301,11 @@ PS4_API int32_t PS4_SYSV_ABI scePadOpen(int32_t user_id, int32_t type, int32_t i
     return ps4::guest_call<&ps4::libScePad::scePadOpen>("scePadOpen", user_id, type, index, param);
 }
 PS4_REGISTER_NID("xk0AcarP3V4", "scePadOpen", scePadOpen);
+
+PS4_API int32_t PS4_SYSV_ABI scePadGetHandle(int32_t user_id, int32_t type, int32_t index) {
+    return ps4::guest_call<&ps4::libScePad::scePadGetHandle>("scePadGetHandle", user_id, type, index);
+}
+PS4_REGISTER_NID("u1GRHp+oWoY", "scePadGetHandle", scePadGetHandle);
 
 PS4_API int32_t PS4_SYSV_ABI scePadClose(int32_t handle) {
     return ps4::guest_call<&ps4::libScePad::scePadClose>("scePadClose", handle);
