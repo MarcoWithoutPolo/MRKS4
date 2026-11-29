@@ -209,6 +209,32 @@ TEST_CASE(color_settings_gamma_is_kept_with_the_port) {
     CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);
 }
 
+TEST_CASE(window_place_centres_a_window_on_a_monitor) {
+    // A 1296 x 759 window on a second monitor left of the primary one (work area 1920 x 1040).
+    const vo::WindowPlace a = vo::window_place(-1920, -107, 0, 933, 1296, 759);
+    CHECK_EQ(a.x, -1920 + (1920 - 1296) / 2);
+    CHECK_EQ(a.y, -107 + (1040 - 759) / 2);
+    CHECK_EQ(a.width, 1296);
+    CHECK_EQ(a.height, 759);
+    // Too large for the monitor: made smaller in the same shape, and inside it.
+    const vo::WindowPlace b = vo::window_place(0, 0, 1280, 1000, 2560, 1440);
+    CHECK_EQ(b.width, 1280);
+    CHECK_EQ(b.height, 720);
+    CHECK_EQ(b.x, 0);
+    CHECK_EQ(b.y, 140);
+    const vo::WindowPlace c = vo::window_place(100, 50, 1100, 350, 800, 600);  // too tall
+    CHECK_EQ(c.height, 300);
+    CHECK_EQ(c.width, 400);
+    CHECK_EQ(c.x, 400);
+    CHECK_EQ(c.y, 50);
+    // No room at all (a monitor reported empty): the size is kept, at the corner given.
+    const vo::WindowPlace d = vo::window_place(5, 6, 5, 6, 640, 480);
+    CHECK_EQ(d.x, 5);
+    CHECK_EQ(d.y, 6);
+    CHECK_EQ(d.width, 640);
+    CHECK_EQ(d.height, 480);
+}
+
 TEST_CASE(presenter_opens_a_vulkan_window_and_shows_frames) {
     set_headless(false);
     const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
