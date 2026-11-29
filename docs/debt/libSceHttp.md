@@ -19,7 +19,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpCookieImport` `pFnXDxo3aog`
 - [ ] `sceHttpCreateConnection` `Kiwv9r4IZCc`
 - [ ] `sceHttpCreateConnectionWithURL` `qgxDBjorUxs`
-- [ ] `sceHttpCreateEpoll` `6381dWF+xsQ`
+- [ ] `sceHttpCreateEpoll` `6381dWF+xsQ` — claimed: gow-libs-14c234
 - [ ] `sceHttpCreateRequest` `tsGVru3hCe8`
 - [ ] `sceHttpCreateRequest2` `rGNm+FjIXKk`
 - [ ] `sceHttpCreateRequestWithURL` `Aeu5wVKkF9w`
@@ -28,7 +28,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpDeleteConnection` `P6A3ytpsiYc`
 - [ ] `sceHttpDeleteRequest` `qe7oZ+v4PWA`
 - [x] `sceHttpDeleteTemplate` `4I8vEpuEhZ8`
-- [ ] `sceHttpDestroyEpoll` `wYhXVfS2Et4`
+- [ ] `sceHttpDestroyEpoll` `wYhXVfS2Et4` — claimed: gow-libs-14c234
 - [ ] `sceHttpGetAllResponseHeaders` `aCYPMSUIaP8`
 - [ ] `sceHttpGetAuthEnabled` `9m8EcOGzcIQ`
 - [ ] `sceHttpGetAutoRedirect` `mmLexUbtnfY`
