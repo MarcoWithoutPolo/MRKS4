@@ -49,10 +49,13 @@ constexpr uint32_t kCbColor0Info = 0xA31C;  // CB_COLORn_INFO, n * 0xF apart
 constexpr uint32_t kCbBlend0Control = 0xA1E0;
 constexpr std::size_t kMaxFetchDwords = 4096;
 
+// A translation is keyed by what the programs are (their content hashes), never by where they
+// lie: an address may hold another program later (shaders.hpp), and the same program at two
+// addresses is translated once.
 struct Key {
     gcn::ShaderKind kind;
-    uint64_t program;
-    uint64_t fetch;
+    uint64_t program;  // content hash
+    uint64_t fetch;    // the fetch program's content hash (0: none)
     uint32_t user_sgprs;
     std::vector<int8_t> inputs;  // pixel shaders: SPI_PS_INPUT_CNTL offsets
     bool operator==(const Key&) const = default;
@@ -69,7 +72,24 @@ struct KeyHash {
 FastMutex g_lock;  // guards everything below; guest_readable's cache has its own lock
 // Process-lifetime caches (never destroyed, like the GPU queues).
 auto& g_decoded = *new std::unordered_map<uint64_t, std::vector<gcn::Instruction>>();  // program hash -> decoded
-auto& g_fetch = *new std::unordered_map<uint64_t, std::vector<gcn::Instruction>>();    // fetch address -> decoded
+// Fetch programs, by address: those seen there (never destroyed: translations point at them)
+// and the one there at the last look. Its words are compared with memory every time - a title
+// writes another where one was (a pool of them reused as meshes come and go), and the wrong
+// one feeds a mesh's attributes from the wrong buffers.
+struct FetchProgram {
+    std::vector<uint32_t> words;  // up to and including S_SETPC_B64
+    std::vector<gcn::Instruction> program;
+    uint64_t hash = 0;  // of the words
+};
+struct FetchSlot {
+    std::vector<std::unique_ptr<FetchProgram>> seen;
+    const FetchProgram* current = nullptr;
+};
+auto& g_fetch = *new std::unordered_map<uint64_t, FetchSlot>();
+bool fetch_there(const FetchProgram& f, uint64_t address) {
+    return guest_readable(address, f.words.size() * 4) &&
+           std::memcmp(reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), f.words.data(), f.words.size() * 4) == 0;
+}
 auto& g_vs_calls = *new std::unordered_map<uint64_t, int>();                           // VS hash -> S_SWAPPC_B64 index or -1
 auto& g_translations = *new std::unordered_map<Key, std::vector<std::unique_ptr<gcn::Translation>>, KeyHash>();
 auto& g_failed = *new std::unordered_map<Key, std::string, KeyHash>();
@@ -100,8 +120,8 @@ const std::vector<gcn::Instruction>& decoded(const ShaderProgram& p) {
 }
 
 // The fetch program a vertex shader calls: S_SWAPPC_B64 with the address in user data.
-const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_program, const std::vector<gcn::Instruction>& vs,
-                                                   const gcn::DrawValues& draw, uint32_t user_sgprs, uint64_t* address) {
+const FetchProgram* fetch_program(const ShaderProgram& vs_program, const std::vector<gcn::Instruction>& vs,
+                                  const gcn::DrawValues& draw, uint32_t user_sgprs, uint64_t* address) {
     *address = 0;
     auto call = g_vs_calls.find(vs_program.hash);
     if (call == g_vs_calls.end()) {
@@ -115,8 +135,16 @@ const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_progr
     const uint32_t src = vs[static_cast<std::size_t>(call->second)].src[0];
     if (src + 1 >= user_sgprs) throw std::runtime_error("fetch shader address is not user data");
     *address = (static_cast<uint64_t>(draw.user_data[src + 1] & 0xFFFFu) << 32) | draw.user_data[src];
-    auto it = g_fetch.find(*address);
-    if (it != g_fetch.end()) return &it->second;
+    FetchSlot& slot = g_fetch[*address];
+    if (slot.current != nullptr) {
+        if (fetch_there(*slot.current, *address)) return slot.current;
+        ++g_stats.fetch_replaced;
+        const FetchProgram* const was = slot.current;
+        slot.current = nullptr;
+        for (const auto& f : slot.seen) {
+            if (f.get() != was && fetch_there(*f, *address)) return slot.current = f.get();
+        }
+    }
     std::vector<gcn::Instruction> program;
     const auto* words = reinterpret_cast<const uint32_t*>(static_cast<uintptr_t>(*address));
     std::size_t pos = 0;
@@ -135,7 +163,15 @@ const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_progr
         std::ofstream out(std::filesystem::path(dir) / name, std::ios::binary);
         out.write(reinterpret_cast<const char*>(words), static_cast<std::streamsize>(pos * 4));
     }
-    return &g_fetch.emplace(*address, std::move(program)).first->second;
+    auto made = std::make_unique<FetchProgram>();
+    made->words.assign(words, words + pos);
+    made->program = std::move(program);
+    made->hash = 0xcbf29ce484222325ull;
+    for (const uint32_t w : made->words) made->hash = (made->hash ^ w) * 0x100000001b3ull;
+    made->hash ^= made->hash >> 29;
+    if (made->hash == 0) made->hash = 1;  // (0 says "no fetch program")
+    slot.seen.push_back(std::move(made));
+    return slot.current = slot.seen.back().get();
 }
 
 // The last lookup of each kind of stage (guarded by g_lock): draws mostly come in runs with the
@@ -145,7 +181,8 @@ const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_progr
 // register holding a vertex shader's fetch program address (-1: it calls none).
 struct StageMemo {
     bool valid = false;
-    uint64_t address = 0, fetch = 0;
+    uint64_t program = 0, fetch = 0;  // the program's content hash; the fetch program's address
+    const FetchProgram* fetch_was = nullptr;  // what lay there
     uint32_t user_sgprs = 0;
     int fetch_src = -1;
     uint32_t words[48] = {};
@@ -180,13 +217,15 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     StageMemo& memo = g_memo[vs ? 0 : cs ? 2 : 1];
     uint32_t now_words[48];
     const uint32_t now_count = key_words(regs, vs, cs, now_words);
-    if (memo.valid && memo.address == program.address && memo.user_sgprs == user_sgprs && memo.count == now_count &&
+    if (memo.valid && memo.program == program.hash && memo.user_sgprs == user_sgprs && memo.count == now_count &&
         std::memcmp(memo.words, now_words, now_count * 4) == 0) {
-        // The same key as last time, but for the fetch program's address (user data).
+        // The same key as last time, but for the fetch program: its address (user data), and
+        // that the words there are still its own.
         bool same = true;
         if (vs && memo.fetch_src >= 0) {
             const uint32_t src = static_cast<uint32_t>(memo.fetch_src);
-            same = src + 1 < user_sgprs && memo.fetch == ((static_cast<uint64_t>(draw.user_data[src + 1] & 0xFFFFu) << 32) | draw.user_data[src]);
+            same = src + 1 < user_sgprs && memo.fetch == ((static_cast<uint64_t>(draw.user_data[src + 1] & 0xFFFFu) << 32) | draw.user_data[src]) &&
+                   memo.fetch_was != nullptr && fetch_there(*memo.fetch_was, memo.fetch);
         }
         if (same) {
             std::vector<uint32_t> words;
@@ -200,7 +239,9 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         }
     }
     memo.valid = false;
-    Key key{kind, program.address, 0, user_sgprs, {}};
+    Key key{kind, program.hash, 0, user_sgprs, {}};
+    uint64_t fetch_address = 0;
+    const FetchProgram* fetch = nullptr;
     key.inputs.reserve(96);
     gcn::TranslateOptions options;
     options.kind = kind;
@@ -253,16 +294,23 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     }
     try {
         const auto& prog = decoded(program);
-        if (vs) options.fetch_program = fetch_program(program, prog, draw, user_sgprs, &key.fetch);
+        if (vs) {
+            fetch = fetch_program(program, prog, draw, user_sgprs, &fetch_address);
+            if (fetch != nullptr) {
+                options.fetch_program = &fetch->program;
+                key.fetch = fetch->hash;
+            }
+        }
         if (const auto failed = g_failed.empty() ? g_failed.end() : g_failed.find(key); failed != g_failed.end()) {
             ++g_blocked_by[reason_kind(failed->second)];
             return false;
         }
         auto& entries = g_translations[key];
         // (Remembered for the next draw: whichever way this one ends, the key is good.)
-        memo.address = program.address;
+        memo.program = program.hash;
         memo.user_sgprs = user_sgprs;
-        memo.fetch = key.fetch;
+        memo.fetch = fetch_address;
+        memo.fetch_was = fetch;
         memo.fetch_src = -1;
         if (vs) {
             const auto call = g_vs_calls.find(program.hash);
@@ -322,6 +370,13 @@ struct Region {
     uint64_t begin, end;
     uint64_t checked;  // coarse_ms()
 };
+FastMutex g_region_lock;
+auto& g_regions = *new std::vector<Region>();
+constexpr uint64_t kRegionTtl = 1000;  // ms
+constexpr std::size_t kMaxRegions = 256;
+
+}  // namespace
+
 // Milliseconds, cheaply (the high-resolution clock was a few percent of recording: draws ask
 // for every table they read).
 uint64_t coarse_ms() {
@@ -331,12 +386,6 @@ uint64_t coarse_ms() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
 #endif
 }
-FastMutex g_region_lock;
-auto& g_regions = *new std::vector<Region>();
-constexpr uint64_t kRegionTtl = 1000;  // ms
-constexpr std::size_t kMaxRegions = 256;
-
-}  // namespace
 
 bool guest_readable(uint64_t address, uint64_t bytes) {
     if (address == 0 || bytes == 0 || address + bytes < address) return false;

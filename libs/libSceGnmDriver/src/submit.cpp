@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "draw_shaders.hpp"
+#include "shaders.hpp"
 #include "gpu.hpp"
 #include "frame_dump.hpp"
 #include "renderer.hpp"
@@ -136,6 +137,12 @@ void report_stats(const gnm::CommandProcessor& cp) {
                  prepared == 0 ? 0.0 : 100.0 * static_cast<double>(sh.draws_ready) / static_cast<double>(prepared),
                  static_cast<unsigned long long>(sh.translations), static_cast<unsigned long long>(sh.failures),
                  prepared == 0 ? 0.0 : static_cast<double>(sh.nanoseconds) / 1000.0 / static_cast<double>(prepared));
+    // Programs replaced in place: an address that held another program (or fetch program) than
+    // the last time it was bound - each recognized by its words (shaders.hpp).
+    if (const uint64_t replaced = gnm::shaders_replaced(); replaced != 0 || sh.fetch_replaced != 0) {
+        out.add("[ps4]   programs found replaced at their address: %llu shaders, %llu fetch programs\n",
+                static_cast<unsigned long long>(replaced), static_cast<unsigned long long>(sh.fetch_replaced));
+    }
     {
         static uint64_t last_dumps = 0;
         if (cp.occlusion_dumps() != last_dumps) {

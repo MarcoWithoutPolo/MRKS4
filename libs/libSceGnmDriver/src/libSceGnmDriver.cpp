@@ -26,6 +26,8 @@ uint64_t sceGnmGetTheTessellationFactorRingBufferBaseAddress() { return kTessell
 uint64_t submit_done_calls() { return g_submit_done_calls.load(std::memory_order_relaxed); }
 
 uint64_t shaders_seen() { return ps4::gnm::shaders_seen(); }
+uint64_t shaders_replaced() { return ps4::gnm::shaders_replaced(); }
+uint64_t fetch_programs_replaced() { return ps4::gnm::draw_shader_stats().fetch_replaced; }
 uint64_t draws_with_shaders_ready() { return ps4::gnm::draw_shader_stats().draws_ready; }
 uint64_t draws_with_shaders_blocked() { return ps4::gnm::draw_shader_stats().draws_blocked; }
 
