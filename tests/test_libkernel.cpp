@@ -1431,6 +1431,42 @@ TEST_CASE(sceKernelConvertUtcToLocaltime_and_back_in_utc) {
     }
 }
 
+TEST_CASE(sigprocmask_keeps_a_per_thread_mask) {
+    kernel::KernelSigset set{}, old{};
+    set.bits[0] = (1u << 1) | (1u << 8) | (1u << 16);  // SIGINT (2), SIGKILL (9), SIGSTOP (17)
+    CHECK_EQ(kernel::sigprocmask(kernel::kSigBlock, &set, &old), 0);  // sigprocmask / _sigprocmask
+    CHECK_EQ(old.bits[0], 0u);
+    // As libc's setjmp asks: SIG_BLOCK with no set only reads the mask.
+    CHECK_EQ(kernel::sigprocmask(kernel::kSigBlock, nullptr, &old), 0);
+    CHECK_EQ(old.bits[0], 1u << 1);  // SIGKILL / SIGSTOP were not blocked
+    set = {};
+    set.bits[3] = 0x80000000u;  // signal 128
+    CHECK_EQ(kernel::sigprocmask(kernel::kSigSetmask, &set, nullptr), 0);
+    CHECK_EQ(kernel::sigprocmask(kernel::kSigUnblock, &set, &old), 0);
+    CHECK(old.bits[3] == 0x80000000u && old.bits[0] == 0u);
+    CHECK_EQ(kernel::sigprocmask(kernel::kSigBlock, nullptr, &old), 0);
+    CHECK_EQ(old.bits[3], 0u);
+    // Unknown `how`: -1 and errno EINVAL.
+    CHECK_EQ(kernel::sigprocmask(0, &set, nullptr), -1);
+    CHECK_EQ(*kernel::errno_location(), kernel::kEINVAL);
+    // Each thread has its own mask.
+    set = {};
+    set.bits[0] = 1u << 4;
+    CHECK_EQ(kernel::sigprocmask(kernel::kSigSetmask, &set, nullptr), 0);
+    uint32_t other = 99;
+    std::thread([&] {
+        kernel::KernelSigset o{};
+        kernel::sigprocmask(kernel::kSigBlock, nullptr, &o);
+        other = o.bits[0];
+    }).join();
+    CHECK_EQ(other, 0u);
+    CHECK_EQ(kernel::sigprocmask(kernel::kSigSetmask, &old, nullptr), 0);  // restore (empty)
+    for (const char* n : {"sigprocmask", "_sigprocmask"}) {
+        const ps4::NidEntry* e = find_entry(n);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
 TEST_CASE(clock_gettime_gettimeofday_and_sleeping) {
     kernel::KernelTimespec a{}, b{};
     CHECK_EQ(kernel::sceKernelClockGettime(kernel::kClockMonotonic, &a), PS4_OK);  // sceKernelClockGettime

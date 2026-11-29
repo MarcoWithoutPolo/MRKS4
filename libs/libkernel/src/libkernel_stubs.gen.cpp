@@ -31,9 +31,6 @@ PS4_REGISTER_STUB("8OnWXlgQlvo", "_sceKernelRtldThreadAtexitDecrement", ps4__sce
 namespace { int64_t impl_ps4__sceKernelRtldThreadAtexitIncrement() { PS4_UNIMPLEMENTED("libkernel", "_sceKernelRtldThreadAtexitIncrement", "Tz4RNUCBbGI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4__sceKernelRtldThreadAtexitIncrement() { return ::ps4::guest_call<&impl_ps4__sceKernelRtldThreadAtexitIncrement>("_sceKernelRtldThreadAtexitIncrement"); }
 PS4_REGISTER_STUB("Tz4RNUCBbGI", "_sceKernelRtldThreadAtexitIncrement", ps4__sceKernelRtldThreadAtexitIncrement);
-namespace { int64_t impl_ps4__sigprocmask() { PS4_UNIMPLEMENTED("libkernel", "_sigprocmask", "6xVpy0Fdq+I"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4__sigprocmask() { return ::ps4::guest_call<&impl_ps4__sigprocmask>("_sigprocmask"); }
-PS4_REGISTER_STUB("6xVpy0Fdq+I", "_sigprocmask", ps4__sigprocmask);
 namespace { int64_t impl_ps4_accept() { PS4_UNIMPLEMENTED("libkernel", "accept", "3e+4Iv7IJ8U"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_accept() { return ::ps4::guest_call<&impl_ps4_accept>("accept"); }
 PS4_REGISTER_STUB("3e+4Iv7IJ8U", "accept", ps4_accept);
@@ -862,9 +859,6 @@ PS4_REGISTER_STUB("TUuiYS2kE8s", "shutdown", ps4_shutdown);
 namespace { int64_t impl_ps4_signal() { PS4_UNIMPLEMENTED("libkernel", "signal", "VADc3MNQ3cM"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_signal() { return ::ps4::guest_call<&impl_ps4_signal>("signal"); }
 PS4_REGISTER_STUB("VADc3MNQ3cM", "signal", ps4_signal);
-namespace { int64_t impl_ps4_sigprocmask() { PS4_UNIMPLEMENTED("libkernel", "sigprocmask", "aPcyptbOiZs"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_sigprocmask() { return ::ps4::guest_call<&impl_ps4_sigprocmask>("sigprocmask"); }
-PS4_REGISTER_STUB("aPcyptbOiZs", "sigprocmask", ps4_sigprocmask);
 namespace { int64_t impl_ps4_sigreturn() { PS4_UNIMPLEMENTED("libkernel", "sigreturn", "mo0bFmWppIw"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4_sigreturn() { return ::ps4::guest_call<&impl_ps4_sigreturn>("sigreturn"); }
 PS4_REGISTER_STUB("mo0bFmWppIw", "sigreturn", ps4_sigreturn);

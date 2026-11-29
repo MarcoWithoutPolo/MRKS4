@@ -305,6 +305,19 @@ PS4_API int32_t sceKernelRmdir(const char* path);
 PS4_API int32_t sceKernelUnlink(const char* path);
 PS4_API int32_t sceKernelRename(const char* from, const char* to);
 PS4_API int32_t sceKernelTruncate(const char* path, int64_t length);
+// ---- Signal masks (src/signal.cpp). No signal is ever delivered; each thread keeps a mask. ----
+/// FreeBSD sigset_t: 128 bits, signal n is bit n - 1.
+struct KernelSigset {
+    uint32_t bits[4];
+};
+static_assert(sizeof(KernelSigset) == 16);
+inline constexpr int32_t kSigBlock = 1, kSigUnblock = 2, kSigSetmask = 3;  // FreeBSD SIG_*
+inline constexpr int kSigKill = 9, kSigStop = 17;                          // FreeBSD numbers
+/// The calling thread's mask: *old = the mask before (if old is not NULL); `set` (if not NULL)
+/// is added (kSigBlock), removed (kSigUnblock) or becomes the mask (kSigSetmask). SIGKILL and
+/// SIGSTOP stay unblocked. Another `how`: -1 and errno EINVAL. Returns 0.
+PS4_API int32_t sigprocmask(int32_t how, const KernelSigset* set, KernelSigset* old);
+
 /// __error(): the calling thread's errno (set by the POSIX-named functions).
 PS4_API int32_t* errno_location();
 /// _read / _write: as sceKernelRead / Write, but -1 + errno on failure. Descriptors 1 and 2
