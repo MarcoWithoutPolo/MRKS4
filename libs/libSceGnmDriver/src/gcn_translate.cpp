@@ -1517,7 +1517,9 @@ void Translator::image(const Instruction& in, const std::string& name) {
     if (base == "IMAGE_STORE" || base == "IMAGE_STORE_MIP") {
         // VDATA's dmask components (in order, the rest 0) to the texel at the integer
         // coordinates (and slice) in VADDR, for active lanes. Level 0 only.
-        if (view == ImageView::Cube || view == ImageView::CubeArray) not_translated(in, "stores to cube images");
+        // A cube's texel is addressed (x, y, face) - the face as a third integer coordinate, as
+        // a cube storage image takes it. Cube arrays (face and slice in one) are not yet.
+        if (view == ImageView::CubeArray) not_translated(in, "stores to cube array images");
         m_.capability(spv::CapabilityStorageImageWriteWithoutFormat);
         if (id.dim == spv::Dim1D) m_.capability(spv::CapabilityImage1D);
         const uint32_t type = m_.type_image(ctype, id.dim, 0, id.arrayed, 0, 2, spv::ImageFormatUnknown);
