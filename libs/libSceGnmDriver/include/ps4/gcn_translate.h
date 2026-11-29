@@ -180,6 +180,10 @@ struct Translation {
     uint32_t colour_targets = 0; // pixel shaders: MRTs written (bit n = mrt n; not MRT 1's second source)
     bool dual_source = false;    // pixel shaders: MRT 1 was exported as target 0's second blend source
     bool writes_memory = false;  // buffer stores or atomics (storage buffers are writable)
+    // What the program does that is translated but makes little sense, or is translated only
+    // roughly: signs of a decoding or translation mistake to look at before it shows on screen,
+    // and the approximations a picture may owe a difference to. One line each.
+    std::vector<std::string> audits;
 };
 
 /// Translates a decoded program (decode_program). Throws std::runtime_error for what is not

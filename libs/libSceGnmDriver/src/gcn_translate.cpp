@@ -288,6 +288,9 @@ private:
     void buffer_store(const Instruction& in, const std::string& name, uint32_t buffer, uint32_t address);
     void lds(const Instruction& in, const std::string& name);
     uint32_t lds_pointer(uint32_t byte_address);
+    void audit(const std::string& what) {
+        if (std::find(out_.audits.begin(), out_.audits.end(), what) == out_.audits.end()) out_.audits.push_back(what);
+    }
     void if_active(const std::function<void()>& body);
     uint32_t buffer_pointer(uint32_t buffer, uint32_t byte_offset);
     void image(const Instruction& in, const std::string& name);
@@ -1104,7 +1107,10 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         const uint32_t s1 = m_.op(spv::OpIAddCarry, cst, {lo, c_lo});
         const uint32_t r_lo = m_.op(spv::OpCompositeExtract, u32_, {s1, 0});
         const uint32_t r_hi = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpIAdd, u32_, {hi, c_hi}), m_.op(spv::OpCompositeExtract, u32_, {s1, 1})});
-        if (in.sdst == op::kVccLo || (in.sdst < op::kSgprLast && in.sdst % 2 == 0)) write_pair(in, in.sdst, {u(0), u(0)});  // carry out of 64 bits: not modelled (0)
+        if (in.sdst == op::kVccLo || (in.sdst < op::kSgprLast && in.sdst % 2 == 0)) {
+            write_pair(in, in.sdst, {u(0), u(0)});  // carry out of 64 bits: not modelled (0)
+            audit("the carry out of a 64-bit add is taken as 0");
+        }
         write_vgpr(in.dst, r_lo);
         write_vgpr(in.dst + 1u, r_hi);
         return;
@@ -1624,6 +1630,14 @@ void Translator::image(const Instruction& in, const std::string& name) {
             const auto sw = descriptor(in, in.ssamp, 4, "sampler descriptor");
             cmp_func = (specialize(in, sw[0], 0x7000u) >> 12) & 7u;
             cmp_linear = ((specialize(in, sw[2], 0x300000u) >> 20) & 1u) != 0;
+            // A compare that makes no sense is more likely an instruction misread than a
+            // title's mistake (opcode 71, a plain gather, was once taken for a compare: the
+            // test title's motion blur). T# word 1: surface format [25:20].
+            if (cmp_func == 0) audit(name + " with a sampler whose depth compare never passes");
+            const auto tw = descriptor(in, in.srsrc, (in.flags & kFlagR128) ? 4 : 8, "image descriptor");
+            const uint32_t surface = (specialize(in, tw[1], 0x03F00000u) >> 20) & 0x3Fu;
+            const bool several_channels = surface == 3 || (surface >= 5 && surface <= 7) || (surface >= 9 && surface <= 14);
+            if (several_channels) audit(name + " (a depth compare) on an image of several channels (surface format " + std::to_string(surface) + ")");
         }
         auto passes = [&](uint32_t texel) {
             static const spv::Op ops[8] = {spv::OpNop, spv::OpFOrdLessThan, spv::OpFOrdEqual, spv::OpFOrdLessThanEqual,
@@ -1634,7 +1648,10 @@ void Translator::image(const Instruction& in, const std::string& name) {
         };
         const std::vector<uint32_t> face_st = c;  // before a cube's (s, t, face) becomes a direction
         const uint32_t lod_value = lod ? next_f() : 0;
-        if (clamp) next_f();  // the LOD clamp is not applied (levels beyond 0 are not uploaded yet)
+        if (clamp) {
+            next_f();  // the LOD clamp is not applied
+            audit("a LOD clamp (" + name + ") is not applied");
+        }
         if (offset) {
             // 6-bit signed texel offsets at bits [5:0], [13:8], [21:16]: added as a fraction of
             // the level-0 size.

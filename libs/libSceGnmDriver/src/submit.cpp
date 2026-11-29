@@ -205,6 +205,9 @@ void report_stats(const gnm::CommandProcessor& cp) {
         for (const auto& [who, ns] : r->take_lock_waits()) {
             if (ns >= 1000000) out.add("[ps4]   draws waited %.0f ms for the renderer behind %s\n", static_cast<double>(ns) / 1e6, who.c_str());
         }
+        for (const auto& [what, n] : r->take_audits()) {
+            out.add("[ps4]   AUDIT %llu times: %s\n", static_cast<unsigned long long>(n), what.c_str());
+        }
         for (const auto& [why, n] : r->take_standin_reasons(6)) {
             out.add("[ps4]   stand-in image %llu times: %s\n", static_cast<unsigned long long>(n), why.c_str());
         }
@@ -244,6 +247,10 @@ void report_stats(const gnm::CommandProcessor& cp) {
                          static_cast<unsigned long long>(p.ps));
         }
         last_r = rs;
+    }
+    for (const auto& [what, programs] : sh.audits) {
+        out.add("[ps4]   AUDIT %llu programs: %s (one: %016llx)\n", static_cast<unsigned long long>(programs.first), what.c_str(),
+                static_cast<unsigned long long>(programs.second));
     }
     for (const auto& [reason, draws] : sh.top_blockers) {
         out.add("[ps4]   blocks %llu draws: %s\n", static_cast<unsigned long long>(draws), reason.c_str());

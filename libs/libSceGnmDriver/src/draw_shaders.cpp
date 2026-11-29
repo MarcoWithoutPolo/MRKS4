@@ -75,6 +75,7 @@ auto& g_translations = *new std::unordered_map<Key, std::vector<std::unique_ptr<
 auto& g_failed = *new std::unordered_map<Key, std::string, KeyHash>();
 auto& g_reasons = *new std::set<std::string>();
 auto& g_blocked_by = *new std::map<std::string, uint64_t>();  // reason kind -> draws blocked
+auto& g_audits = *new std::map<std::string, std::set<uint64_t>>();  // what (Translation::audits) -> programs
 
 std::string reason_kind(const std::string& reason) { return reason.substr(0, reason.find(" (")); }
 DrawShaderStats g_stats;
@@ -282,6 +283,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         options.draw = &draw;
         entries.push_back(std::make_unique<gcn::Translation>(gcn::translate(prog, options)));
         ++g_stats.translations;
+        for (const std::string& what : entries.back()->audits) g_audits[what].insert(program.hash);
         if (out != nullptr) {
             std::vector<uint32_t> fresh;
             gcn::evaluate_loads(*entries.back(), draw, fresh, nullptr);
@@ -440,6 +442,7 @@ DrawShaderStats draw_shader_stats() {
     s.top_blockers.assign(g_blocked_by.begin(), g_blocked_by.end());
     std::sort(s.top_blockers.begin(), s.top_blockers.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
     if (s.top_blockers.size() > 5) s.top_blockers.resize(5);
+    for (const auto& [what, programs] : g_audits) s.audits.emplace_back(what, std::make_pair(uint64_t{programs.size()}, *programs.begin()));
     return s;
 }
 

@@ -38,6 +38,9 @@ struct DrawShaderStats {
     uint64_t failures = 0;          // distinct (program, reason) failures
     uint64_t nanoseconds = 0;       // time spent preparing draws
     std::vector<std::pair<std::string, uint64_t>> top_blockers;  // reason -> draws it blocked, most first
+    // What translations do that makes little sense or is only roughly right (gcn::Translation::
+    // audits): what -> (programs doing it, one of them).
+    std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>> audits;
 };
 
 /// Prepares the shaders of a draw given the queue's register file. Never throws: a shader that

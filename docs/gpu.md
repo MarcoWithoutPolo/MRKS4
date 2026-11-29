@@ -566,6 +566,16 @@ First version:
   samples were in - by their own samples, anywhere on the stack, and with the system calls
   each function of the GPU library makes counted as its own, with its callers - as
   `<module>+0x<offset>` (resolve with `nm` against the module's image base, `objdump -p`).
+  `AUDIT` lines in the stats name what was drawn with although it makes little sense, or is
+  only roughly right - to be looked at before it shows on screen. The translator notes them
+  per program (`gcn::Translation::audits`): a depth compare on an image of several channels
+  or with a sampler that never passes (an instruction misread: with the gather opcodes
+  numbered as the ISA reference has them, the test title's motion blur shaders were listed
+  here at once), a LOD clamp that is not applied, the carry out of a 64-bit add taken as 0.
+  The renderer adds bindings of the same kind (`Impl::audit`: a depth compare bound to a
+  colour target). The test title is left with two: `IMAGE_SAMPLE_C_LZ` on an RGBA8 image in
+  one G-buffer shader (four taps: a threshold mask, as it seems, and translated as the GPU
+  does it - the red channel compared), and the carry in five programs.
   The stats also say how many pipelines the driver was asked to make and how long that took
   (the longest one too): recording stands still while it compiles one. From its cache that
   is a fraction of a millisecond each (the test title: 1900 in 0.4 s over its first two

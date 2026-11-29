@@ -636,6 +636,23 @@ struct Renderer::Impl {
     std::vector<std::pair<uint64_t, uint64_t>> allocations;     // host allocations found (VirtualQuery is slow)
     std::map<std::string, uint64_t> copy_reasons;               // why buffers were copied
     std::map<std::string, uint64_t> standin_reasons;            // why images bound a stand-in
+    // Bindings a draw is made with although they make no sense the way its shader uses them:
+    // signs of a shader translated wrongly rather than of a title's mistake. (The test title's
+    // motion blur gathered its velocities "with a depth compare" - an opcode misread - and
+    // nothing said so: a compare against a colour target is drawn with, its result undefined.)
+    // Counted by kind and program for the statistics.
+    HashMap<uint64_t, std::pair<std::string, uint64_t>> audits;
+    void audit(const char* what, uint64_t program) {
+        const uint64_t key = hash_mix(program, reinterpret_cast<uintptr_t>(what));
+        auto it = audits.find(key);
+        if (it == audits.end()) {
+            if (audits.size() >= 256) return;
+            char name[160];
+            std::snprintf(name, sizeof name, "%s (program %016llx)", what, static_cast<unsigned long long>(program));
+            it = audits.emplace(key, std::make_pair(std::string(name), uint64_t{0})).first;
+        }
+        ++it->second.second;
+    }
     HashMap<const gcn::Translation*, VkPipelineLayout> compute_layouts;
     HashMap<const gcn::Translation*, VkPipeline> compute_pipelines;
     struct Span {
@@ -4509,6 +4526,7 @@ struct Renderer::Impl {
                     std::string why;  // when a stand-in is bound
                     VkImageView from_memory_view = VK_NULL_HANDLE;  // the view texture() gave, if it was asked
                     if (rt != targets.end() && !written) {
+                        if (b.compare) audit("depth compare against a colour target", st.program);
                         view = target_view(rt->second, b.view, b.component, b.compare);
                         if (view == VK_NULL_HANDLE) {
                             why = "render target (format " + std::to_string(rt->second.format) + ") seen as view " +
@@ -5676,6 +5694,19 @@ std::vector<std::pair<std::string, uint64_t>> Renderer::take_lock_waits() {
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     std::vector<std::pair<std::string, uint64_t>> out(impl_->lock_waits.begin(), impl_->lock_waits.end());
     impl_->lock_waits.clear();
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    return out;
+}
+
+std::vector<std::pair<std::string, uint64_t>> Renderer::take_audits() {
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
+    impl_->holder = "take_audits";
+    std::vector<std::pair<std::string, uint64_t>> out;
+    for (auto& [key, entry] : impl_->audits) {
+        if (entry.second == 0) continue;
+        out.push_back(entry);
+        entry.second = 0;  // (counted anew until the next report)
+    }
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
     return out;
 }

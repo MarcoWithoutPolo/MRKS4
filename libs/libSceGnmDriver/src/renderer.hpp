@@ -175,6 +175,9 @@ public:
     /// The most frequent reasons (with the image address) a stand-in image was bound, since
     /// the last call.
     std::vector<std::pair<std::string, uint64_t>> take_standin_reasons(std::size_t count);
+    /// Bindings drawn with since the last call that make no sense as their shader uses them
+    /// (Impl::audits), most frequent first: what, with the program, and how often.
+    std::vector<std::pair<std::string, uint64_t>> take_audits();
     /// Nanoseconds draws waited for the renderer since the last call, by the entry point that
     /// held it (the largest first).
     std::vector<std::pair<std::string, uint64_t>> take_lock_waits();

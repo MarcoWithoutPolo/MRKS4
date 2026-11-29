@@ -705,6 +705,22 @@ TEST_CASE(compute_shaders_translate) {
     ints.push_back(kEndpgm);
     check_valid(gcn::translate(gcn::decode_program(ints.data(), ints.size()), o), "cs_integer_ops");
     // DS_SWIZZLE_B32 v5, v0: quad permute (offset 0x80E4: identity order) and a bit-mask swap
+    // Audits: a sample with a LOD clamp translates, and says the clamp is not applied.
+    {
+        // image_sample_cl v[0:3], v2, s[0:7], s[8:11] dmask:0xf (opcode 33)
+        std::vector<uint32_t> clamped = {(0x3Cu << 26) | (33u << 18) | (0xFu << 8), (2u << 21) | (0u << 16) | (0u << 8) | 2u};
+        const std::vector<uint32_t> out = exp(0, 0xF, false, true, {0, 1, 2, 3});
+        clamped.insert(clamped.end(), out.begin(), out.end());
+        clamped.push_back(kEndpgm);
+        const auto t = translate_words(clamped, gcn::ShaderKind::Pixel);
+        CHECK_EQ(t.audits.size(), std::size_t{1});
+        CHECK(!t.audits.empty() && t.audits[0].find("LOD clamp") != std::string::npos);
+        // A plain sample has nothing to say.
+        std::vector<uint32_t> plain = {(0x3Cu << 26) | (32u << 18) | (0xFu << 8), (2u << 21) | (0u << 16) | (0u << 8) | 2u};
+        plain.insert(plain.end(), out.begin(), out.end());
+        plain.push_back(kEndpgm);
+        CHECK(translate_words(plain, gcn::ShaderKind::Pixel).audits.empty());
+    }
     // A pixel shader that spills to LDS (large ones run out of registers): ds_write_b32 at
     // v0 + 512, ds_read_b32 from there. Each invocation gets an array of its own (Private),
     // sized for 64 lanes' dwords past the farthest offset; no Workgroup memory.
