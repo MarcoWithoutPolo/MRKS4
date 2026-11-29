@@ -99,7 +99,8 @@ PS4_API int32_t sceVideodecDeleteDecoder(Ctrl* ctrl);
 /// Drops every picture held back (a seek) and restarts the stream.
 PS4_API int32_t sceVideodecReset(Ctrl* ctrl);
 /// Feeds one access unit. If a picture is ready, writes it to `frame` as linear NV12 (a luma
-/// plane of frame_height rows of frame_pitch bytes, then the interleaved chroma) and fills
+/// plane of frame_height rows of frame_pitch bytes, then the interleaved chroma; the picture
+/// only - a 1080-row stream decodes as 1088, and the padding rows are not handed out) and fills
 /// `picture` (is_valid 1, size, PTS and attached data of the access unit it came from);
 /// otherwise picture->is_valid is 0. At most one picture per call; the rest wait in order.
 /// Throws for unknown handles, wrong structure sizes and a frame buffer that is too small.

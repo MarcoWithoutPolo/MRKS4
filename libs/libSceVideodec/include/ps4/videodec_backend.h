@@ -33,4 +33,12 @@ public:
 /// std::runtime_error naming what failed when none is available.
 PS4_API std::unique_ptr<Backend> make_backend(int max_width, int max_height);
 
+/// The `width` x `height` picture at (`x`, `y`) of an NV12 surface of `rows` luma rows of
+/// `pitch` bytes (chroma after them, `rows` / 2 rows): its luma rows, then its chroma rows,
+/// each `pitch` bytes. Decoders pad pictures to whole macroblocks (1080 rows decode as 1088),
+/// and the padding rows are not picture (zeros: a green band when shown). `x` and `y` even.
+/// Throws std::invalid_argument when the area is not inside the surface.
+PS4_API std::vector<uint8_t> crop_nv12(const uint8_t* surface, size_t bytes, int pitch, int rows, int x, int y, int width,
+                                       int height);
+
 }  // namespace ps4::videodec
