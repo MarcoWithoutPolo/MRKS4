@@ -1,4 +1,4 @@
-// Tests for libSceNpWebApi (AGENTS.md ง4): native API ps4::libSceNpWebApi::* and its NID table.
+// Tests for libSceNpWebApi (AGENTS.md ยง4): native API ps4::libSceNpWebApi::* and its NID table.
 
 #include <cstring>
 

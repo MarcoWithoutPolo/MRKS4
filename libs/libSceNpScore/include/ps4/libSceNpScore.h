@@ -1,5 +1,5 @@
 #pragma once
-// libSceNpScore — clean-room native replacement for NP score ranking (per-title leaderboards
+// libSceNpScore â€” clean-room native replacement for NP score ranking (per-title leaderboards
 // kept on PSN servers).
 //
 // The local user has no PSN account (owner decision, docs/np_offline.md). Creating a title

@@ -1,5 +1,5 @@
 #pragma once
-// libSceNpMatching2 — clean-room native replacement for NP matching 2 (PSN matchmaking: worlds, rooms and peer signaling).
+// libSceNpMatching2 â€” clean-room native replacement for NP matching 2 (PSN matchmaking: worlds, rooms and peer signaling).
 
 #include <cstdint>
 

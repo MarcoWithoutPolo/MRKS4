@@ -1,5 +1,5 @@
 #pragma once
-// libSceNpWebApi — clean-room native replacement for the NP Web API (REST calls to PSN services and their push events).
+// libSceNpWebApi â€” clean-room native replacement for the NP Web API (REST calls to PSN services and their push events).
 
 #include <cstdint>
 

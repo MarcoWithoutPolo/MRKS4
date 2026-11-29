@@ -1,4 +1,4 @@
-// Tests for libSceNpCommerce (AGENTS.md ง4): native API ps4::libSceNpCommerce::* and its NID table.
+// Tests for libSceNpCommerce (AGENTS.md ยง4): native API ps4::libSceNpCommerce::* and its NID table.
 
 #include <cstring>
 

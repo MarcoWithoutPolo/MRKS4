@@ -1,5 +1,5 @@
 #pragma once
-// libSceNpAuth — clean-room native replacement for NP authorisation (PSN authorization codes and ID tokens for game servers).
+// libSceNpAuth â€” clean-room native replacement for NP authorisation (PSN authorization codes and ID tokens for game servers).
 
 #include <cstdint>
 

@@ -1,4 +1,4 @@
-// Tests for libSceNpUtility (AGENTS.md ง4): native API ps4::libSceNpUtility::* and its NID table.
+// Tests for libSceNpUtility (AGENTS.md ยง4): native API ps4::libSceNpUtility::* and its NID table.
 
 #include <cstring>
 

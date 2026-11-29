@@ -1,4 +1,4 @@
-// Tests for libSceNpMatching2 (AGENTS.md ง4): native API ps4::libSceNpMatching2::* and its NID table.
+// Tests for libSceNpMatching2 (AGENTS.md ยง4): native API ps4::libSceNpMatching2::* and its NID table.
 
 #include <cstring>
 

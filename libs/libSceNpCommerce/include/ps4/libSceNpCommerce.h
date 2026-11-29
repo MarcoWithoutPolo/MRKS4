@@ -1,5 +1,5 @@
 #pragma once
-// libSceNpCommerce — clean-room native replacement for NP commerce (the PlayStation Store dialog and store icon).
+// libSceNpCommerce â€” clean-room native replacement for NP commerce (the PlayStation Store dialog and store icon).
 
 #include <cstdint>
 

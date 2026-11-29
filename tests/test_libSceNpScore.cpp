@@ -1,4 +1,4 @@
-// Tests for libSceNpScore (AGENTS.md ง4): native API ps4::libSceNpScore::* and its NID table.
+// Tests for libSceNpScore (AGENTS.md ยง4): native API ps4::libSceNpScore::* and its NID table.
 
 #include <cstring>
 

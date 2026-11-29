@@ -1,5 +1,5 @@
 #pragma once
-// libSceNpUtility — clean-room native replacement for NP utilities (word filter, bandwidth test and online-ID lookup on PSN).
+// libSceNpUtility â€” clean-room native replacement for NP utilities (word filter, bandwidth test and online-ID lookup on PSN).
 
 #include <cstdint>
 
