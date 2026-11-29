@@ -5,7 +5,9 @@
 // (16 each); SPI_PS_INPUT_CNTL_0..31 0xA191.. (OFFSET [5:0] - the vertex output, or with bit 5
 // none: the constant DEFAULT_VAL [9:8] names; FLAT_SHADE bit 10).
 
+#include "ps4/guest_watch.h"
 #include "draw_shaders.hpp"
+#include "ps4/fast_lock.h"
 #include "renderer.hpp"
 
 #include <algorithm>
@@ -22,6 +24,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 
 #if defined(_WIN32)
 #  define WIN32_LEAN_AND_MEAN
@@ -52,20 +55,27 @@ struct Key {
     uint64_t fetch;
     uint32_t user_sgprs;
     std::vector<int8_t> inputs;  // pixel shaders: SPI_PS_INPUT_CNTL offsets
-    bool operator<(const Key& o) const {
-        return std::tie(kind, program, fetch, user_sgprs, inputs) < std::tie(o.kind, o.program, o.fetch, o.user_sgprs, o.inputs);
+    bool operator==(const Key&) const = default;
+};
+// (Hash maps: every draw looks its two stages up.)
+struct KeyHash {
+    std::size_t operator()(const Key& k) const {
+        uint64_t h = (static_cast<uint64_t>(k.kind) << 32 | k.user_sgprs) ^ k.program * 0x9E3779B97F4A7C15ull ^ k.fetch * 0xC2B2AE3D27D4EB4Full;
+        for (const int8_t v : k.inputs) h = (h ^ static_cast<uint8_t>(v)) * 0x100000001B3ull;
+        return static_cast<std::size_t>(h ^ (h >> 31));
     }
 };
 
-std::mutex g_lock;  // guards everything below; guest_readable's cache has its own lock
+FastMutex g_lock;  // guards everything below; guest_readable's cache has its own lock
 // Process-lifetime caches (never destroyed, like the GPU queues).
-auto& g_decoded = *new std::map<uint64_t, std::vector<gcn::Instruction>>();  // program hash -> decoded
-auto& g_fetch = *new std::map<uint64_t, std::vector<gcn::Instruction>>();    // fetch address -> decoded
-auto& g_vs_calls = *new std::map<uint64_t, int>();                           // VS hash -> S_SWAPPC_B64 index or -1
-auto& g_translations = *new std::map<Key, std::vector<std::unique_ptr<gcn::Translation>>>();
-auto& g_failed = *new std::map<Key, std::string>();
+auto& g_decoded = *new std::unordered_map<uint64_t, std::vector<gcn::Instruction>>();  // program hash -> decoded
+auto& g_fetch = *new std::unordered_map<uint64_t, std::vector<gcn::Instruction>>();    // fetch address -> decoded
+auto& g_vs_calls = *new std::unordered_map<uint64_t, int>();                           // VS hash -> S_SWAPPC_B64 index or -1
+auto& g_translations = *new std::unordered_map<Key, std::vector<std::unique_ptr<gcn::Translation>>, KeyHash>();
+auto& g_failed = *new std::unordered_map<Key, std::string, KeyHash>();
 auto& g_reasons = *new std::set<std::string>();
 auto& g_blocked_by = *new std::map<std::string, uint64_t>();  // reason kind -> draws blocked
+auto& g_audits = *new std::map<std::string, std::set<uint64_t>>();  // what (Translation::audits) -> programs
 
 std::string reason_kind(const std::string& reason) { return reason.substr(0, reason.find(" (")); }
 DrawShaderStats g_stats;
@@ -128,13 +138,70 @@ const std::vector<gcn::Instruction>* fetch_program(const ShaderProgram& vs_progr
     return &g_fetch.emplace(*address, std::move(program)).first->second;
 }
 
+// The last lookup of each kind of stage (guarded by g_lock): draws mostly come in runs with the
+// same shaders and state, and building the key (some ninety bytes on the heap), hashing it and
+// looking it up for both stages of every draw was most of what preparing a draw cost.
+// `words`: the registers the key is made from, as they were; `fetch_src`: the user-data
+// register holding a vertex shader's fetch program address (-1: it calls none).
+struct StageMemo {
+    bool valid = false;
+    uint64_t address = 0, fetch = 0;
+    uint32_t user_sgprs = 0;
+    int fetch_src = -1;
+    uint32_t words[48] = {};
+    uint32_t count = 0;
+    std::vector<std::unique_ptr<gcn::Translation>>* entries = nullptr;  // (map nodes: they stay where they are)
+};
+StageMemo g_memo[3];
+
+// The registers a stage's key depends on besides its program and user-data count.
+uint32_t key_words(const std::vector<uint32_t>& regs, bool vs, bool cs, uint32_t out[48]) {
+    uint32_t n = 0;
+    if (cs) {
+        out[n++] = regs[kRsrc2Cs];
+        for (uint32_t c = 0; c < 3; ++c) out[n++] = regs[kNumThreadXCs + c];
+    }
+    if (!vs) {
+        for (uint32_t i = 0; i < 32; ++i) out[n++] = regs[kPsInputCntl0 + i];
+        for (uint32_t t = 0; t < 8; ++t) out[n++] = regs[kCbColor0Info + t * 0xF];
+        out[n++] = regs[reg::kSpiPsInputAddr];
+        out[n++] = regs[reg::kSpiShaderColFormat];
+        out[n++] = regs[kCbBlend0Control];
+    }
+    return n;
+}
+
 // Finds or makes the translation of one stage; false (reported once) when it cannot be made.
 bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, const ShaderProgram& program,
                    PreparedStage* out) {
     const bool vs = kind == gcn::ShaderKind::Vertex, cs = kind == gcn::ShaderKind::Compute;
     const uint32_t user_sgprs = (regs[cs ? kRsrc2Cs : vs ? kRsrc2Vs : kRsrc2Ps] >> 1) & 0x1Fu;
     const gcn::DrawValues draw = draw_values(regs, cs ? kUserDataCs : vs ? kUserDataVs : kUserDataPs);
+    StageMemo& memo = g_memo[vs ? 0 : cs ? 2 : 1];
+    uint32_t now_words[48];
+    const uint32_t now_count = key_words(regs, vs, cs, now_words);
+    if (memo.valid && memo.address == program.address && memo.user_sgprs == user_sgprs && memo.count == now_count &&
+        std::memcmp(memo.words, now_words, now_count * 4) == 0) {
+        // The same key as last time, but for the fetch program's address (user data).
+        bool same = true;
+        if (vs && memo.fetch_src >= 0) {
+            const uint32_t src = static_cast<uint32_t>(memo.fetch_src);
+            same = src + 1 < user_sgprs && memo.fetch == ((static_cast<uint64_t>(draw.user_data[src + 1] & 0xFFFFu) << 32) | draw.user_data[src]);
+        }
+        if (same) {
+            std::vector<uint32_t> words;
+            words.reserve(64);
+            for (const auto& t : *memo.entries) {
+                if (gcn::evaluate_loads(*t, draw, words, nullptr) && gcn::matches(*t, draw, words)) {
+                    if (out != nullptr) *out = PreparedStage{t.get(), draw, std::move(words), program.hash};
+                    return true;
+                }
+            }
+        }
+    }
+    memo.valid = false;
     Key key{kind, program.address, 0, user_sgprs, {}};
+    key.inputs.reserve(96);
     gcn::TranslateOptions options;
     options.kind = kind;
     options.user_sgprs = std::min<uint32_t>(user_sgprs, 16);
@@ -187,12 +254,26 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     try {
         const auto& prog = decoded(program);
         if (vs) options.fetch_program = fetch_program(program, prog, draw, user_sgprs, &key.fetch);
-        if (const auto failed = g_failed.find(key); failed != g_failed.end()) {
+        if (const auto failed = g_failed.empty() ? g_failed.end() : g_failed.find(key); failed != g_failed.end()) {
             ++g_blocked_by[reason_kind(failed->second)];
             return false;
         }
         auto& entries = g_translations[key];
+        // (Remembered for the next draw: whichever way this one ends, the key is good.)
+        memo.address = program.address;
+        memo.user_sgprs = user_sgprs;
+        memo.fetch = key.fetch;
+        memo.fetch_src = -1;
+        if (vs) {
+            const auto call = g_vs_calls.find(program.hash);
+            if (call != g_vs_calls.end() && call->second >= 0) memo.fetch_src = static_cast<int>(prog[static_cast<std::size_t>(call->second)].src[0]);
+        }
+        std::memcpy(memo.words, now_words, now_count * 4);
+        memo.count = now_count;
+        memo.entries = &entries;
+        memo.valid = true;
         std::vector<uint32_t> words;
+        words.reserve(64);
         for (const auto& t : entries) {
             if (gcn::evaluate_loads(*t, draw, words, nullptr) && gcn::matches(*t, draw, words)) {
                 if (out != nullptr) *out = PreparedStage{t.get(), draw, std::move(words), program.hash};
@@ -202,6 +283,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         options.draw = &draw;
         entries.push_back(std::make_unique<gcn::Translation>(gcn::translate(prog, options)));
         ++g_stats.translations;
+        for (const std::string& what : entries.back()->audits) g_audits[what].insert(program.hash);
         if (out != nullptr) {
             std::vector<uint32_t> fresh;
             gcn::evaluate_loads(*entries.back(), draw, fresh, nullptr);
@@ -219,6 +301,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         }
         return true;
     } catch (const std::exception& e) {
+        memo.valid = false;  // (the key fails from now on: the long way says so)
         const std::string reason = e.what();
         if (g_failed.emplace(key, reason).second) ++g_stats.failures;
         // Log each kind of failure once (the part before any detail in parentheses).
@@ -237,11 +320,20 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
 // relinked title's address space (tens of milliseconds a call), and tables are read every draw.
 struct Region {
     uint64_t begin, end;
-    Clock::time_point checked;
+    uint64_t checked;  // coarse_ms()
 };
-std::mutex g_region_lock;
+// Milliseconds, cheaply (the high-resolution clock was a few percent of recording: draws ask
+// for every table they read).
+uint64_t coarse_ms() {
+#if defined(_WIN32)
+    return GetTickCount64();
+#else
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+#endif
+}
+FastMutex g_region_lock;
 auto& g_regions = *new std::vector<Region>();
-constexpr auto kRegionTtl = std::chrono::seconds(1);
+constexpr uint64_t kRegionTtl = 1000;  // ms
 constexpr std::size_t kMaxRegions = 256;
 
 }  // namespace
@@ -249,23 +341,47 @@ constexpr std::size_t kMaxRegions = 256;
 bool guest_readable(uint64_t address, uint64_t bytes) {
     if (address == 0 || bytes == 0 || address + bytes < address) return false;
     const uint64_t end = address + bytes;
-    const auto now = Clock::now();
+    const uint64_t now = coarse_ms();
+    // Each thread's last hit first (draws read the same tables again and again), then the
+    // shared list.
+    thread_local Region last_hit{0, 0, 0};
+    if (last_hit.begin <= address && end <= last_hit.end && now - last_hit.checked < kRegionTtl) return true;
     {
-        const std::lock_guard<std::mutex> guard(g_region_lock);
+        const std::lock_guard<FastMutex> guard(g_region_lock);
         for (const Region& r : g_regions) {
-            if (r.begin <= address && end <= r.end && now - r.checked < kRegionTtl) return true;
+            if (r.begin <= address && end <= r.end && now - r.checked < kRegionTtl) {
+                last_hit = r;
+                return true;
+            }
         }
     }
 #if defined(_WIN32)
+    // (Regions of one allocation differ in protection where the guest watch made units
+    // read-only; the next few readable regions are taken in too (up to 64 MiB on), so one entry
+    // covers more than one unit.)
+    // (Pages the guest watch keeps inaccessible for the GPU's shadows are readable: a read
+    // fetches them.)
+    auto readable = [](const MEMORY_BASIC_INFORMATION& m) {
+        if (m.State != MEM_COMMIT || (m.Protect & PAGE_GUARD) != 0) return false;
+        if ((m.Protect & PAGE_NOACCESS) == 0) return true;
+        const auto at = reinterpret_cast<uint64_t>(m.BaseAddress);
+        return ps4::libkernel::guest_watch::owned_since(at, at + m.RegionSize, ~uint64_t{0});
+    };
     uint64_t at = address, first = 0, last = 0;
     while (at < end) {
         MEMORY_BASIC_INFORMATION mbi;
         if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(at)), &mbi, sizeof mbi) == 0) return false;
-        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) return false;
+        if (!readable(mbi)) return false;
         if (first == 0) first = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
         at = last = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
     }
-    const std::lock_guard<std::mutex> guard(g_region_lock);
+    for (int more = 0; more < 4 && last < end + (64ull << 20); ++more) {  // (a few: VirtualQuery can be slow)
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQuery(reinterpret_cast<const void*>(static_cast<uintptr_t>(last)), &mbi, sizeof mbi) == 0 || !readable(mbi)) break;
+        last = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    }
+    last_hit = Region{first, last, now};
+    const std::lock_guard<FastMutex> guard(g_region_lock);
     const auto stale = std::remove_if(g_regions.begin(), g_regions.end(),
                                       [&](const Region& r) { return now - r.checked >= kRegionTtl; });
     g_regions.erase(stale, g_regions.end());
@@ -279,7 +395,7 @@ bool guest_readable(uint64_t address, uint64_t bytes) {
 }
 
 bool prepare_draw_shaders(const std::vector<uint32_t>& regs, PreparedDraw* prepared) {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     const auto start = Clock::now();
     bool ok = true;
     try {
@@ -311,7 +427,7 @@ bool prepare_draw_shaders(const std::vector<uint32_t>& regs, PreparedDraw* prepa
 }
 
 bool prepare_dispatch_shader(const std::vector<uint32_t>& regs, PreparedStage* prepared) {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     try {
         const auto& cs = shader_at(ShaderStage::Compute, shader_address(regs[pm4::kComputePgmLo], regs[pm4::kComputePgmLo + 1]));
         return prepare_stage(regs, gcn::ShaderKind::Compute, cs, prepared);
@@ -321,11 +437,12 @@ bool prepare_dispatch_shader(const std::vector<uint32_t>& regs, PreparedStage* p
 }
 
 DrawShaderStats draw_shader_stats() {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     DrawShaderStats s = g_stats;
     s.top_blockers.assign(g_blocked_by.begin(), g_blocked_by.end());
     std::sort(s.top_blockers.begin(), s.top_blockers.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
     if (s.top_blockers.size() > 5) s.top_blockers.resize(5);
+    for (const auto& [what, programs] : g_audits) s.audits.emplace_back(what, std::make_pair(uint64_t{programs.size()}, *programs.begin()));
     return s;
 }
 

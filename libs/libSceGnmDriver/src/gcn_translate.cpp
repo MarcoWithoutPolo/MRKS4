@@ -288,6 +288,9 @@ private:
     void buffer_store(const Instruction& in, const std::string& name, uint32_t buffer, uint32_t address);
     void lds(const Instruction& in, const std::string& name);
     uint32_t lds_pointer(uint32_t byte_address);
+    void audit(const std::string& what) {
+        if (std::find(out_.audits.begin(), out_.audits.end(), what) == out_.audits.end()) out_.audits.push_back(what);
+    }
     void if_active(const std::function<void()>& body);
     uint32_t buffer_pointer(uint32_t buffer, uint32_t byte_offset);
     void image(const Instruction& in, const std::string& name);
@@ -311,7 +314,8 @@ private:
     std::map<std::vector<uint32_t>, uint32_t> buffers_, images_, samplers_;  // descriptor sources -> variable
     std::map<uint32_t, uint32_t> inputs_, params_, colours_;
     uint32_t position_ = 0, vertex_index_ = 0, frag_depth_ = 0;
-    uint32_t lds_ = 0;  // compute: LDS as a Workgroup array of dwords
+    uint32_t lds_ = 0;  // compute: LDS as a Workgroup array of dwords; other stages: see lds_pointer
+    uint32_t lds_own_dwords_ = 0;  // outside compute: the size of an invocation's own LDS (0: no DS instruction)
     std::set<uint32_t> flat_inputs_;  // attributes decorated Flat (once each)
     // PS4RL_SHADER_PROBE=<dwords>:<pc>:<mrt>:<a>,<b>,<c>: the pixel shader of that many dwords
     // exports VGPRs a, b and c, as they are before the instruction at dword `pc`, to colour
@@ -924,6 +928,7 @@ void Translator::smrd(const Instruction& in) {
         return;
     }
     const uint32_t buffer = buffer_var(in, in.sbase);
+    if (const auto it = buffer_bindings_.find(buffer); it != buffer_bindings_.end()) out_.bindings[it->second].read = true;
     // Immediate offsets count dwords, SGPR offsets bytes.
     const uint32_t base = in.imm ? u(in.offset * 4) : read(in, in.offset);
     for (unsigned i = 0; i < count; ++i) {
@@ -1102,7 +1107,10 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         const uint32_t s1 = m_.op(spv::OpIAddCarry, cst, {lo, c_lo});
         const uint32_t r_lo = m_.op(spv::OpCompositeExtract, u32_, {s1, 0});
         const uint32_t r_hi = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpIAdd, u32_, {hi, c_hi}), m_.op(spv::OpCompositeExtract, u32_, {s1, 1})});
-        if (in.sdst == op::kVccLo || (in.sdst < op::kSgprLast && in.sdst % 2 == 0)) write_pair(in, in.sdst, {u(0), u(0)});  // carry out of 64 bits: not modelled (0)
+        if (in.sdst == op::kVccLo || (in.sdst < op::kSgprLast && in.sdst % 2 == 0)) {
+            write_pair(in, in.sdst, {u(0), u(0)});  // carry out of 64 bits: not modelled (0)
+            audit("the carry out of a 64-bit add is taken as 0");
+        }
         write_vgpr(in.dst, r_lo);
         write_vgpr(in.dst + 1u, r_hi);
         return;
@@ -1390,6 +1398,7 @@ void Translator::buffer_load(const Instruction& in, const std::string& name) {
         buffer_store(in, name, buffer, address);
         return;
     }
+    if (const auto it = buffer_bindings_.find(buffer); it != buffer_bindings_.end()) out_.bindings[it->second].read = true;
     if (in.format == Format::MTBUF) {
         if (name.rfind("TBUFFER_LOAD_FORMAT_", 0) != 0) not_translated(in);
         const unsigned count = static_cast<unsigned>(name.size() - std::string("TBUFFER_LOAD_FORMAT_").size());
@@ -1621,6 +1630,14 @@ void Translator::image(const Instruction& in, const std::string& name) {
             const auto sw = descriptor(in, in.ssamp, 4, "sampler descriptor");
             cmp_func = (specialize(in, sw[0], 0x7000u) >> 12) & 7u;
             cmp_linear = ((specialize(in, sw[2], 0x300000u) >> 20) & 1u) != 0;
+            // A compare that makes no sense is more likely an instruction misread than a
+            // title's mistake (opcode 71, a plain gather, was once taken for a compare: the
+            // test title's motion blur). T# word 1: surface format [25:20].
+            if (cmp_func == 0) audit(name + " with a sampler whose depth compare never passes");
+            const auto tw = descriptor(in, in.srsrc, (in.flags & kFlagR128) ? 4 : 8, "image descriptor");
+            const uint32_t surface = (specialize(in, tw[1], 0x03F00000u) >> 20) & 0x3Fu;
+            const bool several_channels = surface == 3 || (surface >= 5 && surface <= 7) || (surface >= 9 && surface <= 14);
+            if (several_channels) audit(name + " (a depth compare) on an image of several channels (surface format " + std::to_string(surface) + ")");
         }
         auto passes = [&](uint32_t texel) {
             static const spv::Op ops[8] = {spv::OpNop, spv::OpFOrdLessThan, spv::OpFOrdEqual, spv::OpFOrdLessThanEqual,
@@ -1631,7 +1648,10 @@ void Translator::image(const Instruction& in, const std::string& name) {
         };
         const std::vector<uint32_t> face_st = c;  // before a cube's (s, t, face) becomes a direction
         const uint32_t lod_value = lod ? next_f() : 0;
-        if (clamp) next_f();  // the LOD clamp is not applied (levels beyond 0 are not uploaded yet)
+        if (clamp) {
+            next_f();  // the LOD clamp is not applied
+            audit("a LOD clamp (" + name + ") is not applied");
+        }
         if (offset) {
             // 6-bit signed texel offsets at bits [5:0], [13:8], [21:16]: added as a fraction of
             // the level-0 size.
@@ -1938,10 +1958,26 @@ void Translator::append(const Instruction& in, bool consume) {
 }
 
 uint32_t Translator::lds_pointer(uint32_t byte_address) {
+    if (opt_.kind != ShaderKind::Compute) {
+        // A wave of a vertex or pixel shader has LDS too, and compilers spill registers there
+        // when a large shader runs out of them: every lane to a slot of its own, at its number
+        // times four plus the slot's offset (the test title's skin shader: three slots). A
+        // lane is an invocation here, with memory of its own: what one lane stores another
+        // cannot load, which spills never ask for. The array holds the largest offset in the
+        // program on top of 64 lanes' slots; an address past it is held to the last dword.
+        if (lds_own_dwords_ == 0) throw std::runtime_error("GCN translate: LDS access without LDS");
+        if (lds_ == 0) {
+            const uint32_t array = m_.type_array(u32_, lds_own_dwords_);
+            lds_ = m_.variable(m_.type_pointer(spv::StorageClassPrivate, array), spv::StorageClassPrivate);
+            m_.name(lds_, "lds_own");
+        }
+        const uint32_t index = ext(GLSLstd450UMin, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {byte_address, u(2)}), u(lds_own_dwords_ - 1)});
+        return m_.op(spv::OpAccessChain, m_.type_pointer(spv::StorageClassPrivate, u32_), {lds_, index});
+    }
     if (lds_ == 0) {
         // LDS_SIZE [23:15] in 128-dword units.
         const uint32_t dwords = ((opt_.compute_rsrc2 >> 15) & 0x1FFu) * 128;
-        if (opt_.kind != ShaderKind::Compute || dwords == 0) throw std::runtime_error("GCN translate: LDS access without LDS");
+        if (dwords == 0) throw std::runtime_error("GCN translate: LDS access without LDS");
         const uint32_t array = m_.type_array(u32_, dwords);
         lds_ = m_.variable(m_.type_pointer(spv::StorageClassWorkgroup, array), spv::StorageClassWorkgroup);
         m_.name(lds_, "lds");  // (SPIR-V 1.3 interfaces list only Input / Output variables)
@@ -1953,7 +1989,10 @@ uint32_t Translator::lds_pointer(uint32_t byte_address) {
 void Translator::lds(const Instruction& in, const std::string& name) {
     // DS: LDS at ADDR + offset (bytes). WRITE2 / READ2 take two 8-bit offsets in dwords (ST64:
     // in 64-dword steps). Writes and atomics happen for active lanes only.
-    if (name == "DS_APPEND" || name == "DS_CONSUME") return append(in, name == "DS_CONSUME");
+    if (name == "DS_APPEND" || name == "DS_CONSUME") {
+        if ((in.flags & kFlagGds) == 0 && opt_.kind != ShaderKind::Compute) not_translated(in, "LDS counters outside compute");
+        return append(in, name == "DS_CONSUME");
+    }
     if (name == "DS_SWIZZLE_B32") {
         // ADDR's value from another lane, no LDS access. OFFSET[15] set: quad permute, lane
         // (l & ~3) | OFFSET[2(l & 3)+1 : 2(l & 3)]; clear: within 32 lanes, source
@@ -2113,6 +2152,7 @@ void Translator::export_(const Instruction& in) {
         if (position_ == 0) {
             position_ = m_.variable(m_.type_pointer(spv::StorageClassOutput, v4f_), spv::StorageClassOutput);
             m_.decorate(position_, spv::DecorationBuiltIn, {spv::BuiltInPosition});
+            m_.decorate(position_, spv::DecorationInvariant);  // see exact_arithmetic in run()
             interface_.push_back(position_);
         }
         var = position_;
@@ -2330,6 +2370,14 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     m_.capability(spv::CapabilityShader);
     glsl_ = m_.ext_inst_import("GLSL.std.450");
     m_.memory_model(spv::AddressingModelLogical, spv::MemoryModelGLSL450);
+    // GCN's V_MAD_F32 / V_MAC_F32 round the product before the add, and a title computes the
+    // same position in several programs (a depth pre-pass, then the G-buffer pass testing
+    // GREATER_EQUAL against it) relying on the results being bit-identical. Left free, the
+    // host compiler fuses multiply-adds differently in each pipeline (straight-line code in
+    // one, the branch dispatch loop in the other), the last bits differ and the second pass
+    // loses the depth test in scattered patches. Vertex shaders therefore get unfused
+    // arithmetic, which is also what the hardware does.
+    m_.exact_arithmetic(opt_.kind == ShaderKind::Vertex);
     void_ = m_.type_void();
     bool_ = m_.type_bool();
     u32_ = m_.type_int(32, false);
@@ -2367,6 +2415,29 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     for (const Instruction& in : program) dynamic_ = dynamic_ || needs_lanes(in);
     if (opt_.fetch_program != nullptr) {
         for (const Instruction& in : *opt_.fetch_program) dynamic_ = dynamic_ || needs_lanes(in);
+    }
+    if (opt_.kind != ShaderKind::Compute) {
+        // An invocation's own LDS (lds_pointer): 64 lanes' dwords past the farthest offset.
+        // (READ2 / WRITE2 take two 8-bit offsets, in dwords or qwords, ST64: 64 of them.)
+        uint32_t farthest = 0;
+        bool any = false;
+        auto note = [&](const Instruction& in) {
+            if (in.format != Format::DS) return;
+            const std::string n = in.name;
+            if (n == "DS_SWIZZLE_B32" || n == "DS_NOP" || (in.flags & kFlagGds) != 0) return;
+            any = true;
+            uint32_t bytes = in.offset & 0xFFFFu;
+            if (n.find("2ST64") != std::string::npos || n.find("2_B") != std::string::npos) {
+                const uint32_t unit = (n.find("B64") != std::string::npos ? 8u : 4u) * (n.find("ST64") != std::string::npos ? 64u : 1u);
+                bytes = std::max(in.offset & 0xFFu, (in.offset >> 8) & 0xFFu) * unit;
+            }
+            farthest = std::max(farthest, bytes + 8);
+        };
+        for (const Instruction& in : program) note(in);
+        if (opt_.fetch_program != nullptr) {
+            for (const Instruction& in : *opt_.fetch_program) note(in);
+        }
+        if (any) lds_own_dwords_ = (64 * 4 + farthest + 3) / 4;
     }
     if (opt_.kind == ShaderKind::Compute && opt_.subgroup_size < 64 &&
         opt_.threads[0] * opt_.threads[1] * opt_.threads[2] <= 64) {

@@ -30,10 +30,15 @@ public:
     CommandProcessor(std::string name, const std::atomic<bool>* stop, uint32_t interrupt_source);
 
     void execute(const uint32_t* dwords, std::size_t count);
+    /// A scout looks ahead of the queue's own processor (GpuQueue::scout): it follows the
+    /// registers through the same commands and tells the renderer which compute programs they
+    /// dispatch (Renderer::compile_ahead), and does nothing else - no draw, no write, no wait.
+    void scout_only() { scout_ = true; }
 
     /// Register file value (dword register index, e.g. 0xA000 + n for context registers).
     uint32_t reg(uint32_t index) const { return regs_.at(index); }
     uint64_t draws_skipped() const { return draws_skipped_; }
+    uint64_t occlusion_dumps() const { return occlusion_count_ >> 16; }  // occlusion counter dumps so far
     /// Index size of indexed draws: 0 = 16-bit, 1 = 32-bit (INDEX_TYPE).
     uint32_t index_type() const { return index_type_; }
     /// Base address of indirect draw / dispatch arguments (SET_BASE index 1).
@@ -66,6 +71,7 @@ private:
     uint32_t index_count_ = 0;   // INDEX_BUFFER_SIZE
     uint64_t dispatches_skipped_ = 0;
     uint32_t current_op_ = 0;
+    bool scout_ = false;
 };
 
 /// One hardware queue: jobs run in submission order on the queue's own thread, the way a GPU
@@ -80,6 +86,11 @@ public:
     GpuQueue& operator=(const GpuQueue&) = delete;
 
     void submit(Job job);
+    /// Runs `look` on the queue's scout thread, with a command processor that only looks ahead
+    /// (CommandProcessor::scout_only). Called before submit() with the same commands, in the
+    /// same order: the scout then sees the registers as the queue's own processor will, well
+    /// before it gets there. What a scout cannot follow it drops.
+    void scout(Job look);
     /// Blocks until every submitted job ran. Rethrows the first job failure when GPU errors
     /// are not fatal (tests); with fatal errors (the default) a failure already aborted.
     void wait_idle();
@@ -96,7 +107,18 @@ private:
     bool busy_ = false;
     std::exception_ptr error_;
     std::thread thread_;
+    // The scout: never joined (it only reads, and ends with the process).
+    struct Scout;
+    Scout* scout_ = nullptr;
 };
+
+/// PS4RL_STATS: the time the queues had nothing to run since the last call, in nanoseconds:
+/// until submitted GPU work finished (the title waited for the GPU), after that (the title was
+/// busy itself), and while the GPU still worked.
+struct QueueIdle {
+    uint64_t gpu, title, overlap;
+};
+QueueIdle take_queue_idle();
 
 /// End-of-pipe interrupts. A queue raises its source id when a packet asks for an
 /// interrupt; listeners registered for that id (sceGnmAddEqEvent) are told. With no listener

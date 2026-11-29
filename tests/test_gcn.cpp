@@ -114,6 +114,21 @@ TEST_CASE(decode_memory_interp_and_export_formats) {
     CHECK_EQ(gcn::disassemble(prog[4]), std::string("ds_read_b32 v1, v0, v0 offset:8"));
     CHECK(prog[5].exp_done);
     CHECK_EQ(gcn::disassemble(prog[5]), std::string("exp pos0, v1, v2, v3, v4 done"));
+    // The gathers are numbered like the samples without the derivative forms (data/gcn_opcodes.csv
+    // says why the ISA reference's table is not followed there): 71 is the gather at level 0, as
+    // 87 is the one with offsets; 72 and 73 are the compares; 66 and 67 name nothing.
+    auto image_name = [](uint32_t op) {
+        const std::vector<uint32_t> one = {(0x3Cu << 26) | (op << 18) | (1u << 8), (2u << 21) | 2u, kEndpgm};
+        return gcn::disassemble(gcn::decode_program(one.data(), one.size())[0]).substr(0, 22);
+    };
+    CHECK_EQ(image_name(71).substr(0, 17), std::string("image_gather4_lz "));
+    CHECK_EQ(image_name(87).substr(0, 19), std::string("image_gather4_lz_o "));
+    CHECK_EQ(image_name(68).substr(0, 16), std::string("image_gather4_l "));
+    CHECK_EQ(image_name(72).substr(0, 16), std::string("image_gather4_c "));
+    CHECK_EQ(image_name(73).substr(0, 19), std::string("image_gather4_c_cl "));
+    CHECK_EQ(image_name(76).substr(0, 18), std::string("image_gather4_c_l "));
+    const std::vector<uint32_t> reserved = {(0x3Cu << 26) | (66u << 18) | (1u << 8), (2u << 21) | 2u, kEndpgm};
+    CHECK_THROWS_WITH(gcn::decode_program(reserved.data(), reserved.size()), "unknown MIMG opcode 66");
 }
 
 TEST_CASE(decode_rejects_what_it_does_not_know) {

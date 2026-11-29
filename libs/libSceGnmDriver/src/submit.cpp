@@ -24,6 +24,7 @@
 #include "renderer.hpp"
 #include "pm4.hpp"
 #include "profiler.hpp"
+#include "ps4/guest_watch.h"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
 
@@ -135,6 +136,14 @@ void report_stats(const gnm::CommandProcessor& cp) {
                  prepared == 0 ? 0.0 : 100.0 * static_cast<double>(sh.draws_ready) / static_cast<double>(prepared),
                  static_cast<unsigned long long>(sh.translations), static_cast<unsigned long long>(sh.failures),
                  prepared == 0 ? 0.0 : static_cast<double>(sh.nanoseconds) / 1000.0 / static_cast<double>(prepared));
+    {
+        static uint64_t last_dumps = 0;
+        if (cp.occlusion_dumps() != last_dumps) {
+            out.add("[ps4]   occlusion counter dumps: %llu (+%llu)\n", static_cast<unsigned long long>(cp.occlusion_dumps()),
+                    static_cast<unsigned long long>(cp.occlusion_dumps() - last_dumps));
+            last_dumps = cp.occlusion_dumps();
+        }
+    }
     if (auto* r = gnm::Renderer::get()) {
         static gnm::RendererStats last_r;
         const gnm::RendererStats rs = r->stats();
@@ -148,14 +157,56 @@ void report_stats(const gnm::CommandProcessor& cp) {
                      rs.imported_bytes / 1048576.0, static_cast<unsigned long long>(rs.copied_buffers),
                      static_cast<unsigned long long>(rs.syncs), static_cast<unsigned long long>(rs.syncs - last_r.syncs),
                      static_cast<unsigned long long>(rs.gpu_writes), static_cast<unsigned long long>(rs.gpu_writes - last_r.gpu_writes));
-        out.add("[ps4]   renderer: %.1f MiB of read-only buffers copied to %s memory (+%.1f)\n", rs.cached_bytes / 1048576.0,
-                     rs.ring_in_vram ? "video" : "host", (rs.cached_bytes - last_r.cached_bytes) / 1048576.0);
+        out.add("[ps4]   renderer: read-only buffers in video memory: %.1f MiB held, %.1f MiB copied (+%.1f), %llu bindings served (+%llu), %llu small ones copied into the ring (+%llu); upload ring in %s memory\n",
+                rs.resident_bytes / 1048576.0, rs.cached_bytes / 1048576.0, (rs.cached_bytes - last_r.cached_bytes) / 1048576.0,
+                static_cast<unsigned long long>(rs.resident_hits), static_cast<unsigned long long>(rs.resident_hits - last_r.resident_hits),
+                static_cast<unsigned long long>(rs.ring_copies), static_cast<unsigned long long>(rs.ring_copies - last_r.ring_copies),
+                rs.ring_in_vram ? "video" : "host");
+        out.add("[ps4]   renderer: %llu pipelines made (+%llu) in %.0f ms of compiling (+%.0f), the longest %.0f ms; %llu asked for ahead of their draws; "
+                "recording waited %.0f ms (+%.0f) for %llu, dispatches %.0f ms (+%.0f); %llu of the pipelines are compute ones, %.0f ms of the compiling\n",
+                static_cast<unsigned long long>(rs.pipelines_made), static_cast<unsigned long long>(rs.pipelines_made - last_r.pipelines_made),
+                static_cast<double>(rs.pipeline_ns) / 1e6, static_cast<double>(rs.pipeline_ns - last_r.pipeline_ns) / 1e6,
+                static_cast<double>(rs.pipeline_longest_ns) / 1e6, static_cast<unsigned long long>(rs.pipelines_ahead),
+                static_cast<double>(rs.pipeline_wait_ns) / 1e6, static_cast<double>(rs.pipeline_wait_ns - last_r.pipeline_wait_ns) / 1e6,
+                static_cast<unsigned long long>(rs.pipelines_waited), static_cast<double>(rs.compute_wait_ns) / 1e6,
+                static_cast<double>(rs.compute_wait_ns - last_r.compute_wait_ns) / 1e6,
+                static_cast<unsigned long long>(rs.compute_made), static_cast<double>(rs.compute_ns) / 1e6);
+        out.add("[ps4]   renderer: GPU-written memory shadowed: %llu windows, %.0f MiB; %.1f MiB uploaded (+%.1f), %llu pages fetched back (+%llu, %llu early), %llu writes left in place (hot pages), %llu records, %llu wide reads made in place (+%llu), %llu pages copied back (+%llu), %llu kept in guest memory after bouncing\n",
+                static_cast<unsigned long long>(rs.shadows), rs.shadow_bytes / 1048576.0, rs.shadow_uploaded / 1048576.0,
+                (rs.shadow_uploaded - last_r.shadow_uploaded) / 1048576.0, static_cast<unsigned long long>(rs.shadow_fetched),
+                static_cast<unsigned long long>(rs.shadow_fetched - last_r.shadow_fetched),
+                static_cast<unsigned long long>(rs.shadow_fetched_early), static_cast<unsigned long long>(rs.shadow_unowned),
+                static_cast<unsigned long long>(rs.shadow_records), static_cast<unsigned long long>(rs.shadow_wide_reads),
+                static_cast<unsigned long long>(rs.shadow_wide_reads - last_r.shadow_wide_reads),
+                static_cast<unsigned long long>(rs.shadow_pages_back),
+                static_cast<unsigned long long>(rs.shadow_pages_back - last_r.shadow_pages_back),
+                static_cast<unsigned long long>(rs.shadow_kept_out));
+        {
+            const auto ws = ps4::libkernel::guest_watch::stats();
+            out.add("[ps4]   guest watch: %llu units watched, %llu CPU writes caught, %llu noted, %llu hot units, %llu owned (%llu given back), %llu ranges refused (%llu shared or not writable, %llu hot)\n",
+                    static_cast<unsigned long long>(ws.watched), static_cast<unsigned long long>(ws.faults),
+                    static_cast<unsigned long long>(ws.noted), static_cast<unsigned long long>(ws.hot),
+                    static_cast<unsigned long long>(ws.owned), static_cast<unsigned long long>(ws.fetched),
+                    static_cast<unsigned long long>(ws.refused), static_cast<unsigned long long>(ws.refused_view),
+                    static_cast<unsigned long long>(ws.refused_hot));
+        }
         out.add("[ps4]   renderer: %llu render passes, %llu target copies for draws sampling what they write (%.0f megatexels), %llu dispatches without a barrier\n",
                 static_cast<unsigned long long>(rs.passes - last_r.passes), static_cast<unsigned long long>(rs.snapshots - last_r.snapshots),
                 static_cast<double>(rs.snapshot_texels - last_r.snapshot_texels) / 1e6,
                 static_cast<unsigned long long>(rs.barriers_spared - last_r.barriers_spared));
+        {
+            const gnm::QueueIdle idle = gnm::take_queue_idle();
+            out.add("[ps4]   queues idle: %.0f ms until the GPU finished, %.0f ms after it (the title's own time), %.0f ms with the GPU still busy\n",
+                    static_cast<double>(idle.gpu) / 1e6, static_cast<double>(idle.title) / 1e6, static_cast<double>(idle.overlap) / 1e6);
+        }
+        out.add("[ps4]   renderer: stage bindings reused from an earlier draw %llu (+%llu), looked up %llu (+%llu)\n",
+                static_cast<unsigned long long>(rs.sets_reused), static_cast<unsigned long long>(rs.sets_reused - last_r.sets_reused),
+                static_cast<unsigned long long>(rs.sets_resolved), static_cast<unsigned long long>(rs.sets_resolved - last_r.sets_resolved));
         for (const auto& [who, ns] : r->take_lock_waits()) {
             if (ns >= 1000000) out.add("[ps4]   draws waited %.0f ms for the renderer behind %s\n", static_cast<double>(ns) / 1e6, who.c_str());
+        }
+        for (const auto& [what, n] : r->take_audits()) {
+            out.add("[ps4]   AUDIT %llu times: %s\n", static_cast<unsigned long long>(n), what.c_str());
         }
         for (const auto& [why, n] : r->take_standin_reasons(6)) {
             out.add("[ps4]   stand-in image %llu times: %s\n", static_cast<unsigned long long>(n), why.c_str());
@@ -169,6 +220,14 @@ void report_stats(const gnm::CommandProcessor& cp) {
         out.add("[ps4]   textures in use by longer side: %u up to 64, %u of 128, %u of 256, %u of 512, %u of 1024, %u larger\n",
                 rs.textures_by_size[0], rs.textures_by_size[1], rs.textures_by_size[2], rs.textures_by_size[3], rs.textures_by_size[4],
                 rs.textures_by_size[5]);
+        {
+            std::string tiles;
+            for (uint32_t i = 0; i < 32; ++i) {
+                if (rs.textures_by_tile[i] != 0) tiles += " " + std::to_string(i) + ":" + std::to_string(rs.textures_by_tile[i]);
+            }
+            out.add("[ps4]   their mip levels: %u name one, %u several (all read), %u several (only the first read), %u start past level 0; by tiling index:%s\n",
+                    rs.textures_one_level, rs.textures_all_levels, rs.textures_first_level_only, rs.textures_base_level, tiles.c_str());
+        }
         const auto profile = r->take_profile(SIZE_MAX);
         if (!profile.empty()) {
             double draw_ms = 0, compute_ms = 0;
@@ -188,6 +247,10 @@ void report_stats(const gnm::CommandProcessor& cp) {
                          static_cast<unsigned long long>(p.ps));
         }
         last_r = rs;
+    }
+    for (const auto& [what, programs] : sh.audits) {
+        out.add("[ps4]   AUDIT %llu programs: %s (one: %016llx)\n", static_cast<unsigned long long>(programs.first), what.c_str(),
+                static_cast<unsigned long long>(programs.second));
     }
     for (const auto& [reason, draws] : sh.top_blockers) {
         out.add("[ps4]   blocks %llu draws: %s\n", static_cast<unsigned long long>(draws), reason.c_str());
@@ -238,6 +301,7 @@ namespace ps4::libSceGnmDriver {
 
 int32_t sceGnmSubmitCommandBuffers(uint32_t count, void* dcb[], uint32_t* dcb_sizes, void* ccb[], uint32_t* ccb_sizes) {
     auto buffers = collect("sceGnmSubmitCommandBuffers", count, dcb, dcb_sizes, ccb, ccb_sizes);
+    graphics_queue().scout([buffers](gnm::CommandProcessor& cp) { run(cp, buffers); });
     graphics_queue().submit([buffers = std::move(buffers)](gnm::CommandProcessor& cp) {
         run(cp, buffers);
         if (auto* r = gnm::Renderer::get()) r->flush();
@@ -253,6 +317,7 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
     const auto slot = static_cast<int32_t>(display_buffer_index);
     const int32_t queued = libSceVideoOut::queue_flip(handle, slot, flip_mode, flip_arg);
     if (queued != PS4_OK) return queued;
+    graphics_queue().scout([buffers](gnm::CommandProcessor& cp) { run(cp, buffers); });
     graphics_queue().submit([buffers = std::move(buffers), handle, slot, flip_arg](gnm::CommandProcessor& cp) {
         run(cp, buffers);
         // The display buffer's render target, read back for the presenter (black if none).

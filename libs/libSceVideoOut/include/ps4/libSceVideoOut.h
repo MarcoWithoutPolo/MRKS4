@@ -2,7 +2,9 @@
 // libSceVideoOut — clean-room native replacement (display output, flips, vblank).
 //
 // The title's main video output is a host window drawn with Vulkan (src/presenter.cpp): the
-// Vulkan driver is loaded at run time. With PS4RL_HEADLESS=1 in the environment no window is
+// Vulkan driver is loaded at run time. PS4RL_FULLSCREEN=1 starts the window full screen (without
+// a frame, over its monitor; the picture is scaled to it) and F11 switches. With
+// PS4RL_HEADLESS=1 in the environment no window is
 // created (tests, machines without a GPU); the API still behaves the same.
 // Constants, structures and error codes are SCE_VIDEO_OUT_* facts.
 

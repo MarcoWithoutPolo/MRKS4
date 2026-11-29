@@ -336,12 +336,22 @@ void CommandProcessor::count_draw(const DrawCall* call) {
     if (prepare_draw_shaders(regs_, renderer != nullptr ? &prepared : nullptr) && renderer != nullptr) {
         DrawCall c = *call;
         c.instances = instances_;
-        renderer->draw(regs_, prepared, c);
+        renderer->draw(regs_, std::move(prepared), c);
     }
     ++draws_skipped_;
 }
 
 void CommandProcessor::count_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
+    if (scout_) {
+        // The program this dispatch will run, translated now and its pipeline asked for.
+        Renderer* renderer = Renderer::existing();
+        const uint64_t address = shader_address(regs_[pm4::kComputePgmLo], regs_[pm4::kComputePgmLo + 1]);
+        if (renderer == nullptr || !guest_readable(address, 64)) return;
+        shader_at(ShaderStage::Compute, address);
+        PreparedStage cs;
+        if (prepare_dispatch_shader(regs_, &cs)) renderer->compile_ahead(cs);
+        return;
+    }
     try {
         shader_at(ShaderStage::Compute, shader_address(regs_[pm4::kComputePgmLo], regs_[pm4::kComputePgmLo + 1]));
     } catch (const std::runtime_error& e) {
@@ -368,6 +378,23 @@ void CommandProcessor::note_skipped(const char* kind, const std::string& first) 
 }
 
 void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int depth) {
+    if (scout_) {
+        // Only what the registers and the dispatches' programs depend on.
+        switch (op) {
+            case pm4::kNop:
+            case pm4::kIndirectBuffer:
+            case pm4::kWriteData:
+            case pm4::kClearState:
+            case pm4::kSetBase:
+            case pm4::kDispatchIndirect:
+            case pm4::kDispatchDirect:
+            case pm4::kSetConfigReg:
+            case pm4::kSetContextReg:
+            case pm4::kSetShReg:
+            case pm4::kSetUconfigReg: break;
+            default: return;
+        }
+    }
     switch (op) {
         case pm4::kNop:
             if (n >= 2 && body[0] == pm4::kDriverTag) driver_command(body[1]);
@@ -377,6 +404,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             if (depth >= kMaxIndirectDepth) fail("indirect buffers nested deeper than " + std::to_string(kMaxIndirectDepth));
             const uint64_t address = (static_cast<uint64_t>(body[1] & 0xFFFFu) << 32) | (body[0] & ~3u);
             const uint32_t size = body[2] & 0xFFFFFu;
+            if (scout_ && !guest_readable(address, uint64_t{size} * 4)) return;  // (not what the queue will run)
             execute_at_depth(gpu_pointer<const uint32_t>(address), size, depth + 1);
             current_op_ = op;
             return;
@@ -392,6 +420,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                 for (uint32_t k = 0; k < values; ++k) regs_[reg + (one_address ? 0 : k)] = body[3 + k];
                 return;
             }
+            if (scout_) return;
             if (dst != pm4::kWriteDstMemorySync && dst != pm4::kWriteDstTcL2 && dst != pm4::kWriteDstMemoryAsync) {
                 fail("WRITE_DATA destination " + std::to_string(dst) + " is not modelled yet");
             }
@@ -519,7 +548,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
         case pm4::kDispatchIndirect:
             // Group counts x, y, z at the SET_BASE address + offset (written by earlier GPU
             // work, so read by the GPU).
-            if (Renderer::get() == nullptr) note_skipped("dispatch", "DISPATCH_INDIRECT at argument offset " + std::to_string(body[0]));
+            if (!scout_ && Renderer::get() == nullptr) note_skipped("dispatch", "DISPATCH_INDIRECT at argument offset " + std::to_string(body[0]));
             count_dispatch(0, 0, 0, indirect_args_ + body[0]);
             return;
         case pm4::kSetBase: {
@@ -544,7 +573,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
         }
         case pm4::kDispatchDirect: {
             if (n < 4) fail("DISPATCH_DIRECT with " + std::to_string(n) + " body dwords");
-            if (Renderer::get() == nullptr) {
+            if (!scout_ && Renderer::get() == nullptr) {
                 note_skipped("dispatch", "DISPATCH_DIRECT of " + std::to_string(body[0]) + "x" + std::to_string(body[1]) + "x" +
                                              std::to_string(body[2]) + " groups");
             }
@@ -591,6 +620,51 @@ GpuQueue::~GpuQueue() {
     thread_.join();
 }
 
+struct GpuQueue::Scout {
+    explicit Scout(const std::string& name) : cp(name + " (scout)", &never, 0) {
+        cp.scout_only();
+        std::thread([this] { run(); }).detach();
+    }
+    void run() {
+        for (;;) {
+            Job look;
+            {
+                std::unique_lock<std::mutex> guard(lock);
+                changed.wait(guard, [&] { return !jobs.empty(); });
+                look = std::move(jobs.front());
+                jobs.pop_front();
+            }
+            try {
+                look(cp);
+            } catch (const std::exception&) {
+                // (Commands it cannot follow: the queue's own processor says what is wrong.)
+            }
+        }
+    }
+    std::atomic<bool> never{false};
+    CommandProcessor cp;
+    std::mutex lock;
+    std::condition_variable changed;
+    std::deque<Job> jobs;
+};
+
+void GpuQueue::scout(Job look) {
+    static const bool on = [] {
+        const char* v = std::getenv("PS4RL_SCOUT");
+        return v == nullptr || *v != '0';
+    }();
+    if (!on) return;
+    {
+        const std::lock_guard<std::mutex> guard(lock_);
+        if (scout_ == nullptr) scout_ = new Scout(name_);
+    }
+    {
+        const std::lock_guard<std::mutex> guard(scout_->lock);
+        scout_->jobs.push_back(std::move(look));
+    }
+    scout_->changed.notify_one();
+}
+
 void GpuQueue::submit(Job job) {
     {
         const std::lock_guard<std::mutex> guard(lock_);
@@ -610,13 +684,45 @@ void GpuQueue::wait_idle() {
     }
 }
 
+// PS4RL_STATS: what a queue's idle time was (see GpuQueue::run).
+std::atomic<uint64_t> g_idle_gpu_ns{0}, g_idle_title_ns{0}, g_idle_overlap_ns{0};
+
+QueueIdle take_queue_idle() {
+    return {g_idle_gpu_ns.exchange(0), g_idle_title_ns.exchange(0), g_idle_overlap_ns.exchange(0)};
+}
+
 void GpuQueue::run() {
     profiler::sample_this_thread(name_);  // PS4RL_PROFILE=1
+    static const bool stats = [] {
+        const char* v = std::getenv("PS4RL_STATS");
+        return v != nullptr && *v == '1';
+    }();
+    auto now_ns = [] {
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    };
     for (;;) {
         Job job;
         {
             std::unique_lock<std::mutex> guard(lock_);
+            const bool idle = stats && jobs_.empty() && name_ == "graphics";
+            const uint64_t t0 = idle ? now_ns() : 0;
             changed_.wait(guard, [&] { return stop_ || (!jobs_.empty() && error_ == nullptr); });
+            if (idle && !stop_) {
+                // With PS4RL_STATS, the time this queue had nothing to run is told apart: the
+                // title waiting for the GPU (new work came once submitted work finished), the
+                // title busy itself after that, or busy while the GPU still worked.
+                guard.unlock();
+                const uint64_t t1 = now_ns();
+                Renderer* r = Renderer::existing();
+                if (r != nullptr && r->gpu_busy()) {
+                    g_idle_overlap_ns += t1 - t0;
+                } else {
+                    const uint64_t done = std::clamp(Renderer::last_completion_ns(), t0, t1);
+                    g_idle_gpu_ns += done - t0;
+                    g_idle_title_ns += t1 - done;
+                }
+                guard.lock();
+            }
             if (stop_) return;
             job = std::move(jobs_.front());
             jobs_.pop_front();

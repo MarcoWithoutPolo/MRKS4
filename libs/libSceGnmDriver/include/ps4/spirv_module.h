@@ -74,6 +74,11 @@ public:
     /// An instruction with a result: emits `op result_type result operands...`, returns result.
     uint32_t op(spv::Op op, uint32_t result_type, std::initializer_list<uint32_t> operands);
     uint32_t op(spv::Op op, uint32_t result_type, const std::vector<uint32_t>& operands);
+    /// With `on`, every float add, subtract, multiply, divide and negate emitted from here on is
+    /// decorated NoContraction: the driver may not fuse a multiply and an add into one FMA, so
+    /// the same arithmetic rounds the same way in every program (see Translator, vertex
+    /// shaders).
+    void exact_arithmetic(bool on) { exact_ = on; }
     /// An instruction without a result (stores, branches, returns...).
     void op_void(spv::Op op, std::initializer_list<uint32_t> operands);
     void op_void(spv::Op op, const std::vector<uint32_t>& operands);
@@ -96,6 +101,7 @@ private:
     std::vector<uint32_t> function_body_;
     std::size_t first_block_end_ = 0;      // where the first block's label ends in function_body_
     bool in_function_ = false;
+    bool exact_ = false;  // see exact_arithmetic
     std::map<std::vector<uint32_t>, uint32_t> types_;      // op + operands -> id
     std::map<std::vector<uint32_t>, uint32_t> constants_;  // type, op, value -> id
     std::map<std::string, uint32_t> imports_by_name_;

@@ -28,6 +28,7 @@
 #include <system_error>
 #include <vector>
 
+#include "ps4/guest_watch.h"
 #include "ps4/libkernel.h"
 
 #if defined(_WIN32)
@@ -162,6 +163,14 @@ uint32_t fileno_of(const fs::path& p) {
 #if defined(_WIN32)
 int host_open(const fs::path& p, int flags) { return _wopen(p.c_str(), flags | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE); }
 int64_t host_read(int fd, void* buf, uint64_t n) {
+    // The OS writes the buffer in kernel mode, where a watched (read-only) page fails the read
+    // instead of faulting: the watch lets go of it first, and keeps off it until the read is
+    // over (ps4/guest_watch.h) - the renderer watches memory from another thread meanwhile.
+    struct Writing {
+        uint64_t begin, end;
+        Writing(uint64_t b, uint64_t e) : begin(b), end(e) { guest_watch::begin_write(begin, end); }
+        ~Writing() { guest_watch::end_write(begin, end); }
+    } writing(reinterpret_cast<uint64_t>(buf), reinterpret_cast<uint64_t>(buf) + n);
     uint64_t done = 0;
     while (done < n) {
         const unsigned chunk = static_cast<unsigned>(std::min<uint64_t>(n - done, 0x40000000));

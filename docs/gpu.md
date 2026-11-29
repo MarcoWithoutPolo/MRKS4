@@ -136,6 +136,17 @@ treat them as ordinary instructions.
   blocks run by a dispatch loop (`loop { switch (pc) { ... } }`), structured for any branch
   pattern; recognising if / loop shapes is a later optimisation. A program ends at the
   S_ENDPGM no earlier branch jumps past (`decode_program`, and the shader registry).
+- **Unfused arithmetic in vertex shaders.** V_MAD_F32 / V_MAC_F32 round the product before the
+  add (V_FMA_F32 is the fused one). Titles compute the same position in several programs and
+  rely on bit-identical results: the test title draws its characters into depth first with a
+  short skinning shader, then draws their clothes into the G-buffer with a longer one (it
+  pushes cloth out of the body) testing GREATER_EQUAL against that depth. Left free, the host
+  compiler fused multiply-adds differently in the two pipelines (straight-line code in one,
+  the branch dispatch loop in the other), the last bits differed, and the clothes lost the
+  depth test in scattered patches that showed last frame's G-buffer (bright splats on the
+  vest and jeans). Vertex shaders are therefore emitted with every float add, subtract,
+  multiply and divide decorated `NoContraction`, and `Position` is `Invariant`. Pixel and
+  compute shaders keep the driver's freedom (their results are not compared bit for bit).
 - **Vertex formats.** Typed loads convert 8/16/32-bit components and the packed 2_10_10_10.
   NFMT 6 ("snorm_ogl") is OpenGL's legacy signed-normalized mapping (2c + 1) / (2^b − 1); the
   test title stores 16-bit positions that way. 2_10_10_10 is taken as X [9:0], Y [19:10],
@@ -233,7 +244,13 @@ First version:
   layered textures upload every slice or face (level 0). Cube sampling takes the (s, t, face)
   that V_CUBESC / V_CUBETC / V_CUBEID produce (s and t in [1, 2]) back to a direction.
   Samplers are made from the S# (address modes, filters, anisotropy, LOD range and bias, border
-  type). S# FORCE_DEGAMMA (word 0 bit 20) decodes sRGB to linear in the shader for T# data
+  type). MAX_ANISO_RATIO counts when a filter is an anisotropic one (`gnm::sampler_anisotropy`).
+  By default the title's own filtering is used (2 to 4-fold in the test title's material
+  samplers); `PS4RL_ANISOTROPY=<n>` filters mip-mapped linearly minified textures with at
+  least n-fold anisotropy, an enhancement over the console. `PS4RL_TRACE_SAMPLERS=1` prints each sampler state once;
+  the `PS4RL_STATS` texture lines say how many textures have all the levels their descriptors
+  name read (test title's docks: 1349 of 1361 with several; none starts past level 0; all
+  1D-tiled) - its textures are shown as the title supplies them. S# FORCE_DEGAMMA (word 0 bit 20) decodes sRGB to linear in the shader for T# data
   formats with an sRGB form (8, 8_8, 8_8_8_8, BC1-3, BC7; red, green and blue): the test title
   keeps sRGB colour in 8-bit UNORM targets, decodes on every read and encodes on every write, so
   without it each post pass encoded again (washed-out, banded darks). Depth compares (IMAGE_*_C)
@@ -244,6 +261,38 @@ First version:
   component type (float as uint and back); render and depth targets are sampled through 2D or
   one-slice 2D-array views; anything else binds a 1x1 placeholder of the right view kind and
   component type (magenta; depth 1.0 for compares). Image loads out of range read 0.
+- **Depth bounds**: DB_DEPTH_CONTROL.DEPTH_BOUNDS_ENABLE (bit 3) with DB_DEPTH_BOUNDS_MIN / _MAX
+  (0xA008 / 0xA009, floats) discards pixels whose stored depth lies outside the range (the
+  device's `depthBounds` feature; the bounds are dynamic state, clamped to [0, 1]). A draw
+  that only bounds-tests still gets the depth target attached. The test title applies each
+  shadow cascade to its screen-space shadow mask this way, so each cascade touches only its
+  own depth slice; without the test every cascade overwrote the whole mask.
+- **Found by the validation layer** (`PS4RL_VK_VALIDATION=1`; its messages go to stdout), after
+  a start in about fifteen lost the device in the first seconds - none in forty since:
+  framebuffers are keyed by which colour slots their views fill as well (the same views in
+  other slots are another render pass, and a framebuffer made for one was used with the
+  other); a new texture's mip levels are all moved to the layout they are sampled in, not
+  just the first; and an image is only made in a combination the GPU has
+  (`vkGetPhysicalDeviceImageFormatProperties`) - 1D block-compressed images are not one, and
+  the test title's 256 x 1 BC1, BC4 and BC5 ramps are decoded on the CPU into 1D images of
+  the plain format with the same channels (`ps4/gnm_bc1.h`). Other unsupported combinations
+  bind a stand-in, with the reason in the statistics.
+- **Z clipping**: PA_CL_CLIP_CNTL (0xA204) ZCLIP_NEAR_DISABLE (bit 26) or ZCLIP_FAR_DISABLE (bit
+  27) draws with the device's `depthClamp` (`gnm::depth_clamp`): geometry beyond the plane is
+  rasterized with its depth clamped instead of being clipped away. Vulkan turns both planes
+  off together, so with one disabled, geometry beyond the other is drawn too, at that end of
+  the depth range. The test title draws its shadow maps with far clipping off (0x9080000;
+  scene passes 0x1080000), so casters between the sun and a cascade's volume still cast.
+  Clipped instead, the cliffs and trees that keep its docks in shade dropped out of the maps
+  by where each cascade's volume happened to start - sunlit patches that moved with the
+  camera. DX_CLIP_SPACE_DEF (bit 19) clear (clip z from -w) is not modelled: said once, and
+  clipped from 0. `PS4RL_TRACE_DRAWS` / `PS4RL_TRACE_FRAME` lines show the register (`clip`).
+- **Scissors**: a draw is clipped to the intersection of PA_SC_SCREEN_SCISSOR, the window and
+  generic scissors (moved by PA_SC_WINDOW_OFFSET unless their WINDOW_OFFSET_DISABLE bit is set)
+  and, with PA_SC_MODE_CNTL_0 VPORT_SCISSOR_ENABLE, viewport 0's (`scissor_rect` in
+  `ps4/gnm_raster.h`); a rectangle never programmed (bottom-right 0) is left out. The test
+  title clips its scrolling menu lists this way; drawn to the whole target they ran over the
+  panel's title and out of its frame.
 - **Feedback**: a colour target the pixel shader does not export to is left out of the draw
   (the GPU does not write it). A draw sampling a target it writes samples the target itself
   where the device has VK_EXT_attachment_feedback_loop_layout (the pipeline is made with the
@@ -302,7 +351,12 @@ First version:
 - **Diagnostics**: `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
   `PS4RL_DUMP_TARGETS_AT` (900) - or, with `PS4RL_DUMP_TARGETS_BEFORE=<program hash>`, mid-frame:
   just before that program's `PS4RL_DUMP_TARGETS_AT`-th draw or dispatch (a G-buffer as the
-  lighting pass reads it, before later passes reuse the target). `PS4RL_TRACE_WRITERS=<hex
+  lighting pass reads it, before later passes reuse the target); with
+  `PS4RL_DUMP_TARGETS_FRAMES=<n>-<m>`, before that program's first run in each of frames n to m,
+  into `<dir>/f<frame>`, and `PS4RL_DUMP_TARGETS_ONLY=<address>` limits a dump to one target.
+  `PS4RL_DUMP_TARGETS_RAW=1` also writes float and depth targets as raw 32-bit floats
+  (`<name>.f32`), to read exact values (which cascade's depth range a pixel is in).
+  `PS4RL_TRACE_WRITERS=<hex
   address>` names each program that writes that image, and `<first>..<end>` everything written
   in that address range - targets, stored images, buffer stores and command-processor writes;
   `PS4RL_SKIP_PROGRAMS=<hash,...>` leaves out draws running those programs.
@@ -317,7 +371,8 @@ First version:
   binding (address, extent, formats, tiling index, type, what was bound - a target, an uploaded
   texture or the reason for a stand-in; again when the outcome changes - and the first bytes of
   its memory, all 512 of a texture no larger than 8 x 8), each buffer (stride, records, formats
-  and its first 96 dwords) and each sampler's four words. `PS4RL_TRACE_FRAME=<n>` lists frame n's passes in order: each run of draws with the
+  and its first 96 dwords) and each sampler's four words. `PS4RL_TRACE_FRAME=<n>[-<m>]` lists frame n's (to m's) passes in order (stderr is
+  buffered meanwhile; frames are numbered as frame dumps are): each run of draws with the
   same shaders and first colour target, with its draw count and render state, and each run of a
   compute program - the order to pick `PS4RL_DUMP_TARGETS_BEFORE` programs from.
   `PS4RL_DUMP_TARGETS_WHITE=<value>` shows four-channel float targets with that value as
@@ -342,11 +397,160 @@ First version:
   new images are not tracked and end the run.
 - **Where the time goes** (test title, 2026-11): the title submits about 30 times a frame and
   spins on a GPU-written label after each, so a frame is the sum of what recording and the GPU
-  take for each piece, with little overlap. The GPU is busy most of the frame at low power:
-  it reads the title's buffers from system memory in place. `PS4RL_BUFFER_CACHE=1` (copies in
-  video memory) cuts the GPU time of draws by a third but costs as much on the CPU, copying
-  the same buffers every submission, and left a value stale; copies that persist while the
-  memory is unchanged are the next step.
+  take for each piece, with little overlap. With read-only buffers in video memory (below) the
+  docks run at about 20 fps: GPU about 41 ms a frame, recording about 32 ms a frame (about
+  5 us a draw; a fifth of it waiting while the compute queue's batches hold the renderer).
+  Shaders' writes to guest memory are now the largest GPU cost: an experiment binding every
+  written buffer to video-memory scratch (wrong pictures, timing only) cut dispatch time from
+  2.65 s to 0.29 s per 5 s and GPU time by about half. They land in two allocations (the
+  title's 4.4 GiB direct-memory mapping and a 512 MiB one). With those writes kept in video
+  memory (GPU-written shadows, below) GPU time is 2.8 s per 5 s (was 3.8; dispatches 1.76 s,
+  was 2.54 s - the largest skinning shader's 0.66 s is gone), but the frame rate stays at
+  about 21 fps: recording (3.3 s per 5 s) is the limit now.
+  Recording, profiled by line (`PS4RL_PROFILE=3`): ordered maps with tuple and vector keys
+  (pipelines, layouts, textures, framebuffers, the shader translations, whose key vector was
+  also built on the heap every draw) and the high-resolution clock in `guest_readable` were
+  about a tenth; the video-memory copies' node-based hash map about another tenth. Now: hash
+  maps, a coarse clock, an open-addressing table for the copies, a directly indexed page table
+  for GPU-written pages (a hash map entry per 64 KiB page written had cost the compute queue a
+  tenth of its recording), and retired objects freed from the front of their list only. 21 ->
+  23.8 fps. Then the title turned out to wait for the GPU's labels at the end of long runs of
+  draws that were submitted in one piece, so recording and GPU work ran one after the other:
+  submitting every 512 draws lets the GPU start meanwhile (`kDrawsPerSubmission`; 150 and
+  1000 were slower) - 25.9 fps at the docks. The graphics queue's thread now waits for the
+  title about a sixth of the time; draws still wait about 0.55 s per 5 s for the renderer
+  behind the compute queue's batches. Descriptor sets are no longer allocated for every
+  stage of every draw: a submission slot keeps its sets by layout and writes them again when
+  it comes round (later: one stock for all slots, see below). A kept texture's memory is
+  sampled for changes every 16 submissions (later 64), not every one. Tried and
+  dropped: watching textures' memory with the guest watch instead of sampling it - the
+  device was lost (VK_ERROR_DEVICE_LOST) as soon as texture memory inside an imported range
+  was made read-only, though buffers' pages there are watched the same way without harm; not
+  understood. (A failure on the completion thread is now said before the process ends.)
+  With `PS4RL_STATS`, the graphics queue's idle time is told apart ("queues idle": until the
+  GPU finished, the title's own time after that, or with the GPU still busy): all of it was
+  with the GPU still busy - about 3.4 s of GPU work per 5 s, 2.2 s of it some 600 small compute
+  dispatches a frame (skinning jobs, 20-30 us each). Each job reads and stores two small
+  records and reads a few small tables on pages the CPU rewrites every frame, which can be
+  neither copied to video memory nor owned by a shadow: in place, in system memory.
+  - Small read-only buffers (up to 4 KiB) on such pages are copied into the upload ring when
+    bound (`ring_copies`; about 18000 a frame, most of them draws' constants): 23.5 -> 25.2 fps.
+  - A barrier between two dispatches is now needed only when one reads what the other writes
+    (`ShaderBinding::read`): the jobs all bind the same output pools for writing. It spared
+    few (their records, read and written, share 64 KiB pages) and did not change GPU time -
+    nor did recording no dispatch barriers at all, as an experiment: barriers are not the cost.
+  - Letting shadows own pages too hot to watch cut the dispatches' GPU time by a third, but
+    the pages went back and forth about 19 times a frame, each fetch waiting for the GPU:
+    13 fps. Dropped.
+  - Records: a written range of up to 4 KiB on pages that cannot be owned is written in the
+    shadow all the same - the CPU copies its bytes in when it is bound (unless a job whose
+    submission has not finished wrote it: then the shadow is current), and the range alone is
+    copied back, with the others in one transfer, before the next command-processor write, a
+    read of that page or the end of the submission (`record_span`, `flush_writebacks`). A
+    larger range whose first or last page cannot be owned keeps that part as an "edge" the
+    same way and its other pages owned: the title's second skinning pool shares its last
+    64 KiB page with the first job records, so the whole pool had stayed in system memory,
+    and the page it shares with the first pool went to guest memory and back every job
+    (2.4 GB per 5 s of copies, gone). Which submissions have finished is polled exactly
+    there (`poll_finished`): a title writes a record again as soon as the GPU's label says
+    its job is done. 25.2 -> about 27.5 fps; GPU work 3.3 -> 2.2 s per 5 s (dispatches 1.26 s).
+  The command processor is the limit again (recording 3.8 s per 5 s, 0.8 s of it waiting for
+  the renderer behind the compute queue).
+  - A range of shadow pages found Gpu and owned stays so until the guest watch's generation
+    moves (`Shadow::verified`): every job and many draws bind the 12 MiB pool, and asked the
+    guest watch about each of its 200 pages (a lock and a lookup). 27.5 -> 29 fps.
+  - A stored image (IMAGE_STORE) taking an address from a target of another format parks that
+    target and takes back the image stored to before, as draws do, instead of retiring and
+    making images: the title uses one address as an 8-bit target and a 16-bit float storage
+    image every frame - three full-size images and a copy a frame. 29 -> 31.5 fps.
+  - Descriptor sets come from one stock for the renderer (`free_sets`: a submission's sets go
+    back when its slot comes round) instead of one a slot, whose pools kept filling as each
+    slot met other shaders every time round and were reset: allocation is gone from the
+    profile. The clock readings around each draw (three, for the `PS4RL_STATS` times) are
+    taken only with `PS4RL_STATS`, and a kept texture's memory is sampled every 64
+    submissions. About 32 fps.
+  - A draw sets only the graphics state that differs from the last one set in its command
+    buffer (viewport, scissor, depth bias and bounds, the stencil values, pipeline and index
+    buffer; `SetState`): a dozen driver calls a draw before. 32.5 -> 34.3 fps.
+  - The locks every draw takes (the renderer's, the shader tables') are Windows slim locks
+    (`ps4/fast_lock.h`); this toolchain's standard mutexes cost several times more unheld.
+  - `prepare_stage` remembers each kind of stage's last lookup (`StageMemo`): the same
+    program with the same key registers skips building, hashing and finding the key.
+    34.6 -> 36.2 fps.
+  - Tried and dropped: a small direct-mapped table in front of the buffer copies' hash table
+    (no gain: as many cache misses).
+  - The draw thread: a queue's command processor decodes packets and prepares each draw's
+    shaders, then hands the draw (its decoded render state, prepared stages and call) to a
+    thread that records it (`DrawQueue`, `Renderer::draw` / `draw_now`; `PS4RL_DRAW_THREAD=0`
+    records on the processor's thread as before). Recording was three quarters of the
+    processor's time and needs none of its other state. Order is kept: every other renderer
+    call made by a thread that hands over draws first waits for them (`Renderer::settle`).
+    36.2 -> 40.6 fps.
+  - Remembered sets (`Impl::resolved`; `PS4RL_REMEMBER_BINDINGS=0` looks every stage up as
+    before): a stage's descriptor set is kept by its translation and descriptor words and
+    bound again as it is while nothing it rests on has changed (`Stamp`: the guest watch's
+    generation, buffer copies dropped, shadow changes, images retired, new render targets),
+    and for at most 256 submissions when it has textures (their contents are checked on a
+    lookup), 4096 otherwise. The constants and the small buffers copied into the ring are
+    written for every draw all the same: a draw's stages bind constants and buffers with
+    dynamic offsets (`StageInfo::dynamic`, while the device allows a pipeline that many), so
+    the remembered set binds the ring from its start and each one's place goes with the bind.
+    Which of a stage's buffers get copied is learned and their addresses left out of the key
+    (`gcn::buffer_word_without_base`): the title hands such memory out anew every frame, and
+    with the address in the key nine in ten of these stages were never met again. Stages
+    that store, sample a render target or a linear texture, or bind the GDS are looked up
+    every time, and so are dispatches. Four stages in five are bound from memory at the
+    docks. 40.5 -> 44.6 fps.
+  - Tried on the way and dropped:
+    - remembering the bindings only and writing a set with them for every draw: slower than
+      looking them up (37 fps for 40): the key and the write cost what the lookups did;
+    - handing the processor's dispatches, memory writes and after-GPU calls to the draw
+      thread as tasks, answering its label waits from the writes still queued, recording a
+      compute queue's batch in one short hold of the renderer at its end, and a lock that
+      lets waiters go first: each removed a wait (the processor's 60% in `settle`, the draw
+      thread's 19% behind compute batches) and none moved the frame rate (42 - 44 fps; the
+      polite lock 40). The frame is held elsewhere: once a frame the graphics queue's
+      WAIT_REG_MEM waits on a label of the title's own (two, alternating: the frame before
+      has flipped), so a frame's recording starts only when the one before is through the
+      GPU, which is busy two thirds of the time (dispatches more than draws).
+    - recording past that wait and holding back what is submitted until it is met (the
+      GPU's waits went from 100 ms in 5 s to 3): no gain (43.2 - 43.9 fps with, 43.5 - 44.1
+      without). The wait is under a millisecond a frame at the docks, three frames in four
+      find it met, and a second wait follows it at once. And it is not safe: while the level
+      streamed in, 180 of about 5000 small buffers copied behind the wait had changed by the
+      time it was met - the wait keeps the GPU from memory the title is still writing.
+    - no barrier between dispatches at all (unsafe; to see what finer tracking than pages
+      could win): 45.5 fps at most, and the dispatches' GPU time stays what it is (about
+      10 us each, some 630 a frame).
+  - Pipelines compiled ahead, side by side (`Impl::request_pipeline`, `request_compute`). A
+    pipeline is compiled by the driver when it is made: from its cache in a fraction of a
+    millisecond, the first time some 40 ms for a draw's and 300 ms for a dispatch's (seconds
+    for the largest) - made where first needed, on the recording thread and with the renderer
+    kept, a first playthrough stood still: the test title's first cutscene at 0.2 - 4 fps for
+    two minutes, 1900 pipelines and 170 s of compiling one after the other.
+    `PS4RL_COLD_SHADERS=1` plays that again (each module's generator word is the run's own,
+    so the driver has cached none). Now:
+    - a draw's pipeline is asked for when the command processor has decoded the draw,
+      thousands of draws before it is recorded (its key is a function of the draw's state and
+      shaders: `predict_key`, shared with `draw()`), and made by one of 16 threads; recording
+      waits only for one not finished when its draw comes up;
+    - a queue's scout (`GpuQueue::scout`, `CommandProcessor::scout_only`; `PS4RL_SCOUT=0`) reads
+      the commands a title submits before the queue's own processor gets to them, following
+      the registers only, and asks for the pipeline of every dispatch it finds; a dispatch
+      whose pipeline is still being compiled waits for it without the renderer.
+    The same cutscene, cold: 7 - 20 fps for forty seconds, then as from the cache (recording
+    waited 10 s for pipelines in all, dispatches 27 s). What is left is the size of what is
+    compiled: a compute shader's SPIR-V is 270 KB on average (a vertex shader's 100 KB), most
+    of it the lane masks every compare and branch goes through and, where the GPU's subgroups
+    are smaller than a wave, their emulation with shared memory and barriers.
+  Where it stands at the docks (44 fps, 22 ms a frame): recording is one stream and nearly
+  full - draws two thirds of the time (2.2 us each, 6600 a frame), a compute queue's batches
+  a sixth, the processor's own dispatches and writes most of the rest - and the GPU is busy
+  two thirds of the time with what is timed (draws 7 ms a frame, dispatches 8 ms). Taking a
+  wait out of one side has moved nothing since: the other side takes up the slack.
+  Next: less work a draw (sets for stages that sample render targets or read CPU-owned
+  shadow pages; the key made while the draw is prepared), recording draws on more than one
+  thread, fewer and larger dispatches.
 - **Loops** are capped at 8192 blocks a lane, so a loop that cannot end (see Compute) does not
   hang the GPU. `PS4RL_DUMP_TEXTURES_ALL=1` (with `PS4RL_DUMP_TEXTURES`) also writes the raw memory of
   rendered textures of 256 texels and more that have a mip chain; the stats list the textures
@@ -362,6 +566,23 @@ First version:
   samples were in - by their own samples, anywhere on the stack, and with the system calls
   each function of the GPU library makes counted as its own, with its callers - as
   `<module>+0x<offset>` (resolve with `nm` against the module's image base, `objdump -p`).
+  `AUDIT` lines in the stats name what was drawn with although it makes little sense, or is
+  only roughly right - to be looked at before it shows on screen. The translator notes them
+  per program (`gcn::Translation::audits`): a depth compare on an image of several channels
+  or with a sampler that never passes (an instruction misread: with the gather opcodes
+  numbered as the ISA reference has them, the test title's motion blur shaders were listed
+  here at once), a LOD clamp that is not applied, the carry out of a 64-bit add taken as 0.
+  The renderer adds bindings of the same kind (`Impl::audit`: a depth compare bound to a
+  colour target). The test title is left with two: `IMAGE_SAMPLE_C_LZ` on an RGBA8 image in
+  one G-buffer shader (four taps: a threshold mask, as it seems, and translated as the GPU
+  does it - the red channel compared), and the carry in five programs.
+  The stats also say how many pipelines the driver was asked to make and how long that took
+  (the longest one too): recording stands still while it compiles one. From its cache that
+  is a fraction of a millisecond each (the test title: 1900 in 0.4 s over its first two
+  minutes); the first time a shader is met it is tens of milliseconds or more, and a scene
+  bringing a thousand new pipelines stalls for seconds - the 0.3 fps stretches of a first
+  playthrough. And they name who held the renderer when a draw had to wait for it (asked once
+  the lock is found taken; before, the name was read first and mostly said "draw").
   `PS4RL_GPU_PROFILE=1` adds the GPU time of draws and dispatches and the most
   expensive (vertex, pixel) program pairs and compute programs to the stats, named by the
   programs' hashes as in `PS4RL_DUMP_SHADERS`, and, where the driver has
@@ -385,36 +606,86 @@ First version:
   it waits for the recorded work (`Renderer::sync`), as does memory that is not imported.
   Flips do not wait either: the display buffer is copied to a host buffer on the GPU, and the
   completion thread hands the pixels to a flip thread, which completes the flip (vertical blank
-  included) while the command processor records the next frame (`read_target_async`).
+  included) while the command processor records the next frame (`read_target_async`). The
+  read-back turns 8-bit buffers into display pixels by the VideoOut pixel format (RGBA or BGRA)
+  and 2_10_10_10 targets by the swap the title drew them with (red in the high bits with
+  SWAP_ALT, `gnm::display_pixel_10`), keeping each channel's top 8 bits.
   PS4RL_DUMP_TARGETS makes the flip it dumps at synchronous. 64 submissions may be in flight,
   since every interrupt and doorbell submits (about 30 a frame in the test title's open areas,
   mostly compute doorbells): with 8, recording waited for the GPU at almost every doorbell -
   holding the renderer's lock, so the graphics queue waited too - and recording and GPU work
   ran one after the other (8 frames a second in the fish cannery, about 21 with 64). The
-  submissions share one upload ring and one buffer cache (512 MiB each), each taking the next
-  part of up to 64 MiB; recording waits for an old submission when the part it needs is still
-  in use or its slot comes round again.
-- **Video-memory copies of read-only buffers** (off; `PS4RL_BUFFER_CACHE=1` turns them on):
-  imported guest memory is host memory the GPU reads over the bus, and a vertex shader's buffer
-  binding it only reads (`ShaderBinding::written` false) of up to 4 MiB can be copied into a
-  device-local cache of the submission (up to 64 MiB of a shared 512 MiB) by the GPU, in a
-  prologue command buffer submitted ahead of the submission's commands, and bound from there;
-  copies are batched per source buffer. Memory the GPU writes in work not finished yet
-  (written bindings, the command processor's GPU-side writes; tracked by 64 KiB page and
-  submission) stays bound in place. When recording waited for the GPU at almost every
-  submission this paid (GPU time -24%, 16 -> 18 fps); with 64 submissions in flight the
-  command processor's thread is the bottleneck, and the copies cost more there than they save
-  (test title's docks: 13.5 fps with vertex data copied, 15.5 in place; copying the pixel and
-  compute shaders' constant buffers as well held them at 7). They also left something stale
-  that in-place reads get right: the test title's faces rendered black and its water without
-  reflections at the fish cannery with the copies on (which binding is not known yet).
+  submissions share one upload ring (512 MiB), each taking the next part of up to 64 MiB;
+  recording waits for an old submission when the part it needs is still in use or its slot
+  comes round again.
+- **Video-memory copies of read-only buffers** (on; `PS4RL_RESIDENT_BUFFERS=0` binds everything
+  in place): imported guest memory is host memory the GPU reads over the bus. A buffer binding
+  any stage only reads (`ShaderBinding::written` false) of up to 4 MiB, and a direct draw's
+  index buffer, is copied into video memory once and bound from there while nothing has
+  written the range since. CPU writes are caught by libkernel's guest watch
+  (`ps4/guest_watch.h`): the range's 64 KiB units are made read-only, the first write to a unit
+  faults, is recorded and goes through; file reads into guest memory are noted before the OS
+  writes; unmapping or re-protecting forgets units; units written again and again ("hot", per
+  frame constants) and aliased direct memory are not watched and stay in place. A file read
+  holds its buffer's units unwatchable until it returns (`begin_write` / `end_write`): the
+  renderer, on another thread, could otherwise protect them again mid-read. GPU writes
+  (written bindings, the command processor's GPU-side writes) drop the copies of the pages
+  they touch, and a range with GPU writes in unfinished work is bound in place. Copies are made
+  by the GPU in a prologue command buffer ahead of the submission that first binds them, into
+  64 MiB device-local chunks (power-of-two blocks; up to 1.5 GiB or a quarter of the largest
+  device-local heap, `PS4RL_RESIDENT_MB`; the copies bound longest ago are dropped when full).
+  Test title's docks: 13 -> 20 fps, GPU time per frame 61 -> 41 ms, about 200 MiB held and
+  nothing copied again once warm. (The earlier per-submission copies, without write tracking,
+  re-copied about 1 GB/s and cost the CPU as much as they saved the GPU.)
   Upload rings (constants) are in host-writable video memory when the device has at least
   1 GiB of it (resizable BAR; `PS4RL_RING_IN_HOST=1` keeps them in host memory).
+- **GPU-written shadows** (on; `PS4RL_GPU_SHADOWS=0` writes guest memory in place): shaders'
+  writes to imported guest memory go to a video-memory shadow of the 1 GiB window around them
+  (host-visible device memory, resizable BAR; up to 40% of that heap, `PS4RL_SHADOW_MB`). Each
+  64 KiB page is Host (guest memory current), Both (the shadow holds a copy) or Gpu (only the
+  shadow is current). A written binding hands its pages to the GPU: libkernel's guest watch
+  owns them (`guest_watch::own`: no access for the CPU), Host pages are copied into the shadow
+  first (the shader may write only part), and reads bind the shadow while any page of the range
+  is Gpu. The first CPU access to an owned page faults; the watch asks the renderer
+  (`Renderer::fetch_owned`), which waits for the GPU work that wrote it and copies the page back
+  from the mapped shadow (a fetch in the middle of recording a draw takes a snapshot and copies
+  the page back on the GPU before the next command-processor write). Command-processor writes
+  reach the shadow too. Pages the watch will not own (hot units: the CPU writes them every
+  frame, or took them back 8 times) keep the write in guest memory as before, Gpu pages of the
+  range copied back first; ownability is settled before anything is copied in (small ranges
+  and a range's ends on such pages are written in the shadow anyway and copied back: records
+  and edges, see Where the time goes). Test title's
+  docks: about 30 such pages (48-byte counters); about 0.5 GB/s copied into shadows for the
+  first 90 s of a run (loading, the intro), about 20 MB/s after; no visible difference in frames over 110 s
+  and a camera turn.
+  Two rules keep pages from going back and forth (the test title after the crash on the road:
+  4.4 GiB uploaded in five seconds, 20 fps; with them 20 MiB and 27.6; the docks 40.3 -> 42.6):
+  - A read through a shadow uploads every Host page of its range that cannot be watched, for
+    every submission. Where that is at least `kWideRead` (8) times the pages the shadow is
+    newer on, those go back to guest memory instead (`pages_to_guest`) and the range is read
+    in place: the title binds its whole per-frame heap (512 MiB) as one buffer, with one page
+    in it a job had written and 254 the CPU writes every frame.
+  - A page brought back `kBounces` (32) times within `kBounceEpochs` submissions stays in
+    guest memory, hot as one the guest watch gave up on: the title's 12 MiB skinning pools
+    hold a page the CPU writes too, so a job binding a pool whole writes in place and brings
+    back every page narrower accesses had taken into video memory.
+  A page on its way back is not guest memory's yet: a CPU access to it waits for that
+  submission (`fetch_owned`; before, it was handed over at once and the copy landed on top
+  of whatever the CPU did next).
+  Tried and dropped: units fetched back for reads going hot only in a storm (the docks fell
+  to 27 fps: each such read waits for the GPU); showing such a unit the GPU's bytes on a read
+  without taking it from the GPU (guest watch `allow_reads`: worked, but the pages that
+  poison the pools are written by the CPU too, and the docks fell to 35 fps).
 - **Compute**: dispatches (direct and indirect, every queue) run as Vulkan compute pipelines.
   The translator maps COMPUTE_PGM_RSRC2's group ids, TG_SIZE and thread ids to WorkgroupId /
   LocalInvocationId, LDS to Workgroup memory (LDS_SIZE x 128 dwords), S_BARRIER to a workgroup
   control barrier, buffer stores and atomics to storage-buffer writes (active lanes only), and
-  DS_APPEND / DS_CONSUME on the GDS to one atomic per subgroup. GCN waves are 64 lanes; this
+  DS_APPEND / DS_CONSUME on the GDS to one atomic per subgroup. Vertex and pixel shaders use
+  LDS too, for registers a large shader has to spill (each lane at its number times four
+  plus a slot's offset: the test title's skin shader, which left faces black while it was
+  refused): there every invocation has an array of its own (Private; 64 lanes' dwords past
+  the farthest offset in the program), so what one lane stores another cannot load, and LDS
+  counters are refused. GCN waves are 64 lanes; this
   GPU's subgroups may be 32, so a wave's lane masks cover half of it (correct for the
   per-subgroup patterns seen so far). IMAGE_STORE writes a GPU-resident image kept with the
   render targets (keyed by the T# base, 2D so far), so later draws sample what compute wrote;
@@ -427,7 +698,10 @@ First version:
   count as visible and are drawn.
 - **Presenting**: a flip reads back the render target at the display buffer's address and hands
   the RGBA pixels to the VideoOut presenter (black when nothing was drawn there).
-  `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 (`PS4RL_DUMP_FRAMES_EVERY=<n>`: per n) as PNG.
+  `PS4RL_DUMP_FRAMES=<dir>` writes one presented frame per 60 (`PS4RL_DUMP_FRAMES_EVERY=<n>`: per n) as PNG,
+  none before `PS4RL_DUMP_FRAMES_FROM=<n>` (with EVERY=1: consecutive frames, to study flicker).
+  F9 in the title's window writes the next 60 frames to `captures/<date>_<time>/` under the
+  working directory (what a flicker looks like, from where it is seen).
 - **Diagnostics**: `PS4RL_TRACE_DRAWS=<n>` prints the first n distinct render states,
   `PS4RL_TRACE_TEXTURES=<n>` the first n image bindings and render targets.
 

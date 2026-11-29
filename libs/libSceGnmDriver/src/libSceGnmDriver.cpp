@@ -21,6 +21,8 @@ int32_t sceGnmSubmitDone() {
     return PS4_OK;
 }
 
+uint64_t sceGnmGetTheTessellationFactorRingBufferBaseAddress() { return kTessellationFactorRingBase; }
+
 uint64_t submit_done_calls() { return g_submit_done_calls.load(std::memory_order_relaxed); }
 
 uint64_t shaders_seen() { return ps4::gnm::shaders_seen(); }
@@ -36,6 +38,13 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSubmitDone(void) {
     return ps4::guest_call<&ps4::libSceGnmDriver::sceGnmSubmitDone>("sceGnmSubmitDone");
 }
 PS4_REGISTER_NID("yvZ73uQUqrk", "sceGnmSubmitDone", sceGnmSubmitDone);
+
+PS4_API uint64_t PS4_SYSV_ABI sceGnmGetTheTessellationFactorRingBufferBaseAddress(void) {
+    return ps4::guest_call<&ps4::libSceGnmDriver::sceGnmGetTheTessellationFactorRingBufferBaseAddress>(
+        "sceGnmGetTheTessellationFactorRingBufferBaseAddress");
+}
+PS4_REGISTER_NID("ln33zjBrfjk", "sceGnmGetTheTessellationFactorRingBufferBaseAddress",
+                 sceGnmGetTheTessellationFactorRingBufferBaseAddress);
 
 }  // extern "C"
 

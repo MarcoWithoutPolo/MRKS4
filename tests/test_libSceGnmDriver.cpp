@@ -6,12 +6,16 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstdint>
+#include <limits>
 #include <cstring>
 #include <stdexcept>
 #include <thread>
 #include <vector>
 
 #include "ps4/gnm_quads.h"
+#include "ps4/gnm_display.h"
+#include "ps4/fast_lock.h"
+#include "ps4/gnm_bc1.h"
 #include "ps4/gnm_raster.h"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
@@ -499,6 +503,136 @@ TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
 }
 
+TEST_CASE(bc1_rows_decode_to_rgba) {
+    using ps4::gnm::bc1_decode_row;
+    // Colour 0 pure red (0xF800), colour 1 pure blue (0x001F): 0 above 1, so four opaque
+    // colours - the two and their thirds. Row 0 selects 0, 1, 2, 3; row 1 all colour 1.
+    const uint8_t four[8] = {0x00, 0xF8, 0x1F, 0x00, 0xE4, 0x55, 0x00, 0x00};
+    uint8_t out[16];
+    bc1_decode_row(four, 0, out);  // bc1_decode_row
+    const uint8_t row0[16] = {255, 0, 0, 255, 0, 0, 255, 255, 170, 0, 85, 255, 85, 0, 170, 255};
+    CHECK(std::memcmp(out, row0, 16) == 0);
+    bc1_decode_row(four, 1, out);
+    for (int x = 0; x < 4; ++x) CHECK(out[4 * x] == 0 && out[4 * x + 2] == 255 && out[4 * x + 3] == 255);
+    // Colour 0 not above colour 1: selector 2 is their middle, 3 transparent black.
+    const uint8_t three[8] = {0x1F, 0x00, 0x00, 0xF8, 0xE4, 0x00, 0x00, 0x00};
+    bc1_decode_row(three, 0, out);
+    const uint8_t row[16] = {0, 0, 255, 255, 255, 0, 0, 255, 127, 0, 127, 255, 0, 0, 0, 0};
+    CHECK(std::memcmp(out, row, 16) == 0);
+    // 5 and 6 bits widen by repeating their top bits: white stays white.
+    const uint8_t white[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0};
+    bc1_decode_row(white, 3, out);
+    CHECK(out[0] == 255 && out[1] == 255 && out[2] == 255 && out[3] == 255);
+}
+
+TEST_CASE(bc4_rows_decode_to_one_channel) {
+    using ps4::gnm::bc4_decode_row;
+    // End points 210 and 0 (first above second: six values between). Row 0 selects 0, 1, 2, 7:
+    // 3-bit selectors from the least significant bits - 0 | 1 << 3 | 2 << 6 | 7 << 9 = 0xE88.
+    const uint8_t eight[8] = {210, 0, 0x88, 0x0E, 0, 0, 0, 0};
+    uint8_t out[4];
+    bc4_decode_row(eight, 0, false, out);  // bc4_decode_row
+    CHECK_EQ(out[0], std::uint8_t{210});
+    CHECK_EQ(out[1], std::uint8_t{0});
+    CHECK_EQ(out[2], std::uint8_t{180});  // (6 * 210 + 0) / 7
+    CHECK_EQ(out[3], std::uint8_t{30});   // (1 * 210 + 6 * 0) / 7
+    // End points 0 and 200 (first not above second): four between, then 0 and 255.
+    const uint8_t six[8] = {0, 200, 0x88 | 0x00, 0x0E | 0xC0, 0, 0, 0, 0};  // row 0: 0, 1, 2, 7
+    bc4_decode_row(six, 0, false, out);
+    CHECK_EQ(out[0], std::uint8_t{0});
+    CHECK_EQ(out[1], std::uint8_t{200});
+    CHECK_EQ(out[2], std::uint8_t{40});   // (4 * 0 + 200) / 5
+    CHECK_EQ(out[3], std::uint8_t{255});
+    // Signed: end points -100 and 100; selectors 6 and 7 are -127 and 127.
+    const uint8_t snorm[8] = {static_cast<uint8_t>(-100), 100, static_cast<uint8_t>(6 | (7 << 3)), 0, 0, 0, 0, 0};
+    bc4_decode_row(snorm, 0, true, out);
+    CHECK_EQ(static_cast<int8_t>(out[0]), int8_t{-127});
+    CHECK_EQ(static_cast<int8_t>(out[1]), int8_t{127});
+    CHECK_EQ(static_cast<int8_t>(out[2]), int8_t{-100});  // selector 0
+    // Row 2 reads bits 24 and up.
+    const uint8_t rows[8] = {255, 0, 0, 0, 0, 0x01, 0, 0};  // row 2, texel 0: selector 1
+    bc4_decode_row(rows, 2, false, out);
+    CHECK_EQ(out[0], std::uint8_t{0});
+    CHECK_EQ(out[1], std::uint8_t{255});
+}
+
+TEST_CASE(fast_locks_exclude_other_threads_and_the_recursive_one_nests) {
+    ps4::gnm::FastRecursiveMutex recursive;  // FastRecursiveMutex
+    ps4::gnm::FastMutex plain;               // FastMutex
+    long counter = 0;
+    auto work = [&] {
+        for (int i = 0; i < 20000; ++i) {
+            const std::lock_guard<ps4::gnm::FastRecursiveMutex> outer(recursive);
+            const std::lock_guard<ps4::gnm::FastRecursiveMutex> inner(recursive);  // (its holder may lock again)
+            const std::lock_guard<ps4::gnm::FastMutex> guard(plain);
+            const long seen = counter;
+            counter = seen + 1;  // (lost updates would show without exclusion)
+        }
+    };
+    std::thread a(work), b(work), c(work);
+    a.join();
+    b.join();
+    c.join();
+    CHECK_EQ(counter, 60000L);
+    // Released as many times as locked, another thread gets it.
+    recursive.lock();
+    recursive.lock();
+    recursive.unlock();
+    recursive.unlock();
+    bool got = false;
+    std::thread other([&] {
+        const std::lock_guard<ps4::gnm::FastRecursiveMutex> guard(recursive);
+        got = true;
+    });
+    other.join();
+    CHECK(got);
+    // try_lock: its holder gets it again, another thread does not until it is free.
+    CHECK(recursive.try_lock());
+    CHECK(recursive.try_lock());
+    bool taken = true;
+    std::thread trying([&] { taken = recursive.try_lock(); });
+    trying.join();
+    CHECK(!taken);
+    recursive.unlock();
+    recursive.unlock();
+    std::thread again([&] {
+        taken = recursive.try_lock();
+        if (taken) recursive.unlock();
+    });
+    again.join();
+    CHECK(taken);
+}
+
+TEST_CASE(sampler_anisotropy_follows_the_filters_and_the_forced_minimum) {
+    using ps4::gnm::sampler_anisotropy;
+    auto word0 = [](uint32_t ratio) { return ratio << 9; };
+    auto word2 = [](uint32_t mag, uint32_t min, uint32_t mip) { return (mag << 20) | (min << 22) | (mip << 26); };
+    // The title's own: the ratio counts with an anisotropic filter only.
+    CHECK_EQ(sampler_anisotropy(word0(2), word2(3, 3, 2), false, 0), 4.0f);   // sampler_anisotropy
+    CHECK_EQ(sampler_anisotropy(word0(4), word2(3, 3, 2), false, 0), 16.0f);
+    CHECK_EQ(sampler_anisotropy(word0(4), word2(1, 1, 1), false, 0), 1.0f);   // (bilinear: the ratio is idle)
+    CHECK_EQ(sampler_anisotropy(word0(7), word2(2, 2, 1), false, 0), 16.0f);  // (ratios past 16 are 16)
+    // Forced: mip-mapped, linearly minified, not comparing.
+    CHECK_EQ(sampler_anisotropy(word0(2), word2(3, 3, 2), false, 16), 16.0f);
+    CHECK_EQ(sampler_anisotropy(word0(0), word2(1, 1, 2), false, 16), 16.0f);
+    CHECK_EQ(sampler_anisotropy(word0(4), word2(3, 3, 2), false, 8), 16.0f);  // (never less than the title's)
+    CHECK_EQ(sampler_anisotropy(word0(0), word2(1, 1, 0), false, 16), 1.0f);  // no mip levels used
+    CHECK_EQ(sampler_anisotropy(word0(0), word2(0, 0, 1), false, 16), 1.0f);  // point sampled
+    CHECK_EQ(sampler_anisotropy(word0(0), word2(1, 1, 2), true, 16), 1.0f);   // depth compare (shadow maps)
+}
+
+TEST_CASE(depth_clamp_follows_the_z_clip_disables) {
+    using ps4::gnm::depth_clamp;
+    // PA_CL_CLIP_CNTL as a title's scene passes set it (DX clip space, bit 19; bit 24): clipped.
+    CHECK(!depth_clamp(0x1080000u));
+    // Its shadow passes add ZCLIP_FAR_DISABLE (bit 27): casters before the map's volume are kept.
+    CHECK(depth_clamp(0x9080000u));
+    CHECK(depth_clamp(1u << 26));  // ZCLIP_NEAR_DISABLE
+    CHECK(depth_clamp((1u << 26) | (1u << 27)));
+    CHECK(!depth_clamp(0));
+    CHECK(!depth_clamp(1u << 16));  // (CLIP_DISABLE is another matter)
+}
+
 TEST_CASE(raster_state_decodes_culling_and_polygon_offset) {
     using ps4::gnm::raster_state;
     const float none[5] = {};
@@ -598,6 +732,77 @@ TEST_CASE(indirect_quad_lists_become_indexed_triangle_draws) {
     ps4::gnm::quad_list_arguments(one, true, 1, out);
     CHECK_EQ(out[0], 6u);
     CHECK_EQ(out[2], 0u);
+}
+
+TEST_CASE(scissors_are_intersected_within_the_target) {
+    // Screen 0..1920 x 0..1080, a generic scissor around a menu panel, the others not programmed.
+    const uint32_t screen[2] = {0, (1080u << 16) | 1920u}, none[2] = {0, 0};
+    const uint32_t panel[2] = {(100u << 16) | 330u | 0x80000000u, (1000u << 16) | 1090u};
+    auto r = ps4::gnm::scissor_rect(screen, 0, none, panel, none, 0, 1920, 1080);  // scissor_rect
+    CHECK_EQ(r.x0, 330);
+    CHECK_EQ(r.y0, 100);
+    CHECK_EQ(r.x1, 1090);
+    CHECK_EQ(r.y1, 1000);
+    CHECK(!r.empty());
+    // Nothing programmed: the whole target.
+    r = ps4::gnm::scissor_rect(none, 0, none, none, none, 0, 1920, 1080);
+    CHECK_EQ(r.x0, 0);
+    CHECK_EQ(r.x1, 1920);
+    CHECK_EQ(r.y1, 1080);
+    // The window offset moves a rectangle unless its TL says not to (bit 31).
+    const uint32_t offset = (20u << 16) | 10u;
+    const uint32_t moved[2] = {(100u << 16) | 330u, (1000u << 16) | 1090u};
+    r = ps4::gnm::scissor_rect(screen, offset, moved, none, none, 0, 1920, 1080);
+    CHECK_EQ(r.x0, 340);
+    CHECK_EQ(r.y0, 120);
+    CHECK_EQ(r.x1, 1100);
+    r = ps4::gnm::scissor_rect(screen, offset, panel, none, none, 0, 1920, 1080);
+    CHECK_EQ(r.x0, 330);
+    // The viewport scissor counts only with VPORT_SCISSOR_ENABLE; rectangles that miss each
+    // other leave nothing; the target bounds always hold.
+    const uint32_t corner[2] = {0x80000000u, (50u << 16) | 50u};
+    r = ps4::gnm::scissor_rect(screen, 0, none, panel, corner, 0, 1920, 1080);
+    CHECK(!r.empty());
+    r = ps4::gnm::scissor_rect(screen, 0, none, panel, corner, 2, 1920, 1080);
+    CHECK(r.empty());
+    const uint32_t wide[2] = {0, (16384u << 16) | 16384u};
+    r = ps4::gnm::scissor_rect(wide, 0, none, none, none, 0, 960, 540);
+    CHECK_EQ(r.x1, 960);
+    CHECK_EQ(r.y1, 540);
+}
+
+TEST_CASE(depth_bounds_are_clamped_for_vulkan) {
+    // A shadow cascade's slice of reverse-Z depth passes through unchanged.
+    auto b = ps4::gnm::depth_bounds(0.0125f, 0.25f);  // depth_bounds
+    CHECK_EQ(b.min, 0.0125f);
+    CHECK_EQ(b.max, 0.25f);
+    // Out of [0, 1]: clamped; not a number: that side stays open.
+    b = ps4::gnm::depth_bounds(-3.0f, 7.0f);
+    CHECK_EQ(b.min, 0.0f);
+    CHECK_EQ(b.max, 1.0f);
+    b = ps4::gnm::depth_bounds(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity());
+    CHECK_EQ(b.min, 0.0f);
+    CHECK_EQ(b.max, 1.0f);
+}
+
+TEST_CASE(ten_bit_display_buffers_convert_by_swap) {
+    // Channels 0x3FF (bits 9:0), 0x200 (19:10), 0x004 (29:20), alpha 3.
+    const uint32_t texel = 0x3FFu | (0x200u << 10) | (0x004u << 20) | (3u << 30);
+    // SWAP_STD: red first.
+    CHECK_EQ(ps4::gnm::display_pixel_10(texel, false), 0xFF0180FFu);  // display_pixel_10
+    // SWAP_ALT: blue first, red in the high bits.
+    CHECK_EQ(ps4::gnm::display_pixel_10(texel, true), 0xFFFF8001u);
+    CHECK_EQ(ps4::gnm::display_pixel_10(0, true), 0xFF000000u);
+}
+
+TEST_CASE(tessellation_factor_ring_address_is_mappable) {
+    // A fixed, 64 KiB-aligned guest address with room for the title's 0x20000-byte ring, below
+    // the 40-bit GPU address limit.
+    const uint64_t a = ps4::libSceGnmDriver::sceGnmGetTheTessellationFactorRingBufferBaseAddress();  // sceGnmGetTheTessellationFactorRingBufferBaseAddress
+    CHECK_EQ(a % 0x10000, 0u);
+    CHECK(a + 0x20000 <= (uint64_t{1} << 40));
+    CHECK(a >= 0x200000000ull);
+    CHECK_EQ(a, ps4::libSceGnmDriver::sceGnmGetTheTessellationFactorRingBufferBaseAddress());
 }
 
 int main() { return tf::run_all(); }

@@ -85,6 +85,7 @@ TEST_CASE(translate_vertex_shader_fetching_and_exporting) {
     CHECK(t.bindings[1].kind == gcn::ShaderBinding::Kind::Buffer);
     CHECK_EQ(t.bindings[1].sgpr, 0u);
     CHECK(!t.bindings[1].written);  // only read: the renderer may bind a video-memory copy
+    CHECK(t.bindings[1].read);
     check_valid(t, "vs_fetch");
 }
 
@@ -211,6 +212,16 @@ TEST_CASE(descriptor_bases_are_40_bit_gpu_addresses) {
     // V#: base [47:0] in bytes; bits past 40 are not part of the address.
     CHECK_EQ(gcn::buffer_base(0xedc12000u, 0x7002u | (2u << 16)), 0x2edc12000ull);
     CHECK_EQ(gcn::buffer_base(0x1000u, 0xFFu), 0xFF00001000ull);
+    // buffer_word_without_base: the address goes, the stride (word 1's upper half) and the
+    // other words stay.
+    const uint32_t w0 = 0xedc12000u, w1 = 0x7002u | (24u << 16);
+    CHECK_EQ(gcn::buffer_base(gcn::buffer_word_without_base(0, w0), gcn::buffer_word_without_base(1, w1)), 0ull);
+    CHECK_EQ(gcn::buffer_word_without_base(1, w1) >> 16, 24u);
+    CHECK_EQ(gcn::buffer_word_without_base(2, 0x1234u), 0x1234u);
+    CHECK_EQ(gcn::buffer_word_without_base(3, 0xFFFFFFFFu), 0xFFFFFFFFu);
+    // Two buffers that differ only in where they are: the same words.
+    CHECK_EQ(gcn::buffer_word_without_base(0, 0x1000u), gcn::buffer_word_without_base(0, w0));
+    CHECK_EQ(gcn::buffer_word_without_base(1, 0xFFu | (24u << 16)), gcn::buffer_word_without_base(1, w1));
     // T#: base [39:0] in 256-byte units; unit bit 39 (word 1 bit 7) is past 40 address bits.
     CHECK_EQ(gcn::image_base(0x2fcdf00u, 0x80u | (0x3Fu << 20)), 0x2fcdf0000ull);
     CHECK_EQ(gcn::image_base(0xFFFFFFFFu, 0u), 0xFFFFFFFF00ull);
@@ -656,6 +667,7 @@ TEST_CASE(compute_shaders_translate) {
             buffer = true;
             CHECK_EQ(b.offset_slot, gcn::kConstantWords);  // the first buffer's offset word
             CHECK(b.written);                              // stored to: bound in place
+            CHECK(!b.read);  // stored to and atomically updated, never loaded: dispatches doing only that need no barrier between them
         }
     }
     CHECK(gds);
@@ -693,6 +705,55 @@ TEST_CASE(compute_shaders_translate) {
     ints.push_back(kEndpgm);
     check_valid(gcn::translate(gcn::decode_program(ints.data(), ints.size()), o), "cs_integer_ops");
     // DS_SWIZZLE_B32 v5, v0: quad permute (offset 0x80E4: identity order) and a bit-mask swap
+    // Audits: a sample with a LOD clamp translates, and says the clamp is not applied.
+    {
+        // image_sample_cl v[0:3], v2, s[0:7], s[8:11] dmask:0xf (opcode 33)
+        std::vector<uint32_t> clamped = {(0x3Cu << 26) | (33u << 18) | (0xFu << 8), (2u << 21) | (0u << 16) | (0u << 8) | 2u};
+        const std::vector<uint32_t> out = exp(0, 0xF, false, true, {0, 1, 2, 3});
+        clamped.insert(clamped.end(), out.begin(), out.end());
+        clamped.push_back(kEndpgm);
+        const auto t = translate_words(clamped, gcn::ShaderKind::Pixel);
+        CHECK_EQ(t.audits.size(), std::size_t{1});
+        CHECK(!t.audits.empty() && t.audits[0].find("LOD clamp") != std::string::npos);
+        // A plain sample has nothing to say.
+        std::vector<uint32_t> plain = {(0x3Cu << 26) | (32u << 18) | (0xFu << 8), (2u << 21) | (0u << 16) | (0u << 8) | 2u};
+        plain.insert(plain.end(), out.begin(), out.end());
+        plain.push_back(kEndpgm);
+        CHECK(translate_words(plain, gcn::ShaderKind::Pixel).audits.empty());
+    }
+    // A pixel shader that spills to LDS (large ones run out of registers): ds_write_b32 at
+    // v0 + 512, ds_read_b32 from there. Each invocation gets an array of its own (Private),
+    // sized for 64 lanes' dwords past the farthest offset; no Workgroup memory.
+    {
+        std::vector<uint32_t> spill = {(0x36u << 26) | (13u << 18) | 512u, (1u << 8) | 0u,   // ds_write_b32 v0, v1 offset:512
+                                       (0x36u << 26) | (54u << 18) | 512u, (2u << 24) | 0u};  // ds_read_b32 v2, v0 offset:512
+        const std::vector<uint32_t> out = exp(0, 0xF, false, true, {2, 2, 2, 2});
+        spill.insert(spill.end(), out.begin(), out.end());
+        spill.push_back(kEndpgm);
+        const auto ps = translate_words(spill, gcn::ShaderKind::Pixel);
+        check_valid(ps, "ps_lds_spill");
+        bool own = false, workgroup = false;
+        uint32_t own_dwords = 0;
+        std::vector<std::pair<uint32_t, uint32_t>> constants;  // (id, value) of 32-bit ones
+        for (std::size_t i = 5; i < ps.spirv.size(); i += ps.spirv[i] >> 16) {
+            const uint32_t op = ps.spirv[i] & 0xFFFFu, n = ps.spirv[i] >> 16;
+            if (n == 0) break;
+            if (op == 59 && n >= 4 && ps.spirv[i + 3] == 6) own = true;        // OpVariable, Private
+            if (op == 59 && n >= 4 && ps.spirv[i + 3] == 4) workgroup = true;  // OpVariable, Workgroup
+            if (op == 43 && n == 4) constants.emplace_back(ps.spirv[i + 2], ps.spirv[i + 3]);  // OpConstant
+            if (op == 28 && n == 4) {  // OpTypeArray: its length is a constant's id
+                for (const auto& [id, value] : constants) {
+                    if (id == ps.spirv[i + 3] && value == (64u * 4 + 512 + 8 + 3) / 4) own_dwords = value;
+                }
+            }
+        }
+        CHECK(own);
+        CHECK(!workgroup);
+        CHECK_EQ(own_dwords, 194u);  // (256 + 512 + 8 bytes)
+        // LDS counters (not the GDS's) have no meaning there.
+        std::vector<uint32_t> counter = {(0x36u << 26) | (62u << 18) | 4u, (3u << 24), kEndpgm};  // ds_append v3 offset:4
+        CHECK_THROWS_WITH(translate_words(counter, gcn::ShaderKind::Pixel), "LDS counters outside compute");
+    }
     // of neighbours (XOR 1): lane exchanges without LDS, in a pixel shader too.
     std::vector<uint32_t> swz = {(0x36u << 26) | (53u << 18) | 0x80E4u, (5u << 24) | 0u,
                                  (0x36u << 26) | (53u << 18) | (1u << 10), (6u << 24) | 0u, kEndpgm};
@@ -786,6 +847,33 @@ TEST_CASE(pixel_shaders_start_with_the_rasterizers_values) {
     CHECK(!has_opcode(position.spirv, 136));
     CHECK(has_opcode(position.spirv, 109));  // OpConvertFToU: the fixed-point position
     check_valid(position, "ps_rasterizer_position");
+}
+
+namespace {
+// Whether an OpDecorate (71) gives some id `decoration` (no literals).
+bool has_decoration(const std::vector<uint32_t>& spirv, uint32_t decoration) {
+    for (std::size_t i = 5; i < spirv.size() && (spirv[i] >> 16) != 0; i += spirv[i] >> 16) {
+        if ((spirv[i] & 0xFFFFu) == 71 && (spirv[i] >> 16) == 3 && spirv[i + 2] == decoration) return true;
+    }
+    return false;
+}
+}  // namespace
+
+TEST_CASE(vertex_shaders_compute_positions_unfused) {
+    // v_mac_f32 v1, v0, v0; exp pos0, v1, v1, v1, v1. A depth pre-pass and a later pass must
+    // get bit-identical positions: the multiply and the add stay separate (NoContraction, 42)
+    // and the position is Invariant (18). Pixel shaders keep the driver's freedom.
+    std::vector<uint32_t> w{vop2(31, 1, 256, 0)};
+    for (uint32_t x : exp(12, 0xF, false, true, {1, 1, 1, 1})) w.push_back(x);
+    w.push_back(kEndpgm);
+    const auto vs = translate_words(w, gcn::ShaderKind::Vertex);
+    CHECK(has_decoration(vs.spirv, 42));
+    CHECK(has_decoration(vs.spirv, 18));
+    check_valid(vs, "vs_unfused");
+    std::vector<uint32_t> p{vop2(31, 1, 256, 0)};
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) p.push_back(x);
+    p.push_back(kEndpgm);
+    CHECK(!has_decoration(translate_words(p, gcn::ShaderKind::Pixel).spirv, 42));
 }
 
 TEST_CASE(vertex_shaders_start_with_the_vertex_and_instance_index) {

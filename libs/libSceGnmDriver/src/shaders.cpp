@@ -2,6 +2,8 @@
 
 #include "shaders.hpp"
 
+#include "ps4/fast_lock.h"
+
 #include "ps4/gcn.h"
 
 #include <cstdio>
@@ -9,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -17,9 +20,15 @@
 namespace ps4::gnm {
 namespace {
 
-std::mutex g_lock;
+FastMutex g_lock;
 // Never destroyed (process-lifetime, like the GPU queues).
-auto& g_programs = *new std::map<std::pair<ShaderStage, uint64_t>, std::unique_ptr<ShaderProgram>>();
+struct ProgramKeyHash {
+    std::size_t operator()(const std::pair<ShaderStage, uint64_t>& k) const {
+        const uint64_t h = (k.second ^ static_cast<uint64_t>(k.first) << 1) * 0x9E3779B97F4A7C15ull;
+        return static_cast<std::size_t>(h ^ (h >> 31));
+    }
+};
+auto& g_programs = *new std::unordered_map<std::pair<ShaderStage, uint64_t>, std::unique_ptr<ShaderProgram>, ProgramKeyHash>();
 
 uint64_t fnv1a(const std::vector<uint32_t>& code) {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -58,7 +67,7 @@ const char* stage_name(ShaderStage stage) {
 }
 
 const ShaderProgram& shader_at(ShaderStage stage, uint64_t address) {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     auto& slot = g_programs[{stage, address}];
     if (slot != nullptr) return *slot;
     if (address == 0 || address % 256 != 0) {
@@ -93,7 +102,7 @@ const ShaderProgram& shader_at(ShaderStage stage, uint64_t address) {
 }
 
 std::size_t shaders_seen() {
-    const std::lock_guard<std::mutex> guard(g_lock);
+    const std::lock_guard<FastMutex> guard(g_lock);
     return g_programs.size();
 }
 

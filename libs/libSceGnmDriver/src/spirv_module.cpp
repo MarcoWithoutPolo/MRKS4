@@ -244,6 +244,10 @@ uint32_t Module::op(spv::Op op, uint32_t result_type, const std::vector<uint32_t
     std::vector<uint32_t> ops{result_type, result};
     ops.insert(ops.end(), operands.begin(), operands.end());
     emit(function_body_, op, ops);
+    if (exact_ && (op == spv::OpFAdd || op == spv::OpFSub || op == spv::OpFMul || op == spv::OpFDiv || op == spv::OpFNegate ||
+                   op == spv::OpVectorTimesScalar || op == spv::OpDot)) {
+        decorate(result, spv::DecorationNoContraction);
+    }
     return result;
 }
 

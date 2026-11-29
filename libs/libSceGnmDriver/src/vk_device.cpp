@@ -145,6 +145,12 @@ std::unique_ptr<Device> create() {
     d->independent_blend = supported.independentBlend == VK_TRUE;
     enabled.depthBiasClamp = supported.depthBiasClamp;
     d->depth_bias_clamp = supported.depthBiasClamp == VK_TRUE;
+    // DB_DEPTH_CONTROL.DEPTH_BOUNDS_ENABLE (a title's shadow cascades each touch only the
+    // pixels of their depth slice).
+    enabled.depthBounds = supported.depthBounds;
+    d->depth_bounds = supported.depthBounds == VK_TRUE;
+    enabled.depthClamp = supported.depthClamp;  // PA_CL_CLIP_CNTL ZCLIP_*_DISABLE
+    d->depth_clamp = supported.depthClamp == VK_TRUE;
     // S# MAX_ANISO_RATIO; cube arrays for array cube views.
     enabled.samplerAnisotropy = supported.samplerAnisotropy;
     d->anisotropy = supported.samplerAnisotropy == VK_TRUE;

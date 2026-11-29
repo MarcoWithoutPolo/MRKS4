@@ -71,6 +71,11 @@ inline constexpr uint64_t kGpuAddressMask = (uint64_t{1} << 40) - 1;
 inline constexpr uint64_t buffer_base(uint32_t w0, uint32_t w1) {
     return (w0 | (static_cast<uint64_t>(w1 & 0xFFFFu) << 32)) & kGpuAddressMask;
 }
+/// Word `k` of a V# with the base address taken out: what two buffers that differ only in
+/// where they are have in common (the renderer remembers a stage's set by these).
+inline constexpr uint32_t buffer_word_without_base(uint32_t k, uint32_t value) {
+    return k == 0 ? 0u : k == 1 ? value & ~0xFFFFu : value;
+}
 /// A T#'s base address (words 0 and 1).
 inline constexpr uint64_t image_base(uint32_t w0, uint32_t w1) {
     return ((w0 | (static_cast<uint64_t>(w1 & 0xFFu) << 32)) << 8) & kGpuAddressMask;
@@ -161,6 +166,7 @@ struct ShaderBinding {
     bool compare = false;                  // samplers: depth compare (S# DEPTH_COMPARE_FUNC); images: depth
     uint32_t offset_slot = 0;              // buffers: constant word holding the base's extra offset
     bool written = false;                  // buffers: the shader stores to or atomically updates it
+    bool read = false;                     // buffers: the shader loads from it (an atomic update is not a load)
 };
 
 struct Translation {
@@ -174,6 +180,10 @@ struct Translation {
     uint32_t colour_targets = 0; // pixel shaders: MRTs written (bit n = mrt n; not MRT 1's second source)
     bool dual_source = false;    // pixel shaders: MRT 1 was exported as target 0's second blend source
     bool writes_memory = false;  // buffer stores or atomics (storage buffers are writable)
+    // What the program does that is translated but makes little sense, or is translated only
+    // roughly: signs of a decoding or translation mistake to look at before it shows on screen,
+    // and the approximations a picture may owe a difference to. One line each.
+    std::vector<std::string> audits;
 };
 
 /// Translates a decoded program (decode_program). Throws std::runtime_error for what is not

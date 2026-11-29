@@ -49,7 +49,9 @@ void PS4_SYSV_ABI b_entry(uint64_t, uint64_t arg_on_run) {
 // ---- misuse inside a fiber (caught in host-ABI helpers, never through a System V frame) --
 std::string g_inner_error;
 FakeSceFiber g_m;
-std::string run_from_fiber() {
+// (noinline: inlined into the System V entry below, the try/catch would put an exception
+// handler in that frame, which MinGW GCC cannot describe - the optimised build fails to assemble.)
+__attribute__((noinline)) std::string run_from_fiber() {
     try {
         fb::sceFiberRun(&g_m, 0, nullptr);
     } catch (const std::exception& e) {

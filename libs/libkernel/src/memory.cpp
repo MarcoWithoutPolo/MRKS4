@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "ps4/guest_watch.h"
 #include "ps4/libkernel.h"
 
 #if defined(_WIN32)
@@ -138,17 +139,22 @@ void host_unmap_private(uint64_t at, uint64_t) { VirtualFree(reinterpret_cast<vo
 bool host_reserve(uint64_t len, uint64_t at) {
     return VirtualAlloc(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_RESERVE, PAGE_NOACCESS) != nullptr;
 }
-void host_release(uint64_t at, uint64_t) { VirtualFree(reinterpret_cast<void*>(at), 0, MEM_RELEASE); }
+void host_release(uint64_t at, uint64_t len) {
+    guest_watch::forget(at, at + len);
+    VirtualFree(reinterpret_cast<void*>(at), 0, MEM_RELEASE);
+}
 /// Backs [at, at+len) of a reserved region with read/write memory (page granular).
 bool host_commit(uint64_t at, uint64_t len) {
     return VirtualAlloc(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_COMMIT, PAGE_READWRITE) != nullptr;
 }
 /// Returns committed pages of a reserved region to the reserved state.
 void host_decommit(uint64_t at, uint64_t len) {
+    guest_watch::forget(at, at + len);
     VirtualFree(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_DECOMMIT);
 }
 
 void host_set_protect(uint64_t at, uint64_t len, int32_t prot, bool executable_ok) {
+    guest_watch::forget(at, at + len);  // (the protection a watch set is replaced)
     DWORD old = 0;
     if (!VirtualProtect(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), host_protect(prot, executable_ok), &old)) {
         throw std::runtime_error("VirtualProtect failed at " + hex(at) + " (error " + std::to_string(GetLastError()) + ")");
@@ -206,16 +212,21 @@ bool host_reserve(uint64_t len, uint64_t at) {
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
     return p != MAP_FAILED;
 }
-void host_release(uint64_t at, uint64_t len) { munmap(reinterpret_cast<void*>(at), len); }
+void host_release(uint64_t at, uint64_t len) {
+    guest_watch::forget(at, at + len);
+    munmap(reinterpret_cast<void*>(at), len);
+}
 bool host_commit(uint64_t at, uint64_t len) {
     void* p = mmap(reinterpret_cast<void*>(at), len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     return p != MAP_FAILED;
 }
 void host_decommit(uint64_t at, uint64_t len) {
+    guest_watch::forget(at, at + len);
     mmap(reinterpret_cast<void*>(at), len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
 }
 
 void host_set_protect(uint64_t at, uint64_t len, int32_t prot, bool executable_ok) {
+    guest_watch::forget(at, at + len);
     if (mprotect(reinterpret_cast<void*>(at), len, host_protect(prot, executable_ok)) != 0) {
         throw std::runtime_error("mprotect failed at " + hex(at));
     }
@@ -338,6 +349,7 @@ std::map<uint64_t, Mapping>::iterator reserved_piece(State& s, uint64_t at, uint
 }
 
 void unmap_whole(State& s, std::map<uint64_t, Mapping>::iterator it) {
+    guest_watch::forget(it->first, it->first + it->second.length);
     if (it->second.kind == Kind::Direct) PhysicalPool::unmap(it->first, it->second.length);
     else host_unmap_private(it->first, it->second.length);
     s.mappings.erase(it);
@@ -408,6 +420,30 @@ void name_mapping(uint64_t at, const char* name) {
 constexpr int32_t kKnownMapFlags = kMapFlagShared | kMapFlagFixed | kMapFlagNoOverwrite | kMapFlagNoCoalesce;
 
 }  // namespace
+
+// Whether [at, at + len) lies in one guest mapping the CPU may write, whose bytes are seen
+// through no other address (direct memory mapped twice aliases): what guest_watch may watch.
+bool guest_single_view(uint64_t at, uint64_t len) {
+    if (len == 0) return false;
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    auto it = mapping_at(s, at);
+    if (it == s.mappings.end() || at + len > it->first + it->second.length) return false;
+    const Mapping& m = it->second;
+    // Every protection range overlapping it allows CPU writes.
+    auto r = m.prot.upper_bound(at);
+    if (r != m.prot.begin()) --r;
+    for (; r != m.prot.end() && r->first < at + len; ++r) {
+        if (r->second.first > at && (r->second.second & kProtCpuWrite) == 0) return false;
+    }
+    if (m.kind != Kind::Direct) return true;
+    const uint64_t p0 = m.phys + (at - it->first), p1 = p0 + len;
+    for (const auto& [addr, other] : s.mappings) {
+        if (addr == it->first || other.kind != Kind::Direct) continue;
+        if (other.phys < p1 && p0 < other.phys + other.length) return false;
+    }
+    return true;
+}
 
 // ---- Direct memory ----------------------------------------------------------------------
 

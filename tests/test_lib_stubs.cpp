@@ -62,7 +62,8 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
                      "sceGnmDrawIndexAuto", "sceGnmInsertWaitFlipDone",
                      "sceGnmUpdateVsShader", "sceGnmUpdatePsShader350",
                      "sceGnmSetCsShaderWithModifier", "sceGnmDispatchDirect",
-                     "sceGnmDrawIndirect", "sceGnmDrawIndex", "sceGnmDrawIndexIndirect"});
+                     "sceGnmDrawIndirect", "sceGnmDrawIndex", "sceGnmDrawIndexIndirect",
+                     "sceGnmGetTheTessellationFactorRingBufferBaseAddress"});
 }
 
 TEST_CASE(audio_out_stubs_fail_loudly) {

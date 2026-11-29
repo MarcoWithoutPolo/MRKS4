@@ -119,6 +119,39 @@ TEST_CASE(types_and_constants_are_deduplicated) {
     CHECK_EQ(instructions(words).size(), 20u);  // memory model + 19 distinct types / constants
 }
 
+TEST_CASE(exact_arithmetic_forbids_fused_multiply_adds) {
+    // exact_arithmetic: float arithmetic is decorated NoContraction (42), other results not.
+    for (const bool exact : {false, true}) {
+        ps4::spirv::Module m;
+        m.capability(spv::CapabilityShader);
+        m.memory_model(spv::AddressingModelLogical, spv::MemoryModelGLSL450);
+        m.exact_arithmetic(exact);
+        const uint32_t f32 = m.type_float(32), u32 = m.type_int(32, false);
+        const uint32_t void_t = m.type_void();
+        m.begin_function(void_t, m.type_function(void_t, {}));
+        m.block();
+        const uint32_t a = m.constant_f32(2.0f), b = m.constant_f32(3.0f);
+        const uint32_t product = m.op(spv::OpFMul, f32, {a, b});
+        const uint32_t sum = m.op(spv::OpFAdd, f32, {product, a});
+        const uint32_t bits = m.op(spv::OpBitcast, u32, {sum});
+        m.op_void(spv::OpReturn, {});
+        m.end_function();
+        const auto words = m.assemble();
+        auto decorated = [&](uint32_t id) {
+            for (const Inst& in : instructions(words)) {
+                if (in.op == spv::OpDecorate && in.operands.size() == 2 && in.operands[0] == id &&
+                    in.operands[1] == spv::DecorationNoContraction) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        CHECK_EQ(decorated(product), exact);  // exact_arithmetic
+        CHECK_EQ(decorated(sum), exact);
+        CHECK(!decorated(bits));
+    }
+}
+
 TEST_CASE(misuse_fails_loudly) {
     ps4::spirv::Module m;
     CHECK_THROWS_WITH(m.assemble(), "no memory model");
