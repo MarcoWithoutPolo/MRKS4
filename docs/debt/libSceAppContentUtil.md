@@ -5,13 +5,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 1/17 -->
+<!-- progress: 2/17 -->
 
 - [ ] `_Z5dummyv` `AS45QoYHjc4`
 - [ ] `sceAppContentAddcontEnqueueDownload` `7gxh+5QubhY`
 - [ ] `sceAppContentAddcontMount` `VANhIWcqYak`
 - [ ] `sceAppContentAddcontUnmount` `3rHWaV-1KC4`
-- [ ] `sceAppContentAppParamGetInt` `99b82IKXpH4` — claimed: gow-libs-14c234
+- [x] `sceAppContentAppParamGetInt` `99b82IKXpH4`
 - [ ] `sceAppContentDownloadDataFormat` `CN7EbEV7MFU`
 - [ ] `sceAppContentDownloadDataGetAvailableSpaceKb` `Gl6w5i0JokY`
 - [ ] `sceAppContentGetAddcontDownloadProgress` `5bvvbUSiFs4`

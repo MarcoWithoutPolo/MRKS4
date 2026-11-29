@@ -6,6 +6,9 @@
 #include <atomic>
 #include <cstring>
 #include <stdexcept>
+#include <string>
+
+#include "ps4/libkernel.h"
 
 namespace {
 
@@ -27,6 +30,21 @@ int32_t sceAppContentInitialize(const InitParam* init, BootParam* boot) {
 
 bool initialized() { return g_initialized.load(); }
 
+int32_t sceAppContentAppParamGetInt(int32_t param_id, int32_t* value) {
+    if (!g_initialized.load()) return kErrorNotInitialized;
+    if (value == nullptr) return kErrorParameter;
+    if (param_id == kAppParamSkuFlag) {
+        *value = kSkuFlagFull;  // a complete dump of the full game
+        return PS4_OK;
+    }
+    if (param_id < kAppParamUserDefined1 || param_id > kAppParamUserDefined4) return kErrorParameter;
+    const ParamSfo sfo = read_param_sfo(libkernel::translate_path(kParamSfoPath));
+    const auto it = sfo.integers.find("USER_DEFINED_PARAM_" + std::to_string(param_id));
+    if (it == sfo.integers.end()) return kErrorNotFound;
+    *value = static_cast<int32_t>(it->second);
+    return PS4_OK;
+}
+
 }  // namespace ps4::libSceAppContentUtil
 
 // ---- Guest entry points -------------------------------------------------------
@@ -38,6 +56,12 @@ PS4_API int32_t PS4_SYSV_ABI sceAppContentInitialize(const ps4::libSceAppContent
                                                                                 boot);
 }
 PS4_REGISTER_NID("R9lA82OraNs", "sceAppContentInitialize", sceAppContentInitialize);
+
+PS4_API int32_t PS4_SYSV_ABI sceAppContentAppParamGetInt(int32_t param_id, int32_t* value) {
+    return ps4::guest_call<&ps4::libSceAppContentUtil::sceAppContentAppParamGetInt>("sceAppContentAppParamGetInt",
+                                                                                    param_id, value);
+}
+PS4_REGISTER_NID("99b82IKXpH4", "sceAppContentAppParamGetInt", sceAppContentAppParamGetInt);
 
 }  // extern "C"
 

@@ -19,9 +19,6 @@ PS4_REGISTER_STUB("VANhIWcqYak", "sceAppContentAddcontMount", sceAppContentAddco
 namespace { int64_t impl_sceAppContentAddcontUnmount() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentAddcontUnmount", "3rHWaV-1KC4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentAddcontUnmount() { return ::ps4::guest_call<&impl_sceAppContentAddcontUnmount>("sceAppContentAddcontUnmount"); }
 PS4_REGISTER_STUB("3rHWaV-1KC4", "sceAppContentAddcontUnmount", sceAppContentAddcontUnmount);
-namespace { int64_t impl_sceAppContentAppParamGetInt() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentAppParamGetInt", "99b82IKXpH4"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentAppParamGetInt() { return ::ps4::guest_call<&impl_sceAppContentAppParamGetInt>("sceAppContentAppParamGetInt"); }
-PS4_REGISTER_STUB("99b82IKXpH4", "sceAppContentAppParamGetInt", sceAppContentAppParamGetInt);
 namespace { int64_t impl_sceAppContentDownloadDataFormat() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentDownloadDataFormat", "CN7EbEV7MFU"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentDownloadDataFormat() { return ::ps4::guest_call<&impl_sceAppContentDownloadDataFormat>("sceAppContentDownloadDataFormat"); }
 PS4_REGISTER_STUB("CN7EbEV7MFU", "sceAppContentDownloadDataFormat", sceAppContentDownloadDataFormat);

@@ -1,1 +1,1 @@
-ps4_add_library(libSceAppContentUtil)
+ps4_add_library(libSceAppContentUtil LINK libkernel)

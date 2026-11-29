@@ -20,7 +20,7 @@ target_compile_definitions(test_pe_emitter PRIVATE
 ps4rl_add_test(test_libkernel libkernel Threads::Threads)
 ps4rl_add_test(test_libc libc)
 ps4rl_add_test(test_libSceSysmodule libSceSysmodule)
-ps4rl_add_test(test_libSceAppContentUtil libSceAppContentUtil)
+ps4rl_add_test(test_libSceAppContentUtil libSceAppContentUtil libkernel)
 ps4rl_add_test(test_libSceLibcInternal libSceLibcInternal)
 ps4rl_add_test(test_libScePlayGo libScePlayGo libkernel)
 ps4rl_add_test(test_libSceSystemService libSceSystemService)

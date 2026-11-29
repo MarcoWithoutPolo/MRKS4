@@ -42,3 +42,13 @@ the title's trophy pack; see libs/libSceNpTrophy/include/ps4/libSceNpTrophy.h).
 - God of War creates its title-small-storage context with `sceNpTssCreateNpTitleCtxA(0, user)`.
   It treats `SCE_NP_ERROR_NOT_SIGNED_UP` (and `0x80550016`, `SCE_NP_ERROR_NP_TITLE_DAT_NOT_FOUND`)
   as "no online storage" and carries on, which is what a console without a PSN account answers.
+
+## Other codes from the same table
+
+The libraries below take their codes from the same psdevwiki table (same source as above).
+
+| Name | Value | Used by |
+|---|---|---|
+| `SCE_APP_CONTENT_ERROR_NOT_INITIALIZED` | `0x80D90001` | libSceAppContentUtil |
+| `SCE_APP_CONTENT_ERROR_PARAMETER` | `0x80D90002` | libSceAppContentUtil |
+| `SCE_APP_CONTENT_ERROR_NOT_FOUND` | `0x80D90005` | libSceAppContentUtil |
