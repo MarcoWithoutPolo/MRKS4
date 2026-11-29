@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "ps4/guest_watch.h"
+#include "image_map.hpp"
 #include "ps4/libkernel.h"
 
 #if defined(_WIN32)
@@ -757,9 +758,22 @@ int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtu
     const std::lock_guard<std::mutex> guard(s.lock);
     auto it = mapping_at(s, addr);
     if (it == s.mappings.end()) {
-        if ((flags & kVirtualQueryFindNext) == 0) return sce(kEACCES);
-        it = s.mappings.upper_bound(addr);
-        if (it == s.mappings.end()) return sce(kEACCES);
+        // The executable's own segments (image_map.hpp); with FindNext, whichever of the next
+        // section and the next mapping comes first.
+        const bool find_next = (flags & kVirtualQueryFindNext) != 0;
+        const auto next = find_next ? s.mappings.upper_bound(addr) : s.mappings.end();
+        const auto section = image_map::section_at(addr, find_next);
+        if (section.has_value() && (next == s.mappings.end() || section->start < next->first)) {
+            SceKernelVirtualQueryInfo out{};
+            out.start = reinterpret_cast<void*>(section->start);
+            out.end = reinterpret_cast<void*>(section->end);
+            out.protection = section->protection;
+            out.is_committed = 1;
+            std::memcpy(info, &out, std::min(info_size, sizeof out));
+            return PS4_OK;
+        }
+        if (!find_next || next == s.mappings.end()) return sce(kEACCES);
+        it = next;
     }
     const Mapping& m = it->second;
     const uint64_t at = std::max(addr, it->first);  // the queried byte, or the next mapping's first

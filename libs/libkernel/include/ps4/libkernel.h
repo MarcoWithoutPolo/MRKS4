@@ -477,8 +477,10 @@ PS4_API int32_t sceKernelSetPrtAperture(int32_t index, void* address, size_t siz
 PS4_API int32_t sceKernelGetPrtAperture(int32_t index, void** address, size_t* size);
 /// Describes the protection range of a direct or flexible mapping that contains `address` (or,
 /// with kVirtualQueryFindNext, the first one above it); a reserved range reports protection 0,
-/// not committed. Only mappings made by the functions
-/// above are known: the executable's own segments and thread stacks are not reported. EACCES
+/// not committed. Known are the mappings made by the functions above and the executable's own
+/// segments: each section of the running image (bundled modules included, the relinker's
+/// ".gap" holes not), committed, with its section's protection and no name. Thread stacks are
+/// not reported. EACCES
 /// when there is no such range, EINVAL for unknown flags or a null `info`. Copies at most
 /// `info_size` bytes of the 72-byte record.
 PS4_API int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtualQueryInfo* info,

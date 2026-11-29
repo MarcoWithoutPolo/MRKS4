@@ -28,6 +28,13 @@
 #include "ps4/libkernel_runtime.h"
 #include "test_framework.hpp"
 
+#if defined(_WIN32)
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>  // GetModuleHandleW: where the test executable's image starts
+#endif
+
 namespace kernel = ps4::libkernel;
 
 namespace {
@@ -610,6 +617,42 @@ TEST_CASE(sceKernelVirtualQuery_describes_direct_and_flexible_mappings) {
     CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x20000), PS4_OK);
     const ps4::NidEntry* e = find_entry("sceKernelVirtualQuery");
     CHECK(e != nullptr && e->implemented);
+}
+
+namespace {
+int g_static_buffer[64];  // a static buffer of the executable, like God of War's
+int static_function() { return 1; }
+}  // namespace
+
+TEST_CASE(sceKernelVirtualQuery_reports_the_executables_own_segments) {
+#if defined(_WIN32)
+    // God of War queries the first and last byte of a static buffer and asserts on EACCES.
+    kernel::SceKernelVirtualQueryInfo info{};
+    std::memset(&info, 0xAB, sizeof info);
+    const char* first = reinterpret_cast<const char*>(g_static_buffer);
+    const char* last = first + sizeof g_static_buffer - 1;
+    CHECK_EQ(kernel::sceKernelVirtualQuery(first, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start <= first && last < info.end);
+    CHECK_EQ(info.protection, kernel::kProtCpuRead | kernel::kProtCpuWrite);
+    CHECK(info.is_committed && !info.is_direct && !info.is_flexible && !info.is_stack);
+    CHECK_EQ(info.offset, 0);
+    CHECK_EQ(info.name[0], '\0');
+    CHECK_EQ(kernel::sceKernelVirtualQuery(last, 0, &info, sizeof info), PS4_OK);
+    // Code is executable.
+    const auto* code = reinterpret_cast<const char*>(&static_function);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(code, 0, &info, sizeof info), PS4_OK);
+    CHECK((info.protection & kernel::kProtCpuExec) != 0);
+    CHECK(info.start <= code && code < info.end);
+    // FIND_NEXT from just below the image finds its first section; above every mapping, EACCES.
+    const auto image = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    CHECK_EQ(kernel::sceKernelVirtualQuery(reinterpret_cast<void*>(image - 1), kernel::kVirtualQueryFindNext, &info,
+                                           sizeof info),
+             PS4_OK);
+    CHECK(reinterpret_cast<std::uintptr_t>(info.start) > image);  // past the headers
+    CHECK_EQ(kernel::sceKernelVirtualQuery(reinterpret_cast<void*>(image), 0, &info, sizeof info),
+             sce_err(kernel::kEACCES));  // the PE headers are not a segment
+#endif
+    CHECK_EQ(static_function(), 1);
 }
 
 TEST_CASE(sceKernelReserveVirtualRange_holds_space_for_fixed_mappings) {
