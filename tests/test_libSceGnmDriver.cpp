@@ -663,6 +663,12 @@ TEST_CASE(raster_state_decodes_culling_and_polygon_offset) {
     CHECK(!raster_state(0, 0x100u | 0xE9u, values, true).bias);
 }
 
+TEST_CASE(sceGnmValidateCommandBuffers_answers_success) {
+    const uint64_t before = gd::validate_calls();
+    CHECK_EQ(gd::sceGnmValidateCommandBuffers(), PS4_OK);  // sceGnmValidateCommandBuffers
+    CHECK_EQ(gd::validate_calls(), before + 1);
+}
+
 TEST_CASE(sceGnmSubmitDone_is_counted) {
     const uint64_t before = gd::submit_done_calls();
     CHECK_EQ(gd::sceGnmSubmitDone(), PS4_OK);  // sceGnmSubmitDone
@@ -694,6 +700,99 @@ TEST_CASE(draws_and_dispatches_find_their_shader_programs) {
     ring.put({type3(0x2D, 2), 3, 2});
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     CHECK_THROWS_WITH(gd::wait_gpu_idle(), "draw: vs shader address 0");
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
+// A title loads programs where others were (levels streamed, pools reused): what is bound is
+// recognized by its words, not by its address.
+TEST_CASE(a_program_written_where_another_was_is_another_program) {
+    gd::set_gpu_errors_fatal(false);
+    static Ring ring;
+    alignas(256) static uint32_t code[64];
+    const uint32_t mov_v0 = 0x7E000280u, mov_v1 = 0x7E020280u, endpgm = 0xBF810000u;  // v_mov_b32 v0 / v1, 0
+    code[0] = mov_v0;
+    code[1] = endpgm;
+    const int32_t q = gd::sceGnmMapComputeQueue(5, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    const uint64_t a = reinterpret_cast<uintptr_t>(code) >> 8;
+    ring.put({type3(kSetShReg, 3), 0x48, static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32)});  // SPI_SHADER_PGM_LO_VS / HI_VS
+    auto draw = [&] {
+        ring.put({type3(0x2D, 2), 3, 2});  // DRAW_INDEX_AUTO
+        gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+        gd::wait_gpu_idle();
+    };
+    draw();
+    const uint64_t seen = gd::shaders_seen(), replaced = gd::shaders_replaced(), ready = gd::draws_with_shaders_ready();
+    draw();  // the same words: the same program
+    CHECK_EQ(gd::shaders_seen(), seen);
+    CHECK_EQ(gd::shaders_replaced(), replaced);  // shaders_replaced
+    code[0] = mov_v1;  // other words at the same address
+    draw();
+    CHECK_EQ(gd::shaders_seen(), seen + 1);
+    CHECK_EQ(gd::shaders_replaced(), replaced + 1);
+    code[0] = mov_v0;  // the first program again: known, not a new one
+    draw();
+    CHECK_EQ(gd::shaders_seen(), seen + 1);
+    CHECK_EQ(gd::shaders_replaced(), replaced + 2);
+    // A longer program is compared by a sample of its words each time and whole now and then: a
+    // word between the samples is noticed within a quarter of a second.
+    for (uint32_t i = 0; i < 11; ++i) code[i] = mov_v0 | (i << 17);
+    code[11] = endpgm;
+    draw();
+    CHECK_EQ(gd::shaders_seen(), seen + 2);
+    code[3] = mov_v0 | (20u << 17);  // (12 words: 0, 1, 2, 4, 7, 9, 10 and 11 are sampled)
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    draw();
+    CHECK_EQ(gd::shaders_seen(), seen + 3);
+    CHECK_EQ(gd::shaders_replaced(), replaced + 4);
+    CHECK_EQ(gd::draws_with_shaders_ready(), ready + 5);  // every one translated
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
+// The same for fetch programs (the vertex shader's S_SWAPPC_B64 target, its address in user
+// data): one written where another was feeds the attributes its own way.
+TEST_CASE(a_fetch_program_written_where_another_was_is_another_program) {
+    gd::set_gpu_errors_fatal(false);
+    static Ring ring;
+    auto sop1 = [](uint32_t op, uint32_t sdst, uint32_t ssrc0) { return (0x17Du << 23) | (sdst << 16) | (op << 8) | ssrc0; };
+    auto smrd = [](uint32_t op, uint32_t sdst, uint32_t sbase_pair, uint32_t offset) {
+        return (0x18u << 27) | (op << 22) | (sdst << 15) | (sbase_pair << 9) | (1u << 8) | offset;
+    };
+    // s_mov_b32 vcc_hi, 8; s_swappc_b64 s[0:1], s[0:1]; exp pos0 v4, v5, v6, v7 done; s_endpgm
+    alignas(256) static uint32_t vs[8];
+    const uint32_t vs_words[] = {sop1(3, 107, 255), 0x8, sop1(33, 0, 0), (0x3Eu << 26) | (1u << 12) | (1u << 11) | (12u << 4) | 0xFu,
+                                 (7u << 24) | (6u << 16) | (5u << 8) | 4u, 0xBF810000u};
+    std::memcpy(vs, vs_words, sizeof vs_words);
+    // s_load_dwordx4 s[8:11], s[2:3], <entry>; buffer_load_format_xyzw v[4:7], v0, s[8:11], 0 idxen; s_waitcnt; s_setpc_b64 s[0:1]
+    alignas(256) static uint32_t fetch[8];
+    const uint32_t fetch_words[] = {smrd(2, 8, 1, 0), (0x38u << 26) | (3u << 18) | (1u << 13), (128u << 24) | (2u << 16) | (4u << 8) | 0u,
+                                    (0x17Fu << 23) | (12u << 16) | 0x0F70u, sop1(32, 0, 0)};
+    std::memcpy(fetch, fetch_words, sizeof fetch_words);
+    // Two V#s (word 3: dst_sel x y z w, float, 32_32_32_32) in the table at s[2:3].
+    const uint32_t word3 = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (14u << 15);
+    static const uint32_t table[8] = {0x1000, 16u << 16, 3, word3, 0x2000, 16u << 16, 3, word3};
+    const int32_t q = gd::sceGnmMapComputeQueue(6, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    const uint64_t a = reinterpret_cast<uintptr_t>(vs) >> 8;
+    ring.put({type3(kSetShReg, 3), 0x48, static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32)});  // SPI_SHADER_PGM_LO_VS / HI_VS
+    ring.put({type3(kSetShReg, 2), 0x4B, 4u << 1});                                                    // SPI_SHADER_PGM_RSRC2_VS: 4 user SGPRs
+    ring.put({type3(kSetShReg, 5), 0x4C, lo(fetch), hi(fetch), lo(table), hi(table)});                 // user data s0 - s3
+    auto draw = [&] {
+        ring.put({type3(0x2D, 2), 3, 2});  // DRAW_INDEX_AUTO
+        gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+        gd::wait_gpu_idle();
+    };
+    draw();
+    const uint64_t ready = gd::draws_with_shaders_ready(), replaced = gd::fetch_programs_replaced();
+    draw();
+    CHECK_EQ(gd::draws_with_shaders_ready(), ready + 1);
+    CHECK_EQ(gd::fetch_programs_replaced(), replaced);  // fetch_programs_replaced
+    fetch[0] = smrd(2, 8, 1, 4);  // another fetch program at the same address: the second V#
+    draw();
+    CHECK_EQ(gd::fetch_programs_replaced(), replaced + 1);
+    CHECK_EQ(gd::draws_with_shaders_ready(), ready + 2);
+    fetch[0] = smrd(2, 8, 1, 0);  // the first again
+    draw();
+    CHECK_EQ(gd::fetch_programs_replaced(), replaced + 2);
+    CHECK_EQ(gd::draws_with_shaders_ready(), ready + 3);
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 

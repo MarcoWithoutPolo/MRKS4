@@ -10,6 +10,7 @@
 // ---- Native implementations -------------------------------------------------
 namespace {
 std::atomic<uint64_t> g_submit_done_calls{0};
+std::atomic<uint64_t> g_validate_calls{0};
 }  // namespace
 
 namespace ps4::libSceGnmDriver {
@@ -23,9 +24,21 @@ int32_t sceGnmSubmitDone() {
 
 uint64_t sceGnmGetTheTessellationFactorRingBufferBaseAddress() { return kTessellationFactorRingBase; }
 
+int32_t sceGnmValidateCommandBuffers() {
+    // The system's command-buffer validation (a debugging aid) has nothing to add here: the
+    // command processor executes every packet itself and fails loudly on any it cannot (gpu.cpp),
+    // so a buffer that runs is one it found valid. Counted (validate_calls); its arguments are
+    // not read. docs/debt/libSceGnmDriver.md: noop.
+    g_validate_calls.fetch_add(1, std::memory_order_relaxed);
+    return PS4_OK;
+}
+uint64_t validate_calls() { return g_validate_calls.load(std::memory_order_relaxed); }
+
 uint64_t submit_done_calls() { return g_submit_done_calls.load(std::memory_order_relaxed); }
 
 uint64_t shaders_seen() { return ps4::gnm::shaders_seen(); }
+uint64_t shaders_replaced() { return ps4::gnm::shaders_replaced(); }
+uint64_t fetch_programs_replaced() { return ps4::gnm::draw_shader_stats().fetch_replaced; }
 uint64_t draws_with_shaders_ready() { return ps4::gnm::draw_shader_stats().draws_ready; }
 uint64_t draws_with_shaders_blocked() { return ps4::gnm::draw_shader_stats().draws_blocked; }
 
@@ -45,6 +58,11 @@ PS4_API uint64_t PS4_SYSV_ABI sceGnmGetTheTessellationFactorRingBufferBaseAddres
 }
 PS4_REGISTER_NID("ln33zjBrfjk", "sceGnmGetTheTessellationFactorRingBufferBaseAddress",
                  sceGnmGetTheTessellationFactorRingBufferBaseAddress);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmValidateCommandBuffers(void) {
+    return ps4::guest_call<&ps4::libSceGnmDriver::sceGnmValidateCommandBuffers>("sceGnmValidateCommandBuffers");
+}
+PS4_REGISTER_NID("iCO804ZgzdA", "sceGnmValidateCommandBuffers", sceGnmValidateCommandBuffers);
 
 }  // extern "C"
 

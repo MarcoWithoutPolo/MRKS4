@@ -2,10 +2,13 @@
 
 #include "presenter.hpp"
 
+#include "ps4/libSceVideoOut.h"
+
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <future>
@@ -210,6 +213,25 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
 }
 
+// PS4RL_MONITOR: the work area of monitor number `wanted` - 1 is the primary one, the others
+// count from 2 in the order the system lists them.
+struct MonitorPick {
+    int wanted = 0, others = 0;
+    bool found = false;
+    RECT work{};
+};
+BOOL CALLBACK pick_monitor(HMONITOR monitor, HDC, LPRECT, LPARAM param) {
+    auto* pick = reinterpret_cast<MonitorPick*>(param);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoW(monitor, &mi)) return TRUE;
+    const int number = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0 ? 1 : ++pick->others + 1;
+    if (number != pick->wanted) return TRUE;
+    pick->work = mi.rcWork;
+    pick->found = true;
+    return FALSE;
+}
+
 void barrier(const Vk& vk, VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
              VkAccessFlags src_access, VkAccessFlags dst_access) {
     VkImageMemoryBarrier b{};
@@ -240,11 +262,33 @@ void Presenter::Impl::init_window() {
     RegisterClassExW(&wc);  // fails harmlessly if already registered
     RECT r{0, 0, static_cast<LONG>(client_w), static_cast<LONG>(client_h)};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                           r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+    int x = CW_USEDEFAULT, y = CW_USEDEFAULT, w = r.right - r.left, h = r.bottom - r.top;
+    // PS4RL_MONITOR=<n> (ps4/libSceVideoOut.h): on that monitor, and shown without activating.
+    bool quiet = false;
+    if (const char* v = std::getenv("PS4RL_MONITOR"); v != nullptr && std::atoi(v) >= 1) {
+        MonitorPick pick;
+        pick.wanted = std::atoi(v);
+        EnumDisplayMonitors(nullptr, nullptr, &pick_monitor, reinterpret_cast<LPARAM>(&pick));
+        if (pick.found) {
+            const ps4::libSceVideoOut::WindowPlace at =
+                ps4::libSceVideoOut::window_place(pick.work.left, pick.work.top, pick.work.right, pick.work.bottom, w, h);
+            x = at.x;
+            y = at.y;
+            w = at.width;
+            h = at.height;
+            quiet = true;
+        } else {
+            std::fprintf(stderr, "[ps4] video output: PS4RL_MONITOR=%s: no such monitor (%d found); the window opens where the system puts it\n",
+                         v, pick.others + 1);
+        }
+    }
+    hwnd = CreateWindowExW(quiet ? WS_EX_NOACTIVATE : 0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW, x, y, w, h, nullptr, nullptr,
+                           inst, nullptr);
     if (hwnd == nullptr) throw std::runtime_error("video output: cannot create the window");
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
-    ShowWindow(hwnd, SW_SHOW);
+    ShowWindow(hwnd, quiet ? SW_SHOWNOACTIVATE : SW_SHOW);
+    // (Only its opening is quiet: clicked, it takes the keyboard like any window.)
+    if (quiet) SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE));
     if (const char* v = std::getenv("PS4RL_FULLSCREEN"); v != nullptr && *v != '\0' && *v != '0') set_fullscreen(true);
 }
 

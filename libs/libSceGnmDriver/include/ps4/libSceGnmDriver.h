@@ -27,8 +27,16 @@ PS4_API int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb_gpu_
 /// suspended here, the call is counted (submit_done_calls).
 PS4_API int32_t sceGnmSubmitDone();
 PS4_API uint64_t submit_done_calls();
-/// Distinct shader programs the GPU has seen bound to draws and dispatches.
+/// The system's command-buffer validation: nothing to find here (the command processor runs
+/// every packet itself and fails loudly on any it cannot), so it answers success; counted.
+PS4_API int32_t sceGnmValidateCommandBuffers();
+PS4_API uint64_t validate_calls();
+/// Distinct shader programs the GPU has seen bound to draws and dispatches, and how often a
+/// bound address held another program than the last time (a title loads programs where others
+/// were; each is recognized by its words, never by its address alone).
 PS4_API uint64_t shaders_seen();
+PS4_API uint64_t shaders_replaced();
+PS4_API uint64_t fetch_programs_replaced();
 /// Draws whose vertex and pixel shaders translated to SPIR-V, and draws blocked by one that did not.
 PS4_API uint64_t draws_with_shaders_ready();
 PS4_API uint64_t draws_with_shaders_blocked();

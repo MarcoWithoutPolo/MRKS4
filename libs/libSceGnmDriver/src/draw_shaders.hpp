@@ -37,6 +37,7 @@ struct DrawShaderStats {
     uint64_t translations = 0;      // distinct translations made
     uint64_t failures = 0;          // distinct (program, reason) failures
     uint64_t nanoseconds = 0;       // time spent preparing draws
+    uint64_t fetch_replaced = 0;    // times a fetch program's address held another program than before
     std::vector<std::pair<std::string, uint64_t>> top_blockers;  // reason -> draws it blocked, most first
     // What translations do that makes little sense or is only roughly right (gcn::Translation::
     // audits): what -> (programs doing it, one of them).
@@ -50,5 +51,7 @@ DrawShaderStats draw_shader_stats();
 
 /// Whether [address, address + bytes) is committed, readable guest memory.
 bool guest_readable(uint64_t address, uint64_t bytes);
+/// Milliseconds on a clock that is cheap to read (coarse: for "now and then").
+uint64_t coarse_ms();
 
 }  // namespace ps4::gnm

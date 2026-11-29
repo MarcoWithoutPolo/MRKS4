@@ -34,6 +34,32 @@ inline constexpr int32_t kErrorInvalidEvent = static_cast<int32_t>(0x8029000Du);
 inline constexpr int32_t kMainHandle = 1;  // the one port a title can open
 inline constexpr uint32_t kWindowWidth = 1280, kWindowHeight = 720;
 
+/// PS4RL_MONITOR=<n>: the window opens on the n-th monitor (1 is the primary one, 2 and up the
+/// others in the system's order; a number there is no monitor for is ignored) and does not take
+/// the keyboard from the window in use - for test runs beside other work. There it is placed
+/// as window_place says: in the middle of the monitor's work area [left, right) x [top, bottom),
+/// made smaller in the same shape where its outer size would not fit.
+struct WindowPlace {
+    int32_t x = 0, y = 0, width = 0, height = 0;
+};
+inline constexpr WindowPlace window_place(int32_t left, int32_t top, int32_t right, int32_t bottom, int32_t width, int32_t height) {
+    const int64_t room_w = right - left, room_h = bottom - top;
+    if (room_w <= 0 || room_h <= 0 || width <= 0 || height <= 0) return {left, top, width, height};
+    int64_t w = width, h = height;
+    if (w > room_w) {
+        h = h * room_w / w;
+        w = room_w;
+    }
+    if (h > room_h) {
+        w = w * room_h / h;
+        h = room_h;
+    }
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    return {static_cast<int32_t>(left + (room_w - w) / 2), static_cast<int32_t>(top + (room_h - h) / 2), static_cast<int32_t>(w),
+            static_cast<int32_t>(h)};
+}
+
 /// Opens the main output (user kUserMain, bus kBusMain, index 0, NULL param): returns the
 /// port handle, or kErrorResourceBusy if it is open, kErrorInvalidValue for other users /
 /// indexes / params. Other buses (social / live streaming) throw: not modelled. Opens the
