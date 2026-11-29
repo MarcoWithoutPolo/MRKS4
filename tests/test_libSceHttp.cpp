@@ -1,7 +1,9 @@
 // Tests for libSceHttp (AGENTS.md §4): native API ps4::libSceHttp::*.
 
+#include <chrono>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #include "ps4/libSceHttp.h"
 #include "ps4/libSceNet.h"
@@ -226,14 +228,104 @@ TEST_CASE(sending_fails_offline) {
     CHECK_EQ(http::sceHttpSendRequest(post, body, 2), http::kErrorResolverNoDns);
     CHECK_THROWS_WITH(http::sceHttpSendRequest(post, nullptr, 2), "post data at NULL");
 
-    // Non-blocking (as Bloodborne sets its template): "try again", then the failure.
+    // Non-blocking (as Bloodborne sets its template): the same failure, in the same call.
     CHECK_EQ(http::sceHttpSetNonblock(c, 1), PS4_OK);
     const int32_t nb = http::sceHttpCreateRequestWithURL(c, http::kMethodGet, "https://example.com/nb", 0);
-    CHECK_EQ(http::sceHttpSendRequest(nb, nullptr, 0), http::kErrorEagain);
-    CHECK_EQ(http::sceHttpSetRequestContentLength(nb, 1), http::kErrorAfterSend);
     CHECK_EQ(http::sceHttpSendRequest(nb, nullptr, 0), http::kErrorResolverNoDns);
+    CHECK_EQ(http::sceHttpSetRequestContentLength(nb, 1), http::kErrorAfterSend);
     CHECK_EQ(http::sceHttpSendRequest(nb, nullptr, 0), http::kErrorAfterSend);
     CHECK_EQ(http::sceHttpGetStatusCode(nb, &status), http::kErrorBeforeSend);
+}
+
+TEST_CASE(epoll_waits_offline) {
+    Stack s;
+    CHECK_EQ(http::sceHttpSetNonblock(s.tmpl, 1), PS4_OK);
+    const int32_t c = http::sceHttpCreateConnectionWithURL(s.tmpl, "https://example.com/", true);
+    const int32_t r = http::sceHttpCreateRequestWithURL(c, http::kMethodGet, "https://example.com/x", 0);
+    http::EpollHandle eh = nullptr;
+    CHECK_EQ(http::sceHttpCreateEpoll(s.ctx, &eh), PS4_OK);
+    int tag = 0;
+    // Bloodborne's order: set the epoll, send, then poll the handle with timeout 0.
+    CHECK_EQ(http::sceHttpSetEpoll(r, eh, &tag), PS4_OK);  // sceHttpSetEpoll
+    void* arg = nullptr;
+    CHECK(http::request_epoll(r, &arg) == eh && arg == &tag);
+    CHECK_EQ(http::sceHttpSendRequest(r, nullptr, 0), http::kErrorResolverNoDns);
+    alignas(8) unsigned char events[128 * 24];
+    auto* ev = reinterpret_cast<http::NbEvent*>(events);
+    CHECK_EQ(http::sceHttpWaitRequest(eh, ev, 128, 0), 0);  // sceHttpWaitRequest: nothing to report
+
+    // A timeout is honoured (microseconds).
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_EQ(http::sceHttpWaitRequest(eh, ev, 128, 20000), 0);
+    CHECK(std::chrono::steady_clock::now() - t0 >= std::chrono::milliseconds(19));
+
+    // sceHttpAbortWaitRequest ends a wait in progress.
+    int32_t waited = 1;
+    std::thread waiter([&] { waited = http::sceHttpWaitRequest(eh, ev, 128, 10000000); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto t1 = std::chrono::steady_clock::now();
+    CHECK_EQ(http::sceHttpAbortWaitRequest(eh), PS4_OK);  // sceHttpAbortWaitRequest
+    waiter.join();
+    CHECK_EQ(waited, http::kErrorAborted);
+    CHECK(std::chrono::steady_clock::now() - t1 < std::chrono::seconds(5));
+    // An abort with nobody waiting does not end a later wait.
+    CHECK_EQ(http::sceHttpWaitRequest(eh, ev, 128, 0), 0);
+
+    CHECK_THROWS_WITH(http::sceHttpWaitRequest(eh, nullptr, 1, 0), "events at NULL");
+    CHECK_THROWS_WITH(http::sceHttpWaitRequest(eh, ev, 0, 0), "0 events");
+    CHECK_THROWS_WITH(http::sceHttpWaitRequest(eh, ev, 1, -1), "negative timeout");
+    int bogus = 0;
+    CHECK_THROWS_WITH(http::sceHttpWaitRequest(&bogus, ev, 1, 0), "not an epoll handle");
+    CHECK_THROWS_WITH(http::sceHttpAbortWaitRequest(&bogus), "not an epoll handle");
+    CHECK_THROWS_WITH(http::sceHttpSetEpoll(r, &bogus, nullptr), "not an epoll handle");
+    CHECK_THROWS_WITH(http::sceHttpSetEpoll(c, eh, nullptr), "not a request");
+
+    // An epoll handle of another context is refused.
+    const int32_t ctx2 = http::sceHttpInit(s.pool, s.ssl, 0x40000);
+    http::EpollHandle other = nullptr;
+    CHECK_EQ(http::sceHttpCreateEpoll(ctx2, &other), PS4_OK);
+    CHECK_THROWS_WITH(http::sceHttpSetEpoll(r, other, nullptr), "not an epoll handle");
+    CHECK_EQ(http::sceHttpTerm(ctx2), PS4_OK);
+
+    CHECK_EQ(http::sceHttpUnsetEpoll(r), PS4_OK);  // sceHttpUnsetEpoll
+    CHECK(http::request_epoll(r, &arg) == nullptr && arg == nullptr);
+    CHECK_EQ(http::sceHttpUnsetEpoll(r), PS4_OK);
+    CHECK_THROWS_WITH(http::sceHttpUnsetEpoll(c), "not a request");
+    // Destroying the handle detaches the requests still attached to it.
+    CHECK_EQ(http::sceHttpSetEpoll(r, eh, nullptr), PS4_OK);
+    CHECK_EQ(http::sceHttpDestroyEpoll(s.ctx, eh), PS4_OK);
+    CHECK(http::request_epoll(r, nullptr) == nullptr);
+}
+
+TEST_CASE(sceHttpUriEscape_percent_encodes) {
+    // Size query first, then the escape, as titles do.
+    size_t need = 0;
+    CHECK_EQ(http::sceHttpUriEscape(nullptr, &need, 0, "a b/c?d=e&f"), PS4_OK);
+    CHECK_EQ(need, std::size_t{22});  // 11 chars, 5 escaped (+2 each), NUL
+    char out[32];
+    size_t got = 0;
+    CHECK_EQ(http::sceHttpUriEscape(out, &got, sizeof out, "a b/c?d=e&f"), PS4_OK);
+    CHECK_EQ(std::string(out), std::string("a%20b%2Fc%3Fd%3De%26f"));
+    CHECK_EQ(got, std::size_t{22});
+    CHECK_EQ(std::string(out).size() + 1, got);
+    // Unreserved characters stay; UTF-8 and other bytes become upper-case %XX.
+    CHECK_EQ(http::sceHttpUriEscape(out, nullptr, sizeof out, "AZaz09-._~"), PS4_OK);
+    CHECK_EQ(std::string(out), std::string("AZaz09-._~"));
+    CHECK_EQ(http::sceHttpUriEscape(out, nullptr, sizeof out, "\xC3\xA9+%"), PS4_OK);
+    CHECK_EQ(std::string(out), std::string("%C3%A9%2B%25"));
+    CHECK_EQ(http::sceHttpUriEscape(out, &got, sizeof out, ""), PS4_OK);
+    CHECK_EQ(std::string(out), std::string(""));
+    CHECK_EQ(got, std::size_t{1});
+    // Too small a buffer: out of size, buffer untouched, the needed size still reported.
+    char small[4] = {'x', 'x', 'x', '\0'};
+    CHECK_EQ(http::sceHttpUriEscape(small, &got, sizeof small, "a b"), http::kErrorOutOfSize);
+    CHECK_EQ(got, std::size_t{6});
+    CHECK_EQ(std::string(small), std::string("xxx"));
+    char exact[6];
+    CHECK_EQ(http::sceHttpUriEscape(exact, nullptr, sizeof exact, "a b"), PS4_OK);
+    CHECK_EQ(std::string(exact), std::string("a%20b"));
+    CHECK_THROWS_WITH(http::sceHttpUriEscape(out, &got, sizeof out, nullptr), "null input");
+    CHECK_THROWS_WITH(http::sceHttpUriEscape(nullptr, nullptr, 0, "a"), "no output");
 }
 
 int main() { return tf::run_all(); }

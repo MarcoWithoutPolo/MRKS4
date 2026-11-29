@@ -5,10 +5,10 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 25/83 -->
+<!-- progress: 30/83 -->
 
 - [ ] `sceHttpAbortRequest` `hvG6GfBMXg8`
-- [ ] `sceHttpAbortWaitRequest` `sWQiqKvYTVA` — claimed: sweet-jones-a5263d
+- [x] `sceHttpAbortWaitRequest` `sWQiqKvYTVA`
 - [ ] `sceHttpAddCookie` `mNan6QSnpeY`
 - [x] `sceHttpAddRequestHeader` `EY28T2bkN7k`
 - [ ] `sceHttpAuthCacheExport` `Y1DCjN-s2BA`
@@ -64,7 +64,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpSetCookieRecvCallback` `Kh6bS2HQKbo`
 - [ ] `sceHttpSetCookieSendCallback` `GnVDzYfy-KI`
 - [ ] `sceHttpSetCookieTotalMaxSize` `pHc3bxUzivU`
-- [ ] `sceHttpSetEpoll` `-xm7kZQNpHI` — claimed: sweet-jones-a5263d
+- [x] `sceHttpSetEpoll` `-xm7kZQNpHI`
 - [ ] `sceHttpSetEpollId` `LG1YW1Uhkgo`
 - [x] `sceHttpSetNonblock` `s2-NPIvz+iA`
 - [x] `sceHttpSetRecvTimeOut` `yigr4V0-HTM`
@@ -81,12 +81,12 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpsSetSslVersion` `U5ExQGyyx9s`
 - [ ] `sceHttpsUnloadCert` `zXqcE0fizz0`
 - [x] `sceHttpTerm` `Ik-KpLTlf7Q`
-- [ ] `sceHttpUnsetEpoll` `59tL1AQBb8U` — claimed: sweet-jones-a5263d
+- [x] `sceHttpUnsetEpoll` `59tL1AQBb8U`
 - [ ] `sceHttpUriBuild` `5LZA+KPISVA`
 - [ ] `sceHttpUriCopy` `CR-l-yI-o7o`
-- [ ] `sceHttpUriEscape` `YuOW3dDAKYc` — claimed: sweet-jones-a5263d
+- [x] `sceHttpUriEscape` `YuOW3dDAKYc`
 - [ ] `sceHttpUriMerge` `3lgQ5Qk42ok`
 - [ ] `sceHttpUriParse` `IWalAn-guFs`
 - [ ] `sceHttpUriSweepPath` `mUU363n4yc0`
 - [ ] `sceHttpUriUnescape` `thTS+57zoLM`
-- [ ] `sceHttpWaitRequest` `qISjDHrxONc` — claimed: sweet-jones-a5263d
+- [x] `sceHttpWaitRequest` `qISjDHrxONc`

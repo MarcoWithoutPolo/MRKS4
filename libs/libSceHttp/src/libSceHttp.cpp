@@ -7,6 +7,8 @@
 #include "ps4/libSceHttp.h"
 
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -52,7 +54,6 @@ struct Connection {
     bool keep_alive = false;
 };
 
-enum class SendState { kCreated, kInProgress, kDone };
 
 struct Request {
     Template settings;
@@ -60,15 +61,18 @@ struct Request {
     int32_t method = 0;
     Url url;
     uint64_t content_length = 0;
-    SendState state = SendState::kCreated;
-    int32_t result = 0;  // the send's outcome once kDone
+    bool sent = false;
+    void* epoll = nullptr;  // set by sceHttpSetEpoll
+    void* epoll_user_arg = nullptr;
 };
 
 struct Epoll {
     int32_t context = 0;
+    uint64_t aborts = 0;  // sceHttpAbortWaitRequest calls: a wait that sees it change ends
 };
 
 std::mutex g_lock;
+std::condition_variable g_epoll_changed;  // abort or destroy of an epoll handle
 std::map<int32_t, Context> g_contexts;
 std::map<Epoll*, std::unique_ptr<Epoll>> g_epolls;
 std::map<int32_t, Template> g_templates;
@@ -199,6 +203,7 @@ int32_t sceHttpTerm(int32_t context) {
     for (auto it = g_epolls.begin(); it != g_epolls.end();) {
         it = it->second->context == context ? g_epolls.erase(it) : std::next(it);
     }
+    g_epoll_changed.notify_all();
     return PS4_OK;
 }
 
@@ -222,7 +227,11 @@ int32_t sceHttpDestroyEpoll(int32_t context, EpollHandle handle) {
     if (it == g_epolls.end() || it->second->context != context) {
         throw std::invalid_argument("sceHttpDestroyEpoll: not an epoll handle of context " + std::to_string(context));
     }
+    for (auto& [id, r] : g_requests) {
+        if (r.epoll == handle) r.epoll = r.epoll_user_arg = nullptr;
+    }
     g_epolls.erase(it);
+    g_epoll_changed.notify_all();
     return PS4_OK;
 }
 
@@ -387,7 +396,7 @@ int32_t sceHttpDeleteRequest(int32_t request) {
 int32_t sceHttpSetRequestContentLength(int32_t request, uint64_t content_length) {
     const std::lock_guard<std::mutex> guard(g_lock);
     Request& r = request_of("sceHttpSetRequestContentLength", request);
-    if (r.state != SendState::kCreated) return kErrorAfterSend;
+    if (r.sent) return kErrorAfterSend;
     r.content_length = content_length;
     return PS4_OK;
 }
@@ -398,24 +407,101 @@ int32_t sceHttpSendRequest(int32_t request, const void* post_data, size_t size) 
     }
     const std::lock_guard<std::mutex> guard(g_lock);
     Request& r = request_of("sceHttpSendRequest", request);
-    switch (r.state) {
-    case SendState::kCreated:
-        // Offline: resolving the host fails, there is no DNS server. A non-blocking request
-        // first answers "try again", as its resolution runs in the background.
-        r.result = kErrorResolverNoDns;
-        if (r.settings.nonblocking) {
-            r.state = SendState::kInProgress;
-            return kErrorEagain;
-        }
-        r.state = SendState::kDone;
-        return r.result;
-    case SendState::kInProgress:
-        r.state = SendState::kDone;
-        return r.result;
-    case SendState::kDone:
-        break;
+    if (r.sent) return kErrorAfterSend;
+    // Offline: resolving the host fails at once, there is no DNS server. Non-blocking
+    // requests fail the same way, in this call, so nothing is left for an epoll wait to
+    // report (Bloodborne waits on its epoll handle only after EAGAIN or BUSY).
+    r.sent = true;
+    return kErrorResolverNoDns;
+}
+
+int32_t sceHttpSetEpoll(int32_t request, EpollHandle handle, void* user_arg) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    Request& r = request_of("sceHttpSetEpoll", request);
+    const auto it = g_epolls.find(static_cast<Epoll*>(handle));
+    if (it == g_epolls.end() || it->second->context != r.settings.context) {
+        throw std::invalid_argument("sceHttpSetEpoll: not an epoll handle of request " + std::to_string(request) +
+                                    "'s context");
     }
-    return kErrorAfterSend;
+    r.epoll = handle;
+    r.epoll_user_arg = user_arg;
+    return PS4_OK;
+}
+
+int32_t sceHttpUnsetEpoll(int32_t request) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    Request& r = request_of("sceHttpUnsetEpoll", request);
+    r.epoll = r.epoll_user_arg = nullptr;
+    return PS4_OK;
+}
+
+int32_t sceHttpWaitRequest(EpollHandle handle, NbEvent* events, int32_t max_events, int32_t timeout_us) {
+    if (events == nullptr || max_events < 1) {
+        throw std::invalid_argument("sceHttpWaitRequest: " + std::to_string(max_events) + " events at " +
+                                    (events == nullptr ? "NULL" : "a buffer"));
+    }
+    if (timeout_us < 0) {
+        throw std::runtime_error("sceHttpWaitRequest: negative timeout " + std::to_string(timeout_us) +
+                                 " (its meaning is not documented)");
+    }
+    std::unique_lock<std::mutex> guard(g_lock);
+    auto* e = static_cast<Epoll*>(handle);
+    const auto it = g_epolls.find(e);
+    if (it == g_epolls.end()) throw std::invalid_argument("sceHttpWaitRequest: not an epoll handle");
+    // Offline, a send fails in its own call, so no request ever has an event to report:
+    // the wait only ends by its timeout (0 events) or by sceHttpAbortWaitRequest.
+    const uint64_t aborts = e->aborts;
+    bool destroyed = false;
+    const bool woken = g_epoll_changed.wait_for(guard, std::chrono::microseconds(timeout_us), [&] {
+        destroyed = g_epolls.count(e) == 0;
+        return destroyed || e->aborts != aborts;
+    });
+    if (destroyed) throw std::runtime_error("sceHttpWaitRequest: epoll handle destroyed while waited on");
+    return woken ? kErrorAborted : 0;
+}
+
+int32_t sceHttpAbortWaitRequest(EpollHandle handle) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_epolls.find(static_cast<Epoll*>(handle));
+    if (it == g_epolls.end()) throw std::invalid_argument("sceHttpAbortWaitRequest: not an epoll handle");
+    ++it->second->aborts;
+    g_epoll_changed.notify_all();
+    return PS4_OK;
+}
+
+int32_t sceHttpUriEscape(char* out, size_t* require, size_t prepare, const char* in) {
+    if (in == nullptr) throw std::invalid_argument("sceHttpUriEscape: null input");
+    if (out == nullptr && require == nullptr) throw std::invalid_argument("sceHttpUriEscape: no output");
+    const auto unreserved = [](unsigned char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+               c == '_' || c == '~';
+    };
+    size_t need = 1;  // the terminating NUL
+    for (const char* p = in; *p != '\0'; ++p) need += unreserved(static_cast<unsigned char>(*p)) ? 1 : 3;
+    if (require != nullptr) *require = need;
+    if (out == nullptr) return PS4_OK;
+    if (prepare < need) return kErrorOutOfSize;
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    char* o = out;
+    for (const char* p = in; *p != '\0'; ++p) {
+        const auto c = static_cast<unsigned char>(*p);
+        if (unreserved(c)) {
+            *o++ = static_cast<char>(c);
+        } else {
+            *o++ = '%';
+            *o++ = kHex[c >> 4];
+            *o++ = kHex[c & 0xF];
+        }
+    }
+    *o = '\0';
+    return PS4_OK;
+}
+
+EpollHandle request_epoll(int32_t request, void** user_arg) {
+    const std::lock_guard<std::mutex> guard(g_lock);
+    const Request& r = request_of("request_epoll", request);
+    if (user_arg != nullptr) *user_arg = r.epoll_user_arg;
+    return r.epoll;
 }
 
 int32_t sceHttpGetStatusCode(int32_t request, int32_t* status_code) {
@@ -606,6 +692,31 @@ PS4_API int32_t PS4_SYSV_ABI sceHttpsDisableOption(int32_t id, uint32_t flags) {
     return ps4::guest_call<&http::sceHttpsDisableOption>("sceHttpsDisableOption", id, flags);
 }
 PS4_REGISTER_NID("mSQCxzWTwVI", "sceHttpsDisableOption", sceHttpsDisableOption);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpSetEpoll(int32_t request, http::EpollHandle handle, void* user_arg) {
+    return ps4::guest_call<&http::sceHttpSetEpoll>("sceHttpSetEpoll", request, handle, user_arg);
+}
+PS4_REGISTER_NID("-xm7kZQNpHI", "sceHttpSetEpoll", sceHttpSetEpoll);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpUnsetEpoll(int32_t request) {
+    return ps4::guest_call<&http::sceHttpUnsetEpoll>("sceHttpUnsetEpoll", request);
+}
+PS4_REGISTER_NID("59tL1AQBb8U", "sceHttpUnsetEpoll", sceHttpUnsetEpoll);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpWaitRequest(http::EpollHandle handle, http::NbEvent* events, int32_t max_events, int32_t timeout_us) {
+    return ps4::guest_call<&http::sceHttpWaitRequest>("sceHttpWaitRequest", handle, events, max_events, timeout_us);
+}
+PS4_REGISTER_NID("qISjDHrxONc", "sceHttpWaitRequest", sceHttpWaitRequest);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpAbortWaitRequest(http::EpollHandle handle) {
+    return ps4::guest_call<&http::sceHttpAbortWaitRequest>("sceHttpAbortWaitRequest", handle);
+}
+PS4_REGISTER_NID("sWQiqKvYTVA", "sceHttpAbortWaitRequest", sceHttpAbortWaitRequest);
+
+PS4_API int32_t PS4_SYSV_ABI sceHttpUriEscape(char* out, size_t* require, size_t prepare, const char* in) {
+    return ps4::guest_call<&http::sceHttpUriEscape>("sceHttpUriEscape", out, require, prepare, in);
+}
+PS4_REGISTER_NID("YuOW3dDAKYc", "sceHttpUriEscape", sceHttpUriEscape);
 
 }  // extern "C"
 

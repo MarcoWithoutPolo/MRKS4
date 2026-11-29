@@ -94,7 +94,8 @@ inline constexpr int32_t kErrorUnknownScheme = static_cast<int32_t>(0x80431061u)
 inline constexpr int32_t kErrorBeforeSend = static_cast<int32_t>(0x80431065u);     // request not sent yet
 inline constexpr int32_t kErrorAfterSend = static_cast<int32_t>(0x80431066u);      // request API after send
 inline constexpr int32_t kErrorUnknownMethod = static_cast<int32_t>(0x8043106Bu);  // invalid method
-inline constexpr int32_t kErrorEagain = static_cast<int32_t>(0x80431082u);         // non-blocking, try again
+inline constexpr int32_t kErrorAborted = static_cast<int32_t>(0x80431080u);        // interruption API called
+inline constexpr int32_t kErrorOutOfSize = static_cast<int32_t>(0x80431104u);      // buffer too small
 inline constexpr int32_t kErrorInvalidUrl = static_cast<int32_t>(0x80433060u);     // invalid URL
 /// SCE_HTTP_ERROR_RESOLVER_ENODNS, "DNS server not specified": what sending answers offline.
 /// With no network connection the console has no DNS server, so name resolution - the first
@@ -124,11 +125,10 @@ PS4_API int32_t sceHttpDeleteRequest(int32_t request);
 /// Sets the request body's length. kErrorAfterSend once the request was sent. Throws for an
 /// id that is not a request.
 PS4_API int32_t sceHttpSetRequestContentLength(int32_t request, uint64_t content_length);
-/// Sends a request. Offline it never reaches a host:
-///  - blocking: returns kErrorResolverNoDns;
-///  - non-blocking: the first call returns kErrorEagain (resolution "in progress"); the
-///    request then completes with kErrorResolverNoDns, which the next call returns.
-/// Any call after completion returns kErrorAfterSend. Throws for an id that is not a request and for post data with a NULL pointer.
+/// Sends a request. Offline it never reaches a host: it fails in this call with
+/// kErrorResolverNoDns, blocking or not (Bloodborne's non-blocking sender treats any code
+/// other than EAGAIN / BUSY / TIMEOUT as a failed request and does not wait for an event).
+/// A second send returns kErrorAfterSend. Throws for an id that is not a request and for post data with a NULL pointer.
 PS4_API int32_t sceHttpSendRequest(int32_t request, const void* post_data, size_t size);
 /// Response queries. No response is ever received offline, so all three return
 /// kErrorBeforeSend (before and after a failed send alike). Throw for an id that is not a
@@ -142,6 +142,44 @@ PS4_API int32_t sceHttpReadData(int32_t request, void* data, uint32_t size);
 /// is verified offline, so the bits are only recorded. Throws for an unknown id.
 PS4_API int32_t sceHttpsEnableOption(int32_t id, uint32_t flags);
 PS4_API int32_t sceHttpsDisableOption(int32_t id, uint32_t flags);
+
+// ---- Epoll waits -------------------------------------------------------------------------
+//
+// Argument shapes come from Bloodborne's call sites; nothing in our sources documents them.
+
+/// SceHttpNBEvent. Its layout and event-flag values are not documented in our sources, so
+/// it stays opaque: we never fill one. (Bloodborne's buffer has a 24-byte stride.)
+struct NbEvent;
+
+/// Attaches a request to an epoll handle of its context, with a value reported back in its
+/// events. Throws for an id that is not a request and for a handle that is not a live epoll
+/// handle of the request's context.
+PS4_API int32_t sceHttpSetEpoll(int32_t request, EpollHandle handle, void* user_arg);
+/// Detaches a request from its epoll handle (none attached: nothing to do). Throws for an id
+/// that is not a request. Destroying an epoll handle detaches its requests too.
+PS4_API int32_t sceHttpUnsetEpoll(int32_t request);
+/// Waits up to `timeout_us` microseconds (the unit of this library's other timeouts;
+/// Bloodborne polls with 0) for request events and returns how many were written.
+/// Offline a send fails in its own call, so no request ever has an event: the wait returns
+/// 0 when the timeout expires, or kErrorAborted when sceHttpAbortWaitRequest is called on
+/// the handle meanwhile. Throws for a handle that is not live, for NULL events or fewer
+/// than 1, for a negative timeout (meaning undocumented) and when the handle is destroyed
+/// during the wait.
+PS4_API int32_t sceHttpWaitRequest(EpollHandle handle, NbEvent* events, int32_t max_events, int32_t timeout_us);
+/// Ends the waits in progress on a handle (they return kErrorAborted). Throws for a handle
+/// that is not live.
+PS4_API int32_t sceHttpAbortWaitRequest(EpollHandle handle);
+/// The epoll handle a request is attached to (nullptr: none) and its value (tests).
+PS4_API EpollHandle request_epoll(int32_t request, void** user_arg);
+
+// ---- URIs --------------------------------------------------------------------------------
+
+/// Percent-encodes `in` (RFC 3986): every byte except the unreserved characters
+/// A-Z a-z 0-9 - . _ ~ becomes %XX with upper-case hex digits. *require receives the size
+/// the result needs, its terminating NUL included. `out` NULL: only *require is written.
+/// Otherwise `prepare` is the size of `out`; too small: kErrorOutOfSize and `out` is left
+/// alone. Throws for a NULL input and for NULL `out` and `require` together.
+PS4_API int32_t sceHttpUriEscape(char* out, size_t* require, size_t prepare, const char* in);
 
 /// What a connection or request holds (tests, diagnostics). Throws for another id.
 struct ObjectInfo {
