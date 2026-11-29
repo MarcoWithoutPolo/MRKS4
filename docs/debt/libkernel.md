@@ -23,7 +23,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `_sceKernelSetThreadAtexitCount` `pB-yGZ2nQ9o`
 - [x] `_sceKernelSetThreadAtexitReport` `WhCc1w3EhSI`
 - [x] `_sceKernelSetThreadDtors` `rNhWz+lvOMU`
-- [ ] `_sigprocmask` `6xVpy0Fdq+I`
+- [ ] `_sigprocmask` `6xVpy0Fdq+I` — claimed: gow-libs-14c234
 - [x] `_write` `FxVZqBAA7ks`
 - [ ] `accept` `3e+4Iv7IJ8U`
 - [ ] `bind` `KuOmgKoqCdY`
@@ -459,7 +459,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `setsockopt` `fFxGkxF2bVo`
 - [ ] `shutdown` `TUuiYS2kE8s`
 - [ ] `signal` `VADc3MNQ3cM`
-- [ ] `sigprocmask` `aPcyptbOiZs`
+- [ ] `sigprocmask` `aPcyptbOiZs` — claimed: gow-libs-14c234
 - [ ] `sigreturn` `mo0bFmWppIw`
 - [ ] `sleep` `0wu33hunNdE`
 - [ ] `socket` `TU-d9PfIHPM`
