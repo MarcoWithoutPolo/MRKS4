@@ -10,9 +10,9 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpCommerceDialogClose` `NU3ckGHMFXo`
 - [ ] `sceNpCommerceDialogGetResult` `r42bWcQbtZY`
 - [ ] `sceNpCommerceDialogGetStatus` `CCbC+lqqvF0`
-- [ ] `sceNpCommerceDialogInitialize` `0aR2aWmQal4`
+- [ ] `sceNpCommerceDialogInitialize` `0aR2aWmQal4` — claimed: nice-varahamihira-9cb891
 - [ ] `sceNpCommerceDialogOpen` `DfSCDRA3EjY`
-- [ ] `sceNpCommerceDialogTerminate` `m-I92Ab50W8`
+- [ ] `sceNpCommerceDialogTerminate` `m-I92Ab50W8` — claimed: nice-varahamihira-9cb891
 - [ ] `sceNpCommerceDialogUpdateStatus` `LR5cwFMMCVE`
-- [ ] `sceNpCommerceHidePsStoreIcon` `dsqCVsNM0Zg`
-- [ ] `sceNpCommerceShowPsStoreIcon` `DHmwsa6S8Tc`
+- [ ] `sceNpCommerceHidePsStoreIcon` `dsqCVsNM0Zg` — claimed: nice-varahamihira-9cb891
+- [ ] `sceNpCommerceShowPsStoreIcon` `DHmwsa6S8Tc` — claimed: nice-varahamihira-9cb891
