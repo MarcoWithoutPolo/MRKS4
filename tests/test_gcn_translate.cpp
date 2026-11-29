@@ -640,6 +640,36 @@ TEST_CASE(narrow_vertex_components_follow_the_bound_offset) {
     CHECK_EQ(reads[1], std::size_t{1});
 }
 
+TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
+    // buffer_load_format_xyzw v[4:7], v0, s[0:3], 0 idxen, then buffer_store_format_xyzw of
+    // v[4:7] to the same V# (Bloodborne's compute shaders).
+    const uint32_t idxen = 1u << 13, soffset0 = 128u << 24;
+    std::vector<uint32_t> w = {(0x38u << 26) | (3u << 18) | idxen, soffset0 | (0u << 16) | (4u << 8) | 0u,
+                               sopp(12, 0x0F70),
+                               (0x38u << 26) | (7u << 18) | idxen, soffset0 | (0u << 16) | (4u << 8) | 0u, kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.compute_rsrc2 = 1u << 7;
+    gcn::DrawValues draw;
+    o.draw = &draw;
+    // Data format INVALID (0): an unbound resource. The load gives zeros (no longer refused);
+    // the store keeps its dword path.
+    draw.user_data[1] = 16u << 16;  // stride 16
+    draw.user_data[2] = 4;
+    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9);  // dfmt 0
+    check_valid(gcn::translate(program, o), "cs_unbound_format_load");
+    // 8_8_8_8 unorm / snorm / uint / sint stores pack one dword; uscaled is refused by name.
+    for (const uint32_t nfmt : {0u, 1u, 4u, 5u}) {
+        draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (10u << 15);
+        const auto t = gcn::translate(program, o);
+        CHECK(t.writes_memory);
+        check_valid(t, "cs_8888_store");
+    }
+    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (2u << 12) | (10u << 15);
+    CHECK_THROWS_WITH(gcn::translate(program, o), "typed store of format 10/2");
+}
+
 int main() { return tf::run_all(); }
 
 TEST_CASE(compute_shaders_translate) {
