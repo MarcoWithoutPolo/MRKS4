@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 2/89 -->
+<!-- progress: 2/95 -->
 
 - [ ] `sceNpTssCreateNpTitleCtx` `sRVb2Cf0GHg`
 - [x] `sceNpTssCreateNpTitleCtxA` `lBtrk+7lk14`
@@ -21,6 +21,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpTusAddAndGetVariableAsync` `Q2UmHdK04c8`
 - [ ] `sceNpTusAddAndGetVariableAVUser` `Nt1runsPVJc`
 - [ ] `sceNpTusAddAndGetVariableForCrossSave` `EPeq43CQKxY`
+- [ ] `sceNpTusAddAndGetVariableForCrossSaveVUser` `4VLlu7EIjzk`
 - [ ] `sceNpTusAddAndGetVariableVUser` `ukr6FBSrkJw`
 - [ ] `sceNpTusAddAndGetVariableVUserAsync` `lliK9T6ylJg`
 - [ ] `sceNpTusCreateNpTitleCtx` `BIkMmUfNKWM`
@@ -43,6 +44,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpTusGetDataAsync` `uHtKS5V1T5k`
 - [ ] `sceNpTusGetDataAVUser` `iaH+Sxlw32k`
 - [ ] `sceNpTusGetDataForCrossSave` `1TE3OvH61qo`
+- [ ] `sceNpTusGetDataForCrossSaveVUser` `-LxFGYCJwww`
 - [ ] `sceNpTusGetDataVUser` `GQHCksS7aLs`
 - [ ] `sceNpTusGetDataVUserAsync` `5R6kI-8f+Hk`
 - [ ] `sceNpTusGetFriendsDataStatusA` `yixh7HDKWfk`
@@ -58,6 +60,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpTusGetMultiSlotVariableAsync` `bcPB2rnhQqo`
 - [ ] `sceNpTusGetMultiSlotVariableAVUser` `AsziNQ9X2uk`
 - [ ] `sceNpTusGetMultiSlotVariableForCrossSave` `m9XZnxw9AmE`
+- [ ] `sceNpTusGetMultiSlotVariableForCrossSaveVUser` `wTuuw4-6HI8`
 - [ ] `sceNpTusGetMultiSlotVariableVUser` `uFxVYJEkcmc`
 - [ ] `sceNpTusGetMultiSlotVariableVUserAsync` `qp-rTrq1klk`
 - [ ] `sceNpTusGetMultiUserDataStatus` `NvHjFkx2rnU`
@@ -65,6 +68,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpTusGetMultiUserDataStatusAsync` `0zkr0T+NYvI`
 - [ ] `sceNpTusGetMultiUserDataStatusAVUser` `fJU2TZId210`
 - [ ] `sceNpTusGetMultiUserDataStatusForCrossSave` `cVeBif6zdZ4`
+- [ ] `sceNpTusGetMultiUserDataStatusForCrossSaveVUser` `w-c7U0MW2KY`
 - [ ] `sceNpTusGetMultiUserDataStatusVUser` `xwJIlK0bHgA`
 - [ ] `sceNpTusGetMultiUserDataStatusVUserAsync` `I5dlIKkHNkQ`
 - [ ] `sceNpTusGetMultiUserVariable` `6G9+4eIb+cY`
@@ -72,6 +76,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpTusGetMultiUserVariableAsync` `YRje5yEXS0U`
 - [ ] `sceNpTusGetMultiUserVariableAVUser` `fVvocpq4mG4`
 - [ ] `sceNpTusGetMultiUserVariableForCrossSave` `Q5uQeScvTPE`
+- [ ] `sceNpTusGetMultiUserVariableForCrossSaveVUser` `Djuj2+1VNL0`
 - [ ] `sceNpTusGetMultiUserVariableVUser` `zB0vaHTzA6g`
 - [ ] `sceNpTusGetMultiUserVariableVUserAsync` `xZXQuNSTC6o`
 - [ ] `sceNpTusPollAsync` `t7b6dmpQNiI`
@@ -93,6 +98,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpTusTryAndSetVariableAsync` `xQfR51i4kck`
 - [ ] `sceNpTusTryAndSetVariableAVUser` `oGIcxlUabSA`
 - [ ] `sceNpTusTryAndSetVariableForCrossSave` `MGvSJEHwyL8`
+- [ ] `sceNpTusTryAndSetVariableForCrossSaveVUser` `fcCwKpi4CbU`
 - [ ] `sceNpTusTryAndSetVariableVUser` `ZbitD262GhY`
 - [ ] `sceNpTusTryAndSetVariableVUserAsync` `trZ6QGW6jHs`
 - [ ] `sceNpTusWaitAsync` `hYPJFWzFPjA`

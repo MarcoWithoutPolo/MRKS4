@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 7/46 -->
+<!-- progress: 7/49 -->
 
 - [ ] `sceNpAbortRequest` `OzKvTvg3ZYU`
 - [x] `sceNpCheckCallback` `3Zl8BePTh9Y` — noop: offline the sign-in state and game presence never change, so no callback event is ever pending
@@ -34,6 +34,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpInGameMessageAbortHandle` `BdykpTwq2bs`
 - [ ] `sceNpInGameMessageCreateHandle` `s4UEa5iBJdc`
 - [ ] `sceNpInGameMessageDeleteHandle` `+anuSx2avHQ`
+- [ ] `sceNpInGameMessageGetMemoryPoolStatistics` `Ubv+fP58W1U`
 - [ ] `sceNpInGameMessageInitialize` `GFhVUpRmbHE`
 - [ ] `sceNpInGameMessagePrepare` `Vh1bhUG6mSs`
 - [ ] `sceNpInGameMessagePrepareA` `IkL62FMpIpo`
@@ -47,9 +48,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNpRegisterPlusEventCallback` `GImICnh+boA`
 - [ ] `sceNpRegisterStateCallback` `VfRSmPmj8Q8`
 - [x] `sceNpRegisterStateCallbackA` `qQJfO8HAiaY`
+- [ ] `sceNpRegisterStateCallbackForToolkit` `0c7HbXRKUt4`
 - [x] `sceNpSetContentRestriction` `A2CQ3kgSopQ`
 - [x] `sceNpSetNpTitleId` `Ec63y59l9tw`
 - [ ] `sceNpSetTimeout` `-QglDeRr8D8`
 - [ ] `sceNpUnregisterPlusEventCallback` `xViqJdDgKl0`
 - [ ] `sceNpUnregisterStateCallback` `mjjTXh+NHWY`
+- [ ] `sceNpUnregisterStateCallbackForToolkit` `YIvqqvJyjEc`
 - [ ] `sceNpWaitAsync` `jyi5p9XWUSs`

@@ -40,7 +40,7 @@ TEST_CASE(tus_nid_table_lists_every_function) {
     std::size_t count = 0;
     const ps4::NidEntry* table = ps4_libSceNpTus_nid_table(&count);
     CHECK(table != nullptr);
-    CHECK_EQ(count, std::size_t{89});  // dynlib.xml (60) + docs/nids_extra.csv lines for libSceNpTus (29)
+    CHECK_EQ(count, std::size_t{95});  // dynlib.xml (60) + docs/nids_extra.csv lines for libSceNpTus (35)
     for (std::size_t i = 0; i < count; ++i) CHECK_EQ(std::strlen(table[i].nid), std::size_t{11});
 }
 

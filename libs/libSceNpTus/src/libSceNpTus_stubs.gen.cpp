@@ -46,6 +46,9 @@ PS4_REGISTER_STUB("Nt1runsPVJc", "sceNpTusAddAndGetVariableAVUser", sceNpTusAddA
 namespace { int64_t impl_sceNpTusAddAndGetVariableForCrossSave() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusAddAndGetVariableForCrossSave", "EPeq43CQKxY"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusAddAndGetVariableForCrossSave() { return ::ps4::guest_call<&impl_sceNpTusAddAndGetVariableForCrossSave>("sceNpTusAddAndGetVariableForCrossSave"); }
 PS4_REGISTER_STUB("EPeq43CQKxY", "sceNpTusAddAndGetVariableForCrossSave", sceNpTusAddAndGetVariableForCrossSave);
+namespace { int64_t impl_sceNpTusAddAndGetVariableForCrossSaveVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusAddAndGetVariableForCrossSaveVUser", "4VLlu7EIjzk"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusAddAndGetVariableForCrossSaveVUser() { return ::ps4::guest_call<&impl_sceNpTusAddAndGetVariableForCrossSaveVUser>("sceNpTusAddAndGetVariableForCrossSaveVUser"); }
+PS4_REGISTER_STUB("4VLlu7EIjzk", "sceNpTusAddAndGetVariableForCrossSaveVUser", sceNpTusAddAndGetVariableForCrossSaveVUser);
 namespace { int64_t impl_sceNpTusAddAndGetVariableVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusAddAndGetVariableVUser", "ukr6FBSrkJw"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusAddAndGetVariableVUser() { return ::ps4::guest_call<&impl_sceNpTusAddAndGetVariableVUser>("sceNpTusAddAndGetVariableVUser"); }
 PS4_REGISTER_STUB("ukr6FBSrkJw", "sceNpTusAddAndGetVariableVUser", sceNpTusAddAndGetVariableVUser);
@@ -112,6 +115,9 @@ PS4_REGISTER_STUB("iaH+Sxlw32k", "sceNpTusGetDataAVUser", sceNpTusGetDataAVUser)
 namespace { int64_t impl_sceNpTusGetDataForCrossSave() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetDataForCrossSave", "1TE3OvH61qo"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetDataForCrossSave() { return ::ps4::guest_call<&impl_sceNpTusGetDataForCrossSave>("sceNpTusGetDataForCrossSave"); }
 PS4_REGISTER_STUB("1TE3OvH61qo", "sceNpTusGetDataForCrossSave", sceNpTusGetDataForCrossSave);
+namespace { int64_t impl_sceNpTusGetDataForCrossSaveVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetDataForCrossSaveVUser", "-LxFGYCJwww"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetDataForCrossSaveVUser() { return ::ps4::guest_call<&impl_sceNpTusGetDataForCrossSaveVUser>("sceNpTusGetDataForCrossSaveVUser"); }
+PS4_REGISTER_STUB("-LxFGYCJwww", "sceNpTusGetDataForCrossSaveVUser", sceNpTusGetDataForCrossSaveVUser);
 namespace { int64_t impl_sceNpTusGetDataVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetDataVUser", "GQHCksS7aLs"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetDataVUser() { return ::ps4::guest_call<&impl_sceNpTusGetDataVUser>("sceNpTusGetDataVUser"); }
 PS4_REGISTER_STUB("GQHCksS7aLs", "sceNpTusGetDataVUser", sceNpTusGetDataVUser);
@@ -157,6 +163,9 @@ PS4_REGISTER_STUB("AsziNQ9X2uk", "sceNpTusGetMultiSlotVariableAVUser", sceNpTusG
 namespace { int64_t impl_sceNpTusGetMultiSlotVariableForCrossSave() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetMultiSlotVariableForCrossSave", "m9XZnxw9AmE"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetMultiSlotVariableForCrossSave() { return ::ps4::guest_call<&impl_sceNpTusGetMultiSlotVariableForCrossSave>("sceNpTusGetMultiSlotVariableForCrossSave"); }
 PS4_REGISTER_STUB("m9XZnxw9AmE", "sceNpTusGetMultiSlotVariableForCrossSave", sceNpTusGetMultiSlotVariableForCrossSave);
+namespace { int64_t impl_sceNpTusGetMultiSlotVariableForCrossSaveVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetMultiSlotVariableForCrossSaveVUser", "wTuuw4-6HI8"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetMultiSlotVariableForCrossSaveVUser() { return ::ps4::guest_call<&impl_sceNpTusGetMultiSlotVariableForCrossSaveVUser>("sceNpTusGetMultiSlotVariableForCrossSaveVUser"); }
+PS4_REGISTER_STUB("wTuuw4-6HI8", "sceNpTusGetMultiSlotVariableForCrossSaveVUser", sceNpTusGetMultiSlotVariableForCrossSaveVUser);
 namespace { int64_t impl_sceNpTusGetMultiSlotVariableVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetMultiSlotVariableVUser", "uFxVYJEkcmc"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetMultiSlotVariableVUser() { return ::ps4::guest_call<&impl_sceNpTusGetMultiSlotVariableVUser>("sceNpTusGetMultiSlotVariableVUser"); }
 PS4_REGISTER_STUB("uFxVYJEkcmc", "sceNpTusGetMultiSlotVariableVUser", sceNpTusGetMultiSlotVariableVUser);
@@ -178,6 +187,9 @@ PS4_REGISTER_STUB("fJU2TZId210", "sceNpTusGetMultiUserDataStatusAVUser", sceNpTu
 namespace { int64_t impl_sceNpTusGetMultiUserDataStatusForCrossSave() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetMultiUserDataStatusForCrossSave", "cVeBif6zdZ4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetMultiUserDataStatusForCrossSave() { return ::ps4::guest_call<&impl_sceNpTusGetMultiUserDataStatusForCrossSave>("sceNpTusGetMultiUserDataStatusForCrossSave"); }
 PS4_REGISTER_STUB("cVeBif6zdZ4", "sceNpTusGetMultiUserDataStatusForCrossSave", sceNpTusGetMultiUserDataStatusForCrossSave);
+namespace { int64_t impl_sceNpTusGetMultiUserDataStatusForCrossSaveVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetMultiUserDataStatusForCrossSaveVUser", "w-c7U0MW2KY"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetMultiUserDataStatusForCrossSaveVUser() { return ::ps4::guest_call<&impl_sceNpTusGetMultiUserDataStatusForCrossSaveVUser>("sceNpTusGetMultiUserDataStatusForCrossSaveVUser"); }
+PS4_REGISTER_STUB("w-c7U0MW2KY", "sceNpTusGetMultiUserDataStatusForCrossSaveVUser", sceNpTusGetMultiUserDataStatusForCrossSaveVUser);
 namespace { int64_t impl_sceNpTusGetMultiUserDataStatusVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetMultiUserDataStatusVUser", "xwJIlK0bHgA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetMultiUserDataStatusVUser() { return ::ps4::guest_call<&impl_sceNpTusGetMultiUserDataStatusVUser>("sceNpTusGetMultiUserDataStatusVUser"); }
 PS4_REGISTER_STUB("xwJIlK0bHgA", "sceNpTusGetMultiUserDataStatusVUser", sceNpTusGetMultiUserDataStatusVUser);
@@ -199,6 +211,9 @@ PS4_REGISTER_STUB("fVvocpq4mG4", "sceNpTusGetMultiUserVariableAVUser", sceNpTusG
 namespace { int64_t impl_sceNpTusGetMultiUserVariableForCrossSave() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetMultiUserVariableForCrossSave", "Q5uQeScvTPE"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetMultiUserVariableForCrossSave() { return ::ps4::guest_call<&impl_sceNpTusGetMultiUserVariableForCrossSave>("sceNpTusGetMultiUserVariableForCrossSave"); }
 PS4_REGISTER_STUB("Q5uQeScvTPE", "sceNpTusGetMultiUserVariableForCrossSave", sceNpTusGetMultiUserVariableForCrossSave);
+namespace { int64_t impl_sceNpTusGetMultiUserVariableForCrossSaveVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetMultiUserVariableForCrossSaveVUser", "Djuj2+1VNL0"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetMultiUserVariableForCrossSaveVUser() { return ::ps4::guest_call<&impl_sceNpTusGetMultiUserVariableForCrossSaveVUser>("sceNpTusGetMultiUserVariableForCrossSaveVUser"); }
+PS4_REGISTER_STUB("Djuj2+1VNL0", "sceNpTusGetMultiUserVariableForCrossSaveVUser", sceNpTusGetMultiUserVariableForCrossSaveVUser);
 namespace { int64_t impl_sceNpTusGetMultiUserVariableVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusGetMultiUserVariableVUser", "zB0vaHTzA6g"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusGetMultiUserVariableVUser() { return ::ps4::guest_call<&impl_sceNpTusGetMultiUserVariableVUser>("sceNpTusGetMultiUserVariableVUser"); }
 PS4_REGISTER_STUB("zB0vaHTzA6g", "sceNpTusGetMultiUserVariableVUser", sceNpTusGetMultiUserVariableVUser);
@@ -259,6 +274,9 @@ PS4_REGISTER_STUB("oGIcxlUabSA", "sceNpTusTryAndSetVariableAVUser", sceNpTusTryA
 namespace { int64_t impl_sceNpTusTryAndSetVariableForCrossSave() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusTryAndSetVariableForCrossSave", "MGvSJEHwyL8"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusTryAndSetVariableForCrossSave() { return ::ps4::guest_call<&impl_sceNpTusTryAndSetVariableForCrossSave>("sceNpTusTryAndSetVariableForCrossSave"); }
 PS4_REGISTER_STUB("MGvSJEHwyL8", "sceNpTusTryAndSetVariableForCrossSave", sceNpTusTryAndSetVariableForCrossSave);
+namespace { int64_t impl_sceNpTusTryAndSetVariableForCrossSaveVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusTryAndSetVariableForCrossSaveVUser", "fcCwKpi4CbU"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusTryAndSetVariableForCrossSaveVUser() { return ::ps4::guest_call<&impl_sceNpTusTryAndSetVariableForCrossSaveVUser>("sceNpTusTryAndSetVariableForCrossSaveVUser"); }
+PS4_REGISTER_STUB("fcCwKpi4CbU", "sceNpTusTryAndSetVariableForCrossSaveVUser", sceNpTusTryAndSetVariableForCrossSaveVUser);
 namespace { int64_t impl_sceNpTusTryAndSetVariableVUser() { PS4_UNIMPLEMENTED("libSceNpTus", "sceNpTusTryAndSetVariableVUser", "ZbitD262GhY"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceNpTusTryAndSetVariableVUser() { return ::ps4::guest_call<&impl_sceNpTusTryAndSetVariableVUser>("sceNpTusTryAndSetVariableVUser"); }
 PS4_REGISTER_STUB("ZbitD262GhY", "sceNpTusTryAndSetVariableVUser", sceNpTusTryAndSetVariableVUser);
