@@ -17,6 +17,13 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(_WIN32)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#endif
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -51,6 +58,9 @@ Hub& hub() {
 
 std::atomic<int> g_enabled{-1};  // -1: PS4RL_SURVEY not read yet
 std::once_flag g_started;
+std::once_flag g_crash_handler;
+bool g_crash_written = false;           // guarded by Hub::mu
+std::atomic<std::uint64_t> g_crash_writes{0};
 
 double seconds_since_start() {
     return std::chrono::duration<double>(Clock::now() - g_start).count();
@@ -144,6 +154,47 @@ void at_exit() {
     }
 }
 
+#if defined(_WIN32)
+/// Exceptions that kill the process unless something handles them. Not: C++ exceptions,
+/// breakpoints, guard pages, and stack overflow (no stack left to write a summary with).
+bool is_crash_code(DWORD code) {
+    switch (code) {
+        case EXCEPTION_ACCESS_VIOLATION:
+        case EXCEPTION_IN_PAGE_ERROR:
+        case EXCEPTION_ILLEGAL_INSTRUCTION:
+        case EXCEPTION_PRIV_INSTRUCTION:
+        case EXCEPTION_INT_DIVIDE_BY_ZERO:
+        case EXCEPTION_INT_OVERFLOW:
+        case EXCEPTION_DATATYPE_MISALIGNMENT:
+        case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
+        case EXCEPTION_FLT_DIVIDE_BY_ZERO:
+        case EXCEPTION_FLT_INVALID_OPERATION:
+        case EXCEPTION_FLT_OVERFLOW:
+        case EXCEPTION_FLT_UNDERFLOW:
+        case EXCEPTION_FLT_STACK_CHECK:
+        case EXCEPTION_FLT_DENORMAL_OPERAND:
+        case EXCEPTION_FLT_INEXACT_RESULT:
+        case EXCEPTION_NONCONTINUABLE_EXCEPTION:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/// Last in the vectored handler chain (guest_watch's handler, registered first, has already
+/// taken its own faults). Writes the summary and lets handling go on: the process still dies
+/// as it would have. A crash in guest code never reaches an unhandled-exception filter
+/// (guest frames have no unwind info), so this is the one place that sees it.
+LONG CALLBACK on_crash(EXCEPTION_POINTERS* e) {
+    const EXCEPTION_RECORD* r = e->ExceptionRecord;
+    if (is_crash_code(r->ExceptionCode)) {
+        ps4::libkernel::survey::crash(r->ExceptionCode,
+                                      static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(r->ExceptionAddress)));
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 void periodic(unsigned every) {
     for (;;) {
         std::this_thread::sleep_for(std::chrono::seconds(every));
@@ -181,7 +232,7 @@ void start() {
         std::fprintf(stderr,
                      "[ps4] SURVEY: mode on (PS4RL_SURVEY). Unimplemented functions and "
                      "unresolved imports return a failure value instead of aborting; only the "
-                     "first one is reliable. Summary: %s (at exit%s)\n",
+                     "first one is reliable. Summary: %s (at exit, FATAL or crash%s)\n",
                      summary_path().c_str(),
                      every != 0 ? (", and every " + std::to_string(every) + " s").c_str() : "");
         std::fflush(stderr);
@@ -190,9 +241,50 @@ void start() {
             if (lock) write_summary_locked(hub(), "started, nothing called yet");
         }
         std::atexit(at_exit);
+        install_crash_handler();
         if (every != 0) std::thread(periodic, every).detach();
     });
 }
+
+bool install_crash_handler() {
+#if defined(_WIN32)
+    static bool installed = false;
+    std::call_once(g_crash_handler, [] {
+        // 0: called after every handler already registered or registered later with 1
+        // (guest_watch); this one only looks and never handles anything.
+        installed = AddVectoredExceptionHandler(0, on_crash) != nullptr;
+    });
+    return installed;
+#else
+    return false;  // (no signal handler yet: a crash leaves the last periodic summary)
+#endif
+}
+
+bool crash(std::uint32_t code, std::uint64_t address) {
+    if (!enabled()) return false;
+    try {
+        HubLock lock;
+        if (!lock) return false;
+        Hub& h = hub();
+        // Once, and again only for calls recorded since: a fault something later handles
+        // (first-chance) must not use up the write the real crash needs.
+        if (g_crash_written && !h.dirty) return false;
+        g_crash_written = true;
+        char why[96];
+        std::snprintf(why, sizeof why, "crash: 0x%08X at 0x%llX", static_cast<unsigned>(code),
+                      static_cast<unsigned long long>(address));
+        const bool ok = write_summary_locked(h, why);
+        g_crash_writes.fetch_add(1, std::memory_order_relaxed);
+        std::fprintf(stderr, "[ps4] SURVEY: summary%s %s (%s)\n", ok ? " written to" : " NOT written to",
+                     summary_path().c_str(), why);
+        std::fflush(stderr);
+        return ok;
+    } catch (...) {
+        return false;
+    }
+}
+
+std::uint64_t crash_writes() { return g_crash_writes.load(std::memory_order_relaxed); }
 
 void record(const std::string& key, const std::string& kind, const std::string& entry) {
     std::uint64_t n = 0;
@@ -249,6 +341,7 @@ void reset() {
     hub().index.clear();
     hub().total = 0;
     hub().dirty = false;
+    g_crash_written = false;
 }
 
 std::string summary(const std::string& reason) {

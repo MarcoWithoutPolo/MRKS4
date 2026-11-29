@@ -77,17 +77,33 @@ add_test(NAME test_guest_boundary
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
 set_tests_properties(test_guest_boundary PROPERTIES TIMEOUT 60)
 
-# Survey mode (docs/survey.md): unit tests, and a death test that a real error still aborts
-# while survey mode is on.
+# Survey mode (docs/survey.md): unit tests, and death tests: a real error still aborts while
+# survey mode is on, and the summary file is written on the way down (FATAL, and a crash).
 ps4rl_add_test(test_survey libkernel)
+set(_survey_fatal_file "${CMAKE_CURRENT_BINARY_DIR}/test_survey_real_error_aborts.txt")
 add_test(NAME test_survey_real_error_aborts
   COMMAND ${CMAKE_COMMAND}
     -DEXE=$<TARGET_FILE:test_survey>
-    "-DEXPECT=survey on.*FATAL: sceTestBoom: boom"
+    "-DEXPECT=survey on.*FATAL: sceTestBoom: boom.*SURVEY: summary written to .*stopped by the FATAL error above"
     -DFORBID=NOT_ABORTED
+    "-DFILE=${_survey_fatal_file}"
+    "-DFILE_EXPECT=stopped by the FATAL error above.*1 +[0-9.]+ +1  libTest::sceTestI32 \\(TESTNID0001\\)"
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
 set_tests_properties(test_survey_real_error_aborts PROPERTIES TIMEOUT 60
-  ENVIRONMENT "PS4RL_SURVEY=1;TEST_SURVEY_DIE=1;PS4RL_SURVEY_FILE=${CMAKE_CURRENT_BINARY_DIR}/test_survey_real_error_aborts.txt")
+  ENVIRONMENT "PS4RL_SURVEY=1;TEST_SURVEY_DIE=fatal;PS4RL_SURVEY_FILE=${_survey_fatal_file}")
+if(WIN32)
+  set(_survey_crash_file "${CMAKE_CURRENT_BINARY_DIR}/test_survey_crash_writes_summary.txt")
+  add_test(NAME test_survey_crash_writes_summary
+    COMMAND ${CMAKE_COMMAND}
+      -DEXE=$<TARGET_FILE:test_survey>
+      "-DEXPECT=survey on; crashing.*SURVEY: summary written to .*crash: 0xC0000005 at 0x"
+      -DFORBID=NOT_ABORTED
+      "-DFILE=${_survey_crash_file}"
+      "-DFILE_EXPECT=crash: 0xC0000005 at 0x[0-9A-F]+.*1 +[0-9.]+ +1  libTest::sceTestI32 \\(TESTNID0001\\)"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
+  set_tests_properties(test_survey_crash_writes_summary PROPERTIES TIMEOUT 60
+    ENVIRONMENT "PS4RL_SURVEY=1;TEST_SURVEY_DIE=crash;PS4RL_SURVEY_INTERVAL=0;PS4RL_SURVEY_FILE=${_survey_crash_file}")
+endif()
 
 # CLI smoke tests
 add_test(NAME cli_help COMMAND ps4-relinker --help)

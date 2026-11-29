@@ -1,5 +1,11 @@
 # Runs EXE, expects it to terminate unsuccessfully and print EXPECT (a regex) and not FORBID.
-# Usage: cmake -DEXE=<path> -DEXPECT=<regex> -DFORBID=<regex> -P run_death_test.cmake
+# With FILE and FILE_EXPECT, the file FILE must exist afterwards and match FILE_EXPECT (it is
+# deleted first).
+# Usage: cmake -DEXE=<path> -DEXPECT=<regex> -DFORBID=<regex> [-DFILE=<path> -DFILE_EXPECT=<regex>]
+#        -P run_death_test.cmake
+if(DEFINED FILE)
+  file(REMOVE "${FILE}")
+endif()
 execute_process(
   COMMAND "${EXE}"
   RESULT_VARIABLE result
@@ -15,5 +21,15 @@ if(NOT all MATCHES "${EXPECT}")
 endif()
 if(DEFINED FORBID AND all MATCHES "${FORBID}")
   message(FATAL_ERROR "death test: output matches forbidden '${FORBID}'")
+endif()
+if(DEFINED FILE)
+  if(NOT EXISTS "${FILE}")
+    message(FATAL_ERROR "death test: ${FILE} was not written")
+  endif()
+  file(READ "${FILE}" file_text)
+  message("${FILE}:\n${file_text}")
+  if(NOT file_text MATCHES "${FILE_EXPECT}")
+    message(FATAL_ERROR "death test: ${FILE} does not match '${FILE_EXPECT}'")
+  endif()
 endif()
 message("death test passed (exit: ${result})")
