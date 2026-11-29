@@ -46,9 +46,7 @@ int32_t sceSaveDataInitialize3(const void* /*params: titles pass NULL*/) {
 
 int32_t sceSaveDataTerminate() {
     bool expected = true;
-    if (!g_initialized.compare_exchange_strong(expected, false)) {
-        throw std::runtime_error("sceSaveDataTerminate without initialization (error code not modelled)");
-    }
+    if (!g_initialized.compare_exchange_strong(expected, false)) return kErrorNotInitialized;
     return PS4_OK;
 }
 
@@ -210,16 +208,13 @@ int32_t sceSaveDataMount2(const Mount2* mount, MountResult* result) {
     }
     int slot = 0;
     while (g_mounts.count(slot) != 0) ++slot;
-    if (slot >= kMaxMounts) throw std::runtime_error("sceSaveDataMount2: all 16 mount points are in use (error code not modelled)");
+    if (slot >= kMaxMounts) return kErrorMountFull;
     std::error_code ec;
     const bool exists = std::filesystem::is_directory(host, ec);
-    if (exists && (mode & kMountModeCreate) != 0) {
-        throw std::runtime_error("sceSaveDataMount2: CREATE but '" + name + "' exists (error code not modelled)");
-    }
+    if (exists && (mode & kMountModeCreate) != 0) return kErrorExists;
     if (!exists) {
-        if ((mode & (kMountModeCreate | kMountModeCreate2)) == 0) {
-            throw std::runtime_error("sceSaveDataMount2: '" + name + "' does not exist (error code not modelled)");
-        }
+        // God of War mounts its preferences read-only first and creates them on NOT_FOUND.
+        if ((mode & (kMountModeCreate | kMountModeCreate2)) == 0) return kErrorNotFound;
         std::filesystem::create_directories(host, ec);
         if (ec) throw std::runtime_error("sceSaveDataMount2: cannot create " + host.string() + ": " + ec.message());
     }
@@ -326,9 +321,7 @@ int32_t sceSaveDataDelete(const Delete* del) {
     }
     const std::filesystem::path host = save_root() / std::to_string(del->user_id) / name;
     std::error_code ec;
-    if (!std::filesystem::is_directory(host, ec)) {
-        throw std::runtime_error("sceSaveDataDelete: '" + name + "' does not exist (error code not modelled)");
-    }
+    if (!std::filesystem::is_directory(host, ec)) return kErrorNotFound;
     std::filesystem::remove_all(host, ec);
     if (ec) throw std::runtime_error("sceSaveDataDelete: cannot remove " + host.string() + ": " + ec.message());
     return PS4_OK;

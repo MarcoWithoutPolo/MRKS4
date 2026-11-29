@@ -16,7 +16,7 @@ namespace ps4::libSceSaveData {
 
 /// Starts the service (titles pass NULL params). A second call before Terminate throws.
 PS4_API int32_t sceSaveDataInitialize3(const void* params);
-/// Stops the service. Throws if it was not initialized.
+/// Stops the service. kErrorNotInitialized if it was not initialized.
 PS4_API int32_t sceSaveDataTerminate();
 PS4_API bool initialized();
 
@@ -76,6 +76,11 @@ PS4_API int32_t sceSaveDataDirNameSearch(const DirNameSearchCond* cond, DirNameS
 inline constexpr uint32_t kMountModeReadOnly = 1, kMountModeReadWrite = 2, kMountModeCreate = 4,
                           kMountModeDestructOff = 8, kMountModeCopyIcon = 16, kMountModeCreate2 = 32;
 inline constexpr int kMaxMounts = 16;  // SCE_SAVE_DATA_MOUNT_MAX_COUNT
+// SCE_SAVE_DATA_ERROR_* (psdevwiki's error-code table, docs/np_offline.md names it).
+inline constexpr int32_t kErrorNotInitialized = static_cast<int32_t>(0x809F0001u);
+inline constexpr int32_t kErrorExists = static_cast<int32_t>(0x809F0007u);
+inline constexpr int32_t kErrorNotFound = static_cast<int32_t>(0x809F0008u);
+inline constexpr int32_t kErrorMountFull = static_cast<int32_t>(0x809F000Cu);
 
 /// SceSaveDataMountPoint: "/savedata0" .. "/savedata15".
 struct MountPoint {
@@ -120,13 +125,15 @@ static_assert(sizeof(Delete) == 64);
 /// Mounts save directory `dir_name` of the logged-in user at the first free "/savedataN".
 /// Exactly one of READ_ONLY / READ_WRITE; CREATE makes a new save, CREATE2 makes one or
 /// mounts the one there. The host has room, so required_blocks is 0 and `blocks` is not
-/// reserved. Cases whose PS4 error code we do not know throw: CREATE on an existing save,
-/// a missing save without CREATE/CREATE2, a save mounted twice, a 17th mount, and the
-/// DESTRUCT_OFF / COPY_ICON modes (not modelled yet).
+/// reserved. kErrorExists for CREATE on an existing save, kErrorNotFound for a missing save
+/// without CREATE/CREATE2, kErrorMountFull for a 17th mount. Cases whose PS4 error code we
+/// do not know throw: a save mounted twice, and the DESTRUCT_OFF / COPY_ICON modes (not
+/// modelled yet).
 PS4_API int32_t sceSaveDataMount2(const Mount2* mount, MountResult* result);
 /// Unmounts a mount point returned by sceSaveDataMount2; unknown mount points throw.
 PS4_API int32_t sceSaveDataUmount(const MountPoint* mount_point);
-/// Deletes a save directory of this title. A missing or mounted save throws (code not known).
+/// Deletes a save directory of this title. kErrorNotFound for a missing save; a mounted one
+/// throws (code not known).
 PS4_API int32_t sceSaveDataDelete(const Delete* del);
 /// SceSaveDataIcon (56 bytes): a PNG of 228x128 pixels.
 struct Icon {
