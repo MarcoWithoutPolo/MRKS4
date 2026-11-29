@@ -1,0 +1,1 @@
+ps4_add_library(libSceAudio3d LINK libSceAudioOut)
