@@ -1438,6 +1438,17 @@ struct Renderer::Impl {
 
     void flush() {
         if (!recording) return;
+        if (verify_inplace) {
+            for (const auto& r : inplace_reads) {
+                ++inplace_checked;
+                if (bytes_hash(r[0], r[1]) != r[2] && ++inplace_changed <= 64) {
+                    std::fprintf(stderr, "[ps4] GPU: 0x%llx (%llu bytes), read in place, changed between the draw and the submission (%llu of %llu)\n",
+                                 static_cast<unsigned long long>(r[0]), static_cast<unsigned long long>(r[1]),
+                                 static_cast<unsigned long long>(inplace_changed), static_cast<unsigned long long>(inplace_checked));
+                }
+            }
+            inplace_reads.clear();
+        }
         end_pass();
         flush_writebacks();
         end_run();
@@ -1817,12 +1828,20 @@ struct Renderer::Impl {
         // PS4RL_DUMP_TARGETS_PASSES=<every> (with PS4RL_DUMP_TARGETS=<dir>): in traced frames, the
         // targets before every <every>-th pass, into <dir>/p<frame>_<pass> (passes counted from 0
         // in each frame, in the order PS4RL_TRACE_FRAME lists them) - where in a frame something
-        // first appears.
-        static const long every_pass = [] {
+        // first appears. <every>:<first>-<last> limits it to those passes.
+        static const std::array<long, 3> every_pass = [] {
+            std::array<long, 3> r{0, 0, 0x7FFFFFFF};
             const char* v = std::getenv("PS4RL_DUMP_TARGETS_PASSES");
-            return v != nullptr ? std::max(1L, std::strtol(v, nullptr, 10)) : 0L;
+            if (v == nullptr) return r;
+            char* end = nullptr;
+            r[0] = std::max(1L, std::strtol(v, &end, 10));
+            if (end != nullptr && *end == ':') {
+                r[1] = std::strtol(end + 1, &end, 10);
+                if (end != nullptr && *end == '-') r[2] = std::strtol(end + 1, nullptr, 10);
+            }
+            return r;
         }();
-        if (every_pass > 0 && pass_index % every_pass == 0) {
+        if (every_pass[0] > 0 && pass_index % every_pass[0] == 0 && pass_index >= every_pass[1] && pass_index <= every_pass[2]) {
             if (const char* dir = std::getenv("PS4RL_DUMP_TARGETS"); dir != nullptr && *dir != '\0') {
                 char name[48];
                 std::snprintf(name, sizeof name, "/p%ld_%04ld", frames_read, pass_index);
@@ -2286,6 +2305,15 @@ struct Renderer::Impl {
         return v != nullptr && *v != '\0' && *v != '0';
     }();
     uint64_t stale_copies = 0;
+    // PS4RL_VERIFY_INPLACE=1: read-only buffers the GPU reads in place (guest memory, as it is
+    // when the GPU gets there) are hashed when a draw binds them and again when the submission
+    // goes to the queue; a difference is a CPU write before the GPU even started (said, counted).
+    const bool verify_inplace = [] {
+        const char* v = std::getenv("PS4RL_VERIFY_INPLACE");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    std::vector<std::array<uint64_t, 3>> inplace_reads;  // base, bytes, hash when bound
+    uint64_t inplace_changed = 0, inplace_checked = 0;
     static uint64_t bytes_hash(uint64_t base, uint64_t bytes) {
         const auto* p = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(base));
         uint64_t h = 0xCBF29CE484222325ull;
@@ -4506,6 +4534,27 @@ struct Renderer::Impl {
         std::vector<VkDescriptorImageInfo>& images = set_images;
         std::vector<VkWriteDescriptorSet>& writes = set_writes;
         if (set == 0) set_accesses.clear();  // (a draw's second stage adds to the first's)
+        if (g_trace_program_every && traced_program(st.program)) {
+            // The stage's scalar inputs, for replaying it elsewhere: its user-data SGPRs, then
+            // each table load (where from, byte offset, dwords) with the words it read.
+            std::string line;
+            char item[48];
+            for (uint32_t k = 0; k < 16; ++k) {
+                std::snprintf(item, sizeof item, " %08x", st.draw.user_data[k]);
+                line += item;
+            }
+            line += " |";
+            for (const gcn::TableLoad& l : st.translation->loads) {
+                std::snprintf(item, sizeof item, " [%c%u+0x%x x%u]", l.address_lo.kind == gcn::DwordSource::Kind::UserData ? 'u' : 'w',
+                              l.address_lo.index, l.byte_offset, l.count);
+                line += item;
+                for (uint32_t k = 0; k < l.count && l.first_slot + k < st.words.size(); ++k) {
+                    std::snprintf(item, sizeof item, " %08x", st.words[l.first_slot + k]);
+                    line += item;
+                }
+            }
+            std::fprintf(stderr, "[ps4] program %016llx sgprs:%s\n", static_cast<unsigned long long>(st.program), line.c_str());
+        }
         buffers.assign(bindings.size(), VkDescriptorBufferInfo{});
         images.assign(bindings.size(), VkDescriptorImageInfo{});
         writes.clear();
@@ -4553,7 +4602,7 @@ struct Renderer::Impl {
                     if (base != 0 && bytes != 0 && traced_program(st.program) && trace_program(st.program, i, base, "buffer")) {
                         std::string line;
                         char item[40];
-                        for (uint64_t k = 0; k < std::min<uint64_t>(bytes / 4, g_trace_program_every ? 2048 : 96); ++k) {
+                        for (uint64_t k = 0; k < std::min<uint64_t>(bytes / 4, g_trace_program_every ? 8192 : 96); ++k) {
                             uint32_t word;
                             float f;
                             std::memcpy(&word, reinterpret_cast<const uint8_t*>(base) + k * 4, 4);
@@ -4620,6 +4669,7 @@ struct Renderer::Impl {
                                 ++stats.ring_copies;
                             } else {
                                 stays = span.buffer != ring && shadow_of(base, bytes, false) == nullptr;  // in place
+                                if (verify_inplace && span.buffer != ring) inplace_reads.push_back({base, bytes, bytes_hash(base, bytes)});
                             }
                         } else if (b.written) {
                             mark_gpu_written(base, bytes);
@@ -5186,7 +5236,12 @@ struct Renderer::Impl {
             set_state.scissor = true;
         }
         if (raster.bias) {
-            const float values[3] = {raster.bias_constant, d.depth_bias_clamp ? raster.bias_clamp : 0.0f, raster.bias_slope};
+            static const float bias_scale = [] {  // (diagnosis: PS4RL_BIAS_SCALE multiplies every depth bias)
+                const char* v = std::getenv("PS4RL_BIAS_SCALE");
+                return v != nullptr ? static_cast<float>(std::atof(v)) : 1.0f;
+            }();
+            const float values[3] = {raster.bias_constant * bias_scale, d.depth_bias_clamp ? raster.bias_clamp : 0.0f,
+                                     raster.bias_slope * bias_scale};
             if (!set_state.bias || std::memcmp(set_state.bias_values, values, sizeof values) != 0) {
                 d.vkCmdSetDepthBias(cmd, values[0], values[1], values[2]);
                 std::memcpy(set_state.bias_values, values, sizeof values);
@@ -5377,10 +5432,11 @@ struct Renderer::Impl {
                 std::snprintf(name, sizeof name, "%s_%llx_f%d_%ux%u%s.png", t.depth ? "depth" : "target",
                               static_cast<unsigned long long>(address), static_cast<int>(t.format), t.width, t.height, range);
                 write_png(dir + "/" + name, rgba, t.width, t.height);
-                // PS4RL_DUMP_TARGETS_RAW=1: float and depth targets also as raw 32-bit floats
-                // (<name>.f32: width x height x channels), to read exact values.
+                // PS4RL_DUMP_TARGETS_RAW=1: every target also as its values in 32-bit floats
+                // (<name>.f32: width x height x channels; normalized formats as 0..1), to read
+                // exact values.
                 static const bool raw = std::getenv("PS4RL_DUMP_TARGETS_RAW") != nullptr;
-                if (raw && (floats || halves)) {
+                if (raw) {
                     if (FILE* f = std::fopen((dir + "/" + name + ".f32").c_str(), "wb"); f != nullptr) {
                         std::fwrite(v.data(), sizeof(float), v.size(), f);
                         std::fclose(f);
