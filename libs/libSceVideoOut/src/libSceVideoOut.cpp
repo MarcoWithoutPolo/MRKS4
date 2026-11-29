@@ -81,7 +81,8 @@ int32_t sceVideoOutOpen(int32_t user_id, int32_t bus_type, int32_t index, const 
         throw std::runtime_error("sceVideoOutOpen: bus " + std::to_string(bus_type) +
                                  " (social screen / live streaming) is not modelled yet");
     }
-    if (user_id != kUserMain || index != 0 || param != nullptr) return kErrorInvalidValue;
+    const bool main_user = user_id == kUserMain || user_id == kUserMainAlternate;
+    if (!main_user || index != 0 || param != nullptr) return kErrorInvalidValue;
     const std::lock_guard<std::mutex> guard(g_lock);
     if (g_main.open) return kErrorResourceBusy;
     if (!headless()) {

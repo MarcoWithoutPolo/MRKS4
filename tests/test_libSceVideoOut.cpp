@@ -43,6 +43,10 @@ TEST_CASE(sceVideoOutOpen_and_sceVideoOutClose_headless) {
     CHECK_EQ(vo::sceVideoOutGetDeviceCapabilityInfo_(h + 1, caps, 8), vo::kErrorInvalidHandle);
     CHECK_EQ(vo::sceVideoOutClose(h + 1), vo::kErrorInvalidHandle);
     CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);  // sceVideoOutClose
+    // Bloodborne opens the main output as user 0.
+    const int32_t h0 = vo::sceVideoOutOpen(vo::kUserMainAlternate, vo::kBusMain, 0, nullptr);
+    CHECK_EQ(h0, vo::kMainHandle);
+    CHECK_EQ(vo::sceVideoOutClose(h0), PS4_OK);
     CHECK_EQ(vo::sceVideoOutClose(h), vo::kErrorInvalidHandle);
 
     std::size_t count = 0;

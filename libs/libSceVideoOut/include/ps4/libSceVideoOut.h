@@ -17,6 +17,9 @@
 namespace ps4::libSceVideoOut {
 
 inline constexpr int32_t kUserMain = 0xFF;  // SCE_VIDEO_OUT_USER_MAIN (the system user)
+/// User id 0, which Bloodborne passes for the main output and whose failure it does not check:
+/// so the main output accepts it too (derived from the title's call, not from a reference).
+inline constexpr int32_t kUserMainAlternate = 0;
 inline constexpr int32_t kBusMain = 0;      // SCE_VIDEO_OUT_BUS_TYPE_MAIN
 inline constexpr int32_t kErrorInvalidValue = static_cast<int32_t>(0x80290001u);
 inline constexpr int32_t kErrorInvalidAddress = static_cast<int32_t>(0x80290002u);
@@ -60,7 +63,8 @@ inline constexpr WindowPlace window_place(int32_t left, int32_t top, int32_t rig
             static_cast<int32_t>(h)};
 }
 
-/// Opens the main output (user kUserMain, bus kBusMain, index 0, NULL param): returns the
+/// Opens the main output (user kUserMain or kUserMainAlternate, bus kBusMain, index 0, NULL
+/// param): returns the
 /// port handle, or kErrorResourceBusy if it is open, kErrorInvalidValue for other users /
 /// indexes / params. Other buses (social / live streaming) throw: not modelled. Opens the
 /// window and shows a black frame (unless headless).
