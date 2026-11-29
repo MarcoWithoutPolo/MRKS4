@@ -10,7 +10,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceHttpAbortRequest` `hvG6GfBMXg8`
 - [ ] `sceHttpAbortWaitRequest` `sWQiqKvYTVA`
 - [ ] `sceHttpAddCookie` `mNan6QSnpeY`
-- [ ] `sceHttpAddRequestHeader` `EY28T2bkN7k`
+- [ ] `sceHttpAddRequestHeader` `EY28T2bkN7k` — claimed: gow-libs-14c234
 - [ ] `sceHttpAuthCacheExport` `Y1DCjN-s2BA`
 - [ ] `sceHttpAuthCacheFlush` `zzB0StvRab4`
 - [ ] `sceHttpAuthCacheImport` `wF0KcxK20BE`
