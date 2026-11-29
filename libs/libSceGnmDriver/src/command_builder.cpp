@@ -2,6 +2,7 @@
 //
 // Each returns the number of dwords written; titles advance their write pointer by it.
 
+#include <cstdio>
 #include <stdexcept>
 #include <initializer_list>
 #include <string>
@@ -101,10 +102,20 @@ namespace ps4::libSceGnmDriver {
 int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier) {
     namespace pm4 = gnm::pm4;
     if (regs == nullptr) throw std::invalid_argument("sceGnmSetVsShader: null registers");
-    if (modifier != 0) throw std::runtime_error("sceGnmSetVsShader: shader modifiers are not modelled yet");
+    // The modifier: RSRC1 fields the fetch shader needs (VGPRS, SGPRS, VGPR_COMP_CNT), each
+    // raised to at least the modifier's (see the header). Other bits are not understood.
+    constexpr uint32_t kVgprs = 0x3Fu, kSgprs = 0xFu << 6, kCompCnt = 3u << 24;
+    if ((modifier & ~(kVgprs | kSgprs | kCompCnt)) != 0) {
+        char text[96];
+        std::snprintf(text, sizeof text, "sceGnmSetVsShader: shader modifier 0x%08x has bits not modelled yet", modifier);
+        throw std::runtime_error(text);
+    }
+    uint32_t rsrc1 = regs->spi_shader_pgm_rsrc1;
+    for (const uint32_t field : {kVgprs, kSgprs, kCompCnt}) {
+        if ((modifier & field) > (rsrc1 & field)) rsrc1 = (rsrc1 & ~field) | (modifier & field);
+    }
     PacketWriter w("sceGnmSetVsShader", cmd, num_dwords);
-    w.sh(pm4::kSpiShaderPgmLoVs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, regs->spi_shader_pgm_rsrc1,
-                                  regs->spi_shader_pgm_rsrc2});
+    w.sh(pm4::kSpiShaderPgmLoVs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, rsrc1, regs->spi_shader_pgm_rsrc2});
     w.context(pm4::kSpiVsOutConfig, {regs->spi_vs_out_config});
     w.context(pm4::kSpiShaderPosFormat, {regs->spi_shader_pos_format});
     w.context(pm4::kPaClVsOutCntl, {regs->pa_cl_vs_out_cntl});
@@ -218,6 +229,34 @@ int32_t sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dwords, uint32_t groups
     }
     PacketWriter w("sceGnmDispatchDirect", cmd, num_dwords);
     w.packet(pm4::kDispatchDirect, {groups_x, groups_y, groups_z, 1u}, (flags & kDrawFlagPredicate) != 0);
+    w.finish();
+    return PS4_OK;
+}
+
+int32_t sceGnmDispatchIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset, uint32_t flags) {
+    namespace pm4 = gnm::pm4;
+    if ((flags & ~kDrawFlagPredicate) != 0) {
+        throw std::runtime_error("sceGnmDispatchIndirect: dispatch flags " + std::to_string(flags) + " are not modelled yet");
+    }
+    if ((data_offset & 3u) != 0) throw std::invalid_argument("sceGnmDispatchIndirect: argument offset " + std::to_string(data_offset) + " is not dword-aligned");
+    PacketWriter w("sceGnmDispatchIndirect", cmd, num_dwords);
+    // DISPATCH_INDIRECT: the group counts are at the SET_BASE address (indirect arguments) +
+    // the offset, then the dispatch initiator.
+    w.packet(pm4::kDispatchIndirect, {data_offset, 1u}, (flags & kDrawFlagPredicate) != 0);
+    w.finish();
+    return PS4_OK;
+}
+
+int32_t sceGnmSetVgtControl(uint32_t* cmd, uint32_t num_dwords, uint32_t prim_group_size_minus_one,
+                            uint32_t partial_vs_wave_mode, uint32_t wd_switch_only_on_eop_mode) {
+    namespace pm4 = gnm::pm4;
+    if (prim_group_size_minus_one > 0xFFFFu || partial_vs_wave_mode > 1 || wd_switch_only_on_eop_mode > 1) {
+        throw std::invalid_argument("sceGnmSetVgtControl: primitive group size - 1 " + std::to_string(prim_group_size_minus_one) +
+                                    ", partial VS wave mode " + std::to_string(partial_vs_wave_mode) + ", WD switch mode " +
+                                    std::to_string(wd_switch_only_on_eop_mode) + " out of range");
+    }
+    PacketWriter w("sceGnmSetVgtControl", cmd, num_dwords);
+    w.context(pm4::kIaMultiVgtParam, {prim_group_size_minus_one | partial_vs_wave_mode << 16 | wd_switch_only_on_eop_mode << 20});
     w.finish();
     return PS4_OK;
 }
@@ -423,6 +462,18 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dw
                                                       groups_z, flags);
 }
 PS4_REGISTER_NID("0BzLGljcwBo", "sceGnmDispatchDirect", sceGnmDispatchDirect);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmDispatchIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset, uint32_t flags) {
+    return ps4::guest_call<&gd::sceGnmDispatchIndirect>("sceGnmDispatchIndirect", cmd, num_dwords, data_offset, flags);
+}
+PS4_REGISTER_NID("Z43vKp5k7r0", "sceGnmDispatchIndirect", sceGnmDispatchIndirect);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetVgtControl(uint32_t* cmd, uint32_t num_dwords, uint32_t prim_group_size_minus_one,
+                                                 uint32_t partial_vs_wave_mode, uint32_t wd_switch_only_on_eop_mode) {
+    return ps4::guest_call<&gd::sceGnmSetVgtControl>("sceGnmSetVgtControl", cmd, num_dwords, prim_group_size_minus_one,
+                                                    partial_vs_wave_mode, wd_switch_only_on_eop_mode);
+}
+PS4_REGISTER_NID("cFCp0NX8wf0", "sceGnmSetVgtControl", sceGnmSetVgtControl);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset,
                                                 uint32_t shader_stage, uint8_t vertex_offset_sgpr,

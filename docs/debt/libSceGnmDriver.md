@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 30/97 -->
+<!-- progress: 32/97 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -19,7 +19,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmDingDongForWorkload` `byXlqupd8cE`
 - [ ] `sceGnmDisableMipStatsReport` `HHo1BAljZO8`
 - [x] `sceGnmDispatchDirect` `0BzLGljcwBo`
-- [ ] `sceGnmDispatchIndirect` `Z43vKp5k7r0`
+- [x] `sceGnmDispatchIndirect` `Z43vKp5k7r0`
 - [ ] `sceGnmDispatchIndirectOnMec` `wED4ZXCFJT0`
 - [x] `sceGnmDispatchInitDefaultHardwareState` `nF6bFRUBRAU`
 - [x] `sceGnmDrawIndex` `HlTPoZ-oY7Y`
@@ -85,7 +85,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmSetSpiEnableSqCounters` `0O3xxFaiObw`
 - [ ] `sceGnmSetSpiEnableSqCountersForUnitInstance` `lN7Gk-p9u78`
 - [ ] `sceGnmSetupMipStatsReport` `+xuDhxlWRPg`
-- [ ] `sceGnmSetVgtControl` `cFCp0NX8wf0`
+- [x] `sceGnmSetVgtControl` `cFCp0NX8wf0`
 - [x] `sceGnmSetVsShader` `gAhCn6UiU4Y`
 - [ ] `sceGnmSetWaveLimitMultipliers` `XiyzNZ9J4nQ`
 - [x] `sceGnmSubmitAndFlipCommandBuffers` `xbxNatawohc`

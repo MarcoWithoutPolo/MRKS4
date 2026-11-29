@@ -1423,10 +1423,16 @@ void Translator::buffer_load(const Instruction& in, const std::string& name) {
         const auto words = descriptor(in, in.srsrc, 4, "buffer descriptor");
         const uint32_t w3 = specialize(in, words[3], 0x7FFFFu);
         const uint32_t dfmt = (w3 >> 15) & 0xFu, nfmt = (w3 >> 12) & 7u;
+        const unsigned loaded = static_cast<unsigned>(name.size() - std::string("BUFFER_LOAD_FORMAT_").size());
+        if (dfmt == 0) {
+            // Data format INVALID marks an unbound resource (Sea Islands ISA, MUBUF): the
+            // load returns 0 in every channel, whatever the channel selects say.
+            for (unsigned i = 0; i < loaded; ++i) write_vgpr(in.vdata + i, u(0));
+            return;
+        }
         uint32_t raw[4];
         for (unsigned i = 0; i < 4; ++i) raw[i] = typed_component(in, buffer, address, i, dfmt, nfmt);
-        const unsigned count = static_cast<unsigned>(name.size() - std::string("BUFFER_LOAD_FORMAT_").size());
-        for (unsigned i = 0; i < count; ++i) write_vgpr(in.vdata + i, swizzle(raw, w3 & 0xFFFu, i, nfmt != 4 && nfmt != 5));
+        for (unsigned i = 0; i < loaded; ++i) write_vgpr(in.vdata + i, swizzle(raw, w3 & 0xFFFu, i, nfmt != 4 && nfmt != 5));
         return;
     }
     unsigned count = 0;
@@ -1896,6 +1902,28 @@ void Translator::buffer_store(const Instruction& in, const std::string& name, ui
                 const uint32_t word = m_.op(spv::OpBitwiseOr, u32_, {half(2 * k), m_.op(spv::OpShiftLeftLogical, u32_, {half(2 * k + 1), u(16)})});
                 m_.op_void(spv::OpStore, {buffer_pointer(buffer, m_.op(spv::OpIAdd, u32_, {address, u(4 * k)})), word});
             }
+        });
+        return;
+    }
+    if (dfmt == 10) {
+        // 8_8_8_8: the four components converted (unorm / snorm scaled and rounded, uint /
+        // sint their low 8 bits) and packed X lowest into one dword; components the
+        // instruction does not supply are written as 0 (Sea Islands ISA, MUBUF).
+        if (nfmt > 5 || nfmt == 2 || nfmt == 3) not_translated(in, "typed store of format 10/" + std::to_string(nfmt));
+        auto byte = [&](unsigned i) {
+            if (i >= count) return u(0);
+            if (nfmt == 4 || nfmt == 5) return m_.op(spv::OpBitwiseAnd, u32_, {vdata(i), u(0xFFu)});
+            const float lo = nfmt == 0 ? 0.0f : -1.0f, scale = nfmt == 0 ? 255.0f : 127.0f;
+            const uint32_t x = ext(GLSLstd450FClamp, f32_, {to_f(vdata(i)), f(lo), f(1.0f)});
+            const uint32_t scaled = ext(GLSLstd450RoundEven, f32_, {m_.op(spv::OpFMul, f32_, {x, f(scale)})});
+            return m_.op(spv::OpBitwiseAnd, u32_, {to_u(m_.op(spv::OpConvertFToS, i32_, {scaled})), u(0xFFu)});
+        };
+        if_active([&] {
+            uint32_t word = byte(0);
+            for (unsigned i = 1; i < 4; ++i) {
+                word = m_.op(spv::OpBitwiseOr, u32_, {word, m_.op(spv::OpShiftLeftLogical, u32_, {byte(i), u(8 * i)})});
+            }
+            m_.op_void(spv::OpStore, {buffer_pointer(buffer, address), word});
         });
         return;
     }

@@ -258,7 +258,14 @@ TEST_CASE(sceGnmSetVsShader_writes_register_packets) {
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
     gd::wait_gpu_idle();
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
-    CHECK_THROWS_WITH(gd::sceGnmSetVsShader(cmd, 29, &vs, 1), "modifiers");
+    // A modifier raises RSRC1's VGPRS / SGPRS / VGPR_COMP_CNT to at least its own; others throw.
+    CHECK_EQ(gd::sceGnmSetVsShader(cmd, 29, &vs, 1), PS4_OK);
+    CHECK_EQ(cmd[4], 0xAAu);  // VGPRS 0x2A already above 1
+    CHECK_EQ(gd::sceGnmSetVsShader(cmd, 29, &vs, (3u << 24) | (0xFu << 6) | 0x3Fu), PS4_OK);
+    CHECK_EQ(cmd[4], (3u << 24) | (0xFu << 6) | 0x3Fu);
+    CHECK_EQ(gd::sceGnmUpdateVsShader(cmd, 29, &vs, 1u << 24), PS4_OK);
+    CHECK_EQ(cmd[4], 0xAAu | (1u << 24));
+    CHECK_THROWS_WITH(gd::sceGnmSetVsShader(cmd, 29, &vs, 1u << 21), "0x00200000");
     CHECK_THROWS_WITH(gd::sceGnmSetVsShader(cmd, 14, &vs, 0), "too few");
     CHECK_THROWS_WITH(gd::sceGnmSetVsShader(cmd, 16, &vs, 0), "cannot pad");
 }
@@ -541,6 +548,41 @@ TEST_CASE(sceGnmDispatchDirect_writes_a_dispatch_the_queue_counts) {
     gd::wait_gpu_idle();
     CHECK_EQ(ring.read_ptr, ring.wp);
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
+TEST_CASE(sceGnmDispatchIndirect_reads_group_counts_at_the_argument_base) {
+    gd::set_gpu_errors_fatal(false);
+    uint32_t cmd[7];
+    CHECK_EQ(gd::sceGnmDispatchIndirect(cmd, 7, 0x10, 0), PS4_OK);  // sceGnmDispatchIndirect
+    CHECK_EQ(cmd[0], type3(0x16, 2));
+    CHECK_EQ(cmd[1], 0x10u);
+    CHECK_EQ(cmd[2], 1u);  // compute shader enable
+    CHECK_EQ(cmd[3], type3(kNop, 3));
+    CHECK_THROWS_WITH(gd::sceGnmDispatchIndirect(cmd, 7, 0x10, 8), "dispatch flags 8");
+    CHECK_THROWS_WITH(gd::sceGnmDispatchIndirect(cmd, 7, 0x12, 0), "dword-aligned");
+    // On a queue: SET_BASE (indirect arguments) then the dispatch, whose counts it reads there.
+    alignas(16) static uint32_t args[8] = {0, 0, 0, 0, 2, 1, 1, 0};
+    const auto a = reinterpret_cast<uint64_t>(args);
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(2, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : bind_test_shaders()) ring.put({d});
+    ring.put({type3(0x11, 3), 1u, static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32)});
+    for (uint32_t d : cmd) ring.put({d});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
+TEST_CASE(sceGnmSetVgtControl_writes_ia_multi_vgt_param) {
+    uint32_t cmd[3];
+    CHECK_EQ(gd::sceGnmSetVgtControl(cmd, 3, 0x3F, 1, 1), PS4_OK);  // sceGnmSetVgtControl
+    CHECK_EQ(cmd[0], type3(0x69, 2));  // SET_CONTEXT_REG
+    CHECK_EQ(cmd[1], 0x2AAu);          // IA_MULTI_VGT_PARAM
+    CHECK_EQ(cmd[2], 0x3Fu | (1u << 16) | (1u << 20));
+    CHECK_THROWS_WITH(gd::sceGnmSetVgtControl(cmd, 3, 0x10000, 0, 0), "out of range");
+    CHECK_THROWS_WITH(gd::sceGnmSetVgtControl(cmd, 3, 0, 2, 0), "out of range");
+    CHECK_THROWS_WITH(gd::sceGnmSetVgtControl(cmd, 2, 0, 0, 0), "too few");
 }
 
 TEST_CASE(sceGnmDrawIndirect_writes_an_indirect_draw) {

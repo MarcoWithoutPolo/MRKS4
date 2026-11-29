@@ -71,8 +71,12 @@ struct VsStageRegisters {
 };
 static_assert(sizeof(VsStageRegisters) == 28);
 /// Writes the VS registers as SET_SH_REG / SET_CONTEXT_REG packets into exactly `num_dwords`
-/// dwords (15 used, the rest a NOP; titles reserve 29) and returns 0. Shader modifiers
-/// (non-zero) throw: not modelled yet. Too little space throws.
+/// dwords (15 used, the rest a NOP; titles reserve 29) and returns 0. A shader modifier (the
+/// value fetch-shader generation hands back, Bloodborne) is taken as SPI_SHADER_PGM_RSRC1 fields
+/// the fetch shader needs: VGPRS [5:0], SGPRS [9:6], VGPR_COMP_CNT [25:24], each raised to at
+/// least the modifier's. That reading is not documented; any other bit throws with the value.
+/// (The translator works out a program's registers itself, so drawing does not depend on it.)
+/// Too little space throws.
 PS4_API int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier);
 
 /// The pixel-shader stage registers, in the order of the SDK's PS stage structure (to be
@@ -146,6 +150,13 @@ PS4_API int32_t sceGnmDrawIndexIndirect(uint32_t* cmd, uint32_t num_dwords, uint
 /// values from bit 3 up whose meaning is not known yet, which throw.
 PS4_API int32_t sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dwords, uint32_t groups_x, uint32_t groups_y,
                                      uint32_t groups_z, uint32_t flags);
+/// Writes a DISPATCH_INDIRECT packet whose group counts the GPU reads at the indirect-argument
+/// base (SET_BASE) + data_offset; flags as sceGnmDispatchDirect. Returns 0.
+PS4_API int32_t sceGnmDispatchIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset, uint32_t flags);
+/// Writes IA_MULTI_VGT_PARAM (primitive group size - 1, partial VS waves, WD switch only on end
+/// of packet): how the hardware splits work, which no result depends on. Returns 0.
+PS4_API int32_t sceGnmSetVgtControl(uint32_t* cmd, uint32_t num_dwords, uint32_t prim_group_size_minus_one,
+                                    uint32_t partial_vs_wave_mode, uint32_t wd_switch_only_on_eop_mode);
 
 /// Shader changes between draws (titles reserve the same 29 / 40 dwords). The console may
 /// skip unchanged state on this path; writing every stage register, as the Set* functions do,
