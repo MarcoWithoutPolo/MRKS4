@@ -197,11 +197,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelAddTimerEvent` `57ZK+ODEXWY`
 - [x] `sceKernelAddUserEvent` `4R6-OvI2cEA`
 - [ ] `sceKernelAddWriteEvent` `R-tyYMpYaxY`
-- [ ] `sceKernelAioCancelRequest` `fR521KIGgb8`
-- [ ] `sceKernelAioDeleteRequest` `5TgME6AYty4`
-- [ ] `sceKernelAioPollRequest` `2pOuoWoCxdk`
-- [ ] `sceKernelAioSubmitReadCommands` `HgX7+AORI58`
-- [ ] `sceKernelAioWaitRequest` `KOF-oJbQVvc`
+- [ ] `sceKernelAioCancelRequest` `fR521KIGgb8` — claimed: gow-libs-14c234
+- [ ] `sceKernelAioDeleteRequest` `5TgME6AYty4` — claimed: gow-libs-14c234
+- [ ] `sceKernelAioPollRequest` `2pOuoWoCxdk` — claimed: gow-libs-14c234
+- [ ] `sceKernelAioSubmitReadCommands` `HgX7+AORI58` — claimed: gow-libs-14c234
+- [ ] `sceKernelAioWaitRequest` `KOF-oJbQVvc` — claimed: gow-libs-14c234
 - [x] `sceKernelAllocateDirectMemory` `rTXw65xmLIA`
 - [ ] `sceKernelAvailableFlexibleMemorySize` `aNz11fnnzi4`
 - [ ] `sceKernelBatchMap` `2SKEx6bSq-4`
