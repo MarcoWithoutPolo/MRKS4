@@ -255,7 +255,26 @@ struct Mapping {
     uint64_t host_base = 0;
     uint64_t host_len = 0;
     std::map<uint64_t, std::pair<uint64_t, int32_t>> prot;  // start -> (end, prot)
+    // Memory types set by sceKernelMtypeprotect (start -> (end, type)); elsewhere the type is
+    // the direct allocation's (flexible memory: 0).
+    std::map<uint64_t, std::pair<uint64_t, int32_t>> mtype;
 };
+
+/// Sets [p, stop) of a range map (start -> (end, value)) to `value`, splitting what it cuts.
+void assign_range(std::map<uint64_t, std::pair<uint64_t, int32_t>>& ranges, uint64_t p, uint64_t stop,
+                  int32_t value) {
+    for (uint64_t cut : {p, stop}) {
+        auto r = ranges.upper_bound(cut);
+        if (r == ranges.begin()) continue;
+        --r;
+        if (r->first < cut && cut < r->second.first) {
+            ranges[cut] = {r->second.first, r->second.second};
+            r->second.first = cut;
+        }
+    }
+    for (auto r = ranges.lower_bound(p); r != ranges.end() && r->first < stop;) r = ranges.erase(r);
+    ranges[p] = {stop, value};
+}
 
 struct State {
     std::mutex lock;
@@ -779,17 +798,35 @@ int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKernelVirtu
     const uint64_t at = std::max(addr, it->first);  // the queried byte, or the next mapping's first
     auto range = m.prot.upper_bound(at);
     --range;  // protection ranges tile the mapping, so one starts at or below `at`
+    uint64_t start = range->first, stop = range->second.first;
+    // A memory type set by sceKernelMtypeprotect splits the range too.
+    bool typed = false;
+    int32_t type = 0;
+    auto t = m.mtype.upper_bound(at);
+    if (t != m.mtype.end()) stop = std::min(stop, t->first);
+    if (t != m.mtype.begin()) {
+        const auto& prev = *std::prev(t);
+        if (at < prev.second.first) {
+            typed = true;
+            type = prev.second.second;
+            start = std::max(start, prev.first);
+            stop = std::min(stop, prev.second.first);
+        } else {
+            start = std::max(start, prev.second.first);
+        }
+    }
     SceKernelVirtualQueryInfo out{};
-    out.start = reinterpret_cast<void*>(range->first);
-    out.end = reinterpret_cast<void*>(range->second.first);
+    out.start = reinterpret_cast<void*>(start);
+    out.end = reinterpret_cast<void*>(stop);
     out.protection = range->second.second;
     out.is_committed = m.kind != Kind::Reserved;
+    if (typed) out.memory_type = type;
     if (m.kind == Kind::Direct) {
-        const uint64_t phys = m.phys + (range->first - it->first);
+        const uint64_t phys = m.phys + (start - it->first);
         out.offset = static_cast<int64_t>(phys);
         out.is_direct = 1;
         auto alloc = s.allocations.upper_bound(phys);
-        if (alloc != s.allocations.begin()) out.memory_type = std::prev(alloc)->second.memory_type;
+        if (!typed && alloc != s.allocations.begin()) out.memory_type = std::prev(alloc)->second.memory_type;
     } else if (m.kind == Kind::Flexible) {
         out.is_flexible = 1;
     }
@@ -876,18 +913,26 @@ int32_t sceKernelMprotect(const void* address, size_t length, int32_t protection
         Mapping& m = it->second;
         const uint64_t stop = std::min(end, it->first + m.length);
         host_set_protect(p, stop - p, protection, m.kind == Kind::Flexible);
-        // Split the protection ranges at p and stop, then overwrite [p, stop).
-        for (uint64_t cut : {p, stop}) {
-            auto r = m.prot.upper_bound(cut);
-            if (r == m.prot.begin()) continue;
-            --r;
-            if (r->first < cut && cut < r->second.first) {
-                m.prot[cut] = {r->second.first, r->second.second};
-                r->second.first = cut;
-            }
-        }
-        for (auto r = m.prot.lower_bound(p); r != m.prot.end() && r->first < stop;) r = m.prot.erase(r);
-        m.prot[p] = {stop, protection};
+        assign_range(m.prot, p, stop, protection);
+        p = stop;
+    }
+    return PS4_OK;
+}
+
+int32_t sceKernelMtypeprotect(const void* address, size_t length, int32_t memory_type, int32_t protection) {
+    if (memory_type < kMemoryTypeFirst || memory_type > kMemoryTypeLast) return sce(kEINVAL);
+    const int32_t r = sceKernelMprotect(address, length, protection);
+    if (r != PS4_OK) return r;
+    const uint64_t begin = reinterpret_cast<uint64_t>(address);
+    const uint64_t end = begin + align_up(length, kPage);
+    State& s = state();
+    const std::lock_guard<std::mutex> guard(s.lock);
+    for (uint64_t p = begin; p < end;) {
+        auto it = mapping_at(s, p);
+        if (it == s.mappings.end()) break;  // unmapped since: nothing left to type
+        Mapping& m = it->second;
+        const uint64_t stop = std::min(end, it->first + m.length);
+        assign_range(m.mtype, p, stop, memory_type);
         p = stop;
     }
     return PS4_OK;
@@ -1026,6 +1071,13 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelMprotect(const void* address, size_t lengt
     return ps4::guest_call<&k::sceKernelMprotect>("sceKernelMprotect", address, length, protection);
 }
 PS4_REGISTER_NID("vSMAm3cxYTY", "sceKernelMprotect", sceKernelMprotect);
+
+PS4_API int32_t PS4_SYSV_ABI sceKernelMtypeprotect(const void* address, size_t length, int32_t memory_type,
+                                                   int32_t protection) {
+    return ps4::guest_call<&k::sceKernelMtypeprotect>("sceKernelMtypeprotect", address, length, memory_type,
+                                                      protection);
+}
+PS4_REGISTER_NID("9bfdLIyuwCY", "sceKernelMtypeprotect", sceKernelMtypeprotect);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelQueryMemoryProtection(void* address, void** start, void** end,
                                                             int32_t* protection) {

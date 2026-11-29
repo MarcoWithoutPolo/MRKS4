@@ -619,6 +619,43 @@ TEST_CASE(sceKernelVirtualQuery_describes_direct_and_flexible_mappings) {
     CHECK(e != nullptr && e->implemented);
 }
 
+TEST_CASE(sceKernelMtypeprotect_sets_protection_and_memory_type) {
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x40000, 0x10000, 10, &phys), PS4_OK);
+    void* dm = nullptr;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&dm, 0x40000, kernel::kProtCpuRead, 0, phys, 0), PS4_OK);
+    char* base = static_cast<char*>(dm);
+    // God of War's allocator: type 3 (WC_GARLIC) with CPU + GPU read/write, from a 16 KiB page.
+    const int32_t rw_all = kernel::kProtCpuRead | kernel::kProtCpuWrite | kernel::kProtGpuRead | kernel::kProtGpuWrite;
+    CHECK_EQ(kernel::sceKernelMtypeprotect(base + 0x10000, 0x10000, 3, rw_all), PS4_OK);  // sceKernelMtypeprotect
+    base[0x10000] = 1;  // writable now
+    base[0x1FFFF] = 2;
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x14000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x10000 && info.end == base + 0x20000);
+    CHECK_EQ(info.memory_type, 3);
+    CHECK_EQ(info.protection, rw_all);
+    CHECK_EQ(info.offset, phys + 0x10000);
+    // Around it: the allocation's own type and the old protection.
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base && info.end == base + 0x10000);
+    CHECK_EQ(info.memory_type, 10);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x30000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x20000 && info.end == base + 0x40000);
+    CHECK_EQ(info.memory_type, 10);
+    // A second type inside the first splits it; the same protection still splits by type.
+    CHECK_EQ(kernel::sceKernelMtypeprotect(base + 0x18000, 0x4000, 0, rw_all), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x18000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x18000 && info.end == base + 0x1C000 && info.memory_type == 0);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x1C000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base + 0x1C000 && info.end == base + 0x20000 && info.memory_type == 3);
+    CHECK_EQ(kernel::sceKernelMtypeprotect(base, 0x4000, 11, rw_all), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelMtypeprotect(base + 1, 0x4000, 3, rw_all), sce_err(kernel::kEINVAL));
+    CHECK_EQ(kernel::sceKernelMtypeprotect(base + 0x40000, 0x4000, 3, rw_all), sce_err(kernel::kENOMEM));
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x40000), PS4_OK);
+}
+
 namespace {
 int g_static_buffer[64];  // a static buffer of the executable, like God of War's
 int static_function() { return 1; }

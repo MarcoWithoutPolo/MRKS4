@@ -489,6 +489,13 @@ PS4_API int32_t sceKernelVirtualQuery(const void* address, int32_t flags, SceKer
 /// must lie inside the range (part of one fails loudly). Nothing mapped there: success.
 PS4_API int32_t sceKernelMunmap(void* address, size_t length);
 PS4_API int32_t sceKernelMprotect(const void* address, size_t length, int32_t protection);
+/// SCE_KERNEL_WB_ONION (0) .. SCE_KERNEL_WB_GARLIC (10): the memory types (CPU/GPU caching).
+inline constexpr int32_t kMemoryTypeFirst = 0, kMemoryTypeLast = 10;
+/// sceKernelMprotect, then sets the memory type of the range (direct or flexible memory), which
+/// sceKernelVirtualQuery reports from then on (splitting its ranges where types change). The
+/// type only describes GPU caching, which the host does not have: nothing else changes.
+/// God of War's allocator sets types 0 and 3 with CPU+GPU read/write. EINVAL for other types.
+PS4_API int32_t sceKernelMtypeprotect(const void* address, size_t length, int32_t memory_type, int32_t protection);
 /// Protection range containing `address`: *start = first byte, *end = last byte.
 PS4_API int32_t sceKernelQueryMemoryProtection(void* address, void** start, void** end, int32_t* protection);
 
