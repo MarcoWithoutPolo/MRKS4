@@ -8,7 +8,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 <!-- progress: 12/15 -->
 
 - [x] `scePlayGoClose` `Uco1I0dlDi8`
-- [ ] `scePlayGoGetChunkId` `73fF1MFU8hA`
+- [ ] `scePlayGoGetChunkId` `73fF1MFU8hA` — claimed: gow-libs-14c234
 - [x] `scePlayGoGetEta` `v6EZ-YWRdMs`
 - [x] `scePlayGoGetInstallSpeed` `rvBSfTimejE`
 - [x] `scePlayGoGetLanguageMask` `3OMbYZBaa50`
