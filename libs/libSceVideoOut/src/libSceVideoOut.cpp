@@ -42,12 +42,9 @@ struct Port {
     std::vector<KernelEqueue*> flip_event_queues;  // sceVideoOutAddFlipEvent
 };
 
-// The key the flip event is posted under in a queue. Never shown to a title (see
-// sceVideoOutAddFlipEvent): the console's flip event id is not documented in our references.
+// The flip event's ident: SCE_VIDEO_OUT_EVENT_FLIP = 0 (number from the open-source GPCS4
+// project's sce_videoout_types.h; owner rule: numbers only, cited).
 constexpr uint64_t kFlipEventKey = 0;
-constexpr const char* kFlipEventUnreportable =
-    "a libSceVideoOut flip event fired; its event id and data layout are not documented in our "
-    "references, so waiting for it is not modelled yet";
 
 using VblankClock = std::chrono::steady_clock;
 const VblankClock::time_point g_vblank_epoch = VblankClock::now();
@@ -221,7 +218,7 @@ int32_t sceVideoOutAddFlipEvent(void* equeue, int32_t handle, void* udata) {
     const std::lock_guard<std::mutex> guard(g_lock);
     if (handle != kMainHandle || !g_main.open) return kErrorInvalidHandle;
     auto* eq = static_cast<KernelEqueue*>(equeue);
-    if (libkernel::equeue_add_event(eq, libkernel::kEvfiltDisplay, kFlipEventKey, udata, kFlipEventUnreportable) !=
+    if (libkernel::equeue_add_event(eq, libkernel::kEvfiltDisplay, kFlipEventKey, udata, nullptr) !=
         PS4_OK) {
         return kErrorInvalidEventQueue;
     }
