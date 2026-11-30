@@ -197,4 +197,10 @@ PS4_API bool evaluate_loads(const Translation& t, const DrawValues& draw, std::v
 /// Whether a translation's specializations hold for a draw (`words` from evaluate_loads).
 PS4_API bool matches(const Translation& t, const DrawValues& draw, const std::vector<uint32_t>& words);
 
+/// A geometry shader drawing rectangle lists (primitive type 17) as triangles: each triangle's
+/// three corners in, the rectangle's two triangles out (the fourth corner a + b - c from the
+/// right-angle corner c), for the position and the vertex shader's parameters in
+/// `param_exports` (bit n = parameter n, at location n).
+PS4_API std::vector<uint32_t> rect_list_geometry_shader(uint32_t param_exports);
+
 }  // namespace ps4::gcn

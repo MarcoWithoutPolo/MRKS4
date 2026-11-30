@@ -26,6 +26,7 @@
 #include <functional>
 #include <thread>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -392,6 +393,7 @@ VkPrimitiveTopology topology(uint32_t prim) {
         case kPrimTriList: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         case kPrimTriFan: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
         case kPrimTriStrip: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+        case kPrimRectList: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;  // through the rectangle geometry shader
         default: throw std::runtime_error("primitive type " + std::to_string(prim) + " is not rendered yet");
     }
 }
@@ -1055,10 +1057,93 @@ struct Renderer::Impl {
     // An image a shader writes (IMAGE_STORE): GPU-resident like render targets, keyed by the T#
     // base address in the same map, so later draws sample what was written. 2D only so far;
     // otherwise (or when the format cannot be stored to) a 1x1 stand-in takes the writes.
+    // 1D images a shader writes (IMAGE_STORE through a T# of type 8 or 12: Bloodborne's colour
+    // curve, 1025 floats a compute pass fills and the final pass samples). GPU-resident, by T#
+    // base address; draws sampling that address as a 1D texture get the same image.
+    struct Image1D {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize bytes = 0;
+        VkImageView view = VK_NULL_HANDLE, array_view = VK_NULL_HANDLE;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        uint32_t width = 0, layers = 1;
+        // Views of a slice range other than "all slices" / "slice 0": a T# whose BASE_ARRAY /
+        // LAST_ARRAY (word 5) pick a few slices, as Bloodborne writes its curve one colour
+        // slice per dispatch (slice coordinate 0, BASE_ARRAY 0/1/2). Key: base | last << 16.
+        std::map<uint32_t, VkImageView> ranges;
+    };
+    std::map<uint64_t, Image1D> images_1d;
+    void retire_1d(Image1D& i) {
+        retire(i.image, i.view, i.memory, i.bytes, i.array_view);
+        for (const auto& [key, view] : i.ranges) retired.push_back({epoch, VK_NULL_HANDLE, view, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE});
+        i.ranges.clear();
+    }
+    // The view of `i` a T# (words w) of type vt reads or writes: its BASE_ARRAY..LAST_ARRAY
+    // slices (a 1D view of BASE_ARRAY for type 8).
+    VkImageView view_1d(Image1D& i, gcn::ImageView vt, const uint32_t w[8]) {
+        if (vt != gcn::ImageView::D1 && vt != gcn::ImageView::D1Array) return VK_NULL_HANDLE;
+        const uint32_t first = std::min(w[5] & 0x1FFFu, i.layers - 1);
+        const uint32_t last = vt == gcn::ImageView::D1 ? first : std::clamp((w[5] >> 13) & 0x1FFFu, first, i.layers - 1);
+        if (first == 0 && vt == gcn::ImageView::D1) return i.view;
+        if (first == 0 && last == i.layers - 1) return i.array_view;
+        auto& view = i.ranges[first | last << 16 | (vt == gcn::ImageView::D1 ? 0x80000000u : 0u)];
+        if (view == VK_NULL_HANDLE) {
+            VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = i.image;
+            vci.viewType = vt == gcn::ImageView::D1 ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_1D_ARRAY;
+            vci.format = i.format;
+            vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, first, last - first + 1};
+            vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &view), "vkCreateImageView");
+        }
+        return view;
+    }
+    VkImageView storage_view_1d(uint64_t base, const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp) {
+        const uint32_t width = (w[2] & 0x3FFFu) + 1;
+        // T# word 4 DEPTH: the last slice of the array; word 5 LAST_ARRAY: the last slice this
+        // T# sees (a view of some slices may say less in DEPTH).
+        const uint32_t layers = vt == gcn::ImageView::D1Array ? std::max(w[4] & 0x1FFFu, (w[5] >> 13) & 0x1FFFu) + 1 : 1;
+        const TexFormat tf = texture_format((w[1] >> 20) & 0x3Fu, (w[1] >> 26) & 0xFu);
+        if (tf.block != 1) throw std::runtime_error("stores to compressed images");
+        VkFormatProperties fp;
+        d.vkGetPhysicalDeviceFormatProperties(d.gpu, tf.format, &fp);
+        if ((fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) == 0) {
+            throw std::runtime_error("format " + std::to_string(tf.format) + " cannot be a storage image");
+        }
+        if (component_of(tf.format) != comp) throw std::runtime_error("storage image component type differs from its format");
+        auto it = images_1d.find(base);
+        if (it != images_1d.end() && (it->second.format != tf.format || it->second.width != width || it->second.layers < layers)) {
+            retire_1d(it->second);
+            images_1d.erase(it);
+            it = images_1d.end();
+        }
+        if (it == images_1d.end()) {
+            Image1D i;
+            i.format = tf.format;
+            i.width = width;
+            i.layers = layers;
+            i.image = make_image_ex(tf.format, width, 1, 1, layers, gcn::ImageView::D1Array,
+                                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                    VK_IMAGE_ASPECT_COLOR_BIT, &i.array_view, &i.memory, &i.bytes);
+            VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = i.image;
+            vci.viewType = VK_IMAGE_VIEW_TYPE_1D;  // (slice 0)
+            vci.format = tf.format;
+            vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &i.view), "vkCreateImageView");
+            end_pass();
+            to_general(i.image, nullptr);
+            barrier();
+            it = images_1d.emplace(base, i).first;
+        }
+        return view_1d(it->second, vt, w);
+    }
+
     VkImageView storage_view(const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp) {
         const uint64_t base = gcn::image_base(w[0], w[1]);
         const uint32_t width = (w[2] & 0x3FFFu) + 1, height = ((w[2] >> 14) & 0x3FFFu) + 1;
         try {
+            if (vt == gcn::ImageView::D1 || vt == gcn::ImageView::D1Array) return storage_view_1d(base, w, vt, comp);
             if (vt != gcn::ImageView::D2) throw std::runtime_error("stores to non-2D images are not rendered yet");
             const TexFormat tf = texture_format((w[1] >> 20) & 0x3Fu, (w[1] >> 26) & 0xFu);
             if (tf.block != 1) throw std::runtime_error("stores to compressed images");
@@ -1107,8 +1192,10 @@ struct Renderer::Impl {
             targets[base] = t;
             return targets[base].view;
         } catch (const std::exception& e) {
-            if (reasons.size() < 64 && reasons.insert(e.what()).second) {
-                std::fprintf(stderr, "[ps4] GPU: image store goes to a stand-in: %s\n", e.what());
+            char where[64];
+            std::snprintf(where, sizeof where, " (0x%llx, %ux%u)", static_cast<unsigned long long>(base), width, height);
+            if (reasons.size() < 64 && reasons.insert(std::string(e.what()) + where).second) {
+                std::fprintf(stderr, "[ps4] GPU: image store goes to a stand-in: %s%s\n", e.what(), where);
             }
             return storage_placeholder(vt, comp);
         }
@@ -1431,6 +1518,7 @@ struct Renderer::Impl {
     void end_pass() {
         if (open_fb != VK_NULL_HANDLE) {
             d.vkCmdEndRenderPass(cmd);
+            if (d.vkCmdSetCheckpointNV != nullptr) checkpoint("pass ends");
             open_fb = VK_NULL_HANDLE;
             end_run();  // (draws are not tracked: see dispatch_needs_barrier)
         }
@@ -1460,6 +1548,7 @@ struct Renderer::Impl {
             mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
             d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
         }
+        if (d.vkCmdSetCheckpointNV != nullptr) checkpoint("submission %llu ends", static_cast<unsigned long long>(epoch));
         vk::check(d.vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
         VkCommandBuffer cmds[2];
         uint32_t n = 0;
@@ -1469,8 +1558,16 @@ struct Renderer::Impl {
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vk::check(d.vkBeginCommandBuffer(sl.prologue, &bi), "vkBeginCommandBuffer");
             for (const auto& [pair, regions] : cache_regions) {
+                if (d.vkCmdSetCheckpointNV != nullptr) {
+                    VkDeviceSize total = 0;
+                    for (const VkBufferCopy& r : regions) total += r.size;
+                    checkpoint_on(sl.prologue, "submission %llu prologue: %zu copies, %llu bytes, first from +0x%llx",
+                                  static_cast<unsigned long long>(epoch), regions.size(), static_cast<unsigned long long>(total),
+                                  static_cast<unsigned long long>(regions.empty() ? 0 : regions[0].srcOffset));
+                }
                 d.vkCmdCopyBuffer(sl.prologue, pair.first, pair.second, static_cast<uint32_t>(regions.size()), regions.data());
             }
+            if (d.vkCmdSetCheckpointNV != nullptr) checkpoint_on(sl.prologue, "prologue done");
             cache_regions.clear();
             VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -1484,7 +1581,7 @@ struct Renderer::Impl {
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = n;
         si.pCommandBuffers = cmds;
-        vk::check(d.vkQueueSubmit(d.queue, 1, &si, fence), "vkQueueSubmit");
+        vk::check(lost_checkpoints(d.vkQueueSubmit(d.queue, 1, &si, fence)), "vkQueueSubmit");
         ++stats.submissions;
         Slot& done = slots[current];
         done.ring_begin = ring_base;
@@ -1502,10 +1599,82 @@ struct Renderer::Impl {
         copies.clear();
     }
 
+    // PS4RL_GPU_CHECKPOINTS=1: after a device loss, the markers the GPU reached last and the work
+    // recorded around them (draws and dispatches with their programs and sizes, barriers, render
+    // passes, submission ends, prologue copies). Each marker is a number; its description waits
+    // in a ring of the last kMarks recorded.
+    static constexpr uint64_t kMarks = 4096;
+    std::vector<std::string> marks = std::vector<std::string>(kMarks);
+    uint64_t mark_count = 0;
+    void checkpoint_in(VkCommandBuffer into, const char* format, va_list args) {
+        char text[192];
+        std::vsnprintf(text, sizeof text, format, args);
+        const uint64_t n = ++mark_count;
+        marks[n % kMarks] = text;
+        d.vkCmdSetCheckpointNV(into, reinterpret_cast<const void*>(static_cast<uintptr_t>(n)));
+    }
+    void checkpoint(const char* format, ...) __attribute__((format(printf, 2, 3))) {
+        va_list args;
+        va_start(args, format);
+        checkpoint_in(cmd, format, args);
+        va_end(args);
+    }
+    void checkpoint_on(VkCommandBuffer into, const char* format, ...) __attribute__((format(printf, 3, 4))) {
+        va_list args;
+        va_start(args, format);
+        checkpoint_in(into, format, args);
+        va_end(args);
+    }
+
+    VkResult lost_checkpoints(VkResult r) {
+        if (r != VK_ERROR_DEVICE_LOST || d.vkGetQueueCheckpointDataNV == nullptr) return r;
+        uint32_t n = 0;
+        d.vkGetQueueCheckpointDataNV(d.queue, &n, nullptr);
+        std::vector<VkCheckpointDataNV> points(n, VkCheckpointDataNV{VK_STRUCTURE_TYPE_CHECKPOINT_DATA_NV});
+        d.vkGetQueueCheckpointDataNV(d.queue, &n, points.data());
+        std::fprintf(stderr, "[ps4] GPU: device lost; %u checkpoints (of %llu recorded):\n", n, static_cast<unsigned long long>(mark_count));
+        uint64_t lowest = UINT64_MAX;
+        for (const VkCheckpointDataNV& c : points) {
+            const uint64_t m = reinterpret_cast<uintptr_t>(c.pCheckpointMarker);
+            lowest = std::min(lowest, m);
+            std::fprintf(stderr, "[ps4]   stage 0x%x reached marker %llu: %s\n", static_cast<unsigned>(c.stage), static_cast<unsigned long long>(m),
+                         m != 0 && m + kMarks > mark_count ? marks[m % kMarks].c_str() : "?");
+        }
+        // What was recorded around them: the work that did not finish.
+        if (lowest != UINT64_MAX) {
+            const uint64_t from = lowest > 6 ? lowest - 6 : 1;
+            for (uint64_t m = from; m <= mark_count && m < lowest + 24; ++m) {
+                if (m + kMarks > mark_count) std::fprintf(stderr, "[ps4]     %llu: %s\n", static_cast<unsigned long long>(m), marks[m % kMarks].c_str());
+            }
+        }
+        if (d.vkGetDeviceFaultInfoEXT != nullptr) {
+            VkDeviceFaultCountsEXT counts{VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+            d.vkGetDeviceFaultInfoEXT(d.device, &counts, nullptr);
+            std::vector<VkDeviceFaultAddressInfoEXT> addresses(counts.addressInfoCount);
+            std::vector<VkDeviceFaultVendorInfoEXT> vendor(counts.vendorInfoCount);
+            VkDeviceFaultInfoEXT info{VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT};
+            info.pAddressInfos = addresses.data();
+            info.pVendorInfos = vendor.data();
+            counts.vendorBinarySize = 0;
+            d.vkGetDeviceFaultInfoEXT(d.device, &counts, &info);
+            std::fprintf(stderr, "[ps4] GPU: fault: %s\n", info.description);
+            for (const VkDeviceFaultAddressInfoEXT& a : addresses) {
+                std::fprintf(stderr, "[ps4]   address type %d at 0x%llx (precision 0x%llx)\n", static_cast<int>(a.addressType),
+                             static_cast<unsigned long long>(a.reportedAddress), static_cast<unsigned long long>(a.addressPrecision));
+            }
+            for (const VkDeviceFaultVendorInfoEXT& v : vendor) {
+                std::fprintf(stderr, "[ps4]   vendor: %s (code 0x%llx, data 0x%llx)\n", v.description,
+                             static_cast<unsigned long long>(v.vendorFaultCode), static_cast<unsigned long long>(v.vendorFaultData));
+            }
+        }
+        std::fflush(stderr);
+        return r;
+    }
+
     void wait_slot(Slot& sl) {
         if (!sl.pending) return;
         const auto t0 = std::chrono::steady_clock::now();
-        vk::check(d.vkWaitForFences(d.device, 1, &sl.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        vk::check(lost_checkpoints(d.vkWaitForFences(d.device, 1, &sl.fence, VK_TRUE, UINT64_MAX)), "vkWaitForFences");
         stats.wait_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         vk::check(d.vkResetFences(d.device, 1, &sl.fence), "vkResetFences");
         sl.pending = false;
@@ -1676,6 +1845,13 @@ struct Renderer::Impl {
                 vk::check(r, "vkAllocateMemory (host import)");
             }
             vk::check(d.vkBindBufferMemory(d.device, buffer, memory, 0), "vkBindBufferMemory");
+            // A pause before work can use the import. Submitting right after importing host
+            // memory has lost the device (NVIDIA, Windows: Bloodborne's start-up, an import of
+            // 5 MiB at about the 230th submission, every time; the queue idle, the next
+            // submission never started). Any pause of 2 ms or more avoided it, while waiting for
+            // the GPU before the import did not: the driver seems to finish an import behind
+            // vkAllocateMemory's back. A run imports a handful of allocations.
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
             imports.emplace(w0, Import{w1, buffer, memory});
             stats.imported_bytes += w1 - w0;
             *bytes = std::min(*bytes, w1 - address);
@@ -1994,11 +2170,15 @@ struct Renderer::Impl {
         Slot& sl = slots[current];
         const bool timed = profiling && sl.profiled.size() < kProfiledDraws;  // as a (cs, kComputeMark) pair
         if (timed) d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2));
+        if (d.vkCmdSetCheckpointNV != nullptr) {
+            checkpoint("dispatch cs %016llx %ux%ux%u%s", static_cast<unsigned long long>(cs.program), x, y, z, indirect != 0 ? " indirect" : "");
+        }
         if (indirect != 0) {
             d.vkCmdDispatchIndirect(cmd, args.buffer, args.offset);
         } else {
             d.vkCmdDispatch(cmd, x, y, z);
         }
+        if (d.vkCmdSetCheckpointNV != nullptr) checkpoint("dispatch done");
         if (timed) {
             d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2 + 1));
             sl.profiled.emplace_back(cs.program, kComputeMark);
@@ -2218,6 +2398,7 @@ struct Renderer::Impl {
         mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
         d.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0,
                                nullptr, 0, nullptr);
+        if (d.vkCmdSetCheckpointNV != nullptr) checkpoint("barrier done");
     }
 
     // ---- video-memory copies of read-only buffers ----
@@ -3740,6 +3921,21 @@ struct Renderer::Impl {
         return layout;
     }
 
+    // The rectangle-list geometry shader for a vertex shader's parameters (cached by them).
+    std::map<uint32_t, VkShaderModule> rect_modules;
+    VkShaderModule rect_module(uint32_t param_exports) {
+        if (!d.geometry_shader) throw std::runtime_error("rectangle lists need geometry shaders, which this GPU lacks");
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
+        if (const auto it = rect_modules.find(param_exports); it != rect_modules.end()) return it->second;
+        const std::vector<uint32_t> code = gcn::rect_list_geometry_shader(param_exports);
+        VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        ci.codeSize = code.size() * 4;
+        ci.pCode = code.data();
+        VkShaderModule m;
+        vk::check(d.vkCreateShaderModule(d.device, &ci, nullptr, &m), "vkCreateShaderModule (rectangle lists)");
+        rect_modules.emplace(param_exports, m);
+        return m;
+    }
     VkShaderModule module(const gcn::Translation* t) {
         const std::lock_guard<FastRecursiveMutex> shared(objects);
         const auto it = modules.find(t);
@@ -3863,6 +4059,7 @@ struct Renderer::Impl {
         VkShaderModule vs, ps;  // (ps null: depth only)
         VkPipelineLayout layout;
         VkRenderPass pass;
+        VkShaderModule gs = VK_NULL_HANDLE;  // rectangle lists (rect_list_geometry_shader)
     };
     struct Compiled {
         bool done = false;  // (with compile_lock)
@@ -3906,6 +4103,7 @@ struct Renderer::Impl {
             if (const auto it = compiling.find(k); it != compiling.end()) return it->second;
         }
         Recipe recipe{k, at, s, topo, module(k.vs), k.ps != nullptr ? module(k.ps) : VK_NULL_HANDLE, pipeline_layout(k.vs, k.ps), pass(at)};
+        if (s.primitive == kPrimRectList) recipe.gs = rect_module(k.vs->param_exports);
         const std::lock_guard<std::mutex> g(compile_lock);
         const auto [it, fresh] = compiling.try_emplace(k);
         if (!fresh) return it->second;
@@ -4015,7 +4213,7 @@ struct Renderer::Impl {
     // samples of its own targets).
     void key_state(const RenderState& s, const Attachments& at, VkPrimitiveTopology topo, std::vector<uint32_t>* state) const {
         state->clear();
-        state->push_back(static_cast<uint32_t>(topo));
+        state->push_back(static_cast<uint32_t>(topo) | (s.primitive == kPrimRectList ? 0x10000u : 0u));  // (rectangles: their own pipelines)
         for (const VkFormat f : at.colour) state->push_back(static_cast<uint32_t>(f));
         state->push_back(at.count);
         state->push_back(static_cast<uint32_t>(at.depth));
@@ -4075,17 +4273,18 @@ struct Renderer::Impl {
         const Attachments& at = recipe.at;
         const RenderState& s = recipe.state;
         const VkPrimitiveTopology topo = recipe.topo;
-        VkPipelineShaderStageCreateInfo stages[2]{};
-        stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-        stages[0].module = recipe.vs;
-        stages[0].pName = "main";
-        if (k.ps != nullptr) {
-            stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-            stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-            stages[1].module = recipe.ps;
-            stages[1].pName = "main";
-        }
+        VkPipelineShaderStageCreateInfo stages[3]{};
+        uint32_t stage_count = 0;
+        auto add_stage = [&](VkShaderStageFlagBits stage, VkShaderModule m) {
+            stages[stage_count] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+            stages[stage_count].stage = stage;
+            stages[stage_count].module = m;
+            stages[stage_count].pName = "main";
+            ++stage_count;
+        };
+        add_stage(VK_SHADER_STAGE_VERTEX_BIT, recipe.vs);
+        if (recipe.gs != VK_NULL_HANDLE) add_stage(VK_SHADER_STAGE_GEOMETRY_BIT, recipe.gs);
+        if (k.ps != nullptr) add_stage(VK_SHADER_STAGE_FRAGMENT_BIT, recipe.ps);
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = topo;
@@ -4098,6 +4297,7 @@ struct Renderer::Impl {
         // is the title's). Triangles only: rectangles have no back.
         const RasterState raster = raster_of(s, at);
         rs.cullMode = (raster.cull_front ? VK_CULL_MODE_FRONT_BIT : 0u) | (raster.cull_back ? VK_CULL_MODE_BACK_BIT : 0u);
+        if (recipe.gs != VK_NULL_HANDLE) rs.cullMode = VK_CULL_MODE_NONE;  // a rectangle's two triangles wind both ways
         rs.frontFace = raster.front_clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
         rs.depthBiasEnable = raster.bias ? VK_TRUE : VK_FALSE;  // (the values are dynamic)
         // Z clipping off (shadow maps: casters before the map's volume still cast): clamped.
@@ -4163,7 +4363,7 @@ struct Renderer::Impl {
         // A draw sampling its own targets (the key's last word, from draw()).
         if (k.state.back() & 1u) pci.flags |= VK_PIPELINE_CREATE_COLOR_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
         if (k.state.back() & 2u) pci.flags |= VK_PIPELINE_CREATE_DEPTH_STENCIL_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
-        pci.stageCount = k.ps != nullptr ? 2 : 1;
+        pci.stageCount = stage_count;
         pci.pStages = stages;
         pci.pVertexInputState = &vi;
         pci.pInputAssemblyState = &ia;
@@ -4775,7 +4975,13 @@ struct Renderer::Impl {
                     }
                     std::string why;  // when a stand-in is bound
                     VkImageView from_memory_view = VK_NULL_HANDLE;  // the view texture() gave, if it was asked
-                    if (rt != targets.end() && !written) {
+                    const auto one_d = (b.view == gcn::ImageView::D1 || b.view == gcn::ImageView::D1Array) && !b.compare ? images_1d.find(base)
+                                                                                                                         : images_1d.end();
+                    if (one_d != images_1d.end() && component_of(one_d->second.format) == b.component) {
+                        uint32_t tw[8] = {};  // (words 5: its slices)
+                        if (b.descriptor.size() >= 8) tw[5] = source_value(st, b.descriptor[5]);
+                        view = view_1d(one_d->second, b.view, tw);  // a 1D image a shader wrote (storage_view_1d)
+                    } else if (rt != targets.end() && !written) {
                         if (b.compare) audit("depth compare against a colour target", st.program);
                         view = target_view(rt->second, b.view, b.component, b.compare);
                         if (view == VK_NULL_HANDLE) {
@@ -5182,6 +5388,7 @@ struct Renderer::Impl {
             rb.renderArea = {{0, 0}, {w, h}};
             ++stats.passes;
             d.vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
+            if (d.vkCmdSetCheckpointNV != nullptr) checkpoint("pass %ux%u, %u colour, target 0x%llx", w, h, at.count, static_cast<unsigned long long>(s.targets[0].address));
             open_fb = fb;
         }
         // Viewport: screen = ndc * scale + offset, so the Vulkan viewport spans offset +- scale
@@ -5283,6 +5490,11 @@ struct Renderer::Impl {
                 set_state.index_type = index_type;
             }
         }
+        if (d.vkCmdSetCheckpointNV != nullptr) {
+            checkpoint("draw vs %016llx ps %016llx prim %u count %u x%u%s%s", static_cast<unsigned long long>(p.vs.program),
+                       static_cast<unsigned long long>(p.ps.program), s.primitive, indexed ? index_count : dc.count, std::max(dc.instances, 1u),
+                       dc.indirect != 0 ? " indirect" : "", gpu_quads ? " quads" : "");
+        }
         if (gpu_quads) {
             d.vkCmdDrawIndexedIndirect(cmd, ring, quad_arguments, 1, 20);
         } else if (dc.indirect != 0) {  // the arguments, in place (the GPU wrote them)
@@ -5297,6 +5509,7 @@ struct Renderer::Impl {
         } else {
             d.vkCmdDraw(cmd, dc.count, std::max(dc.instances, 1u), 0, 0);
         }
+        if (d.vkCmdSetCheckpointNV != nullptr) checkpoint("draw done");
         if (timed) {
             d.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, sl.queries, static_cast<uint32_t>(sl.profiled.size() * 2 + 1));
             sl.profiled.emplace_back(p.vs.program, p.ps.program);

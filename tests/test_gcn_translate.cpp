@@ -684,6 +684,28 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     CHECK_THROWS_WITH(gcn::translate(program, o), "typed store of format 10/2");
 }
 
+// Rectangle lists (primitive 0x11, Bloodborne's final pass): a geometry shader turns each
+// three-corner triangle into a four-corner strip, passing every parameter through.
+TEST_CASE(rect_list_geometry_shader_is_valid_spirv) {
+    for (const uint32_t params : {0u, 1u, 0x5u, 0xFFFFu}) {
+        const std::vector<uint32_t> code = gcn::rect_list_geometry_shader(params);
+        CHECK(code.size() > 5);
+        CHECK_EQ(code[0], 0x07230203u);  // SPIR-V magic
+        // OpExecutionMode main OutputVertices 4 (opcode 16, mode 26).
+        bool four = false;
+        for (size_t i = 5; i < code.size();) {
+            const uint32_t n = code[i] >> 16;
+            if ((code[i] & 0xFFFFu) == 16 && n == 4 && i + 3 < code.size() && code[i + 2] == 26 && code[i + 3] == 4) four = true;
+            if (n == 0) break;
+            i += n;
+        }
+        CHECK(four);
+        gcn::Translation t;
+        t.spirv = code;
+        check_valid(t, params == 0 ? "gs_rect_list_0" : params == 1 ? "gs_rect_list_1" : params == 5 ? "gs_rect_list_5" : "gs_rect_list_16");
+    }
+}
+
 int main() { return tf::run_all(); }
 
 TEST_CASE(compute_shaders_translate) {
