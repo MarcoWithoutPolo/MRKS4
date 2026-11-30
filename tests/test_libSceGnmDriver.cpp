@@ -314,6 +314,8 @@ TEST_CASE(sceGnmSetPsShader350_writes_register_packets) {
     CHECK_EQ(gd::sceGnmSetPsShader350(cmd, 40, &ps), PS4_OK);
     for (int k = 0; k < 40; ++k) CHECK_EQ(old[k], cmd[k]);
     CHECK_THROWS_WITH(gd::sceGnmSetPsShader(old, 20, &ps), "too few");
+    CHECK_EQ(gd::sceGnmUpdatePsShader(old, 40, &ps), PS4_OK);  // sceGnmUpdatePsShader
+    for (int k = 0; k < 40; ++k) CHECK_EQ(old[k], cmd[k]);
 }
 
 TEST_CASE(sceGnmDrawIndexAuto_writes_a_draw_the_queue_counts) {
@@ -462,6 +464,22 @@ TEST_CASE(sceGnmSubmitAndFlipCommandBuffers_runs_the_frame_then_flips) {
              vo::kErrorInvalidIndex);  // nothing registered in slot 5
     CHECK_THROWS_WITH(gd::sceGnmSubmitAndFlipCommandBuffers(1, dcbs, sizes, nullptr, nullptr, static_cast<uint32_t>(h), 1, 2, 0),
                       "flip mode 2");
+    // The queue runs the words as submitted: the title may reuse the memory at once (Bloodborne
+    // rewrites its command buffer after a bounded wait). WRITE_DATA of 11, then the buffer is
+    // rewritten to write 99 before the queue may have read it: 11 is what lands.
+    {
+        static uint32_t target = 0;
+        static uint32_t reused[5];
+        const auto at = reinterpret_cast<uint64_t>(&target);
+        const uint32_t words[5] = {type3(kWriteData, 4), 5u << 8, static_cast<uint32_t>(at), static_cast<uint32_t>(at >> 32), 11u};
+        std::memcpy(reused, words, sizeof words);
+        void* one[1] = {reused};
+        uint32_t one_size[1] = {sizeof reused};
+        CHECK_EQ(gd::sceGnmSubmitCommandBuffers(1, one, one_size, nullptr, nullptr), PS4_OK);
+        reused[4] = 99u;
+        gd::wait_gpu_idle();
+        CHECK_EQ(target, 11u);
+    }
     uint32_t odd[1] = {6};
     CHECK_THROWS_WITH(gd::sceGnmSubmitCommandBuffers(1, dcbs, odd, nullptr, nullptr), "invalid");
     CHECK_EQ(vo::sceVideoOutClose(h), PS4_OK);

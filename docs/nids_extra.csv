@@ -220,6 +220,7 @@ libSceNpTus,fVvocpq4mG4,sceNpTusGetMultiUserVariableAVUser
 libSceNpTus,Q5uQeScvTPE,sceNpTusGetMultiUserVariableForCrossSave
 libSceNpTus,6GKDdRCFx8c,sceNpTusSetThreadParam
 libSceNpTus,MGvSJEHwyL8,sceNpTusTryAndSetVariableForCrossSave
+<<<<<<< HEAD
 libSceNpManager,0c7HbXRKUt4,sceNpRegisterStateCallbackForToolkit
 libSceNpManager,YIvqqvJyjEc,sceNpUnregisterStateCallbackForToolkit
 libSceNpManager,Ubv+fP58W1U,sceNpInGameMessageGetMemoryPoolStatistics
@@ -235,3 +236,6 @@ libSceNpTus,wTuuw4-6HI8,sceNpTusGetMultiSlotVariableForCrossSaveVUser
 libSceNpTus,w-c7U0MW2KY,sceNpTusGetMultiUserDataStatusForCrossSaveVUser
 libSceNpTus,Djuj2+1VNL0,sceNpTusGetMultiUserVariableForCrossSaveVUser
 libSceNpTus,fcCwKpi4CbU,sceNpTusTryAndSetVariableForCrossSaveVUser
+=======
+libSceGnmDriver,4MgRw-bVNQU,sceGnmUpdatePsShader
+>>>>>>> 42034eef17841726b5ebeaa33c60c7d98505a208
