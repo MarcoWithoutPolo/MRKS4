@@ -110,6 +110,12 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     ring.put({type3(0x46, 3), (1u << 8) | 56, 0, 0});
     ring.put({type3(0x46, 3), (1u << 8) | 21, lo(&zpass[0]), hi(&zpass[0]) & 0xFFFF});
     ring.put({type3(0x46, 3), (1u << 8) | 57, lo(&zpass[1]), hi(&zpass[1]) & 0xFFFF});
+    // Pipeline statistics (God of War): SAMPLE_PIPELINESTAT (index 2, type 30) writes eleven
+    // 64-bit counters; a later sample's are larger. (PIPELINESTAT_START, index 0, is accepted.)
+    static uint64_t stats[2][12] = {};
+    ring.put({type3(0x46, 1), 25});
+    ring.put({type3(0x46, 3), (2u << 8) | 30, lo(&stats[0][0]), hi(&stats[0][0]) & 0xFFFF});
+    ring.put({type3(0x46, 3), (2u << 8) | 30, lo(&stats[1][0]), hi(&stats[1][0]) & 0xFFFF});
     const uint64_t interrupts_before = gd::gpu_interrupts(0);
     gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);  // sceGnmDingDong
     gd::wait_gpu_idle();
@@ -124,6 +130,11 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
         CHECK((zpass[db * 2 + 1] >> 63) == 1);
         CHECK((zpass[db * 2 + 1] & ~(1ull << 63)) > (zpass[db * 2] & ~(1ull << 63)));
     }
+    for (int k = 0; k < 11; ++k) {
+        CHECK(stats[0][k] > 0);
+        CHECK(stats[1][k] > stats[0][k]);
+    }
+    CHECK_EQ(stats[0][11], 0u);  // eleven counters only
     CHECK(stamps[0] > 0);
     CHECK_EQ(gd::gpu_interrupts(0), interrupts_before + 1);
     CHECK_EQ(ring.read_ptr, ring.wp);
