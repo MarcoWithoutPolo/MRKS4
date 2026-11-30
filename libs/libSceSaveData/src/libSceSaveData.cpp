@@ -213,10 +213,13 @@ int32_t sceSaveDataMount2(const Mount2* mount, MountResult* result) {
     check_user("sceSaveDataMount2", mount->user_id);
     const std::string name = dir_name("sceSaveDataMount2", mount->dir_name);
     const uint32_t mode = mount->mount_mode;
-    if ((mode & (kMountModeDestructOff | kMountModeCopyIcon)) != 0) {
+    if ((mode & kMountModeCopyIcon) != 0) {
         throw std::runtime_error("sceSaveDataMount2: mount mode " + std::to_string(mode) + " is not modelled yet");
     }
-    if ((mode & ~(kMountModeReadOnly | kMountModeReadWrite | kMountModeCreate | kMountModeCreate2)) != 0 ||
+    // DESTRUCT_OFF: the console otherwise marks a save mounted for writing as broken until it is
+    // unmounted (a crash leaves it so); the flag turns that off. Saves here are never marked, so
+    // the flag changes nothing (Bloodborne mounts with read-write | destruct-off).
+    if ((mode & ~(kMountModeReadOnly | kMountModeReadWrite | kMountModeCreate | kMountModeCreate2 | kMountModeDestructOff)) != 0 ||
         ((mode & kMountModeReadOnly) != 0) == ((mode & kMountModeReadWrite) != 0) ||
         ((mode & kMountModeCreate) != 0 && (mode & kMountModeCreate2) != 0)) {
         throw std::invalid_argument("sceSaveDataMount2: mount mode " + std::to_string(mode));
