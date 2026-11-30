@@ -638,6 +638,10 @@ static_assert(sizeof(KernelUuid) == 16);
 /// A new random UUID (RFC 4122 version 4). EFAULT for a NULL pointer (FreeBSD's uuidgen(2)
 /// answers EFAULT for an address it cannot store to).
 PS4_API int32_t sceKernelUuidCreate(KernelUuid* uuid);
+/// The general-purpose input pins (switches a development kit has): none is set, since a
+/// relinked title runs as on a retail console, so 0. God of War reads bits 8-15 to pick a
+/// debug setting.
+PS4_API uint64_t sceKernelGetGPI();
 
 // ---- Event queues (src/equeue.cpp): user events and events native libraries post. ----
 inline constexpr int16_t kEvfiltUser = -11;     // EVFILT_USER

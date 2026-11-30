@@ -100,6 +100,8 @@ uint64_t make_stack_guard() {
     return v & ~uint64_t{0xFF};
 }
 
+uint64_t sceKernelGetGPI() { return 0; }  // retail: no development-kit switches
+
 int32_t sceKernelUuidCreate(KernelUuid* uuid) {
     if (uuid == nullptr) return static_cast<int32_t>(kSceKernelErrorBase | static_cast<uint32_t>(kEFAULT));
     std::random_device rd;
@@ -195,6 +197,11 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelUuidCreate(ps4::libkernel::KernelUuid* uui
     return ps4::guest_call<&ps4::libkernel::sceKernelUuidCreate>("sceKernelUuidCreate", uuid);
 }
 PS4_REGISTER_NID("Xjoosiw+XPI", "sceKernelUuidCreate", sceKernelUuidCreate);
+
+PS4_API uint64_t PS4_SYSV_ABI sceKernelGetGPI(void) {
+    return ps4::guest_call<&ps4::libkernel::sceKernelGetGPI>("sceKernelGetGPI");
+}
+PS4_REGISTER_NID("4oXYe9Xmk0Q", "sceKernelGetGPI", sceKernelGetGPI);
 
 PS4_API int32_t PS4_SYSV_ABI sceKernelIsProspero(void) {
     return ps4::guest_call<&ps4::libkernel::sceKernelIsProspero>("sceKernelIsProspero");

@@ -631,6 +631,10 @@ TEST_CASE(sceKernelUuidCreate_makes_distinct_random_uuids) {
     CHECK_EQ(kernel::sceKernelUuidCreate(nullptr), sce_err(kernel::kEFAULT));
 }
 
+TEST_CASE(sceKernelGetGPI_reports_no_development_kit_switches) {
+    CHECK_EQ(kernel::sceKernelGetGPI(), uint64_t{0});  // sceKernelGetGPI: a retail console
+}
+
 TEST_CASE(sceKernelMtypeprotect_sets_protection_and_memory_type) {
     const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
     int64_t phys = -1;

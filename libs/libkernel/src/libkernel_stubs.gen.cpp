@@ -502,9 +502,6 @@ PS4_REGISTER_STUB("mJ7aghmgvfc", "sceKernelGetEventId", sceKernelGetEventId);
 namespace { int64_t impl_sceKernelGetEventUserData() { PS4_UNIMPLEMENTED("libkernel", "sceKernelGetEventUserData", "vz+pg2zdopI"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelGetEventUserData() { return ::ps4::guest_call<&impl_sceKernelGetEventUserData>("sceKernelGetEventUserData"); }
 PS4_REGISTER_STUB("vz+pg2zdopI", "sceKernelGetEventUserData", sceKernelGetEventUserData);
-namespace { int64_t impl_sceKernelGetGPI() { PS4_UNIMPLEMENTED("libkernel", "sceKernelGetGPI", "4oXYe9Xmk0Q"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelGetGPI() { return ::ps4::guest_call<&impl_sceKernelGetGPI>("sceKernelGetGPI"); }
-PS4_REGISTER_STUB("4oXYe9Xmk0Q", "sceKernelGetGPI", sceKernelGetGPI);
 namespace { int64_t impl_sceKernelGetModuleInfo() { PS4_UNIMPLEMENTED("libkernel", "sceKernelGetModuleInfo", "kUpgrXIrz7Q"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceKernelGetModuleInfo() { return ::ps4::guest_call<&impl_sceKernelGetModuleInfo>("sceKernelGetModuleInfo"); }
 PS4_REGISTER_STUB("kUpgrXIrz7Q", "sceKernelGetModuleInfo", sceKernelGetModuleInfo);

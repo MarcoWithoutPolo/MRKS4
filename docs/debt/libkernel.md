@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 191/464 -->
+<!-- progress: 192/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
 - [ ] `__progname` `djxxOmW6-aw`
@@ -248,7 +248,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceKernelGetEventFilter` `23CPPI1tyBY`
 - [ ] `sceKernelGetEventId` `mJ7aghmgvfc`
 - [ ] `sceKernelGetEventUserData` `vz+pg2zdopI`
-- [ ] `sceKernelGetGPI` `4oXYe9Xmk0Q` — claimed: gow-libs-14c234
+- [x] `sceKernelGetGPI` `4oXYe9Xmk0Q` — noop: a retail console has no development-kit GPI switches set, so it reads 0
 - [ ] `sceKernelGetModuleInfo` `kUpgrXIrz7Q`
 - [ ] `sceKernelGetModuleInfoForUnwind` `RpQJJVKTiFM`
 - [ ] `sceKernelGetModuleInfoFromAddr` `f7KBOafysXo`
