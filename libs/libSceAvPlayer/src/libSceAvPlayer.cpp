@@ -7,7 +7,10 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <deque>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -32,6 +35,23 @@ constexpr uint64_t kAudioLeadMs = 250;          // audio handed out this far ahe
 constexpr uint32_t kFileChunk = 1u << 20;       // reads through the title's file callbacks
 
 uint32_t align_up(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
+
+// PS4RL_TRACE_AVPLAYER=1: the title's calls and the events (frequent calls: their first 3).
+bool tracing() {
+    static const bool on = std::getenv("PS4RL_TRACE_AVPLAYER") != nullptr;
+    return on;
+}
+void trace(const char* fn, const void* player, const char* extra = "") {
+    if (!tracing()) return;
+    static std::mutex g;
+    static std::map<std::string, int> seen;
+    static const Clock::time_point t0 = Clock::now();
+    std::lock_guard<std::mutex> l(g);
+    if (++seen[fn] > 3 && extra[0] == 0) return;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
+    std::fprintf(stderr, "[ps4] AvPlayer trace %6lld ms thread %u: %s(%p)%s\n", static_cast<long long>(ms),
+                 static_cast<unsigned>(std::hash<std::thread::id>{}(std::this_thread::get_id()) & 0xFFFF), fn, player, extra);
+}
 
 struct AudioFrame {
     uint64_t time_ms = 0;
@@ -110,7 +130,9 @@ struct Player {
                 id = p.events.front();
                 p.events.pop_front();
             }
+            trace("event", &p, (" " + std::to_string(id) + " delivered").c_str());
             p.init.events.callback(p.init.events.object, id, 0, nullptr);
+            trace("event", &p, (" " + std::to_string(id) + " returned").c_str());
         }
     }
     void stop_events() {
@@ -249,16 +271,19 @@ Player* sceAvPlayerInit(const InitData* init) {
     }
     auto p = std::make_unique<Player>();
     p->init = *init;
+    trace("sceAvPlayerInit", p.get(), (" auto_start " + std::to_string(init->auto_start) + " buffers " + std::to_string(init->video_frame_buffers) + (init->file.open ? " file callbacks" : "") + (init->events.callback ? " events" : "")).c_str());
     return p.release();
 }
 
 int32_t sceAvPlayerPostInit(Player* player, const PostInitData* data) {
+    trace("sceAvPlayerPostInit", player);
     player_of("sceAvPlayerPostInit", player);
     if (data == nullptr) throw std::invalid_argument("sceAvPlayerPostInit: null data");
     return PS4_OK;  // the host decoder needs none of its settings
 }
 
 int32_t sceAvPlayerAddSource(Player* player, const char* path) {
+    trace("sceAvPlayerAddSource", player);
     Player& p = player_of("sceAvPlayerAddSource", player);
     if (path == nullptr) throw std::invalid_argument("sceAvPlayerAddSource: null path");
     if (p.source != nullptr) throw std::runtime_error("sceAvPlayerAddSource: a second source (play lists) is not modelled yet");
@@ -277,10 +302,12 @@ int32_t sceAvPlayerAddSource(Player* player, const char* path) {
 }
 
 int32_t sceAvPlayerStreamCount(Player* player) {
+    trace("sceAvPlayerStreamCount", player);
     return static_cast<int32_t>(with_source("sceAvPlayerStreamCount", player).streams.size());
 }
 
 int32_t sceAvPlayerGetStreamInfo(Player* player, uint32_t stream, StreamInfo* info) {
+    trace("sceAvPlayerGetStreamInfo", player);
     Player& p = with_source("sceAvPlayerGetStreamInfo", player);
     if (info == nullptr) throw std::invalid_argument("sceAvPlayerGetStreamInfo: null info");
     if (stream >= p.streams.size()) throw std::invalid_argument("sceAvPlayerGetStreamInfo: no stream " + std::to_string(stream));
@@ -301,6 +328,7 @@ int32_t sceAvPlayerGetStreamInfo(Player* player, uint32_t stream, StreamInfo* in
 }
 
 int32_t sceAvPlayerEnableStream(Player* player, uint32_t stream) {
+    trace("sceAvPlayerEnableStream", player);
     Player& p = with_source("sceAvPlayerEnableStream", player);
     if (stream >= p.streams.size()) throw std::invalid_argument("sceAvPlayerEnableStream: no stream " + std::to_string(stream));
     if (p.started) throw std::runtime_error("sceAvPlayerEnableStream: enabling a stream while playing is not modelled yet");
@@ -310,6 +338,7 @@ int32_t sceAvPlayerEnableStream(Player* player, uint32_t stream) {
 }
 
 int32_t sceAvPlayerStart(Player* player) {
+    trace("sceAvPlayerStart", player);
     Player& p = with_source("sceAvPlayerStart", player);
     if (p.started) return PS4_OK;
     if (std::find(p.enabled.begin(), p.enabled.end(), true) == p.enabled.end()) {
@@ -331,6 +360,7 @@ int32_t sceAvPlayerStart(Player* player) {
 }
 
 int32_t sceAvPlayerStop(Player* player) {
+    trace("sceAvPlayerStop", player);
     Player& p = player_of("sceAvPlayerStop", player);
     if (p.stopped) return PS4_OK;
     p.stop_worker();
@@ -341,6 +371,7 @@ int32_t sceAvPlayerStop(Player* player) {
 }
 
 int32_t sceAvPlayerPause(Player* player) {
+    trace("sceAvPlayerPause", player);
     Player& p = with_source("sceAvPlayerPause", player);
     if (!p.started || p.paused) return PS4_OK;
     p.paused = true;
@@ -350,6 +381,7 @@ int32_t sceAvPlayerPause(Player* player) {
 }
 
 int32_t sceAvPlayerResume(Player* player) {
+    trace("sceAvPlayerResume", player);
     Player& p = with_source("sceAvPlayerResume", player);
     if (!p.paused) return PS4_OK;
     p.paused_for += Clock::now() - p.paused_at;
@@ -359,6 +391,7 @@ int32_t sceAvPlayerResume(Player* player) {
 }
 
 int32_t sceAvPlayerSetLooping(Player* player, bool loop) {
+    trace("sceAvPlayerSetLooping", player);
     Player& p = player_of("sceAvPlayerSetLooping", player);
     std::lock_guard<std::mutex> g(p.lock);
     p.looping = loop;
@@ -366,6 +399,7 @@ int32_t sceAvPlayerSetLooping(Player* player, bool loop) {
 }
 
 bool sceAvPlayerIsActive(Player* player) {
+    trace("sceAvPlayerIsActive", player);
     Player& p = player_of("sceAvPlayerIsActive", player);
     if (p.source == nullptr || p.stopped) return false;
     bool done;
@@ -385,6 +419,7 @@ bool sceAvPlayerIsActive(Player* player) {
 uint64_t sceAvPlayerCurrentTime(Player* player) { return player_of("sceAvPlayerCurrentTime", player).now_ms(); }
 
 bool sceAvPlayerGetVideoDataEx(Player* player, FrameInfoEx* frame) {
+    trace("sceAvPlayerGetVideoDataEx", player);
     Player& p = player_of("sceAvPlayerGetVideoDataEx", player);
     if (frame == nullptr) throw std::invalid_argument("sceAvPlayerGetVideoDataEx: null frame");
     if (!p.started || p.paused || p.stopped) return false;
@@ -448,6 +483,7 @@ bool sceAvPlayerGetVideoDataEx(Player* player, FrameInfoEx* frame) {
 }
 
 bool sceAvPlayerGetAudioData(Player* player, FrameInfo* frame) {
+    trace("sceAvPlayerGetAudioData", player);
     Player& p = player_of("sceAvPlayerGetAudioData", player);
     if (frame == nullptr) throw std::invalid_argument("sceAvPlayerGetAudioData: null frame");
     if (!p.started || p.paused || p.stopped) return false;
@@ -473,6 +509,7 @@ bool sceAvPlayerGetAudioData(Player* player, FrameInfo* frame) {
 }
 
 int32_t sceAvPlayerClose(Player* player) {
+    trace("sceAvPlayerClose", player);
     Player& p = player_of("sceAvPlayerClose", player);
     p.stop_worker();
     p.stop_events();  // (delivers what is queued first)
