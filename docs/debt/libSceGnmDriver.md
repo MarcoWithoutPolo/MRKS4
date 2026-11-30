@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 32/97 -->
+<!-- progress: 33/98 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -96,6 +96,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceGnmUnmapComputeQueue` `ArSg-TGinhk`
 - [ ] `sceGnmUpdateGsShader` `nLM2i2+65hA`
 - [ ] `sceGnmUpdateHsShader` `GNlx+y7xPdE`
+- [x] `sceGnmUpdatePsShader` `4MgRw-bVNQU`
 - [x] `sceGnmUpdatePsShader350` `mLVL7N7BVBg`
 - [x] `sceGnmUpdateVsShader` `V31V01UiScY`
 - [x] `sceGnmValidateCommandBuffers` `iCO804ZgzdA` — noop: the command processor executes every packet itself and fails loudly on any it cannot, so a separate validation pass has nothing to report

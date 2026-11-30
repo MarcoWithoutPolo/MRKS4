@@ -88,7 +88,29 @@ FlipWorker& flip_worker() {
 struct Buffer {
     const uint32_t* dwords;
     uint32_t count;
+    const uint32_t* guest = nullptr;                   // where the title wrote it
+    std::shared_ptr<const std::vector<uint32_t>> copy;  // the words as submitted (see collect)
 };
+
+// The words of a submitted command buffer as they were when the title submitted it. Titles
+// reuse a command buffer's memory once they think the GPU is done with it - Bloodborne after
+// at most a 100 ms wait, whether or not it is - so the queue, which may run a submission
+// later, reads this copy. Four words past the end come along when readable (diagnostics
+// show them). PS4RL_SUBMIT_IN_PLACE=1 reads the title's memory as the queue gets to it.
+Buffer snapshot(const uint32_t* words, uint32_t count) {
+    static const bool in_place = [] {
+        const char* v = std::getenv("PS4RL_SUBMIT_IN_PLACE");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    Buffer b{words, count, words, nullptr};
+    if (in_place || words == nullptr || count == 0) return b;
+    const auto address = reinterpret_cast<uintptr_t>(words);
+    const uint32_t extra = gnm::guest_readable(address + uint64_t{count} * 4, 16) ? 4u : 0u;
+    auto copy = std::make_shared<std::vector<uint32_t>>(words, words + count + extra);
+    b.dwords = copy->data();
+    b.copy = std::move(copy);
+    return b;
+}
 
 gnm::GpuQueue& graphics_queue() {
     // Never destroyed: at process exit Windows ends its thread before static destructors run,
@@ -281,14 +303,14 @@ std::vector<std::pair<Buffer, Buffer>> collect(const char* fn, uint32_t count, v
         if (dcb[i] == nullptr || dcb_sizes[i] % 4 != 0) {
             throw std::invalid_argument(std::string(fn) + ": draw command buffer " + std::to_string(i) + " is invalid");
         }
-        Buffer d{static_cast<const uint32_t*>(dcb[i]), dcb_sizes[i] / 4};
+        Buffer d = snapshot(static_cast<const uint32_t*>(dcb[i]), dcb_sizes[i] / 4);
         Buffer c{nullptr, 0};
         if (ccb != nullptr && ccb_sizes != nullptr && ccb[i] != nullptr && ccb_sizes[i] != 0) {
             if (ccb_sizes[i] % 4 != 0) {
                 throw std::invalid_argument(std::string(fn) + ": constant command buffer " + std::to_string(i) +
                                             " is not whole dwords");
             }
-            c = Buffer{static_cast<const uint32_t*>(ccb[i]), ccb_sizes[i] / 4};
+            c = snapshot(static_cast<const uint32_t*>(ccb[i]), ccb_sizes[i] / 4);
         }
         out.emplace_back(d, c);
     }
@@ -306,10 +328,10 @@ void run(gnm::CommandProcessor& cp, const std::vector<std::pair<Buffer, Buffer>>
         std::string what = std::string(e.what()) + "; in a submission of " + std::to_string(buffers.size()) + ":";
         char text[96];
         for (const auto& [d, c] : buffers) {
-            std::snprintf(text, sizeof text, " dcb 0x%llx %u dwords", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(d.dwords)), d.count);
+            std::snprintf(text, sizeof text, " dcb 0x%llx %u dwords", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(d.guest)), d.count);
             what += text;
             if (c.dwords != nullptr) {
-                std::snprintf(text, sizeof text, " (ccb 0x%llx %u dwords)", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(c.dwords)), c.count);
+                std::snprintf(text, sizeof text, " (ccb 0x%llx %u dwords)", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(c.guest)), c.count);
                 what += text;
             }
         }

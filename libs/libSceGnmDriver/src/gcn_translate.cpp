@@ -692,6 +692,11 @@ void Translator::scalar(const Instruction& in) {
                 r = m_.op(spv::OpCompositeExtract, u32_, {t2, 0});
                 write_scc(m_.op(spv::OpINotEqual, bool_, {m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpCompositeExtract, u32_, {t, 1}), m_.op(spv::OpCompositeExtract, u32_, {t2, 1})}), u(0)}));
             }
+        } else if (name == "S_BFM_B32") {
+            // A bit-field mask: ((1 << S0[4:0]) - 1) << S1[4:0]; SCC is left as it was.
+            const uint32_t width = m_.op(spv::OpBitwiseAnd, u32_, {a, u(31)});
+            const uint32_t mask = m_.op(spv::OpISub, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {u(1), width}), u(1)});
+            r = m_.op(spv::OpShiftLeftLogical, u32_, {mask, m_.op(spv::OpBitwiseAnd, u32_, {b, u(31)})});
         } else if (name == "S_CSELECT_B32") {
             r = select(m_.op(spv::OpINotEqual, bool_, {read(in, op::kScc), u(0)}), a, b, u32_);
         } else if (name == "S_MIN_I32" || name == "S_MAX_I32" || name == "S_MIN_U32" || name == "S_MAX_U32") {
