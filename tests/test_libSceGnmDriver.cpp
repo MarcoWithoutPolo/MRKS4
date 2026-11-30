@@ -574,6 +574,30 @@ TEST_CASE(sceGnmDispatchIndirect_reads_group_counts_at_the_argument_base) {
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
+TEST_CASE(a_packet_past_its_buffer_names_the_buffer_and_what_came_before) {
+    gd::set_gpu_errors_fatal(false);
+    // An indirect buffer whose last packet (SET_CONTEXT_REG, 2 body dwords) has 1 left.
+    alignas(16) static uint32_t ib[4] = {type3(kNop, 1), 0x1234u, type3(0x69, 2), 0x2AAu};
+    const auto a = reinterpret_cast<uint64_t>(ib);
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(4, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    ring.put({type3(kIndirectBuffer, 3), static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), 4u});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "runs past the end of its buffer (2 body dwords, 1 left); buffer 0x");
+    ring.put({type3(kIndirectBuffer, 3), static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), 4u});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    try {
+        gd::wait_gpu_idle();
+        CHECK(false);
+    } catch (const std::exception& e) {
+        const std::string what = e.what();
+        CHECK(what.find("of 4 dwords (indirect)") != std::string::npos);
+        CHECK(what.find("packets before: @0 0xc0001000") != std::string::npos);  // the NOP
+        CHECK(what.find("dwords from there: 0xc0001000 0x1234 0xc0016900 0x2aa") != std::string::npos);
+    }
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
 TEST_CASE(sceGnmSetVgtControl_writes_ia_multi_vgt_param) {
     uint32_t cmd[3];
     CHECK_EQ(gd::sceGnmSetVgtControl(cmd, 3, 0x3F, 1, 1), PS4_OK);  // sceGnmSetVgtControl
