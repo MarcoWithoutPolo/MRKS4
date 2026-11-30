@@ -47,6 +47,7 @@ public:
 
 private:
     void execute_at_depth(const uint32_t* dwords, std::size_t count, int depth);
+    static std::string where(const uint32_t* dwords, std::size_t count, std::size_t at, int depth);
     void packet(uint32_t op, const uint32_t* body, uint32_t n, int depth);
     void set_regs(uint32_t base, const uint32_t* body, uint32_t n, const char* what);
     void wait_reg_mem(const uint32_t* body, uint32_t n);
