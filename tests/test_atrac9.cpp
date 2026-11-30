@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "ps4/atrac9.h"
+#include "ps4/libSceAjm.h"
+#include <cstring>
 #include "test_framework.hpp"
 
 namespace a9 = ps4::atrac9;
@@ -197,6 +199,81 @@ TEST_CASE(invalid_frames_fail_loudly) {
     too_many.align();
     std::vector<int16_t> pcm64(64);
     CHECK_THROWS_WITH(hr.decode_frame(too_many.bytes.data(), too_many.bytes.size(), pcm64.data()), "band count");
+}
+
+TEST_CASE(ajm_batches_decode_at9_like_the_decoder_with_gapless_trimming) {
+    namespace aj = ps4::libSceAjm;
+    // Three 256-byte mono frames (one per superframe), each a fixed-width spectrum.
+    BitWriter w;
+    mono_header(w, 10, 25);
+    for (int j = 0; j < 24; ++j) w.put(j == 0 ? 16000u : j == 5 ? static_cast<uint32_t>(-7000) & 0xFFFFu : 0u, 16);
+    w.align();
+    std::vector<uint8_t> frame = w.bytes;
+    frame.resize(256, 0);
+    std::vector<uint8_t> stream;
+    for (int i = 0; i < 3; ++i) stream.insert(stream.end(), frame.begin(), frame.end());
+
+    a9::Decoder direct(kMonoConfig);
+    std::vector<int16_t> expect(3 * 256);
+    for (int i = 0; i < 3; ++i) direct.decode_frame(stream.data() + i * 256, 256, expect.data() + i * 256);
+
+    uint32_t ctx = 0, inst = 0;
+    CHECK_EQ(aj::sceAjmInitialize(0, &ctx), PS4_OK);
+    CHECK_EQ(aj::sceAjmModuleRegister(ctx, aj::kCodecAt9, 0), PS4_OK);
+    CHECK_EQ(aj::sceAjmInstanceCreate(ctx, aj::kCodecAt9, 0x409, &inst), PS4_OK);
+    // Seek batch as Bloodborne builds it: initialize, reset with gapless (all 768 samples, no
+    // skip), decode everything.
+    alignas(16) uint8_t buffer[0x200] = {};
+    uint8_t config_in[8] = {};
+    std::memcpy(config_in, kMonoConfig, 4);
+    aj::SidebandResult res{};
+    uint8_t gapless[8] = {};
+    const uint32_t total = 768;
+    std::memcpy(gapless, &total, 4);
+    uint8_t* job = buffer;
+    job = static_cast<uint8_t*>(aj::sceAjmBatchJobControlBufferRa(job, inst, 0x6001, config_in, 8, &res, 8, nullptr));
+    job = static_cast<uint8_t*>(
+        aj::sceAjmBatchJobControlBufferRa(job, inst, 0x200000002001ull, gapless, 8, &res, 8, nullptr));
+    std::vector<int16_t> pcm(4 * 256, 0x5A5A);
+    uint8_t sb[0x20];
+    job = static_cast<uint8_t*>(aj::sceAjmBatchJobRunBufferRa(job, inst, 0x800000001001ull, stream.data(), stream.size(),
+                                                                pcm.data(), pcm.size() * 2, sb, sizeof sb, nullptr));
+    uint32_t batch = 0;
+    aj::BatchError err{};
+    CHECK_EQ(aj::sceAjmBatchStartBuffer(ctx, buffer, static_cast<uint64_t>(job - buffer), 90, &err, &batch), PS4_OK);
+    aj::SidebandResult r{};
+    aj::SidebandStream st{};
+    aj::SidebandFrames fr{};
+    std::memcpy(&r, sb, 8);
+    std::memcpy(&st, sb + 8, 16);
+    std::memcpy(&fr, sb + 24, 8);
+    CHECK_EQ(r.result, 0u);
+    CHECK_EQ(st.input_consumed, 768);
+    CHECK_EQ(st.output_written, 768 * 2);
+    CHECK_EQ(st.total_decoded, uint64_t{0});  // nothing left: the title marks the end of the sound
+    CHECK_EQ(fr.frames, 3u);
+    for (int i = 0; i < 768; ++i) CHECK_EQ(pcm[static_cast<size_t>(i)], expect[static_cast<size_t>(i)]);
+    CHECK_EQ(pcm[768], static_cast<int16_t>(0x5A5A));  // nothing written past the output
+    CHECK_EQ(aj::sceAjmBatchWait(ctx, batch, 0xFFFFFFFFu, &err), PS4_OK);
+
+    // Reset again, skipping the first 300 samples and stopping 100 samples before the end.
+    const uint32_t total2 = 368;
+    const uint16_t skip = 300;
+    std::memcpy(gapless, &total2, 4);
+    std::memcpy(gapless + 4, &skip, 2);
+    job = buffer;
+    job = static_cast<uint8_t*>(
+        aj::sceAjmBatchJobControlBufferRa(job, inst, 0x200000002001ull, gapless, 8, &res, 8, nullptr));
+    std::fill(pcm.begin(), pcm.end(), static_cast<int16_t>(0x5A5A));
+    job = static_cast<uint8_t*>(aj::sceAjmBatchJobRunBufferRa(job, inst, 0x800000001001ull, stream.data(), stream.size(),
+                                                                pcm.data(), pcm.size() * 2, sb, sizeof sb, nullptr));
+    CHECK_EQ(aj::sceAjmBatchStartBuffer(ctx, buffer, static_cast<uint64_t>(job - buffer), 90, &err, &batch), PS4_OK);
+    std::memcpy(&st, sb + 8, 16);
+    CHECK_EQ(st.output_written, 368 * 2);
+    CHECK_EQ(st.total_decoded, uint64_t{0});
+    for (int i = 0; i < 368; ++i) CHECK_EQ(pcm[static_cast<size_t>(i)], expect[static_cast<size_t>(300 + i)]);
+    CHECK_EQ(aj::sceAjmBatchWait(ctx, batch, 0, nullptr), PS4_OK);
+    CHECK_EQ(aj::sceAjmFinalize(ctx), PS4_OK);
 }
 
 int main() { return tf::run_all(); }

@@ -7,30 +7,12 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_sceAjmBatchCancel() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchCancel", "NVDXiUesSbA"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchCancel() { return ::ps4::guest_call<&impl_sceAjmBatchCancel>("sceAjmBatchCancel"); }
-PS4_REGISTER_STUB("NVDXiUesSbA", "sceAjmBatchCancel", sceAjmBatchCancel);
-namespace { int64_t impl_sceAjmBatchErrorDump() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchErrorDump", "WfAiBW8Wcek"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchErrorDump() { return ::ps4::guest_call<&impl_sceAjmBatchErrorDump>("sceAjmBatchErrorDump"); }
-PS4_REGISTER_STUB("WfAiBW8Wcek", "sceAjmBatchErrorDump", sceAjmBatchErrorDump);
-namespace { int64_t impl_sceAjmBatchJobControlBufferRa() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchJobControlBufferRa", "dmDybN--Fn8"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchJobControlBufferRa() { return ::ps4::guest_call<&impl_sceAjmBatchJobControlBufferRa>("sceAjmBatchJobControlBufferRa"); }
-PS4_REGISTER_STUB("dmDybN--Fn8", "sceAjmBatchJobControlBufferRa", sceAjmBatchJobControlBufferRa);
 namespace { int64_t impl_sceAjmBatchJobInlineBuffer() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchJobInlineBuffer", "stlghnic3Jc"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchJobInlineBuffer() { return ::ps4::guest_call<&impl_sceAjmBatchJobInlineBuffer>("sceAjmBatchJobInlineBuffer"); }
 PS4_REGISTER_STUB("stlghnic3Jc", "sceAjmBatchJobInlineBuffer", sceAjmBatchJobInlineBuffer);
-namespace { int64_t impl_sceAjmBatchJobRunBufferRa() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchJobRunBufferRa", "ElslOCpOIns"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchJobRunBufferRa() { return ::ps4::guest_call<&impl_sceAjmBatchJobRunBufferRa>("sceAjmBatchJobRunBufferRa"); }
-PS4_REGISTER_STUB("ElslOCpOIns", "sceAjmBatchJobRunBufferRa", sceAjmBatchJobRunBufferRa);
 namespace { int64_t impl_sceAjmBatchJobRunSplitBufferRa() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchJobRunSplitBufferRa", "7jdAXK+2fMo"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchJobRunSplitBufferRa() { return ::ps4::guest_call<&impl_sceAjmBatchJobRunSplitBufferRa>("sceAjmBatchJobRunSplitBufferRa"); }
 PS4_REGISTER_STUB("7jdAXK+2fMo", "sceAjmBatchJobRunSplitBufferRa", sceAjmBatchJobRunSplitBufferRa);
-namespace { int64_t impl_sceAjmBatchStartBuffer() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchStartBuffer", "fFFkk0xfGWs"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchStartBuffer() { return ::ps4::guest_call<&impl_sceAjmBatchStartBuffer>("sceAjmBatchStartBuffer"); }
-PS4_REGISTER_STUB("fFFkk0xfGWs", "sceAjmBatchStartBuffer", sceAjmBatchStartBuffer);
-namespace { int64_t impl_sceAjmBatchWait() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmBatchWait", "-qLsfDAywIY"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmBatchWait() { return ::ps4::guest_call<&impl_sceAjmBatchWait>("sceAjmBatchWait"); }
-PS4_REGISTER_STUB("-qLsfDAywIY", "sceAjmBatchWait", sceAjmBatchWait);
 namespace { int64_t impl_sceAjmDecMp3ParseFrame() { PS4_UNIMPLEMENTED("libSceAjm", "sceAjmDecMp3ParseFrame", "eDFeTyi+G3Y"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAjmDecMp3ParseFrame() { return ::ps4::guest_call<&impl_sceAjmDecMp3ParseFrame>("sceAjmDecMp3ParseFrame"); }
 PS4_REGISTER_STUB("eDFeTyi+G3Y", "sceAjmDecMp3ParseFrame", sceAjmDecMp3ParseFrame);
