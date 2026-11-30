@@ -645,6 +645,15 @@ TEST_CASE(narrow_vertex_components_follow_the_bound_offset) {
     CHECK_EQ(reads[1], std::size_t{1});
 }
 
+TEST_CASE(scalar_bitfield_masks_translate) {
+    // s_bfm_b32 s2, s0, s1 (God of War's compute shaders): ((1 << s0[4:0]) - 1) << s1[4:0].
+    std::vector<uint32_t> w = {sop2(36, 2, 0, 1), kEndpgm};
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.compute_rsrc2 = 1u << 7;
+    check_valid(gcn::translate(gcn::decode_program(w.data(), w.size()), o), "cs_s_bfm_b32");
+}
+
 TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     // buffer_load_format_xyzw v[4:7], v0, s[0:3], 0 idxen, then buffer_store_format_xyzw of
     // v[4:7] to the same V# (Bloodborne's compute shaders).
