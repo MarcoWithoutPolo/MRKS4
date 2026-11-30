@@ -5,16 +5,16 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 6/16 -->
+<!-- progress: 12/16 -->
 
-- [ ] `sceAjmBatchCancel` `NVDXiUesSbA` — claimed: gow-libs-14c234
-- [ ] `sceAjmBatchErrorDump` `WfAiBW8Wcek` — claimed: gow-libs-14c234
-- [ ] `sceAjmBatchJobControlBufferRa` `dmDybN--Fn8` — claimed: gow-libs-14c234
+- [x] `sceAjmBatchCancel` `NVDXiUesSbA`
+- [x] `sceAjmBatchErrorDump` `WfAiBW8Wcek`
+- [x] `sceAjmBatchJobControlBufferRa` `dmDybN--Fn8`
 - [ ] `sceAjmBatchJobInlineBuffer` `stlghnic3Jc`
-- [ ] `sceAjmBatchJobRunBufferRa` `ElslOCpOIns` — claimed: gow-libs-14c234
+- [x] `sceAjmBatchJobRunBufferRa` `ElslOCpOIns`
 - [ ] `sceAjmBatchJobRunSplitBufferRa` `7jdAXK+2fMo`
-- [ ] `sceAjmBatchStartBuffer` `fFFkk0xfGWs` — claimed: gow-libs-14c234
-- [ ] `sceAjmBatchWait` `-qLsfDAywIY` — claimed: gow-libs-14c234
+- [x] `sceAjmBatchStartBuffer` `fFFkk0xfGWs`
+- [x] `sceAjmBatchWait` `-qLsfDAywIY`
 - [ ] `sceAjmDecMp3ParseFrame` `eDFeTyi+G3Y`
 - [x] `sceAjmFinalize` `MHur6qCsUus`
 - [x] `sceAjmInitialize` `dl+4eHSzUu4`
