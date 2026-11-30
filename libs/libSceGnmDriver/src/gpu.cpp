@@ -479,15 +479,24 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                 // (58) configure them; ZPASS_DONE (21) and PIXEL_PIPE_STAT_DUMP (57) write each
                 // depth block's 64-bit count, bit 63 marking it written, at 16-byte steps from
                 // the address (8 depth blocks: Gnm's OcclusionQueryResults holds 8 begin/end
-                // pairs). Pixels are not counted here, so every dump reports a count larger
-                // than the last one: queries see their objects as visible and draw them.
+                // pairs). The renderer counts the samples that pass between dumps with GPU
+                // occlusion queries (Renderer::occlusion_dump).
                 if (type == 56 || type == 58) return;
                 if (type == 21 || type == 57) {
                     if (n < 3) fail("EVENT_WRITE occlusion dump with " + std::to_string(n) + " body dwords");
                     const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~7u);
                     occlusion_count_ += 1u << 16;
-                    // Written by the GPU after the work recorded before (the counts are made
-                    // up here, nothing on the GPU is waited for), else after a sync.
+                    // Counted by GPU occlusion queries and written once the work before is done.
+                    // PS4RL_OCCLUSION=fake: made-up counts, growing at every dump (every query
+                    // then sees its objects as visible).
+                    static const bool fake = [] {
+                        const char* e = std::getenv("PS4RL_OCCLUSION");
+                        return e != nullptr && std::string(e) == "fake";
+                    }();
+                    if (Renderer* r = Renderer::existing(); r != nullptr && !fake) {
+                        r->occlusion_dump(address);
+                        return;
+                    }
                     if (Renderer* r = Renderer::existing(); r != nullptr) {
                         const uint64_t v = occlusion_count_ | (1ull << 63);
                         const uint32_t words[2] = {static_cast<uint32_t>(v), static_cast<uint32_t>(v >> 32)};
