@@ -1,0 +1,47 @@
+name: Bug report
+description: Something in MRKS4 itself is wrong (build failure, crash, wrong rendering, test failure).
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not attach or link game files, saves, firmware or keys.** Posts that do are removed (see LEGAL.md).
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: Output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Windows version, GPU and driver version.
+      placeholder: Windows 11 23H2, RTX 4070, driver 566.36
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Last log lines
+      description: The end of the run's stderr, including any `[ps4] FATAL` or `UNIMPLEMENTED` line.
+      render: text
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: Commands you ran, environment variables, game (if any) and where in it.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Checks
+      options:
+        - label: I have not attached or linked any game files, firmware, keys or SDK material.
+          required: true

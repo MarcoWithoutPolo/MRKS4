@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/MarcoWithoutPolo/MRKS4/discussions
+    about: Ask how something works, propose an idea, or find someone to work with.
+  - name: Rights holder request
+    url: https://github.com/MarcoWithoutPolo/MRKS4/blob/main/LEGAL.md#rights-holders
+    about: How to reach the maintainers about content in this repository.

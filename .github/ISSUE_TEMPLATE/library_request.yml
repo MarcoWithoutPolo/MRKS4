@@ -1,0 +1,28 @@
+name: Library or feature request
+description: A PS4 library function, GPU feature or tool MRKS4 should have.
+labels: ["enhancement"]
+body:
+  - type: input
+    id: what
+    attributes:
+      label: Function or feature
+      placeholder: "libSceFoo::sceFooBar (NID AbCdEfGhIjK), or: GPU — 3D storage images"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Which games need it, and where they stop
+  - type: textarea
+    id: facts
+    attributes:
+      label: Known facts
+      description: |
+        Documented behaviour, error codes, struct layouts, what a game does with it.
+        Facts only — do not paste code or text from SDKs, emulators or leaked material.
+  - type: checkboxes
+    id: claim
+    attributes:
+      label: Taking it on?
+      options:
+        - label: I would like to implement this myself (a maintainer will mark it claimed in docs/debt/).

@@ -1,0 +1,57 @@
+name: Compatibility report
+description: How far a game you own gets with MRKS4.
+labels: ["compatibility"]
+title: "[Compat] <game title> (<region / version>)"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue per game and version. Only games you own and dumped from your own console.
+        **No game files, links or keys.** A screenshot is fine if it shows the problem.
+  - type: input
+    id: game
+    attributes:
+      label: Game and version
+      placeholder: "Example Game, EU, version 1.05"
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: MRKS4 commit
+    validations:
+      required: true
+  - type: dropdown
+    id: furthest
+    attributes:
+      label: Furthest point reached
+      options:
+        - Does not relink
+        - Relinks, stops during boot
+        - Boots, no picture
+        - Intro / logos shown
+        - Title screen or menu
+        - In game
+        - Playable
+    validations:
+      required: true
+  - type: textarea
+    id: stop
+    attributes:
+      label: Where it stops
+      description: "The `UNIMPLEMENTED: library::function (NID)` or `[ps4] FATAL` line and a few lines before it."
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Graphics or audio problems, frame rate, anything else.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Checks
+      options:
+        - label: I own this game and dumped it from my own console.
+          required: true
+        - label: I have not attached or linked any game files, firmware or keys.
+          required: true
