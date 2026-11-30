@@ -2698,4 +2698,92 @@ Translation translate(const std::vector<Instruction>& program, const TranslateOp
     return Translator(options).run(program);
 }
 
+std::vector<uint32_t> rect_list_geometry_shader(uint32_t param_exports) {
+    // A rectangle list (VGT_DI_PRIM_TYPE 17) gives three corners per rectangle; the fourth is
+    // implied. Drawn as triangles, each triangle goes through this geometry shader: the corner
+    // with the right angle is c (the one whose edges to the other two are perpendicular), the
+    // other two a and b, and the fourth d = a + b - c - for the position and every parameter
+    // (exact for the screen-aligned rectangles the hardware draws, where values are affine).
+    // Out: the strip a, c, d, b - the two halves of the rectangle.
+    Module m;
+    m.capability(spv::CapabilityShader);
+    m.capability(spv::CapabilityGeometry);
+    const uint32_t glsl = m.ext_inst_import("GLSL.std.450");
+    m.memory_model(spv::AddressingModelLogical, spv::MemoryModelGLSL450);
+    const uint32_t void_t = m.type_void(), f32 = m.type_float(32), v4f = m.type_vector(f32, 4), v2f = m.type_vector(f32, 2);
+    const uint32_t bool_t = m.type_bool();
+    const uint32_t arr = m.type_array(v4f, 3);
+    std::vector<uint32_t> interface_vars;
+    auto in_var = [&](uint32_t location, bool position) {
+        const uint32_t v = m.variable(m.type_pointer(spv::StorageClassInput, arr), spv::StorageClassInput);
+        if (position) m.decorate(v, spv::DecorationBuiltIn, {spv::BuiltInPosition});
+        else m.decorate(v, spv::DecorationLocation, {location});
+        interface_vars.push_back(v);
+        return v;
+    };
+    auto out_var = [&](uint32_t location, bool position) {
+        const uint32_t v = m.variable(m.type_pointer(spv::StorageClassOutput, v4f), spv::StorageClassOutput);
+        if (position) m.decorate(v, spv::DecorationBuiltIn, {spv::BuiltInPosition});
+        else m.decorate(v, spv::DecorationLocation, {location});
+        interface_vars.push_back(v);
+        return v;
+    };
+    struct Slot {
+        uint32_t in, out;
+    };
+    std::vector<Slot> slots{{in_var(0, true), out_var(0, true)}};  // first: the position
+    for (uint32_t n = 0; n < 32; ++n) {
+        if ((param_exports >> n) & 1u) slots.push_back({in_var(n, false), out_var(n, false)});
+    }
+    const uint32_t main = m.begin_function(void_t, m.type_function(void_t, {}));
+    m.block();
+    const uint32_t in_ptr = m.type_pointer(spv::StorageClassInput, v4f);
+    auto load = [&](uint32_t var, uint32_t k) { return m.op(spv::OpLoad, v4f, {m.op(spv::OpAccessChain, in_ptr, {var, m.constant_u32(k)})}); };
+    // The corner with the right angle: the smallest |(p_j - p_i) . (p_k - p_i)| (in x/w, y/w).
+    uint32_t p[3];
+    for (uint32_t k = 0; k < 3; ++k) {
+        const uint32_t pos = load(slots[0].in, k);
+        const uint32_t w = m.op(spv::OpCompositeExtract, f32, {pos, 3});
+        const uint32_t xy = m.op(spv::OpVectorShuffle, v2f, {pos, pos, 0, 1});
+        p[k] = m.op(spv::OpFDiv, v2f, {xy, m.op(spv::OpCompositeConstruct, v2f, {w, w})});
+    }
+    uint32_t dots[3];
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t e1 = m.op(spv::OpFSub, v2f, {p[(i + 1) % 3], p[i]}), e2 = m.op(spv::OpFSub, v2f, {p[(i + 2) % 3], p[i]});
+        dots[i] = m.op(spv::OpExtInst, f32, {glsl, GLSLstd450FAbs, m.op(spv::OpDot, f32, {e1, e2})});
+    }
+    const uint32_t c0 = m.op(spv::OpLogicalAnd, bool_t, {m.op(spv::OpFOrdLessThanEqual, bool_t, {dots[0], dots[1]}),
+                                                         m.op(spv::OpFOrdLessThanEqual, bool_t, {dots[0], dots[2]})});
+    const uint32_t c1 = m.op(spv::OpFOrdLessThanEqual, bool_t, {dots[1], dots[2]});
+    // c = 0 when c0; else 1 when c1; else 2. a = c + 1, b = c + 2 (mod 3). (OpSelect of vectors
+    // takes a vector condition before SPIR-V 1.4: the choices, splatted.)
+    const uint32_t v4b = m.type_vector(bool_t, 4);
+    const uint32_t c0v = m.op(spv::OpCompositeConstruct, v4b, {c0, c0, c0, c0}), c1v = m.op(spv::OpCompositeConstruct, v4b, {c1, c1, c1, c1});
+    auto pick = [&](uint32_t v0, uint32_t v1, uint32_t v2) {
+        return m.op(spv::OpSelect, v4f, {c0v, v0, m.op(spv::OpSelect, v4f, {c1v, v1, v2})});
+    };
+    std::vector<uint32_t> a_vals, b_vals, c_vals, d_vals;
+    for (const Slot& s : slots) {
+        const uint32_t v0 = load(s.in, 0), v1 = load(s.in, 1), v2 = load(s.in, 2);
+        const uint32_t c = pick(v0, v1, v2), a = pick(v1, v2, v0), b = pick(v2, v0, v1);
+        c_vals.push_back(c);
+        a_vals.push_back(a);
+        b_vals.push_back(b);
+        d_vals.push_back(m.op(spv::OpFSub, v4f, {m.op(spv::OpFAdd, v4f, {a, b}), c}));
+    }
+    for (const std::vector<uint32_t>* corner : {&a_vals, &c_vals, &d_vals, &b_vals}) {
+        for (std::size_t k = 0; k < slots.size(); ++k) m.op_void(spv::OpStore, {slots[k].out, (*corner)[k]});
+        m.op_void(spv::OpEmitVertex, {});
+    }
+    m.op_void(spv::OpEndPrimitive, {});
+    m.op_void(spv::OpReturn, {});
+    m.end_function();
+    m.entry_point(spv::ExecutionModelGeometry, main, "main", interface_vars);
+    m.execution_mode(main, spv::ExecutionModeTriangles);
+    m.execution_mode(main, spv::ExecutionModeInvocations, {1});
+    m.execution_mode(main, spv::ExecutionModeOutputTriangleStrip);
+    m.execution_mode(main, spv::ExecutionModeOutputVertices, {4});
+    return m.assemble();
+}
+
 }  // namespace ps4::gcn
