@@ -5,8 +5,10 @@
 // constant buffer and one sampling a texture. Every result is checked with spirv-val (Vulkan
 // SDK) when it is installed.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -102,6 +104,31 @@ TEST_CASE(translate_pixel_shader_with_constant_colour) {
     CHECK_EQ(t.colour_targets, 1u);
     CHECK_EQ(t.bindings.size(), 2u);  // user data + the constant buffer
     check_valid(t, "ps_constant");
+
+    // PS4RL_SHADER_EXPORT: the named program gets an export buffer that registers are written
+    // to before the chosen instructions (dword 3: the first v_mov; dword 5: the first convert);
+    // another program is translated as before.
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Pixel;
+    o.program = 0x1234abcd5678ef00ull;
+#ifdef _WIN32
+    _putenv_s("PS4RL_SHADER_EXPORT", "1234abcd5678ef00:3/5:v1,s0,s1:4");
+#else
+    setenv("PS4RL_SHADER_EXPORT", "1234abcd5678ef00:3/5:v1,s0,s1:4", 1);
+#endif
+    const auto program = gcn::decode_program(w.data(), w.size());
+    const auto e = gcn::translate(program, o);
+    CHECK_EQ(e.bindings.size(), 3u);
+    CHECK(std::any_of(e.bindings.begin(), e.bindings.end(), [](const gcn::ShaderBinding& b) { return b.kind == gcn::ShaderBinding::Kind::Export; }));
+    CHECK(e.writes_memory);
+    check_valid(e, "ps_export");
+    o.program = 0x1111;
+    CHECK_EQ(gcn::translate(program, o).bindings.size(), 2u);
+#ifdef _WIN32
+    _putenv_s("PS4RL_SHADER_EXPORT", "");
+#else
+    unsetenv("PS4RL_SHADER_EXPORT");
+#endif
 }
 
 TEST_CASE(dual_source_blending_exports_a_second_source) {

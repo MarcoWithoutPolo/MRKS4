@@ -362,7 +362,15 @@ First version:
   `PS4RL_SKIP_PROGRAMS=<hash,...>` leaves out draws running those programs.
   `PS4RL_SHADER_PROBE=<dwords>:<pc>:<mrt>:<a>,<b>,<c>` makes the pixel shader of that many dwords
   export VGPRs a, b and c, as they are before the instruction at dword `pc`, to colour target
-  `mrt`: a register read out on screen or in a target dump. `PS4RL_DUMP_SHADERS=<dir>` also
+  `mrt`: a register read out on screen or in a target dump.
+  `PS4RL_SHADER_EXPORT=<program hash>:<pc>[/<pc>...]:<reg>[,<reg>...][:<step>]` records exact
+  32-bit register values (v<n>, s<n>) of a pixel shader before each chosen instruction, with the
+  lane's EXEC bit, for every step-th pixel (8) into a buffer of its own; layout in
+  `gcn_translate.h` (kExportGridWidth). Once the program has run in `PS4RL_SHADER_EXPORT_FRAME`
+  frames (60), the next frame that runs it is kept: run k of it goes to
+  `<PS4RL_SHADER_EXPORT_DIR>/export_run<k>.u32`. The instrumented program is slow (every pixel
+  writes host-visible memory). Used to compare a shader's intermediate values with a CPU model,
+  value by value: it showed inFAMOUS's second shadow cascade compares exactly as its atlas says. `PS4RL_DUMP_SHADERS=<dir>` also
   writes each fetch shader (`fetch_<vertex program hash>.bin`; append S_ENDPGM, 0xBF810000, to
   disassemble it).
   `PS4RL_TRACE_READERS=<hex address>` names each program that samples or loads the image there
