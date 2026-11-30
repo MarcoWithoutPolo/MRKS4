@@ -495,6 +495,24 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                     return;
                 }
             }
+            if (index == 2 && type == 30) {
+                // SAMPLE_PIPELINESTAT (God of War): the pipeline statistics counters, eleven
+                // 64-bit values, written at the address. Nothing is counted here, so - as the
+                // occlusion dumps above - every sample reports counts larger than the last:
+                // a title subtracting a begin sample from an end one sees work done.
+                if (n < 3) fail("EVENT_WRITE pipeline statistics sample with " + std::to_string(n) + " body dwords");
+                const uint64_t address = (static_cast<uint64_t>(body[2] & 0xFFFFu) << 32) | (body[1] & ~7u);
+                pipeline_stat_count_ += 1u << 16;
+                uint32_t words[22];
+                for (uint32_t k = 0; k < 11; ++k) {
+                    words[2 * k] = static_cast<uint32_t>(pipeline_stat_count_);
+                    words[2 * k + 1] = static_cast<uint32_t>(pipeline_stat_count_ >> 32);
+                }
+                if (Renderer* r = Renderer::existing(); r != nullptr && r->write_after(address, words, 22)) return;
+                sync_renderer("pipeline statistics sample");
+                std::memcpy(gpu_pointer<uint32_t>(address), words, sizeof words);
+                return;
+            }
             fail("EVENT_WRITE with event index " + std::to_string(index) + " (event type " +
                  std::to_string(body[0] & 0x3Fu) + ") is not modelled yet");
         }
