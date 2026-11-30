@@ -74,9 +74,12 @@ void run_control(Instance& in, const Job& j) {
         auto decoder = std::make_shared<ps4::atrac9::Decoder>(config);
         const uint32_t channels = static_cast<uint32_t>((in.flags >> 3) & 0xF);
         if (static_cast<uint32_t>(decoder->config().channels) != channels) {
-            throw std::runtime_error("sceAjmBatchStartBuffer: the ATRAC9 stream has " +
-                                     std::to_string(decoder->config().channels) + " channels, the instance " +
-                                     std::to_string(channels));
+            char word[16];
+            std::snprintf(word, sizeof word, "%02x %02x %02x %02x", config[0], config[1], config[2], config[3]);
+            throw std::runtime_error("sceAjmBatchStartBuffer: the ATRAC9 stream (config " + std::string(word) +
+                                     ") has " + std::to_string(decoder->config().channels) +
+                                     " channels, the instance (flags " + hex64(in.flags) + ") " +
+                                     std::to_string(channels) + ": mixing between them is not modelled yet");
         }
         in.decoder = std::move(decoder);
     }
