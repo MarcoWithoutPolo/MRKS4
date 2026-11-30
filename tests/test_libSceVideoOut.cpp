@@ -89,7 +89,7 @@ TEST_CASE(sceVideoOutAddFlipEvent_posts_a_display_event_per_flip) {
     CHECK_EQ(st.current_buffer, -1);
     CHECK_EQ(st.flip_pending, 0);
     CHECK(st.reserved[0] == 0 && st.reserved[1] == 0 && st.reserved1 == 0);
-    // A flip triggers it; reporting it would need the undocumented event id: loud.
+    // A flip triggers it: ident SCE_VIDEO_OUT_EVENT_FLIP (0), EVFILT_DISPLAY, the title's udata.
     vo::complete_flip(h, 0, 77);
     CHECK_EQ(vo::sceVideoOutGetFlipStatus(h, &st), PS4_OK);
     CHECK_EQ(st.count, uint64_t{1});
@@ -98,7 +98,14 @@ TEST_CASE(sceVideoOutAddFlipEvent_posts_a_display_event_per_flip) {
     CHECK(st.process_time > 0 && st.tsc > 0);
     CHECK_EQ(vo::sceVideoOutGetFlipStatus(h, nullptr), vo::kErrorInvalidAddress);
     CHECK_EQ(vo::sceVideoOutGetFlipStatus(h + 1, &st), vo::kErrorInvalidHandle);
-    CHECK_THROWS_WITH(lk::sceKernelWaitEqueue(eq, ev, 2, &n, &no_wait), "not documented");
+    CHECK_EQ(lk::sceKernelWaitEqueue(eq, ev, 2, &n, &no_wait), PS4_OK);  // Bloodborne waits for it
+    CHECK_EQ(n, 1);
+    CHECK_EQ(ev[0].ident, uint64_t{0});
+    CHECK_EQ(int{ev[0].filter}, int{lk::kEvfiltDisplay});
+    CHECK(ev[0].udata == &tag);
+    CHECK_EQ(ev[0].data, int64_t{77});
+    CHECK_EQ(lk::sceKernelWaitEqueue(eq, ev, 2, &n, &no_wait),
+             static_cast<int32_t>(lk::kSceKernelErrorBase | lk::kETIMEDOUT));  // edge-triggered: reported once
 
     CHECK_EQ(vo::sceVideoOutDeleteFlipEvent(eq, h), PS4_OK);  // sceVideoOutDeleteFlipEvent
     CHECK_EQ(vo::sceVideoOutDeleteFlipEvent(eq, h), vo::kErrorInvalidEvent);

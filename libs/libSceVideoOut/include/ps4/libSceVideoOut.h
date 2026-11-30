@@ -169,10 +169,10 @@ inline constexpr int32_t kFlipRate60Hz = 0, kFlipRate30Hz = 1, kFlipRate20Hz = 2
 PS4_API int32_t sceVideoOutSetFlipRate(int32_t handle, int32_t rate);
 
 /// Flip events: every completed flip on the port triggers the event in each queue it was
-/// added to (filter EVFILT_DISPLAY, edge-triggered, data = the flip argument). The event's id
-/// and the packing of its data on the console are not documented in our references, so a
-/// sceKernelWaitEqueue that would report it fails loudly (libkernel equeue_add_event) instead
-/// of handing the title made-up values; titles that only add the event (God of War) run.
+/// added to (filter EVFILT_DISPLAY, edge-triggered): ident SCE_VIDEO_OUT_EVENT_FLIP (0, number
+/// from GPCS4's headers), the title's udata, and data = the flip argument. How the console packs
+/// that data is not documented in our references: Bloodborne waits for the event and ignores
+/// its contents, and sceVideoOutGetEventData (which decodes it) stays a loud stub.
 /// Adding it to the same queue again keeps one event (new udata). Errors: kErrorInvalidHandle,
 /// kErrorInvalidEventQueue (not a live queue), kErrorInvalidEvent (delete: not added).
 PS4_API int32_t sceVideoOutAddFlipEvent(void* equeue, int32_t handle, void* udata);
