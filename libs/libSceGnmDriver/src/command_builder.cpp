@@ -247,6 +247,26 @@ int32_t sceGnmDispatchIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data
     return PS4_OK;
 }
 
+int32_t sceGnmDispatchIndirectOnMec(uint32_t* cmd, uint32_t num_dwords, uint64_t args_address, uint32_t flags) {
+    namespace pm4 = gnm::pm4;
+    if ((flags & ~kDrawFlagPredicate) != 0) {
+        throw std::runtime_error("sceGnmDispatchIndirectOnMec: dispatch flags " + std::to_string(flags) + " are not modelled yet");
+    }
+    if (args_address == 0 || (args_address & 3u) != 0 || (args_address >> 48) != 0) {
+        char text[160];
+        std::snprintf(text, sizeof text, "sceGnmDispatchIndirectOnMec: argument address 0x%llx is not a dword-aligned address the packet can carry (48 bits)",
+                      static_cast<unsigned long long>(args_address));
+        throw std::invalid_argument(text);
+    }
+    PacketWriter w("sceGnmDispatchIndirectOnMec", cmd, num_dwords);
+    // A compute engine's DISPATCH_INDIRECT names the group counts' address itself (no
+    // SET_BASE): address low, high, then the dispatch initiator.
+    w.packet(pm4::kDispatchIndirect, {static_cast<uint32_t>(args_address), static_cast<uint32_t>(args_address >> 32), 1u},
+             (flags & kDrawFlagPredicate) != 0);
+    w.finish();
+    return PS4_OK;
+}
+
 int32_t sceGnmSetVgtControl(uint32_t* cmd, uint32_t num_dwords, uint32_t prim_group_size_minus_one,
                             uint32_t partial_vs_wave_mode, uint32_t wd_switch_only_on_eop_mode) {
     namespace pm4 = gnm::pm4;
@@ -476,6 +496,11 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmDispatchIndirect(uint32_t* cmd, uint32_t num_
     return ps4::guest_call<&gd::sceGnmDispatchIndirect>("sceGnmDispatchIndirect", cmd, num_dwords, data_offset, flags);
 }
 PS4_REGISTER_NID("Z43vKp5k7r0", "sceGnmDispatchIndirect", sceGnmDispatchIndirect);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmDispatchIndirectOnMec(uint32_t* cmd, uint32_t num_dwords, uint64_t args_address, uint32_t flags) {
+    return ps4::guest_call<&gd::sceGnmDispatchIndirectOnMec>("sceGnmDispatchIndirectOnMec", cmd, num_dwords, args_address, flags);
+}
+PS4_REGISTER_NID("wED4ZXCFJT0", "sceGnmDispatchIndirectOnMec", sceGnmDispatchIndirectOnMec);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmSetVgtControl(uint32_t* cmd, uint32_t num_dwords, uint32_t prim_group_size_minus_one,
                                                  uint32_t partial_vs_wave_mode, uint32_t wd_switch_only_on_eop_mode) {

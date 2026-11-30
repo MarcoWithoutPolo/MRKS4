@@ -594,12 +594,16 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             }
             return;
         }
-        case pm4::kDispatchIndirect:
-            // Group counts x, y, z at the SET_BASE address + offset (written by earlier GPU
-            // work, so read by the GPU).
-            if (!scout_ && Renderer::get() == nullptr) note_skipped("dispatch", "DISPATCH_INDIRECT at argument offset " + std::to_string(body[0]));
-            count_dispatch(0, 0, 0, indirect_args_ + body[0]);
+        case pm4::kDispatchIndirect: {
+            // Group counts x, y, z (written by earlier GPU work, so read by the GPU) at the
+            // SET_BASE address + offset - or, in the compute-engine form (three body dwords,
+            // sceGnmDispatchIndirectOnMec), at the address the packet names.
+            if (n < 2) fail("DISPATCH_INDIRECT with " + std::to_string(n) + " body dwords");
+            const uint64_t args = n >= 3 ? (static_cast<uint64_t>(body[1] & 0xFFFFu) << 32) | (body[0] & ~3u) : indirect_args_ + body[0];
+            if (!scout_ && Renderer::get() == nullptr) note_skipped("dispatch", "DISPATCH_INDIRECT of the arguments at " + hex(args));
+            count_dispatch(0, 0, 0, args);
             return;
+        }
         case pm4::kSetBase: {
             if (n < 3) fail("SET_BASE with " + std::to_string(n) + " body dwords");
             if ((body[0] & 0xFu) != pm4::kBaseIndirectArgs) {

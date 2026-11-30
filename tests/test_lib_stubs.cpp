@@ -67,7 +67,8 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
                      "sceGnmDrawInitDefaultHardwareState200", "sceGnmSetCsShader",
                      "sceGnmInsertPushMarker", "sceGnmInsertSetMarker", "sceGnmInsertPopMarker",
                      "sceGnmIsUserPaEnabled", "sceGnmComputeWaitOnAddress", "sceGnmSetPsShader",
-                     "sceGnmDispatchIndirect", "sceGnmSetVgtControl", "sceGnmUpdatePsShader"});
+                     "sceGnmDispatchIndirect", "sceGnmSetVgtControl", "sceGnmUpdatePsShader",
+                     "sceGnmDispatchIndirectOnMec"});
 }
 
 TEST_CASE(audio_out_stubs_fail_loudly) {
