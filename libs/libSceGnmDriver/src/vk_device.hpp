@@ -18,6 +18,7 @@ namespace ps4::gnm::vk {
     X(vkEnumeratePhysicalDevices)                 \
     X(vkGetPhysicalDeviceProperties)              \
     X(vkGetPhysicalDeviceProperties2)             \
+    X(vkGetPhysicalDeviceFeatures2)               \
     X(vkGetPhysicalDeviceQueueFamilyProperties)   \
     X(vkGetPhysicalDeviceMemoryProperties)        \
     X(vkGetPhysicalDeviceFormatProperties)        \
@@ -124,6 +125,7 @@ struct Device {
     bool depth_bounds = false;       // depthBounds enabled (DB_DEPTH_CONTROL.DEPTH_BOUNDS_ENABLE)
     bool depth_clamp = false;        // depthClamp enabled (PA_CL_CLIP_CNTL.ZCLIP_NEAR/FAR_DISABLE)
     bool anisotropy = false;         // samplerAnisotropy enabled
+    bool geometry_shader = false;    // geometryShader enabled (rectangle lists)
     uint32_t subgroup_size = 64;
     /// VK_EXT_external_memory_host: guest memory is imported, so the GPU reads and writes it
     /// in place (null when the device lacks the extension).
@@ -135,6 +137,11 @@ struct Device {
     /// VK_EXT_attachment_feedback_loop_layout: a draw may sample the target it renders (each
     /// pixel reading its own texel), as the PS4's GPU does reading the memory it writes.
     bool feedback_loops = false;
+    /// VK_NV_device_diagnostic_checkpoints, enabled for PS4RL_GPU_CHECKPOINTS=1: draws and
+    /// dispatches leave a marker (their program hashes) the driver reports after a device loss.
+    PFN_vkCmdSetCheckpointNV vkCmdSetCheckpointNV = nullptr;
+    PFN_vkGetQueueCheckpointDataNV vkGetQueueCheckpointDataNV = nullptr;
+    PFN_vkGetDeviceFaultInfoEXT vkGetDeviceFaultInfoEXT = nullptr;  // VK_EXT_device_fault (same switch)
     PFN_vkGetPipelineExecutablePropertiesKHR vkGetPipelineExecutablePropertiesKHR = nullptr;
     PFN_vkGetPipelineExecutableStatisticsKHR vkGetPipelineExecutableStatisticsKHR = nullptr;
 

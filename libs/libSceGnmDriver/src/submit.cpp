@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -405,7 +406,13 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
             if (dump_now) r->dump_targets(targets_dir);
             libSceVideoOut::complete_flip(handle, slot, flip_arg, rgba.data(), attr.width, attr.height);
         } else {
-            // Nothing drawn there: shown (black) after the work submitted before it.
+            // Nothing drawn there: shown (black) after the work submitted before it. Said once
+            // per display buffer: where the title's picture was expected.
+            static std::set<void*> said;
+            if (address != nullptr && said.insert(address).second) {
+                std::fprintf(stderr, "[ps4] GPU: flip of display buffer %d at %p (%ux%u, pixel format 0x%x): nothing drawn there, shown black\n",
+                             slot, address, attr.width, attr.height, attr.pixel_format);
+            }
             if (r != nullptr) {
                 r->after_gpu([handle, slot, flip_arg] {
                     flip_worker().post([handle, slot, flip_arg] { libSceVideoOut::complete_flip(handle, slot, flip_arg); });
