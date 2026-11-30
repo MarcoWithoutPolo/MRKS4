@@ -72,14 +72,17 @@ void run_control(Instance& in, const Job& j) {
         uint8_t config[4];
         std::memcpy(config, j.input, 4);
         auto decoder = std::make_shared<ps4::atrac9::Decoder>(config);
+        // The instance's channel count is a maximum: FMOD creates a pooled 2-channel AT9 instance
+        // at start-up (Bloodborne 0xd8113f) and initializes it with mono streams too. The PCM
+        // has the stream's own channel count.
         const uint32_t channels = static_cast<uint32_t>((in.flags >> 3) & 0xF);
-        if (static_cast<uint32_t>(decoder->config().channels) != channels) {
+        if (static_cast<uint32_t>(decoder->config().channels) > channels) {
             char word[16];
             std::snprintf(word, sizeof word, "%02x %02x %02x %02x", config[0], config[1], config[2], config[3]);
             throw std::runtime_error("sceAjmBatchStartBuffer: the ATRAC9 stream (config " + std::string(word) +
                                      ") has " + std::to_string(decoder->config().channels) +
-                                     " channels, the instance (flags " + hex64(in.flags) + ") " +
-                                     std::to_string(channels) + ": mixing between them is not modelled yet");
+                                     " channels, more than the instance's " + std::to_string(channels) +
+                                     " (flags " + hex64(in.flags) + ")");
         }
         in.decoder = std::move(decoder);
     }
