@@ -102,8 +102,10 @@ PS4_API void* sceAjmBatchJobRunBufferRa(void* job, uint32_t instance, uint64_t f
                                         uint64_t input_size, void* output, uint64_t output_size, void* sideband,
                                         uint64_t sideband_size, const void* return_address);
 /// Runs the jobs in buffer[0, size) now and writes a batch id (1, 2, ...). `priority` is
-/// recorded only. Decoding: ATRAC9 to interleaved signed 16-bit PCM (instance output format 1,
-/// channel count in flag bits 3-6). The error record, if given, is zeroed.
+/// recorded only. Decoding: ATRAC9 to interleaved signed 16-bit PCM (instance output format 1)
+/// with the stream's own channel count; the instance's count (flag bits 3-6) is a maximum,
+/// since FMOD reuses a pooled 2-channel instance for mono streams. The error record, if given,
+/// is zeroed.
 PS4_API int32_t sceAjmBatchStartBuffer(uint32_t context, const void* buffer, uint64_t size, int32_t priority,
                                        BatchError* error, uint32_t* batch);
 /// The batch has completed (it ran at start): 0, and it is forgotten. `error` may be NULL.

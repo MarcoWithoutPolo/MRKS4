@@ -81,13 +81,21 @@ TEST_CASE(batches_initialize_an_at9_instance_and_report_codec_info) {
     CHECK_EQ(aj::pending_batches(ctx), std::size_t{0});
     CHECK_THROWS_WITH(aj::sceAjmBatchWait(ctx, batch, 0, &err), "was not started");
 
+    // A mono stream on FMOD's pooled 2-channel instance is fine (the count is a maximum); a
+    // stereo stream on a mono instance is not.
+    aj::sceAjmBatchJobControlBufferRa(buffer, stereo, 0x6001, config_in, 8, &init_result, sizeof init_result, nullptr);
+    CHECK_EQ(aj::sceAjmBatchStartBuffer(ctx, buffer, aj::kControlJobBytes, 90, &err, &batch), PS4_OK);
+    CHECK_EQ(aj::sceAjmBatchWait(ctx, batch, 0, nullptr), PS4_OK);
+    const uint8_t stereo_config[8] = {0xFE, 0x74, 0x1F, 0xF0, 0, 0, 0, 0};  // the spec's stereo example
+    aj::sceAjmBatchJobControlBufferRa(buffer, inst, 0x6001, stereo_config, 8, &init_result, sizeof init_result, nullptr);
+    CHECK_THROWS_WITH(aj::sceAjmBatchStartBuffer(ctx, buffer, aj::kControlJobBytes, 90, &err, &batch),
+                      "more than the instance's 1");
     // Misuse fails loudly.
-    job = static_cast<uint8_t*>(aj::sceAjmBatchJobControlBufferRa(buffer, stereo, 0x6001, config_in, 8, &init_result,
-                                                                    sizeof init_result, nullptr));
-    CHECK_THROWS_WITH(aj::sceAjmBatchStartBuffer(ctx, buffer, aj::kControlJobBytes, 90, &err, &batch), "channels");
     aj::sceAjmBatchJobControlBufferRa(buffer, inst, 0x10001, config_in, 8, &init_result, sizeof init_result, nullptr);
     CHECK_THROWS_WITH(aj::sceAjmBatchStartBuffer(ctx, buffer, aj::kControlJobBytes, 90, &err, &batch), "0x10001");
-    aj::sceAjmBatchJobRunBufferRa(buffer, stereo, 0x801, nullptr, 0, nullptr, 0, info, sizeof info, nullptr);
+    uint32_t fresh = 0;
+    CHECK_EQ(aj::sceAjmInstanceCreate(ctx, aj::kCodecAt9, 0x411, &fresh), PS4_OK);
+    aj::sceAjmBatchJobRunBufferRa(buffer, fresh, 0x801, nullptr, 0, nullptr, 0, info, sizeof info, nullptr);
     CHECK_THROWS_WITH(aj::sceAjmBatchStartBuffer(ctx, buffer, aj::kRunJobBytes, 90, &err, &batch), "before initialize");
     aj::sceAjmBatchJobRunBufferRa(buffer, inst, 0x801, nullptr, 0, nullptr, 0, info, 8, nullptr);
     CHECK_THROWS_WITH(aj::sceAjmBatchStartBuffer(ctx, buffer, aj::kRunJobBytes, 90, &err, &batch), "24 needed");
