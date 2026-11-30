@@ -1,35 +1,78 @@
-# ps4-relinker
+# MRKS4
 
-A clean-room, open-source **Ahead-of-Time static relinker and binary translator** for
-decrypted PS4 x86-64 executables. It is *not* an emulator: guest code runs natively after
-its PS4-specific pieces are rewritten.
+**An open-source, clean-room ahead-of-time relinker that runs PlayStation 4 games natively on PC.**
 
-Pipeline:
+MRKS4 takes the executable of a PS4 game **you own and dumped from your own console**, rewrites
+the parts that only make sense on a PS4 (system calls, thread-local storage, library imports)
+and links it against our own re-implementations of the PS4 system libraries. The result is a
+native Windows program.
 
-1. **Parse** the PS4 ELF (`PT_LOAD`, `PT_DYNAMIC`, `PT_SCE_DYNLIBDATA`, `PT_SCE_RELRO`,
-   `PT_TLS`), its NID import table and all dynamic relocations — *working*.
-2. **Patch** raw `syscall` (`0F 05`) and every instruction with an `fs:` memory operand
-   (`fs:[0]`, `fs:[disp32]`, `fs:[base + index*scale + disp]`, loads, stores and
-   read-modify-write): a [Zydis](https://github.com/zyantific/zydis) linear sweep finds them
-   at exact instruction boundaries, then each site becomes a `jmp` into a trampoline that
-   calls `libkernel` (`ps4_trap_syscall` / `ps4_trap_fs_load`); generic `fs:` forms are
-   re-encoded by Zydis against the guest thread pointer — *working*. Sites that cannot be
-   rewritten safely are reported (or turned into `ud2` with `--allow-unpatched`).
-3. **Translate** AMD GCN shaders to SPIR-V — *TODO*.
-4. **Emit** a native PE32+ `.exe` at ImageBase `0x3F0000` with guest code at its original
-   address `0x400000` (ASLR off), statically applied relocations, and an Import Address Table
-   bound to the `libs/*.dll` exports chosen by each library's own NID table. Imports without a
-   native export get a stub that aborts with `UNIMPLEMENTED: <module>::nid_<NID>` —
-   *working for Windows*; `--target linux` is TODO.
+It is **not an emulator**: the game's x86-64 code runs directly on your CPU. Graphics are
+translated from the PS4's AMD GCN shaders to Vulkan the first time a game uses them.
 
-At run time `libkernel`'s `ps4_start` copies resolved imports into the guest GOT, sets up the
-guest thread pointer and static TLS, and calls the guest entry point System V style with the
-FreeBSD process-start layout (`rdi` → `{argc, argv…, 0, envp…, 0, auxv…}`, cleanup function
-in `rsi` and `rdx`; see `libs/common/include/ps4/runtime_abi.hpp`). A run stops at the first
-`UNIMPLEMENTED` call; that call is the next thing to implement (see `docs/debt/`). The GPU
-back end and its stages are described in [docs/gpu.md](docs/gpu.md).
+> ⚠️ **Early and experimental.** No game is playable yet. Expect crashes, missing graphics and
+> missing sound. Right now this project is for people who want to help build it.
 
-## Title progress
+**Jump to:** [Status](#status) · [Building](#building) · [Running a game](#running-a-game) ·
+[Contributing](#contributing) · [Legal](#legal)
+
+---
+
+## What you need
+
+- Windows 10 or 11 with a GPU that supports Vulkan 1.3 (NVIDIA, AMD or Intel).
+- A PS4 game **that you own**, dumped from **your own console**, whose executable your console
+  has already decrypted. MRKS4 never decrypts anything and contains no keys.
+- To build: [MSYS2](https://www.msys2.org/) (UCRT64: GCC, CMake, Ninja), Python 3.10+, and
+  optionally the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) for shader validation in tests.
+
+MRKS4 does **not** include, and will never include or link to: games or game files, PS4
+firmware or system software, encryption keys, or Sony SDK files. See [LEGAL.md](LEGAL.md).
+
+## How it works
+
+1. **Parse** the game's decrypted executable (ELF): segments, library imports (by NID),
+   relocations, thread-local storage.
+2. **Patch** PS4-only instructions — raw `syscall`s and `fs:` thread-pointer accesses — into
+   calls to our runtime. A [Zydis](https://github.com/zyantific/zydis) disassembly finds every
+   site; anything that cannot be rewritten safely is reported, never silently skipped.
+3. **Link** a native `.exe` whose imports bind to our clean-room libraries in [`libs/`](libs/),
+   one per PS4 system module (kernel, graphics, audio, pad, save data, ...). Libraries the game
+   ships itself are linked in as they are.
+4. **Run**: GPU command buffers go through our own command processor and are drawn with
+   Vulkan; GCN shaders are translated to SPIR-V and cached ([docs/gpu.md](docs/gpu.md)).
+
+Anything a game needs that is not implemented yet stops the run with a clear
+`UNIMPLEMENTED: <library>::<function>` message. That message is the next thing to build.
+
+## Status
+
+| Area | State |
+|---|---|
+| Relinking, boot, threads, memory, files, clocks | working |
+| GPU: command processing, GCN → SPIR-V translation, Vulkan rendering | working, many gaps |
+| Audio output, ATRAC9 decoding | working, partial |
+| Controllers (DualSense, Xbox-style, keyboard) | working |
+| Save data, trophies (local), PlayGo | working |
+| Online services | offline only — every game sees "no PSN account" |
+| Performance | not yet real time in heavy scenes |
+
+### Compatibility
+
+Games the developers test with copies they own. "Boots" only means the game starts and runs
+its own code.
+
+| Game | Furthest point | Main open problems |
+|---|---|---|
+| inFAMOUS Second Son | in game (tutorial area), rendered | one shadow cascade too dark, a glitch while dashing, ~20 fps |
+| Bloodborne | title screen and first-launch settings, rendered | stops at the opening movie (video player library not written yet) |
+| God of War (2018) | boots, starts its GPU work | missing shader instructions in the GCN translator, one unnamed library function |
+
+Want to add a game? Open a **Compatibility report** issue (see [Contributing](#contributing)).
+
+Per-library progress, function by function: [`docs/debt/`](docs/debt/).
+
+### Title progress
 
 How far a retail test title gets (the dump is not in the repository). Milestones and their
 weights (each one's estimated share of the work) live in `docs/progress.json`; the last run
@@ -86,7 +129,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | **All imports** | **391 / 590** | `█████████████░░░░░░░` 66.3% |
 <!-- title-progress:end -->
 
-## Library progress
+### Library progress
 
 PS4 system modules with a clean-room replacement in `libs/`: share of their exported NIDs
 that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/` by
@@ -133,90 +176,74 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | **All libraries** | **700 / 3414** | `████░░░░░░░░░░░░░░░░` 20.5% |
 <!-- library-progress:end -->
 
-## Build
+## Building
+
+From an MSYS2 UCRT64 shell (or any shell with `C:\msys64\ucrt64\bin` first on `PATH`):
 
 ```sh
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
+python tools/check_repo.py
 ```
 
-On Windows use MinGW-w64 (e.g. MSYS2 UCRT64) or clang-cl: the replacement libraries export
-System V ABI functions, which MSVC `cl.exe` cannot compile. With MinGW, put its runtime first
-on `PATH` (e.g. `C:\msys64\ucrt64\bin`) when running tests or translated titles.
+The first configure downloads Zydis, Vulkan-Headers and SPIRV-Headers. MSVC's `cl.exe` cannot
+build the libraries (they export System V ABI functions); use MinGW-w64 or clang-cl.
 
-The first configure downloads Zydis v4.1.1 with `FetchContent`; for offline builds pass
-`-DFETCHCONTENT_SOURCE_DIR_ZYDIS=<path to a zydis checkout with submodules>`.
+## Running a game
 
-## Usage
-
-A dumped `eboot.bin` is often still a SELF container with plain-text segments; turn it into
-the ELF the relinker accepts first (encrypted SELFs are refused):
+A dumped `eboot.bin` is usually a SELF container. If its segments are already decrypted (your
+console did that when you dumped it), unwrap it into the ELF MRKS4 reads. Encrypted SELFs are
+refused.
 
 ```sh
-python tools/self_to_elf.py <dump>/eboot.bin eboot.elf
+python tools/self_to_elf.py <your dump>/eboot.bin eboot.elf
+build/bin/ps4-relinker eboot.elf -o build/bin/game.exe
 ```
 
-```sh
-build/bin/ps4-relinker eboot.elf --dump-imports
-build/bin/ps4-relinker eboot.elf --dump-segments
-build/bin/ps4-relinker eboot.elf --dump-entry      # which registers/stack slots _start reads
-build/bin/ps4-relinker eboot.elf -o build/bin/game.exe   # keep it next to the DLLs
-```
-
-Titles ship some libraries themselves (`sce_module/libc.prx`, `libSceFios2.prx`, ...). Unwrap
-them the same way and link them into the executable; imports from a bundled module then bind
-straight to its exports, every module gets its own TLS block, and their `DT_INIT` run (in
-dependency order) before the title's entry point:
-
-```sh
-python tools/self_to_elf.py <dump>/sce_module/libc.prx libc.elf
-build/bin/ps4-relinker eboot.elf -o build/bin/game.exe --module libc.elf --module libSceFios2.elf
-```
-
-For the crash-driven loop there is a one-step helper (Windows): it unwraps missing ELFs from
-`games/<Title>/uroot/`, builds, relinks with every bundled module and `--app0`, runs the title
-with a timeout and prints where it stopped:
+Games ship some libraries of their own (`sce_module/*.prx`); unwrap and link them too with
+`--module <file>.elf`. On Windows, one command does all of it for a dump folder:
 
 ```powershell
-powershell -File tools/run_title.ps1 -Title games/<Title>
+powershell -File tools/run_title.ps1 -Title <path to your dump folder>
 ```
 
-Controls: a DualSense (PS5 controller, USB; Bluetooth input too) is used first, with its touch
-pad, motion sensors (acceleration, angular velocity, orientation), rumble and light bar
-(`PS4RL_PAD_TRACE=1` prints what the title gets). Else an XInput game controller (Xbox-style) maps onto the DualShock 4 (A Cross, B Circle,
-X Square, Y Triangle, LB/RB L1/R1, triggers L2/R2, Start Options, Back touch-pad click). Without
-one the keyboard is read while the game window has focus: arrows D-pad, W/A/S/D and I/J/K/L the
-sticks, Enter/Space Cross, Escape/Backspace Circle, F Square, R Triangle, Q/E L1/R1, 1/3 L2/R2,
-Z/C L3/R3, Tab Options, T touch pad. Audio plays on the default output device; relinked titles
-are offline (no PSN, no HTTP).
+**Controls:** a DualSense (USB or Bluetooth) is used first, then an Xbox-style controller,
+then the keyboard (arrows = D-pad, WASD / IJKL = sticks, Enter = Cross, Esc = Circle,
+F = Square, R = Triangle, Q/E = L1/R1, 1/3 = L2/R2, Tab = Options).
 
-Scripted input for unattended runs: `PS4RL_PAD_SCRIPT=<file>` merges timed events into what
-the controller reports, one a line, seconds from the title's first pad read (`#` comments):
-
-```
-20   accel 1 0 0          # held sideways (accelerometer in g: x right, y up, z to the player)
-26   gyro 0 10 0          # angular velocity in rad/s
-30   tap cross            # also: down / up <button>
-31   stick left 255 128   # 0..255, 128 the centre
-32   trigger r2 255       # the R2 button is down above 30
-```
-
-Buttons: cross circle square triangle l1 r1 l2 r2 l3 r3 options touchpad up down left right.
-The log names each event as it fires.
-
-To check audio decoding against a title's own files (output stays in `build/`):
-`python tools/psarc.py list|extract <archive.psarc> ...` unpacks PSARC archives, and
-`build/bin/ps4rl_at9_wav <file> <out_dir>` decodes every ATRAC9 stream it finds to `.wav`
-(the decoder follows the clean-room spec in `docs/audio/atrac9.md`).
-
-NID stubs and the `docs/debt/` checklists are generated from a NID database:
-
-```sh
-python tools/gen_stubs.py --db reference/dynlib/dynlib.xml   # or a ps4libdoc JSON folder
-```
+Useful switches for debugging (environment variables): `PS4RL_STATS=1` (per-second stats),
+`PS4RL_MONITOR=2` (open the window on another monitor), `PS4RL_MUTE_AUDIO=1`,
+`PS4RL_PAD_SCRIPT=<file>` (scripted input). More in [docs/gpu.md](docs/gpu.md).
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) first (applies to humans too): clean-room policy, loud failures,
-mandatory tests, and the `docs/debt/` claim workflow.
+Everyone is welcome — C++, GPU, audio, reverse-engineering-free API research, testing and
+documentation all help. Start with **[CONTRIBUTING.md](CONTRIBUTING.md)**. The short version:
+
+- **Clean room.** Never copy code from emulators, SDKs or leaked material. Implement from
+  documented behaviour and observed facts (struct layouts, error codes, register fields).
+  AMD's public GPU documentation is fine.
+- **Loud failures.** Unimplemented means a clear `UNIMPLEMENTED` stop — never a silent success.
+- **Tests.** Every implemented function gets a unit test; the four commands above must pass.
+- **Pick work without collisions.** [`docs/debt/`](docs/debt/) lists every library function;
+  claim one line, implement it, tick it off.
+
+Questions and ideas: **Discussions**. Bugs and game reports: **Issues** (templates provided).
+Look for the `good first issue` label.
+
+## Legal
+
+MRKS4 is an independent project and is **not affiliated with, endorsed or sponsored by Sony
+Interactive Entertainment**. "PlayStation", "PS4" and "DualSense" are trademarks of Sony
+Interactive Entertainment Inc., used here only to describe compatibility. Game titles are
+trademarks of their owners, named only in compatibility reports.
+
+The repository contains no copyrighted material from Sony or any game publisher and no means
+of circumventing copy protection. Do not post games, firmware, keys or links to them anywhere
+in this project. Full policy and contact for rights holders: [LEGAL.md](LEGAL.md).
+
+## License
+
+[GPL-3.0-or-later](LICENSE). Third-party components keep their own licences: Zydis (MIT),
+Vulkan-Headers (Apache-2.0 / MIT), SPIRV-Headers (MIT-style).
