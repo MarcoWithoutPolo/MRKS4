@@ -52,6 +52,7 @@ inline constexpr uint32_t kAcquireMem = 0x58;
 inline constexpr uint32_t kSetConfigReg = 0x68;
 inline constexpr uint32_t kSetContextReg = 0x69;
 inline constexpr uint32_t kSetShReg = 0x76;
+inline constexpr uint32_t kSetQueueReg = 0x78;  // body: queue id [31:16], register [15:0], values
 inline constexpr uint32_t kSetUconfigReg = 0x79;
 
 // DRAW_INDEX_AUTO body: index count, then the draw initiator (SOURCE_SELECT 2: auto index).

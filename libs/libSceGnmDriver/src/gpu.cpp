@@ -646,6 +646,19 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
         case pm4::kSetContextReg: set_regs(pm4::kContextRegBase, body, n, "SET_CONTEXT_REG"); return;
         case pm4::kSetShReg: set_regs(pm4::kShRegBase, body, n, "SET_SH_REG"); return;
         case pm4::kSetUconfigReg: set_regs(pm4::kUconfigRegBase, body, n, "SET_UCONFIG_REG"); return;
+        case pm4::kSetQueueReg: {
+            // A compute queue's own scheduling state. God of War writes register 0xb of the
+            // queue it is submitted to, value 0, around each dispatch. This processor runs
+            // each queue in order with no hardware scheduling, so that has no effect here;
+            // any other register is not understood yet and says which.
+            if (n < 2) fail("SET_QUEUE_REG with " + std::to_string(n) + " body dwords");
+            const uint32_t reg = body[0] & 0xFFFFu;
+            if (reg != 0xBu) {
+                fail("SET_QUEUE_REG of queue " + std::to_string(body[0] >> 16) + " register " + hex(reg) + " (value " +
+                     hex(body[1]) + ") is not modelled yet");
+            }
+            return;
+        }
         default: {
             std::string dump = "packet is not modelled yet; body:";
             for (uint32_t k = 0; k < n && k < 12; ++k) dump += " " + hex(body[k]);
