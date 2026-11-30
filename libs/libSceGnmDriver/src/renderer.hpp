@@ -60,6 +60,7 @@ struct RendererStats {
     uint64_t copied_buffers = 0;    // buffers copied because their memory could not be imported
     uint64_t syncs = 0;             // waits for the GPU at command-processor memory operations
     uint64_t gpu_writes = 0;        // command-processor memory writes done on the GPU instead
+    uint64_t occlusion_dumps = 0;   // occlusion counter dumps counted by GPU queries
     uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
     uint64_t resident_hits = 0;     // bindings served by a video-memory copy made before
     uint64_t ring_copies = 0;       // small read-only buffers on unwatchable pages copied into the upload ring
@@ -144,6 +145,9 @@ public:
     /// `bytes`. False (nothing recorded) when the memory is not imported or a copy overlaps;
     /// the caller then syncs and writes on the CPU.
     bool write_after(uint64_t address, const uint32_t* words, uint32_t count);
+    /// An occlusion counter dump (EVENT_WRITE ZPASS_DONE) at `address`: the samples that passed
+    /// so far, counted by GPU queries, written there once the GPU has finished the work before it.
+    void occlusion_dump(uint64_t address);
     bool fill_after(uint64_t address, uint32_t value, uint64_t bytes);
     bool copy_after(uint64_t dst, uint64_t src, uint64_t bytes);
     /// libkernel's guest watch fetching a GPU-owned page (see the renderer's shadows): its
