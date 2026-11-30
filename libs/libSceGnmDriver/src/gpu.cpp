@@ -117,6 +117,31 @@ void CommandProcessor::fail(const std::string& what) const {
 
 void CommandProcessor::execute(const uint32_t* dwords, std::size_t count) { execute_at_depth(dwords, count, 0); }
 
+// For a malformed packet: which buffer (address, dwords, submitted or an indirect buffer), the
+// packet headers before it and the dwords around it - enough to tell a buffer still being
+// written (zeros, a half packet) from a miscounted size.
+std::string CommandProcessor::where(const uint32_t* dwords, std::size_t count, std::size_t at, int depth) {
+    char text[96];
+    std::snprintf(text, sizeof text, "; buffer 0x%llx of %zu dwords (%s)", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(dwords)),
+                  count, depth == 0 ? "submitted" : "indirect");
+    std::string s = text;
+    s += "; packets before:";
+    std::vector<std::size_t> starts;
+    for (std::size_t i = 0; i < at && i < count;) {
+        starts.push_back(i);
+        const uint32_t h = dwords[i];
+        i += pm4::type(h) == 3 ? 1 + pm4::body_dwords(h) : 1;
+    }
+    for (std::size_t k = starts.size() > 6 ? starts.size() - 6 : 0; k < starts.size(); ++k) {
+        std::snprintf(text, sizeof text, " @%zu %s", starts[k], hex(dwords[starts[k]]).c_str());
+        s += text;
+    }
+    s += "; dwords from there:";
+    const std::size_t first = starts.size() > 6 ? starts[starts.size() - 6] : 0;
+    for (std::size_t i = std::max(first, at > 24 ? at - 24 : std::size_t{0}); i < count && i < at + 4; ++i) s += " " + hex(dwords[i]);
+    return s;
+}
+
 void CommandProcessor::execute_at_depth(const uint32_t* dwords, std::size_t count, int depth) {
     std::size_t i = 0;
     while (i < count) {
@@ -129,13 +154,13 @@ void CommandProcessor::execute_at_depth(const uint32_t* dwords, std::size_t coun
             default:
                 current_op_ = 0;
                 fail("type-" + std::to_string(pm4::type(header)) + " packet " + hex(header) + " at dword " +
-                     std::to_string(i) + " is not modelled");
+                     std::to_string(i) + " is not modelled" + where(dwords, count, i, depth));
         }
         const uint32_t n = pm4::body_dwords(header);
         if (i + 1 + n > count) {
             current_op_ = pm4::opcode(header);
             fail("packet at dword " + std::to_string(i) + " runs past the end of its buffer (" + std::to_string(n) +
-                 " body dwords, " + std::to_string(count - i - 1) + " left)");
+                 " body dwords, " + std::to_string(count - i - 1) + " left)" + where(dwords, count, i, depth));
         }
         current_op_ = pm4::opcode(header);
         packet(current_op_, dwords + i + 1, n, depth);
