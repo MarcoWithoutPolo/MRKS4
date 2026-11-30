@@ -139,6 +139,12 @@ std::string CommandProcessor::where(const uint32_t* dwords, std::size_t count, s
     s += "; dwords from there:";
     const std::size_t first = starts.size() > 6 ? starts[starts.size() - 6] : 0;
     for (std::size_t i = std::max(first, at > 24 ? at - 24 : std::size_t{0}); i < count && i < at + 4; ++i) s += " " + hex(dwords[i]);
+    // What lies in memory just past the end: the rest of a packet the size cut short, or not.
+    const auto after = reinterpret_cast<uintptr_t>(dwords + count);
+    if (guest_readable(after, 16)) {
+        s += "; past the end:";
+        for (std::size_t i = 0; i < 4; ++i) s += " " + hex(dwords[count + i]);
+    }
     return s;
 }
 

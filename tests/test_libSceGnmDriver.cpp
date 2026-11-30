@@ -605,6 +605,7 @@ TEST_CASE(a_packet_past_its_buffer_names_the_buffer_and_what_came_before) {
         CHECK(what.find("of 4 dwords (indirect)") != std::string::npos);
         CHECK(what.find("packets before: @0 0xc0001000") != std::string::npos);  // the NOP
         CHECK(what.find("dwords from there: 0xc0001000 0x1234 0xc0016900 0x2aa") != std::string::npos);
+        CHECK(what.find("; past the end: ") != std::string::npos);  // (the memory after the buffer is readable here)
     }
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
