@@ -219,3 +219,4 @@ libSceNpTus,fVvocpq4mG4,sceNpTusGetMultiUserVariableAVUser
 libSceNpTus,Q5uQeScvTPE,sceNpTusGetMultiUserVariableForCrossSave
 libSceNpTus,6GKDdRCFx8c,sceNpTusSetThreadParam
 libSceNpTus,MGvSJEHwyL8,sceNpTusTryAndSetVariableForCrossSave
+libSceGnmDriver,4MgRw-bVNQU,sceGnmUpdatePsShader

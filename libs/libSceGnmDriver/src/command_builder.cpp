@@ -269,6 +269,10 @@ int32_t sceGnmUpdatePsShader350(uint32_t* cmd, uint32_t num_dwords, const PsStag
     return sceGnmSetPsShader350(cmd, num_dwords, regs);
 }
 
+int32_t sceGnmUpdatePsShader(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs) {
+    return sceGnmSetPsShader350(cmd, num_dwords, regs);
+}
+
 int32_t sceGnmSetPsShader(uint32_t* cmd, uint32_t num_dwords, const PsStageRegisters* regs) {
     return sceGnmSetPsShader350(cmd, num_dwords, regs);
 }
@@ -396,6 +400,11 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSetPsShader(uint32_t* cmd, uint32_t num_dword
     return ps4::guest_call<&gd::sceGnmSetPsShader>("sceGnmSetPsShader", cmd, num_dwords, regs);
 }
 PS4_REGISTER_NID("bQVd5YzCal0", "sceGnmSetPsShader", sceGnmSetPsShader);
+
+PS4_API int32_t PS4_SYSV_ABI sceGnmUpdatePsShader(uint32_t* cmd, uint32_t num_dwords, const gd::PsStageRegisters* regs) {
+    return ps4::guest_call<&gd::sceGnmUpdatePsShader>("sceGnmUpdatePsShader", cmd, num_dwords, regs);
+}
+PS4_REGISTER_NID("4MgRw-bVNQU", "sceGnmUpdatePsShader", sceGnmUpdatePsShader);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndexAuto(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count,
                                                  uint32_t flags) {
