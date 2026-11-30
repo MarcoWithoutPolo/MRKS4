@@ -5315,16 +5315,22 @@ struct Renderer::Impl {
             return sign ? -v : v;
         };
         int written = 0;
-        // PS4RL_DUMP_TARGETS_ONLY=<address>: that target only.
-        static const uint64_t only = [] {
+        // PS4RL_DUMP_TARGETS_ONLY=<address>[,<address>...]: those targets only.
+        static const std::vector<uint64_t> only_list = [] {
+            std::vector<uint64_t> r;
             const char* v = std::getenv("PS4RL_DUMP_TARGETS_ONLY");
-            return v != nullptr ? std::strtoull(v, nullptr, 16) : 0ull;
+            while (v != nullptr && *v != '\0') {
+                char* end = nullptr;
+                r.push_back(std::strtoull(v, &end, 16));
+                v = end != nullptr && *end == ',' ? end + 1 : nullptr;
+            }
+            return r;
         }();
         std::error_code made;
         std::filesystem::create_directories(dir, made);
         for (auto* map : {&targets, &depth_targets}) {
             for (auto& [address, t] : *map) {
-                if (only != 0 && address != only) continue;
+                if (!only_list.empty() && std::find(only_list.begin(), only_list.end(), address) == only_list.end()) continue;
                 uint32_t bytes = 0, channels = 0;
                 bool floats = false, halves = false, words = false;
                 switch (t.format) {
