@@ -198,6 +198,18 @@ TEST_CASE(sceSaveDataMount2_sceSaveDataUmount_sceSaveDataDelete) {
     CHECK(!fs::exists(root / "1" / "SAVEDATA00"));
     CHECK_EQ(sd::sceSaveDataDelete(&del), sd::kErrorNotFound);
 
+    // Destruct-off (Bloodborne: read-write | destruct-off) mounts like read-write.
+    m.mount_mode = sd::kMountModeReadWrite | sd::kMountModeDestructOff;
+    CHECK_EQ(sd::sceSaveDataMount2(&m, &res), sd::kErrorNotFound);
+    m.mount_mode = sd::kMountModeReadWrite | sd::kMountModeCreate2 | sd::kMountModeDestructOff;
+    CHECK_EQ(sd::sceSaveDataMount2(&m, &res), PS4_OK);
+    CHECK_EQ(std::string(res.mount_point.data), std::string("/savedata0"));
+    const int32_t written = kernel::sceKernelOpen("/savedata0/x", kernel::kOpenCreate | kernel::kOpenReadWrite, 0666);
+    CHECK(written >= 0);
+    if (written >= 0) kernel::sceKernelClose(written);
+    CHECK_EQ(sd::sceSaveDataUmount(&res.mount_point), PS4_OK);
+    CHECK_EQ(sd::sceSaveDataDelete(&del), PS4_OK);
+
     m.mount_mode = sd::kMountModeReadOnly | sd::kMountModeReadWrite;
     CHECK_THROWS_WITH(sd::sceSaveDataMount2(&m, &res), "mount mode 3");
     m.mount_mode = sd::kMountModeReadWrite | sd::kMountModeCopyIcon;
