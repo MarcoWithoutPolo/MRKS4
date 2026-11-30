@@ -610,6 +610,22 @@ TEST_CASE(a_packet_past_its_buffer_names_the_buffer_and_what_came_before) {
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
+TEST_CASE(set_queue_reg_of_the_scheduling_register_is_accepted) {
+    gd::set_gpu_errors_fatal(false);
+    // God of War's form: SET_QUEUE_REG (0x78, compute) of its own queue (4), register 0xb, 0.
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(1, 1, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    ring.put({type3(0x78, 2) | 2u, (4u << 16) | 0xBu, 0u});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    // Another register is not understood: it says which.
+    ring.put({type3(0x78, 2) | 2u, (4u << 16) | 0xCu, 7u});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "SET_QUEUE_REG of queue 4 register 0xc (value 0x7) is not modelled yet");
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
 TEST_CASE(sceGnmSetVgtControl_writes_ia_multi_vgt_param) {
     uint32_t cmd[3];
     CHECK_EQ(gd::sceGnmSetVgtControl(cmd, 3, 0x3F, 1, 1), PS4_OK);  // sceGnmSetVgtControl
