@@ -296,9 +296,24 @@ std::vector<std::pair<Buffer, Buffer>> collect(const char* fn, uint32_t count, v
 }
 
 void run(gnm::CommandProcessor& cp, const std::vector<std::pair<Buffer, Buffer>>& buffers) {
-    for (const auto& [d, c] : buffers) {
-        if (c.dwords != nullptr) cp.execute(c.dwords, c.count);
-        cp.execute(d.dwords, d.count);
+    try {
+        for (const auto& [d, c] : buffers) {
+            if (c.dwords != nullptr) cp.execute(c.dwords, c.count);
+            cp.execute(d.dwords, d.count);
+        }
+    } catch (const std::runtime_error& e) {
+        // Which submission it was: every buffer's address and size as the title passed them.
+        std::string what = std::string(e.what()) + "; in a submission of " + std::to_string(buffers.size()) + ":";
+        char text[96];
+        for (const auto& [d, c] : buffers) {
+            std::snprintf(text, sizeof text, " dcb 0x%llx %u dwords", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(d.dwords)), d.count);
+            what += text;
+            if (c.dwords != nullptr) {
+                std::snprintf(text, sizeof text, " (ccb 0x%llx %u dwords)", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(c.dwords)), c.count);
+                what += text;
+            }
+        }
+        throw std::runtime_error(what);
     }
 }
 
