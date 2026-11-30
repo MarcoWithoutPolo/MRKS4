@@ -153,6 +153,9 @@ PS4_API int32_t sceGnmDispatchDirect(uint32_t* cmd, uint32_t num_dwords, uint32_
 /// Writes a DISPATCH_INDIRECT packet whose group counts the GPU reads at the indirect-argument
 /// base (SET_BASE) + data_offset; flags as sceGnmDispatchDirect. Returns 0.
 PS4_API int32_t sceGnmDispatchIndirect(uint32_t* cmd, uint32_t num_dwords, uint32_t data_offset, uint32_t flags);
+/// The compute-engine form (God of War reserves 8 dwords): DISPATCH_INDIRECT naming the group
+/// counts' GPU address itself (48 bits in the packet; the PS4's are 40) (low, high, initiator), then a NOP; flags as above.
+PS4_API int32_t sceGnmDispatchIndirectOnMec(uint32_t* cmd, uint32_t num_dwords, uint64_t args_address, uint32_t flags);
 /// Writes IA_MULTI_VGT_PARAM (primitive group size - 1, partial VS waves, WD switch only on end
 /// of packet): how the hardware splits work, which no result depends on. Returns 0.
 PS4_API int32_t sceGnmSetVgtControl(uint32_t* cmd, uint32_t num_dwords, uint32_t prim_group_size_minus_one,

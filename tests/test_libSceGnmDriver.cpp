@@ -603,6 +603,35 @@ TEST_CASE(sceGnmDispatchIndirect_reads_group_counts_at_the_argument_base) {
     CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
 }
 
+TEST_CASE(sceGnmDispatchIndirectOnMec_names_the_argument_address) {
+    gd::set_gpu_errors_fatal(false);
+    // God of War's form: 8 dwords, the group counts' 40-bit GPU address, flag bit 0 (predicate).
+    alignas(16) static uint32_t args[4] = {2, 1, 1, 0};
+    const auto a = reinterpret_cast<uint64_t>(args);
+    uint32_t cmd[8];
+    CHECK_EQ(gd::sceGnmDispatchIndirectOnMec(cmd, 8, a, 0), PS4_OK);  // sceGnmDispatchIndirectOnMec
+    CHECK_EQ(cmd[0], type3(0x16, 3));
+    CHECK_EQ(cmd[1], static_cast<uint32_t>(a));
+    CHECK_EQ(cmd[2], static_cast<uint32_t>(a >> 32));
+    CHECK_EQ(cmd[3], 1u);  // compute shader enable
+    CHECK_EQ(cmd[4], type3(kNop, 3));
+    uint32_t predicated[8];
+    CHECK_EQ(gd::sceGnmDispatchIndirectOnMec(predicated, 8, a, 1), PS4_OK);
+    CHECK_EQ(predicated[0], type3(0x16, 3) | 1u);
+    CHECK_THROWS_WITH(gd::sceGnmDispatchIndirectOnMec(cmd, 8, a, 2), "dispatch flags 2");
+    CHECK_THROWS_WITH(gd::sceGnmDispatchIndirectOnMec(cmd, 8, a + 2, 0), "dword-aligned address");
+    CHECK_THROWS_WITH(gd::sceGnmDispatchIndirectOnMec(cmd, 8, uint64_t{1} << 48, 0), "(48 bits)");
+    // A compute queue runs it, reading the counts at that address (no SET_BASE).
+    static Ring ring;
+    const int32_t q = gd::sceGnmMapComputeQueue(3, 3, ring.dw, 256, const_cast<uint32_t*>(&ring.read_ptr));
+    for (uint32_t d : bind_test_shaders()) ring.put({d});
+    for (uint32_t d : cmd) ring.put({d});
+    gd::sceGnmDingDong(static_cast<uint32_t>(q), ring.wp);
+    gd::wait_gpu_idle();
+    CHECK_EQ(ring.read_ptr, ring.wp);
+    CHECK_EQ(gd::sceGnmUnmapComputeQueue(static_cast<uint32_t>(q)), PS4_OK);
+}
+
 TEST_CASE(a_packet_past_its_buffer_names_the_buffer_and_what_came_before) {
     gd::set_gpu_errors_fatal(false);
     // An indirect buffer whose last packet (SET_CONTEXT_REG, 2 body dwords) has 1 left.
