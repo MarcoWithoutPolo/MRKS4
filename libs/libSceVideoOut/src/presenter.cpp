@@ -163,6 +163,7 @@ struct Presenter::Impl {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE, rendered = VK_NULL_HANDLE;
+    std::vector<VkSemaphore> rendered_per_image;  // signalled by the copy into each swapchain image
     // Upload path for frames.
     VkBuffer staging = VK_NULL_HANDLE;
     VkDeviceMemory staging_mem = VK_NULL_HANDLE;
@@ -460,6 +461,13 @@ void Presenter::Impl::create_swapchain() {
     vk.vkGetSwapchainImagesKHR(device, swapchain, &in, nullptr);
     swap_images.resize(in);
     vk.vkGetSwapchainImagesKHR(device, swapchain, &in, swap_images.data());
+    // One "copied" semaphore per swapchain image: a present may still wait on the one of an
+    // image shown earlier, so signalling a single shared one again is not allowed (the
+    // validation layer reports it; Bloodborne, windowed).
+    rendered_per_image.assign(in, VK_NULL_HANDLE);
+    VkSemaphoreCreateInfo semi{};
+    semi.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    for (VkSemaphore& s : rendered_per_image) check(vk.vkCreateSemaphore(device, &semi, nullptr, &s), "vkCreateSemaphore");
 }
 
 void Presenter::Impl::destroy_swapchain() {
@@ -468,6 +476,10 @@ void Presenter::Impl::destroy_swapchain() {
         vk.vkDestroySwapchainKHR(device, swapchain, nullptr);
         swapchain = VK_NULL_HANDLE;
         swap_images.clear();
+        for (VkSemaphore s : rendered_per_image) {
+            if (s != VK_NULL_HANDLE) vk.vkDestroySemaphore(device, s, nullptr);
+        }
+        rendered_per_image.clear();
     }
 }
 
@@ -608,13 +620,14 @@ void Presenter::Impl::draw(const Frame& f) {
     si.pWaitDstStageMask = &wait_stage;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
+    VkSemaphore& copied = rendered_per_image.at(index);
     si.signalSemaphoreCount = 1;
-    si.pSignalSemaphores = &rendered;
+    si.pSignalSemaphores = &copied;
     check(vk.vkQueueSubmit(queue_handle, 1, &si, fence), "vkQueueSubmit");
     VkPresentInfoKHR pi{};
     pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &rendered;
+    pi.pWaitSemaphores = &copied;
     pi.swapchainCount = 1;
     pi.pSwapchains = &swapchain;
     pi.pImageIndices = &index;

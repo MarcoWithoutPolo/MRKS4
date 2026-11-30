@@ -99,7 +99,8 @@ std::unique_ptr<Device> create() {
     VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     std::vector<const char*> extensions;
-    bool host_import = false, statistics = false, feedback = false, unified_layouts = false;
+    bool host_import = false, statistics = false, feedback = false, unified_layouts = false, image_robustness = false,
+         checkpoints = false, device_fault = false;
     {
         uint32_t n = 0;
         d->vkEnumerateDeviceExtensionProperties(d->gpu, nullptr, &n, nullptr);
@@ -113,6 +114,14 @@ std::unique_ptr<Device> create() {
             }
             if (std::strcmp(e.extensionName, VK_EXT_ATTACHMENT_FEEDBACK_LOOP_LAYOUT_EXTENSION_NAME) == 0) feedback = true;
             if (std::strcmp(e.extensionName, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) == 0) unified_layouts = true;
+            if (std::strcmp(e.extensionName, VK_EXT_IMAGE_ROBUSTNESS_EXTENSION_NAME) == 0) image_robustness = true;
+            if (std::strcmp(e.extensionName, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME) == 0 && std::getenv("PS4RL_GPU_CHECKPOINTS") != nullptr) {
+                extensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+                checkpoints = true;
+            }
+            if (std::strcmp(e.extensionName, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) == 0 && std::getenv("PS4RL_GPU_CHECKPOINTS") != nullptr) {
+                device_fault = true;
+            }
             if (std::strcmp(e.extensionName, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0 && std::getenv("PS4RL_GPU_PROFILE") != nullptr) {
                 extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
                 statistics = true;
@@ -160,6 +169,8 @@ std::unique_ptr<Device> create() {
     enabled.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
     enabled.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;
     enabled.shaderStorageImageWriteWithoutFormat = supported.shaderStorageImageWriteWithoutFormat;  // IMAGE_STORE
+    enabled.geometryShader = supported.geometryShader;  // rectangle lists (rect_list_geometry_shader)
+    d->geometry_shader = supported.geometryShader == VK_TRUE;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
     executables.pipelineExecutableInfo = VK_TRUE;
@@ -181,6 +192,35 @@ std::unique_ptr<Device> create() {
             dci.pNext = &unified;
         }
     }
+    // Image accesses out of range read 0 and stores there are dropped, as on the GPU titles
+    // were made for (a store into a stand-in image is out of range almost everywhere; left
+    // undefined, a driver may lose the device over it - Bloodborne's first seconds did).
+    VkPhysicalDeviceImageRobustnessFeaturesEXT robust_images{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES_EXT};
+    if (image_robustness) {
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        f2.pNext = &robust_images;
+        d->vkGetPhysicalDeviceFeatures2(d->gpu, &f2);
+        if (robust_images.robustImageAccess == VK_TRUE) {
+            extensions.push_back(VK_EXT_IMAGE_ROBUSTNESS_EXTENSION_NAME);
+            robust_images.pNext = const_cast<void*>(dci.pNext);
+            dci.pNext = &robust_images;
+        }
+    }
+    // VK_EXT_device_fault (with PS4RL_GPU_CHECKPOINTS): after a device loss, what the GPU faulted on.
+    VkPhysicalDeviceFaultFeaturesEXT fault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    if (device_fault) {
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        f2.pNext = &fault;
+        d->vkGetPhysicalDeviceFeatures2(d->gpu, &f2);
+        if (fault.deviceFault == VK_TRUE) {
+            extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+            fault.deviceFaultVendorBinary = VK_FALSE;
+            fault.pNext = const_cast<void*>(dci.pNext);
+            dci.pNext = &fault;
+        } else {
+            device_fault = false;
+        }
+    }
     dci.pEnabledFeatures = &enabled;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
@@ -193,6 +233,14 @@ std::unique_ptr<Device> create() {
     PS4_GNM_VK_DEVICE_FUNCS(PS4_GNM_VK_LOAD)
 #undef PS4_GNM_VK_LOAD
     d->vkGetDeviceQueue(d->device, d->queue_family, 0, &d->queue);
+    if (device_fault) {
+        d->vkGetDeviceFaultInfoEXT = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(d->vkGetDeviceProcAddr(d->device, "vkGetDeviceFaultInfoEXT"));
+    }
+    if (checkpoints) {
+        d->vkCmdSetCheckpointNV = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(d->vkGetDeviceProcAddr(d->device, "vkCmdSetCheckpointNV"));
+        d->vkGetQueueCheckpointDataNV =
+            reinterpret_cast<PFN_vkGetQueueCheckpointDataNV>(d->vkGetDeviceProcAddr(d->device, "vkGetQueueCheckpointDataNV"));
+    }
     if (statistics) {
         d->vkGetPipelineExecutablePropertiesKHR = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
             d->vkGetDeviceProcAddr(d->device, "vkGetPipelineExecutablePropertiesKHR"));
