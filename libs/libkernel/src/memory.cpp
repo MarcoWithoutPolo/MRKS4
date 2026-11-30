@@ -125,10 +125,95 @@ public:
         return p;
     }
     static void unmap(uint64_t at, uint64_t) { UnmapViewOfFile(reinterpret_cast<void*>(at)); }
+    /// Maps physical [offset, offset+len) over the placeholder that is exactly [at, at+len):
+    /// placeholder views take page-aligned offsets and addresses (no 64 KiB rule). nullptr if
+    /// the host refuses.
+    void* map_into_placeholder(uint64_t offset, uint64_t len, uint64_t at);
+    /// Unmaps such a view and leaves the placeholder in its place.
+    static void unmap_to_placeholder(uint64_t at);
 
 private:
     HANDLE section_ = nullptr;
 };
+
+// Placeholders (Windows 10 1803 and later; documented Win32 values, defined here when the
+// headers predate them). Looked up at run time so an older host only loses this path.
+#  ifndef MEM_RESERVE_PLACEHOLDER
+#    define MEM_RESERVE_PLACEHOLDER 0x00040000
+#  endif
+#  ifndef MEM_REPLACE_PLACEHOLDER
+#    define MEM_REPLACE_PLACEHOLDER 0x00004000
+#  endif
+#  ifndef MEM_PRESERVE_PLACEHOLDER
+#    define MEM_PRESERVE_PLACEHOLDER 0x00000002
+#  endif
+#  ifndef MEM_COALESCE_PLACEHOLDERS
+#    define MEM_COALESCE_PLACEHOLDERS 0x00000001
+#  endif
+struct PlaceholderApi {
+    using VirtualAlloc2Fn = PVOID(WINAPI*)(HANDLE, PVOID, SIZE_T, ULONG, ULONG, void*, ULONG);
+    using MapViewOfFile3Fn = PVOID(WINAPI*)(HANDLE, HANDLE, PVOID, ULONG64, SIZE_T, ULONG, ULONG, void*, ULONG);
+    using UnmapViewOfFile2Fn = BOOL(WINAPI*)(HANDLE, PVOID, ULONG);
+    VirtualAlloc2Fn virtual_alloc2 = nullptr;
+    MapViewOfFile3Fn map_view3 = nullptr;
+    UnmapViewOfFile2Fn unmap_view2 = nullptr;
+};
+const PlaceholderApi* placeholder_api() {
+    static const PlaceholderApi api = [] {
+        PlaceholderApi a;
+        if (HMODULE kb = GetModuleHandleW(L"kernelbase.dll"); kb != nullptr) {
+            a.virtual_alloc2 = reinterpret_cast<PlaceholderApi::VirtualAlloc2Fn>(GetProcAddress(kb, "VirtualAlloc2"));
+            a.map_view3 = reinterpret_cast<PlaceholderApi::MapViewOfFile3Fn>(GetProcAddress(kb, "MapViewOfFile3"));
+            a.unmap_view2 = reinterpret_cast<PlaceholderApi::UnmapViewOfFile2Fn>(GetProcAddress(kb, "UnmapViewOfFile2"));
+        }
+        return a;
+    }();
+    return api.virtual_alloc2 != nullptr && api.map_view3 != nullptr && api.unmap_view2 != nullptr ? &api : nullptr;
+}
+
+void* PhysicalPool::map_into_placeholder(uint64_t offset, uint64_t len, uint64_t at) {
+    void* p = placeholder_api()->map_view3(section_, GetCurrentProcess(), reinterpret_cast<void*>(at), offset,
+                                           static_cast<SIZE_T>(len), MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE,
+                                           nullptr, 0);
+    if (p == nullptr) return nullptr;
+    if (VirtualAlloc(p, static_cast<SIZE_T>(len), MEM_COMMIT, PAGE_READWRITE) == nullptr) {
+        const DWORD e = GetLastError();
+        placeholder_api()->unmap_view2(GetCurrentProcess(), p, MEM_PRESERVE_PLACEHOLDER);
+        throw std::runtime_error("cannot commit direct memory (error " + std::to_string(e) + ")");
+    }
+    return p;
+}
+void PhysicalPool::unmap_to_placeholder(uint64_t at) {
+    placeholder_api()->unmap_view2(GetCurrentProcess(), reinterpret_cast<void*>(at), MEM_PRESERVE_PLACEHOLDER);
+}
+
+/// Reserves [at, at+len) (64 KiB aligned) as one placeholder; false if any of it is taken.
+bool host_reserve_placeholder(uint64_t at, uint64_t len) {
+    const PlaceholderApi* api = placeholder_api();
+    return api != nullptr && api->virtual_alloc2(GetCurrentProcess(), reinterpret_cast<void*>(at), static_cast<SIZE_T>(len),
+                                                 MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0) != nullptr;
+}
+/// Makes `boundary` a placeholder boundary (splits the placeholder that spans it).
+void split_placeholder_at(uint64_t boundary) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (VirtualQuery(reinterpret_cast<void*>(boundary), &mbi, sizeof mbi) == 0) {
+        throw std::runtime_error("placeholder at " + hex(boundary) + " cannot be queried");
+    }
+    const uint64_t base = reinterpret_cast<uint64_t>(mbi.AllocationBase);
+    if (base == boundary) return;  // already a boundary
+    if (mbi.State != MEM_RESERVE ||
+        !VirtualFree(reinterpret_cast<void*>(base), static_cast<SIZE_T>(boundary - base),
+                     MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)) {
+        throw std::runtime_error("cannot split the placeholder at " + hex(base) + " at " + hex(boundary) +
+                                 " (error " + std::to_string(GetLastError()) + ")");
+    }
+}
+/// Releases a placeholder region (no views left in it).
+void host_release_placeholders(uint64_t at, uint64_t len) {
+    guest_watch::forget(at, at + len);
+    VirtualFree(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS);
+    VirtualFree(reinterpret_cast<void*>(at), 0, MEM_RELEASE);
+}
 
 void* host_map_private(uint64_t len, uint64_t at) {
     return VirtualAlloc(reinterpret_cast<void*>(at), static_cast<SIZE_T>(len), MEM_RESERVE | MEM_COMMIT,
@@ -252,6 +337,9 @@ struct Mapping {
     // Reserved pieces and flexible memory committed inside a reservation belong to one host
     // region [host_base, host_base + host_len); other mappings are their own region.
     bool in_reserve = false;  // Flexible: committed inside a reserved host region
+    // Direct views and reserved pieces inside a placeholder region (host_base / host_len):
+    // 16 KiB-granular direct mappings (see map_in_placeholders).
+    bool placeholder = false;
     uint64_t host_base = 0;
     uint64_t host_len = 0;
     std::map<uint64_t, std::pair<uint64_t, int32_t>> prot;  // start -> (end, prot)
@@ -281,6 +369,7 @@ struct State {
     PhysicalPool* pool = nullptr;  // created on first direct-memory use
     std::map<uint64_t, Allocation> allocations;  // physical offset -> allocation
     std::map<uint64_t, Mapping> mappings;        // guest address -> mapping
+    std::map<uint64_t, uint64_t> placeholder_regions;  // host placeholder regions: base -> length
 };
 
 State& state() {
@@ -368,11 +457,45 @@ std::map<uint64_t, Mapping>::iterator reserved_piece(State& s, uint64_t at, uint
     return it;
 }
 
+/// The placeholder region holding all of [at, at+len), or end().
+std::map<uint64_t, uint64_t>::iterator placeholder_region(State& s, uint64_t at, uint64_t len) {
+    auto r = s.placeholder_regions.upper_bound(at);
+    if (r == s.placeholder_regions.begin()) return s.placeholder_regions.end();
+    --r;
+    return at + len <= r->first + r->second ? r : s.placeholder_regions.end();
+}
+
+/// Releases a placeholder region once nothing in it is recorded any more.
+void release_placeholder_region_if_empty(State& s, uint64_t base) {
+#if defined(_WIN32)
+    const auto r = s.placeholder_regions.find(base);
+    if (r == s.placeholder_regions.end()) return;
+    auto e = s.mappings.lower_bound(base);
+    if (e != s.mappings.begin()) {
+        auto prev = std::prev(e);
+        if (prev->first + prev->second.length > base) return;
+    }
+    if (e != s.mappings.end() && e->first < base + r->second) return;
+    host_release_placeholders(base, r->second);
+    s.placeholder_regions.erase(r);
+#else
+    (void)s;
+    (void)base;
+#endif
+}
+
 void unmap_whole(State& s, std::map<uint64_t, Mapping>::iterator it) {
     guest_watch::forget(it->first, it->first + it->second.length);
+    const bool placeholder = it->second.placeholder;
+    const uint64_t region = it->second.host_base;
+#if defined(_WIN32)
+    if (placeholder) PhysicalPool::unmap_to_placeholder(it->first);
+    else
+#endif
     if (it->second.kind == Kind::Direct) PhysicalPool::unmap(it->first, it->second.length);
     else host_unmap_private(it->first, it->second.length);
     s.mappings.erase(it);
+    if (placeholder) release_placeholder_region_if_empty(s, region);
 }
 
 /// For a direct-memory view: if [at, at+len) (64 KiB aligned) lies inside one reserved piece,
@@ -428,6 +551,102 @@ bool commit_in_reservation(State& s, uint64_t at, uint64_t len, int32_t protecti
     if (at + len < pend) record_piece(s, at + len, pend - at - len, Kind::Reserved, 0, piece, piece.name);
     return true;
 }
+
+#if defined(_WIN32)
+/// A direct mapping of physical [phys, phys+len) at [at, at+len) where the host's 64 KiB view
+/// granularity does not fit (God of War maps 16 KiB-aligned physical pages into 256 KiB slots of
+/// its PRT aperture). The 64 KiB hull of the target becomes a placeholder region, carved out of
+/// a reserved range (its other parts stay reserved pieces) or taken from free address space; the
+/// view replaces exactly [at, at+len) of it. Returns 0 or kENOMEM (fixed + no-overwrite, or the
+/// host refuses); other conflicts throw.
+int32_t map_in_placeholders(State& s, uint64_t at, uint64_t len, uint64_t phys, int32_t protection, bool no_overwrite) {
+    if (placeholder_api() == nullptr) {
+        throw std::runtime_error("sceKernelMapDirectMemory: physical offset " + hex(phys) + " or address " + hex(at) +
+                                 " is not 64 KiB aligned, and this host has no placeholder views (Windows 10 1803+)");
+    }
+    const uint64_t hull = at / kHostGranule * kHostGranule;
+    const uint64_t hull_end = align_up(at + len, kHostGranule);
+    auto region = placeholder_region(s, at, len);
+    if (region == s.placeholder_regions.end()) {
+        for (const auto& [b, l] : s.placeholder_regions) {
+            if (b < hull_end && hull < b + l) {
+                throw std::runtime_error("sceKernelMapDirectMemory: " + hex(at) + ".." + hex(at + len) +
+                                         " straddles placeholder region " + hex(b) + " (not supported yet)");
+            }
+        }
+        const bool from_reserve = reserved_piece(s, hull, hull_end - hull) != s.mappings.end();
+        const Mapping piece = from_reserve ? mapping_at(s, hull)->second : Mapping{};
+        if (from_reserve) {
+            carve_reservation(s, hull, hull_end - hull);
+        } else {
+            uint64_t next = 0;
+            if (overlaps_mapping(s, hull, hull_end - hull, &next)) {
+                if (no_overwrite) return kENOMEM;
+                throw std::runtime_error("sceKernelMapDirectMemory: replacing an existing mapping at " + hex(at) +
+                                         " is not supported yet");
+            }
+        }
+        if (!host_reserve_placeholder(hull, hull_end - hull)) {
+            if (from_reserve) throw std::runtime_error("the host took " + hex(hull) + " while a reservation was carved");
+            return kENOMEM;
+        }
+        region = s.placeholder_regions.emplace(hull, hull_end - hull).first;
+        if (from_reserve) {  // the hull's other parts are still reserved address space
+            Mapping p = piece;
+            p.host_base = hull;
+            p.host_len = hull_end - hull;
+            p.placeholder = true;
+            if (hull < at) record_piece(s, hull, at - hull, Kind::Reserved, 0, p, piece.name);
+            if (at + len < hull_end) record_piece(s, at + len, hull_end - at - len, Kind::Reserved, 0, p, piece.name);
+            for (uint64_t a : {hull, at + len}) {
+                auto e = s.mappings.find(a);
+                if (e != s.mappings.end()) e->second.placeholder = true;
+            }
+        }
+    } else {
+        // Inside a region: only reserved pieces (or nothing) may be there; take the target out.
+        for (auto e = s.mappings.lower_bound(region->first); e != s.mappings.end() && e->first < region->first + region->second;
+             ++e) {
+            if (e->first < at + len && at < e->first + e->second.length && e->second.kind != Kind::Reserved) {
+                if (no_overwrite) return kENOMEM;
+                throw std::runtime_error("sceKernelMapDirectMemory: replacing an existing mapping at " + hex(at) +
+                                         " is not supported yet");
+            }
+        }
+        auto e = mapping_at(s, at);
+        if (e != s.mappings.end() && e->second.kind == Kind::Reserved) {
+            const Mapping piece = e->second;
+            const uint64_t pstart = e->first, pend = e->first + piece.length;
+            if (at + len > pend) throw std::runtime_error("sceKernelMapDirectMemory: " + hex(at) + " spans reserved pieces");
+            s.mappings.erase(e);
+            if (pstart < at) record_piece(s, pstart, at - pstart, Kind::Reserved, 0, piece, piece.name);
+            if (at + len < pend) record_piece(s, at + len, pend - at - len, Kind::Reserved, 0, piece, piece.name);
+            for (uint64_t a : {pstart, at + len}) {
+                auto f = s.mappings.find(a);
+                if (f != s.mappings.end() && f->second.kind == Kind::Reserved) f->second.placeholder = true;
+            }
+        }
+    }
+    split_placeholder_at(at);
+    if (at + len < region->first + region->second) split_placeholder_at(at + len);
+    if (pool(s).map_into_placeholder(phys, len, at) == nullptr) {
+        throw std::runtime_error("sceKernelMapDirectMemory: the host refused a placeholder view at " + hex(at) +
+                                 " (error " + std::to_string(GetLastError()) + ")");
+    }
+    try {
+        host_set_protect(at, len, protection, false);
+    } catch (...) {
+        PhysicalPool::unmap_to_placeholder(at);
+        throw;
+    }
+    record(s, at, len, Kind::Direct, phys, protection);
+    Mapping& m = s.mappings[at];
+    m.placeholder = true;
+    m.host_base = region->first;
+    m.host_len = region->second;
+    return 0;
+}
+#endif
 
 void name_mapping(uint64_t at, const char* name) {
     if (name == nullptr) return;
@@ -514,17 +733,29 @@ int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protecti
         --it;
         p = it->first + it->second.length;
     }
-    if (phys % kHostGranule != 0) {
+    uint64_t at = reinterpret_cast<uint64_t>(*address);
+    // Offsets or addresses off the host's 64 KiB view granularity (and anything inside a
+    // placeholder region) go through placeholder views (map_in_placeholders).
+    const bool fine_grained = phys % kHostGranule != 0 || ((flags & kMapFlagFixed) && at % kHostGranule != 0) ||
+                              ((flags & kMapFlagFixed) && placeholder_region(s, at, length) != s.placeholder_regions.end());
+    if (fine_grained) {
+#if defined(_WIN32)
+        if ((flags & kMapFlagFixed) == 0) {
+            at = find_free(s, align_up(length, kHostGranule), align);
+            if (at == 0) return sce(kENOMEM);
+        }
+        const int32_t err = map_in_placeholders(s, at, length, phys, protection, (flags & kMapFlagNoOverwrite) != 0);
+        if (err != 0) return sce(err);
+        *address = reinterpret_cast<void*>(at);
+        return PS4_OK;
+#else
         throw std::runtime_error("sceKernelMapDirectMemory: physical offset " + hex(phys) +
                                  " is not 64 KiB aligned (host view granularity)");
+#endif
     }
 
     const uint64_t len = align_up(length, kHostGranule);  // the host view covers whole granules
-    uint64_t at = reinterpret_cast<uint64_t>(*address);
     if (flags & kMapFlagFixed) {
-        if (at % kHostGranule != 0) {
-            throw std::runtime_error("sceKernelMapDirectMemory: fixed address " + hex(at) + " is not 64 KiB aligned");
-        }
         uint64_t next = 0;
         if (overlaps_mapping(s, at, len, &next) && !carve_reservation(s, at, len)) {
             if (flags & kMapFlagNoOverwrite) return sce(kENOMEM);
@@ -870,6 +1101,12 @@ int32_t unmap_range(const char* fn, void* address, size_t length, bool flexible_
             continue;
         }
         if (m.in_reserve) host_decommit(a, m.length);
+        if (m.placeholder) {  // a reserved piece of a placeholder region
+            const uint64_t region = m.host_base;
+            s.mappings.erase(e);
+            release_placeholder_region_if_empty(s, region);
+            continue;
+        }
         regions[m.host_base] = m.host_len;
         s.mappings.erase(e);
     }

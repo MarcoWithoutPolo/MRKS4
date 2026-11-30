@@ -763,6 +763,65 @@ TEST_CASE(sceKernelBatchMap_maps_and_unmaps_slots_of_a_reserved_range) {
     CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x100000), PS4_OK);
 }
 
+TEST_CASE(direct_memory_maps_16k_aligned_pages_through_placeholder_views) {
+#if defined(_WIN32)
+    // God of War's PRT streaming: a reserved aperture, 256 KiB slots, physical pages that are
+    // only 16 KiB aligned (0x18000 / 0x2c000 / 0x40000 long), type 3, CPU + GPU read/write.
+    void* r = nullptr;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&r, 0x1000000, kernel::kMapFlagNoOverwrite, 0x4000), PS4_OK);
+    char* base = static_cast<char*>(r);
+    const auto size = static_cast<int64_t>(kernel::sceKernelGetDirectMemorySize());
+    int64_t phys = -1;
+    CHECK_EQ(kernel::sceKernelAllocateDirectMemory(0, size, 0x100000, 0x10000, 3, &phys), PS4_OK);
+    const int32_t prot = kernel::kProtCpuRead | kernel::kProtCpuWrite | kernel::kProtGpuRead | kernel::kProtGpuWrite;
+    const int32_t fixed = kernel::kMapFlagFixed | kernel::kMapFlagNoOverwrite;
+
+    // The whole allocation through an ordinary view, to see aliasing.
+    void* whole = nullptr;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&whole, 0x100000, prot, 0, phys, 0), PS4_OK);
+    auto* w = static_cast<unsigned char*>(whole);
+    for (int i = 0; i < 0x100000; i += 0x4000) w[i] = static_cast<unsigned char>(i >> 14);
+
+    void* slot0 = base;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&slot0, 0x18000, prot, fixed, phys + 0x8000, 0), PS4_OK);
+    CHECK(slot0 == base);
+    CHECK_EQ(int{static_cast<unsigned char>(base[0])}, 2);       // physical page 0x8000
+    CHECK_EQ(int{static_cast<unsigned char>(base[0x4000])}, 3);  // 0xC000
+    base[0x4001] = 0x77;
+    CHECK_EQ(int{w[0xC001]}, 0x77);  // live aliasing: the same physical memory
+    kernel::SceKernelVirtualQueryInfo info{};
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x4000, 0, &info, sizeof info), PS4_OK);
+    CHECK(info.start == base && info.end == base + 0x18000 && info.is_direct);
+    CHECK_EQ(info.offset, phys + 0x8000);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base + 0x18000, 0, &info, sizeof info), PS4_OK);  // rest of the hull
+    CHECK(!info.is_committed && info.start == base + 0x18000);
+
+    // A second slot, and a 16 KiB-aligned fixed address.
+    void* slot1 = base + 0x40000;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&slot1, 0x2c000, prot, fixed, phys + 0x2c000, 0), PS4_OK);
+    CHECK_EQ(int{static_cast<unsigned char>(base[0x40000])}, 0xB);
+    void* odd = base + 0x84000;
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&odd, 0x4000, prot, fixed, phys + 0x40000, 0), PS4_OK);
+    CHECK_EQ(int{static_cast<unsigned char>(base[0x84000])}, 0x10);
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&odd, 0x4000, prot, fixed, phys, 0), sce_err(kernel::kENOMEM));  // taken
+
+    // Unmap slot 0, map another page there: the placeholder is reused.
+    CHECK_EQ(kernel::sceKernelMunmap(base, 0x18000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelVirtualQuery(base, 0, &info, sizeof info), sce_err(kernel::kEACCES));
+    CHECK_EQ(kernel::sceKernelMapDirectMemory(&slot0, 0x18000, prot, fixed, phys + 0x4000, 0), PS4_OK);
+    CHECK_EQ(int{static_cast<unsigned char>(base[0])}, 1);
+    CHECK_EQ(int{static_cast<unsigned char>(base[0x8001])}, 0x77);  // 0x4000 + 0x8001 = 0xC001
+
+    // Releasing the whole range leaves no host placeholders behind: it can be reserved again.
+    CHECK_EQ(kernel::sceKernelMunmap(base, 0x1000000), PS4_OK);
+    void* again = base;
+    CHECK_EQ(kernel::sceKernelReserveVirtualRange(&again, 0x1000000, fixed, 0), PS4_OK);
+    CHECK(again == base);
+    CHECK_EQ(kernel::sceKernelMunmap(base, 0x1000000), PS4_OK);
+    CHECK_EQ(kernel::sceKernelReleaseDirectMemory(phys, 0x100000), PS4_OK);
+#endif
+}
+
 TEST_CASE(sceKernelReserveVirtualRange_holds_space_for_fixed_mappings) {
     constexpr uint64_t kGiB = 0x40000000;
     void* r = nullptr;

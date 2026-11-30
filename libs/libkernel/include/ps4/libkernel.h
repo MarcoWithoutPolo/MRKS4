@@ -443,7 +443,11 @@ PS4_API int32_t sceKernelAllocateDirectMemory(int64_t search_start, int64_t sear
                                               size_t alignment, int32_t memory_type,
                                               int64_t* phys_addr_out);
 /// Maps allocated direct memory; *address is a hint, or the exact address with kMapFlagFixed.
-/// Mapping one physical range twice aliases the same bytes.
+/// Mapping one physical range twice aliases the same bytes. Physical offsets and fixed addresses
+/// that are page (16 KiB) but not 64 KiB aligned, as God of War's PRT pages are, map exactly
+/// through Windows placeholder views (Windows 10 1803+; other hosts still need 64 KiB): the
+/// 64 KiB hull becomes a placeholder region, carved from a reserved range (whose other parts stay
+/// reserved) or taken from free address space, and is released when nothing in it is left.
 PS4_API int32_t sceKernelMapDirectMemory(void** address, size_t length, int32_t protection,
                                          int32_t flags, int64_t direct_memory_start, size_t alignment);
 /// sceKernelMapDirectMemory with a name for the mapping (may be nullptr); the name labels the
