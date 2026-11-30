@@ -2039,7 +2039,87 @@ struct Renderer::Impl {
         pass_indirect = indirect ? 1 : 0;
         pass_state = s != nullptr ? describe(*s) : std::string();
     }
+    // ---- PS4RL_SHADER_EXPORT (see gcn_translate.h): the export buffer ----
+    // PS4RL_SHADER_EXPORT_FRAME=<n> (60): once the program has run in n frames, the next frame
+    // that runs it is kept, its k-th run (k < 8) in region k. PS4RL_SHADER_EXPORT_DIR=<dir>
+    // (the working directory): written there as export_run<k>.u32, one region each, once that
+    // frame is through the GPU. Runs in other frames write region 8, read by nobody.
+    static constexpr uint32_t kExportRegions = 9;
+    VkBuffer export_buffer = VK_NULL_HANDLE;
+    VkDeviceMemory export_memory = VK_NULL_HANDLE;
+    const uint8_t* export_mapped = nullptr;
+    long export_seen = 0;           // frames the program ran in
+    uint32_t export_this_frame = 0;  // its runs in the frame being recorded
+    uint32_t export_runs = 0;        // runs kept
+    bool export_armed = false, export_done = false;
+    static long export_frame() {
+        static const long n = [] {
+            const char* v = std::getenv("PS4RL_SHADER_EXPORT_FRAME");
+            return v != nullptr ? std::strtol(v, nullptr, 10) : 60L;
+        }();
+        return n;
+    }
+    void export_create() {
+        if (export_buffer != VK_NULL_HANDLE) return;
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = kExportRegions * gcn::kExportRegionBytes;
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        vk::check(d.vkCreateBuffer(d.device, &bci, nullptr, &export_buffer), "vkCreateBuffer (shader export)");
+        VkMemoryRequirements req;
+        d.vkGetBufferMemoryRequirements(d.device, export_buffer, &req);
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = d.memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        vk::check(d.vkAllocateMemory(d.device, &mai, nullptr, &export_memory), "vkAllocateMemory (shader export)");
+        vk::check(d.vkBindBufferMemory(d.device, export_buffer, export_memory, 0), "vkBindBufferMemory (shader export)");
+        void* p = nullptr;
+        vk::check(d.vkMapMemory(d.device, export_memory, 0, VK_WHOLE_SIZE, 0, &p), "vkMapMemory (shader export)");
+        export_mapped = static_cast<const uint8_t*>(p);
+        std::fprintf(stderr, "[ps4] shader export: on (%s), after %ld frames that run it\n", std::getenv("PS4RL_SHADER_EXPORT"), export_frame());
+    }
+    VkDescriptorBufferInfo export_binding() {
+        export_create();
+        ++export_this_frame;
+        uint32_t region = kExportRegions - 1;
+        if (export_armed) region = std::min(export_runs++, kExportRegions - 2);
+        return {export_buffer, region * gcn::kExportRegionBytes, gcn::kExportRegionBytes};
+    }
+    void export_flip() {
+        if (export_buffer == VK_NULL_HANDLE || export_done) return;
+        const uint32_t ran = export_this_frame;
+        export_this_frame = 0;
+        if (export_armed && ran > 0) {  // the kept frame is over
+            finish();
+            const char* dir = std::getenv("PS4RL_SHADER_EXPORT_DIR");
+            const uint32_t runs = std::min(export_runs, kExportRegions - 1);
+            for (uint32_t k = 0; k < runs; ++k) {
+                char name[32];
+                std::snprintf(name, sizeof name, "export_run%u.u32", k);
+                const std::string path = (dir != nullptr && *dir != '\0' ? std::string(dir) + "/" : std::string()) + name;
+                if (FILE* f = std::fopen(path.c_str(), "wb"); f != nullptr) {
+                    std::fwrite(export_mapped + k * gcn::kExportRegionBytes, 1, gcn::kExportRegionBytes, f);
+                    std::fclose(f);
+                }
+            }
+            std::fprintf(stderr, "[ps4] shader export: %u runs written (%u in the frame)\n", runs, export_runs);
+            export_armed = false;
+            export_done = true;
+            return;
+        }
+        if (ran > 0) ++export_seen;
+        if (!export_armed && export_seen >= export_frame()) {  // the next frame that runs it is kept: cleared first
+            end_pass();
+            begin();
+            before_transfer();
+            d.vkCmdFillBuffer(cmd, export_buffer, 0, VK_WHOLE_SIZE, 0);
+            after_transfer();
+            export_runs = 0;
+            export_armed = true;
+        }
+    }
+
     void count_frame() {
+        export_flip();
         if (traced_frame() < 0) return;
         if (frame_traced()) end_pass_trace();
         ++frames_read;
@@ -3961,6 +4041,7 @@ struct Renderer::Impl {
                         lb.descriptorType = info.dynamic ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                         break;
                     case gcn::ShaderBinding::Kind::Gds: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
+                    case gcn::ShaderBinding::Kind::Export: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
                     case gcn::ShaderBinding::Kind::Image: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; break;
                     case gcn::ShaderBinding::Kind::StorageImage: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; break;
                     case gcn::ShaderBinding::Kind::Sampler: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; break;
@@ -5011,6 +5092,13 @@ struct Renderer::Impl {
                     const Span span = guest_span(reinterpret_cast<uintptr_t>(gds()), &gds_bytes);
                     set_accesses.push_back({kGdsKey, kGdsKey, false, true});  // (appends and consumes: atomic)
                     buffers[i] = {span.buffer, span.offset, pm4::kGdsBytes};
+                    w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    w.pBufferInfo = &buffers[i];
+                    break;
+                }
+                case gcn::ShaderBinding::Kind::Export: {  // PS4RL_SHADER_EXPORT
+                    draft_ok = false;
+                    buffers[i] = export_binding();
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                     w.pBufferInfo = &buffers[i];
                     break;

@@ -335,6 +335,27 @@ private:
         uint32_t pc = 0, mrt = 0, regs[3] = {}, vars[3] = {};
     } probe_;
     void probe_at(uint32_t dword);
+    // PS4RL_SHADER_EXPORT (see kExportGridWidth in the header): registers at chosen points into
+    // the export buffer.
+    struct Export {
+        bool on = false;
+        std::vector<uint32_t> pcs;
+        std::vector<std::pair<bool, uint32_t>> regs;  // (vector register, index)
+        uint32_t step = 8;
+        uint32_t buffer = 0;  // the storage buffer variable
+        uint32_t base = 0;    // Private: this pixel's first word (its slot, or the scratch slot)
+    } reg_export_;
+    void export_setup();
+    void export_at(uint32_t dword);
+    uint32_t frag_coord_ = 0;  // the FragCoord input, once declared
+    uint32_t frag_coord_var() {
+        if (frag_coord_ == 0) {
+            frag_coord_ = m_.variable(m_.type_pointer(spv::StorageClassInput, v4f_), spv::StorageClassInput);
+            m_.decorate(frag_coord_, spv::DecorationBuiltIn, {spv::BuiltInFragCoord});
+            interface_.push_back(frag_coord_);
+        }
+        return frag_coord_;
+    }
     uint32_t gds_ = 0;  // the global data share, a storage buffer
     std::map<uint32_t, uint32_t> buffer_slots_;  // buffer variable -> its offset word
     std::map<uint32_t, std::size_t> buffer_bindings_;  // buffer variable -> its entry in out_.bindings
@@ -2230,7 +2251,86 @@ void Translator::export_(const Instruction& in) {
     m_.op_void(spv::OpStore, {var, stored});
 }
 
+void Translator::export_setup() {
+    const char* e = std::getenv("PS4RL_SHADER_EXPORT");
+    if (e == nullptr || opt_.kind != ShaderKind::Pixel || opt_.program == 0) return;
+    // <hash>:<pcs>:<regs>[:<step>]
+    std::vector<std::string> parts;
+    for (std::string s = e;;) {
+        const std::size_t c = s.find(':');
+        parts.push_back(s.substr(0, c));
+        if (c == std::string::npos) break;
+        s = s.substr(c + 1);
+    }
+    if (parts.size() < 3 || std::strtoull(parts[0].c_str(), nullptr, 16) != opt_.program) return;
+    auto split = [](const std::string& s, char sep) {
+        std::vector<std::string> out;
+        std::size_t at = 0;
+        for (std::size_t c; (c = s.find(sep, at)) != std::string::npos; at = c + 1) out.push_back(s.substr(at, c - at));
+        out.push_back(s.substr(at));
+        return out;
+    };
+    for (const std::string& pc : split(parts[1], '/')) reg_export_.pcs.push_back(static_cast<uint32_t>(std::strtoul(pc.c_str(), nullptr, 10)));
+    for (const std::string& r : split(parts[2], ',')) {
+        if (r.size() < 2 || (r[0] != 'v' && r[0] != 's')) throw std::runtime_error("PS4RL_SHADER_EXPORT: register '" + r + "' (v<n> or s<n>)");
+        reg_export_.regs.emplace_back(r[0] == 'v', static_cast<uint32_t>(std::strtoul(r.c_str() + 1, nullptr, 10)));
+    }
+    if (parts.size() > 3) reg_export_.step = std::max<uint32_t>(1, static_cast<uint32_t>(std::strtoul(parts[3].c_str(), nullptr, 10)));
+    reg_export_.on = true;
+    // The buffer: a runtime array of dwords, like the GDS.
+    if (runtime_array_ == 0) {
+        runtime_array_ = m_.type_runtime_array(u32_);
+        m_.decorate(runtime_array_, spv::DecorationArrayStride, {4});
+    }
+    const uint32_t block = m_.type_struct({runtime_array_});
+    m_.decorate(block, spv::DecorationBlock);
+    m_.member_decorate(block, 0, spv::DecorationOffset, {0});
+    reg_export_.buffer = m_.variable(m_.type_pointer(spv::StorageClassStorageBuffer, block), spv::StorageClassStorageBuffer);
+    const uint32_t binding = next_binding_++;
+    m_.decorate(reg_export_.buffer, spv::DecorationDescriptorSet, {opt_.descriptor_set});
+    m_.decorate(reg_export_.buffer, spv::DecorationBinding, {binding});
+    m_.name(reg_export_.buffer, "shader_export");
+    out_.bindings.push_back({ShaderBinding::Kind::Export, binding, 0, {}});
+    out_.writes_memory = true;
+    // This pixel's slot.
+    const uint32_t words = static_cast<uint32_t>(reg_export_.pcs.size() * (1 + reg_export_.regs.size()));
+    const uint32_t scratch = static_cast<uint32_t>(kExportRegionBytes / 4 / words) - 1;
+    const uint32_t coord = m_.op(spv::OpLoad, v4f_, {frag_coord_var()});
+    const uint32_t x = m_.op(spv::OpConvertFToU, u32_, {m_.op(spv::OpCompositeExtract, f32_, {coord, 0})});
+    const uint32_t y = m_.op(spv::OpConvertFToU, u32_, {m_.op(spv::OpCompositeExtract, f32_, {coord, 1})});
+    const uint32_t step = u(reg_export_.step);
+    const uint32_t on_grid = m_.op(spv::OpLogicalAnd, bool_, {m_.op(spv::OpIEqual, bool_, {m_.op(spv::OpUMod, u32_, {x, step}), u(0)}),
+                                                             m_.op(spv::OpIEqual, bool_, {m_.op(spv::OpUMod, u32_, {y, step}), u(0)})});
+    const uint32_t slot = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpIMul, u32_, {m_.op(spv::OpUDiv, u32_, {y, step}), u(kExportGridWidth / reg_export_.step)}),
+                                                    m_.op(spv::OpUDiv, u32_, {x, step})});
+    const uint32_t inside = m_.op(spv::OpLogicalAnd, bool_, {on_grid, m_.op(spv::OpULessThan, bool_, {slot, u(scratch)})});
+    reg_export_.base = m_.variable(m_.type_pointer(spv::StorageClassPrivate, u32_), spv::StorageClassPrivate);
+    m_.op_void(spv::OpStore, {reg_export_.base, m_.op(spv::OpIMul, u32_, {select(inside, slot, u(scratch), u32_), u(words)})});
+}
+
+void Translator::export_at(uint32_t dword) {
+    if (!reg_export_.on) return;
+    const uint32_t per = static_cast<uint32_t>(1 + reg_export_.regs.size());
+    const uint32_t ptr_type = m_.type_pointer(spv::StorageClassStorageBuffer, u32_);
+    for (std::size_t p = 0; p < reg_export_.pcs.size(); ++p) {
+        if (reg_export_.pcs[p] != dword) continue;
+        const uint32_t base = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpLoad, u32_, {reg_export_.base}), u(static_cast<uint32_t>(p) * per)});
+        auto store = [&](uint32_t k, uint32_t value) {
+            const uint32_t at = m_.op(spv::OpIAdd, u32_, {base, u(k)});
+            m_.op_void(spv::OpStore, {m_.op(spv::OpAccessChain, ptr_type, {reg_export_.buffer, u(0), at}), value});
+        };
+        // (Programs without a lane variable keep EXEC whole: every lane is active.)
+        store(0, lanes_alone() || lane_var_ != 0 ? select(active(), u(1), u(0), u32_) : u(1));
+        for (std::size_t k = 0; k < reg_export_.regs.size(); ++k) {
+            const auto [vector, index] = reg_export_.regs[k];
+            const uint32_t var = vector ? vgpr_var(index) : reg_var(sgprs_, index, "s" + std::to_string(index));
+            store(static_cast<uint32_t>(k + 1), m_.op(spv::OpLoad, u32_, {var}));
+        }
+    }
+}
+
 void Translator::probe_at(uint32_t dword) {
+    export_at(dword);
     if (!probe_.on || dword != probe_.pc) return;
     for (int k = 0; k < 3; ++k) m_.op_void(spv::OpStore, {probe_.vars[k], m_.op(spv::OpLoad, u32_, {vgpr_var(probe_.regs[k])})});
 }
@@ -2581,10 +2681,7 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     if (opt_.kind == ShaderKind::Pixel && (opt_.ps_input_addr & 0xFF00u) != 0) {
         // The rasterizer's values in v0 and up, in SPI_PS_INPUT_ADDR bit order (see the option).
         static const uint8_t registers[16] = {2, 2, 2, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1};
-        const uint32_t coord_var = m_.variable(m_.type_pointer(spv::StorageClassInput, v4f_), spv::StorageClassInput);
-        m_.decorate(coord_var, spv::DecorationBuiltIn, {spv::BuiltInFragCoord});
-        interface_.push_back(coord_var);
-        const uint32_t coord = m_.op(spv::OpLoad, v4f_, {coord_var});
+        const uint32_t coord = m_.op(spv::OpLoad, v4f_, {frag_coord_var()});
         auto part = [&](uint32_t c) { return m_.op(spv::OpCompositeExtract, f32_, {coord, c}); };
         uint32_t reg = 0;
         for (uint32_t bit = 0; bit < 16; ++bit) {
@@ -2627,6 +2724,7 @@ Translation Translator::run(const std::vector<Instruction>& program) {
             }
         }
     }
+    export_setup();
     bool branches = false;
     for (const Instruction& in : program) {
         const std::string n = in.name;
