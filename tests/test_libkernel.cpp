@@ -1166,6 +1166,7 @@ TEST_CASE(scePthreadCreate_scePthreadJoin_and_scePthreadSelf) {
     CHECK_EQ(kernel::pthread_join(p, &result), 0);
     CHECK_EQ(reinterpret_cast<std::uintptr_t>(result), std::uintptr_t{10});
     CHECK(kernel::pthread_self() == kernel::scePthreadSelf());
+    CHECK(kernel::pthread_name(kernel::pthread_self()) != nullptr);  // pthread_name
     CHECK_EQ(kernel::sched_yield(), 0);
     kernel::scePthreadYield();
 }
@@ -2395,10 +2396,17 @@ TEST_CASE(guest_watch_records_cpu_writes_to_watched_memory) {
 
 namespace {
 int g_fetches = 0;
-bool fill_with_0xab(uint64_t begin, uint64_t end, void* out) {
+ps4::libkernel::guest_watch::Fetched fill_with_0xab(uint64_t begin, uint64_t end, void* out) {
     ++g_fetches;
     std::memset(out, 0xAB, end - begin);
-    return true;
+    return ps4::libkernel::guest_watch::Fetched::Bytes;
+}
+// The owner's writes still on their way: the first fetch gives the bytes so far (0xCD) and
+// keeps the unit; the next gives the final bytes (0xEF).
+ps4::libkernel::guest_watch::Fetched so_far_then_final(uint64_t begin, uint64_t end, void* out) {
+    ++g_fetches;
+    std::memset(out, g_fetches == 1 ? 0xCD : 0xEF, end - begin);
+    return g_fetches == 1 ? ps4::libkernel::guest_watch::Fetched::BytesSoFar : ps4::libkernel::guest_watch::Fetched::Bytes;
 }
 }  // namespace
 
@@ -2446,6 +2454,45 @@ TEST_CASE(guest_watch_gives_owned_memory_back_on_cpu_access) {
 #else
     CHECK(!gw::own(a, a + 0x100, &g));
     CHECK_EQ(kernel::sceKernelMunmap(p, 0x40000), PS4_OK);
+#endif
+}
+
+TEST_CASE(guest_watch_keeps_a_unit_fetched_so_far_until_a_write) {
+    namespace gw = ps4::libkernel::guest_watch;
+    void* p = nullptr;
+    CHECK_EQ(kernel::sceKernelMapNamedFlexibleMemory(&p, 0x20000, kRW, 0, "so far"), PS4_OK);
+    auto* bytes = static_cast<volatile std::uint8_t*>(p);
+    const auto a = static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(p));
+    uint64_t g = 0;
+#if defined(_WIN32)
+    g_fetches = 0;
+    gw::set_owner(&so_far_then_final);
+    CHECK(gw::own(a, a + 0x100, &g));
+    const auto before = gw::stats();
+    // A read gets the bytes so far; reads after it do not fault, and the unit stays owned.
+    CHECK_EQ(bytes[0x20], std::uint8_t{0xCD});
+    CHECK_EQ(bytes[0x8000], std::uint8_t{0xCD});
+    CHECK_EQ(g_fetches, 1);
+    CHECK_EQ(gw::stats().read_only, before.read_only + 1);
+    // A write fetches again (the final bytes), then goes through.
+    bytes[0x21] = 7;
+    CHECK_EQ(g_fetches, 2);
+    CHECK_EQ(bytes[0x20], std::uint8_t{0xEF});
+    CHECK_EQ(bytes[0x21], std::uint8_t{7});
+    CHECK_EQ(gw::stats().fetched, before.fetched + 1);
+    // Owning a readable unit again makes reads fault again.
+    g_fetches = 0;
+    CHECK(gw::own(a, a + 0x100, &g));
+    CHECK_EQ(bytes[0x22], std::uint8_t{0xCD});
+    CHECK_EQ(g_fetches, 1);
+    CHECK(gw::own(a, a + 0x100, &g));
+    CHECK_EQ(bytes[0x22], std::uint8_t{0xEF});
+    CHECK_EQ(g_fetches, 2);
+    gw::set_owner(nullptr);
+    CHECK_EQ(kernel::sceKernelMunmap(p, 0x20000), PS4_OK);
+#else
+    CHECK(!gw::own(a, a + 0x100, &g));
+    CHECK_EQ(kernel::sceKernelMunmap(p, 0x20000), PS4_OK);
 #endif
 }
 

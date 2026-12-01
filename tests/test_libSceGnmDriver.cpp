@@ -283,6 +283,42 @@ TEST_CASE(sceGnmSetVsShader_writes_register_packets) {
     CHECK_THROWS_WITH(gd::sceGnmSetVsShader(cmd, 16, &vs, 0), "cannot pad");
 }
 
+TEST_CASE(sceGnmSetLsShader_writes_register_packets) {
+    uint32_t cmd[16];
+    const gd::LsStageRegisters ls{0x4321, 0x6, 0xAA, 0xBB};
+    CHECK_EQ(gd::sceGnmSetLsShader(cmd, 16, &ls, 1u << 24), PS4_OK);  // sceGnmSetLsShader
+    CHECK_EQ(cmd[0], type3(kSetShReg, 5));
+    CHECK_EQ(cmd[1], 0x148u);  // SPI_SHADER_PGM_LO_LS
+    CHECK_EQ(cmd[2], 0x4321u);
+    CHECK_EQ(cmd[4], 0xAAu | (1u << 24));
+    CHECK_EQ(cmd[6], type3(kNop, 9));  // padding: 10 dwords
+    CHECK_THROWS_WITH(gd::sceGnmSetLsShader(cmd, 16, &ls, 1u << 21), "0x00200000");
+    CHECK_THROWS_WITH(gd::sceGnmSetLsShader(cmd, 5, &ls, 0), "too few");
+    CHECK_EQ(gd::sceGnmSetEsShader(cmd, 16, &ls, 0), PS4_OK);  // sceGnmSetEsShader
+    CHECK_EQ(cmd[1], 0xC8u);  // SPI_SHADER_PGM_LO_ES
+    CHECK_EQ(cmd[4], 0xAAu);
+    uint32_t gcmd[29];
+    const gd::GsStageRegisters gs{0x6000, 0x8, 0x1, 0x2, 0x3, 0x4, 0x5};
+    CHECK_EQ(gd::sceGnmSetGsShader(gcmd, 29, &gs), PS4_OK);  // sceGnmSetGsShader
+    CHECK_EQ(gcmd[1], 0x88u);   // SPI_SHADER_PGM_LO_GS
+    CHECK_EQ(gcmd[7], 0x2E5u);  // VGT_STRMOUT_CONFIG
+    CHECK_EQ(gcmd[10], 0x29Bu);  // VGT_GS_OUT_PRIM_TYPE
+    CHECK_EQ(gcmd[13], 0x2E4u);  // VGT_GS_INSTANCE_CNT
+    CHECK_EQ(gcmd[14], 0x5u);
+    uint32_t hcmd[30];
+    const gd::HsStageRegisters hs{0x5000, 0x7, 0x11, 0x22, 0x33, 0x44, 0x55};
+    CHECK_EQ(gd::sceGnmSetHsShader(hcmd, 30, &hs, 0x66), PS4_OK);  // sceGnmSetHsShader
+    CHECK_EQ(hcmd[1], 0x108u);  // SPI_SHADER_PGM_LO_HS
+    CHECK_EQ(hcmd[2], 0x5000u);
+    CHECK_EQ(hcmd[7], 0x2DBu);  // VGT_TF_PARAM
+    CHECK_EQ(hcmd[8], 0x33u);
+    CHECK_EQ(hcmd[10], 0x286u);  // VGT_HOS_MAX_TESS_LEVEL, then MIN
+    CHECK_EQ(hcmd[12], 0x55u);
+    CHECK_EQ(hcmd[14], 0x2D6u);  // VGT_LS_HS_CONFIG
+    CHECK_EQ(hcmd[15], 0x66u);
+    CHECK_EQ(hcmd[16], type3(kNop, 13));
+}
+
 TEST_CASE(sceGnmSetPsShader350_writes_register_packets) {
     uint32_t cmd[40];
     gd::PsStageRegisters ps{};
@@ -1129,6 +1165,47 @@ TEST_CASE(tessellation_factor_ring_address_is_mappable) {
     CHECK(a + 0x20000 <= (uint64_t{1} << 40));
     CHECK(a >= 0x200000000ull);
     CHECK_EQ(a, ps4::libSceGnmDriver::sceGnmGetTheTessellationFactorRingBufferBaseAddress());
+}
+
+TEST_CASE(constant_engine_runs_alongside_the_draw_engine) {
+    // The CE writes a value into its RAM and dumps it to `slot`, twice (A, then B), counting
+    // each; it may run one dump ahead of the DE. The DE waits for each and copies `slot` out
+    // (DMA_DATA). Run whole before the DE, both copies would read B.
+    gd::set_gpu_errors_fatal(false);
+    constexpr uint32_t kWriteRam = 0x81, kDump = 0x83, kIncCe = 0x84, kIncDe = 0x85, kWaitCe = 0x86, kWaitDiff = 0x88;
+    constexpr uint32_t kDma = 0x50, kSync = 1u << 31;
+    static uint32_t slot[1] = {}, out[2] = {};
+    static uint32_t ccb[] = {
+        type3(kWriteRam, 2), 0x100, 0xAu,
+        type3(kDump, 4), 0x100, 1, lo(slot), hi(slot),
+        type3(kIncCe, 1), 0,
+        type3(kWaitDiff, 1), 1,  // (the DE must have taken the first)
+        type3(kWriteRam, 2), 0x100, 0xBu,
+        type3(kDump, 4), 0x100, 1, lo(slot), hi(slot),
+        type3(kIncCe, 1), 0,
+    };
+    static uint32_t dcb[] = {
+        type3(kWaitCe, 1), 0,
+        type3(kDma, 6), kSync, lo(slot), hi(slot), lo(&out[0]), hi(&out[0]), 4,
+        type3(kIncDe, 1), 0,
+        type3(kWaitCe, 1), 0,
+        type3(kDma, 6), kSync, lo(slot), hi(slot), lo(&out[1]), hi(&out[1]), 4,
+        type3(kIncDe, 1), 0,
+    };
+    void* dcbs[1] = {dcb};
+    uint32_t dcb_sizes[1] = {sizeof dcb};
+    void* ccbs[1] = {ccb};
+    uint32_t ccb_sizes[1] = {sizeof ccb};
+    CHECK_EQ(gd::sceGnmSubmitCommandBuffers(1, dcbs, dcb_sizes, ccbs, ccb_sizes), PS4_OK);
+    gd::wait_gpu_idle();
+    CHECK_EQ(out[0], 0xAu);
+    CHECK_EQ(out[1], 0xBu);
+    // A dump past the end of CE RAM fails loudly.
+    static uint32_t bad[] = {type3(kDump, 4), 0xBFFC, 2, lo(slot), hi(slot)};
+    void* bads[1] = {bad};
+    uint32_t bad_sizes[1] = {sizeof bad};
+    CHECK_EQ(gd::sceGnmSubmitCommandBuffers(1, dcbs, dcb_sizes, bads, bad_sizes), PS4_OK);
+    CHECK_THROWS_WITH(gd::wait_gpu_idle(), "CE RAM");
 }
 
 int main() { return tf::run_all(); }

@@ -31,6 +31,7 @@ struct Unit {
     uint32_t faults = 0;
     bool watched = false;  // read-only, a write faults
     bool owned = false;    // no access: the owner holds the current bytes
+    bool readable = false;  // owned, but read-only rather than no access (Fetched::BytesSoFar)
     bool busy = false;     // the owner is fetching it
     bool hot = false;
 };
@@ -85,19 +86,30 @@ bool release_owned(State& s, std::unique_lock<std::mutex>& guard, uint64_t k) {
     Unit& u = s.units[k];
     if (u.busy) return false;
     u.busy = true;
+    // A readable unit faults only on writes: handed back readable again, the write would fault
+    // forever - it is given back writable whatever the owner says (thread that cannot wait).
+    const bool was_readable = u.readable;
     const Fetch owner = s.owner;
     guard.unlock();
     thread_local std::vector<uint8_t> bytes(kUnit);
-    const bool got = owner != nullptr && owner(k * kUnit, (k + 1) * kUnit, bytes.data());
+    const Fetched got = owner != nullptr ? owner(k * kUnit, (k + 1) * kUnit, bytes.data()) : Fetched::Nothing;
     guard.lock();
     Unit& v = s.units[k];  // (the map may have grown meanwhile)
     if (!v.busy) return true;  // forgotten meanwhile (unmapped or re-protected): leave it
     protect(k, PAGE_READWRITE);
-    if (got) std::memcpy(reinterpret_cast<void*>(k * kUnit), bytes.data(), kUnit);
-    if (v.owned) --s.stats.owned;
-    v.owned = false;
+    if (got != Fetched::Nothing) std::memcpy(reinterpret_cast<void*>(k * kUnit), bytes.data(), kUnit);
     v.busy = false;
     bump(s, v);
+    if (got == Fetched::BytesSoFar && !was_readable) {
+        // Readable, still owned: a write faults and fetches again (then waiting for the owner).
+        protect(k, PAGE_READONLY);
+        v.readable = true;
+        ++s.stats.read_only;
+        return true;
+    }
+    if (v.owned) --s.stats.owned;
+    v.owned = false;
+    v.readable = false;
     ++s.stats.fetched;
     // (A unit the CPU keeps taking back is hot too: owning it again would make every CPU
     // access wait for the GPU.)
@@ -121,6 +133,8 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* e) {
     if (it == s.units.end()) return EXCEPTION_CONTINUE_SEARCH;
     const uint64_t k = it->first;
     if (it->second.owned) {
+        // (A read of a readable one: it became readable between the fault and the lock.)
+        if (!write && it->second.readable && !it->second.busy) return EXCEPTION_CONTINUE_EXECUTION;
         if (!release_owned(s, guard, k)) {
             guard.unlock();
             SwitchToThread();  // another thread is fetching it: retry the access
@@ -244,6 +258,14 @@ bool own(uint64_t begin, uint64_t end, uint64_t* generation) {
     const std::lock_guard<std::mutex> guard(s.lock);
     for (uint64_t k = first; k <= last; ++k) {
         Unit& u = s.units[k];
+        if (u.owned && u.readable) {  // (owned again whole: reads fault too)
+            if (!protect(k, PAGE_NOACCESS)) {
+                ++s.stats.refused;
+                return false;
+            }
+            u.readable = false;
+            continue;
+        }
         if (u.owned) continue;
         const bool ok = u.watched ? region_is(k * kUnit, kUnit, PAGE_READONLY) : region_is(k * kUnit, kUnit, PAGE_READWRITE);
         if (!ok || os_writing(s, k) || !protect(k, PAGE_NOACCESS)) {
@@ -288,6 +310,7 @@ void note_locked(State& s, std::unique_lock<std::mutex>& guard, uint64_t begin, 
         if (it == s.units.end()) continue;
 #if defined(_WIN32)
         // An owned unit gets its current bytes back before the OS writes part of it.
+        // (Handed back readable, it is fetched again: a readable unit is always given back.)
         while (it->second.owned) {
             if (!release_owned(s, guard, k)) {
                 guard.unlock();

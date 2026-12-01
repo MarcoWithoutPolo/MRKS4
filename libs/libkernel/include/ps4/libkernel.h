@@ -124,6 +124,8 @@ struct SceSchedParam {
 using GuestThreadEntry = void*(PS4_SYSV_ABI*)(void*);
 using GuestKeyDestructor = void(PS4_SYSV_ABI*)(void*);
 using GuestOnceRoutine = void(PS4_SYSV_ABI*)();
+/// PS4RL_TRACE_THREADS=1: thread creations and starts and mutex destructions are logged.
+PS4_API bool trace_threads();
 /// Runs the calling thread's C++ thread_local destructors (guest code, System V).
 using GuestThreadDtors = void(PS4_SYSV_ABI*)();
 
@@ -154,6 +156,8 @@ PS4_API int32_t pthread_create(ScePthread* thread, const ScePthreadAttr* attr, G
 PS4_API int32_t pthread_join(ScePthread thread, void** value);
 PS4_API int32_t pthread_detach(ScePthread thread);
 PS4_API ScePthread pthread_self();
+/// The thread's name (diagnostics; "" if it has none).
+PS4_API const char* pthread_name(ScePthread thread);
 /// Ends the calling guest thread (key destructors run). Throws on the main thread.
 PS4_API void pthread_exit(void* value);
 PS4_API int32_t pthread_getprio(ScePthread thread, int32_t* priority);

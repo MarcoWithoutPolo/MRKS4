@@ -7,6 +7,7 @@
 //
 // POSIX functions return FreeBSD errno values; sce functions return 0x80020000 | errno.
 
+#include <cstdio>
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
@@ -97,6 +98,7 @@ int32_t mutex_init(ScePthreadMutex* mutex, const ScePthreadMutexattr* attr, cons
 
 int32_t pthread_mutex_destroy(ScePthreadMutex* mutex) {
     if (mutex == nullptr) return kEINVAL;
+    if (trace_threads()) std::fprintf(stderr, "[ps4] mutex at %p destroyed\n", static_cast<void*>(mutex));
     PthreadMutex* m = *mutex;
     if (m == nullptr || m == kAdaptiveInitializer) {  // never used: nothing to free
         *mutex = nullptr;

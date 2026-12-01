@@ -2,8 +2,10 @@
 //
 // The API logic runs headless (PS4RL_HEADLESS=1, no window). One test then brings up the real
 // presenter: a Win32 window drawn with Vulkan. It needs a Vulkan driver; on a machine without
-// one it fails with the presenter's message rather than being skipped.
+// one it fails with the presenter's message rather than being skipped - except where the
+// machine says it has no GPU (PS4RL_CI_NO_GPU=1: hosted CI runners), where it says it skipped.
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
@@ -261,6 +263,10 @@ TEST_CASE(window_place_centres_a_window_on_a_monitor) {
 }
 
 TEST_CASE(presenter_opens_a_vulkan_window_and_shows_frames) {
+    if (const char* e = std::getenv("PS4RL_CI_NO_GPU"); e != nullptr && std::string(e) == "1") {
+        std::fprintf(stderr, "[videoout] PS4RL_CI_NO_GPU=1: no Vulkan driver here, the presenter test is skipped\n");
+        return;
+    }
     set_headless(false);
     const int32_t h = vo::sceVideoOutOpen(vo::kUserMain, vo::kBusMain, 0, nullptr);
     CHECK_EQ(h, vo::kMainHandle);
