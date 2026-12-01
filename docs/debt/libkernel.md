@@ -5,16 +5,20 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 201/464 -->
+<!-- progress: 201/472 -->
 
+- [ ] `__elf_phdr_match_addr` `Fjc4-n1+y2g` — claimed: library-backlog
 - [x] `__error` `9BcDykPmo1I`
 - [x] `__progname` `djxxOmW6-aw`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
 - [ ] `__pthread_cleanup_push_imp` `1xvtUVx1-Sg`
+- [ ] `__pthread_cxa_finalize` `kbw4UHHSYy0` — claimed: library-backlog
 - [x] `__stack_chk_fail` `Ou3iL1abvng`
 - [x] `__stack_chk_guard` `f7uOxY9mM1U`
 - [x] `__tls_get_addr` `vNe1w4diLCs`
+- [ ] `__Ux86_64_setcontext` `OjWstbIRPUo`
 - [x] `_exit` `6Z83sYWFlA8`
+- [ ] `_is_signal_return` `crb5j7mkk1c` — claimed: library-backlog
 - [ ] `_nanosleep` `NhpspxdjEKU`
 - [x] `_read` `DRuBt2pvICk`
 - [x] `_sceKernelRtldSetApplicationHeapAPI` `p5EcQeEeJAE`
@@ -219,6 +223,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelCreateEqueue` `D0OdFMjp46I`
 - [x] `sceKernelCreateEventFlag` `BpFoboUJoZU`
 - [x] `sceKernelCreateSema` `188x57JYp0g`
+- [ ] `sceKernelDebugOutText` `9JYNqN6jAKI`
 - [x] `sceKernelDebugRaiseException` `OMDRKKAZ8I4`
 - [x] `sceKernelDebugRaiseExceptionOnReleaseMode` `zE-wXIZjLoM`
 - [x] `sceKernelDeleteEqueue` `jpFjmgAC5AE`
@@ -262,6 +267,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelGetSanitizerMallocReplaceExternal` `py6L8jiVAN8`
 - [x] `sceKernelGetSanitizerNewReplaceExternal` `bnZxYgAFeA0`
 - [x] `sceKernelGettimeofday` `ejekcaNQNq0`
+- [ ] `sceKernelGettimezone` `kOcnerypnQA`
 - [x] `sceKernelGetTscFrequency` `1j3S3n-tTW4`
 - [ ] `sceKernelInternalMemoryGetModuleSegmentInfo` `-YTW+qXc3CQ`
 - [x] `sceKernelIsAddressSanitizerEnabled` `jh+8XiK4LeE` — noop: answers 0 (off); relinked titles run without AddressSanitizer
@@ -458,6 +464,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `setcontext` `2VRU7xiqLO8`
 - [ ] `setsockopt` `fFxGkxF2bVo`
 - [ ] `shutdown` `TUuiYS2kE8s`
+- [ ] `sigfillset` `VkTAsrZDcJ0`
 - [x] `signal` `VADc3MNQ3cM`
 - [x] `sigprocmask` `aPcyptbOiZs`
 - [ ] `sigreturn` `mo0bFmWppIw`
@@ -466,6 +473,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `stat` `E6ao34wPw+U`
 - [ ] `swapcontext` `EXH1U-UBywI`
 - [ ] `sync` `Y2OqwJQ3lr8`
+- [ ] `sysctl` `DFmMT80xcNI`
 - [ ] `truncate` `ayrtszI7GBg`
 - [ ] `unlink` `VAzswvTOCzI`
 - [x] `usleep` `QcteRwbsnV0`

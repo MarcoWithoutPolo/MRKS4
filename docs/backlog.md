@@ -22,23 +22,21 @@ Ranking: titles, then titles whose survey called it, then stage, then survey hit
 
 | Imported by | Functions |
 |---|---:|
-| 3 title(s) | 50 |
-| 2 title(s) | 72 |
-| 1 title(s) | 193 |
-| **all** | **315** |
+| 3 title(s) | 32 |
+| 2 title(s) | 68 |
+| 1 title(s) | 191 |
+| **all** | **291** |
 
 ## By library
 
 | Library | Missing functions | Most titles importing one |
 |---|---:|---:|
-| libkernel | 67 | 3 |
+| libkernel | 58 | 3 |
 | libSceGnmDriver | 58 | 3 |
-| libSceNet | 27 | 3 |
 | libSceSaveDataDialog | 5 | 3 |
-| libSceSystemService | 3 | 3 |
 | libSceMsgDialog | 2 | 3 |
-| libSceLibcInternal | 1 | 3 |
 | libSceAppContentUtil | 24 | 2 |
+| libSceNet | 14 | 2 |
 | libSceNpTrophy | 9 | 2 |
 | libSceVideoOut | 7 | 2 |
 | libSceNpManager | 6 | 2 |
@@ -63,6 +61,7 @@ Ranking: titles, then titles whose survey called it, then stage, then survey hit
 | libSceNpCommon | 2 | 1 |
 | libSceRtc | 2 | 1 |
 | libSceSysmodule | 2 | 1 |
+| libSceSystemService | 2 | 1 |
 | libSceUserService | 2 | 1 |
 | dlcldr | 1 | 1 |
 | libSceAudio3d | 1 | 1 |
@@ -74,318 +73,294 @@ Ranking: titles, then titles whose survey called it, then stage, then survey hit
 
 | # | Function | Library | NID | Titles | Stage | Kind | Called | Debt |
 |---:|---|---|---|---:|---|---|---|---|
-| 1 | (unnamed) | libkernel | `Fjc4-n1+y2g` | 3 | start-up | no export |  | not listed |
-| 2 | `__progname` (data) | libkernel | `djxxOmW6-aw` | 3 | start-up | stub |  | open |
-| 3 | `__stack_chk_fail` | libkernel | `Ou3iL1abvng` | 3 | start-up | stub |  | open |
-| 4 | `_exit` | libkernel | `6Z83sYWFlA8` | 3 | start-up | stub |  | open |
-| 5 | (unnamed) | libkernel | `crb5j7mkk1c` | 3 | start-up | no export |  | not listed |
-| 6 | `getrusage` | libkernel | `hHlZQUnlxSM` | 3 | start-up | stub |  | open |
-| 7 | (unnamed) | libkernel | `kbw4UHHSYy0` | 3 | start-up | no export |  | not listed |
-| 8 | `sceKernelDebugRaiseException` | libkernel | `OMDRKKAZ8I4` | 3 | start-up | stub |  | open |
-| 9 | `sceKernelDebugRaiseExceptionOnReleaseMode` | libkernel | `zE-wXIZjLoM` | 3 | start-up | stub |  | open |
-| 10 | `sceKernelGetModuleInfoFromAddr` | libkernel | `f7KBOafysXo` | 3 | start-up | stub |  | open |
-| 11 | `sceKernelMlock` | libkernel | `3k6kx-zOOSQ` | 3 | start-up | stub |  | open |
-| 12 | `sceKernelPrintBacktraceWithModuleInfo` | libkernel | `Wl2o5hOVZdw` | 3 | start-up | stub |  | open |
-| 13 | `signal` | libkernel | `VADc3MNQ3cM` | 3 | start-up | stub |  | open |
-| 14 | `sceGnmAreSubmitsAllowed` | libSceGnmDriver | `b08AgtPlHPg` | 3 | start-up | stub |  | open |
-| 15 | `sceGnmLogicalCuIndexToPhysicalCuIndex` | libSceGnmDriver | `26PM5Mzl8zc` | 3 | start-up | stub |  | open |
-| 16 | `sceGnmLogicalCuMaskToPhysicalCuMask` | libSceGnmDriver | `RU74kek-N0c` | 3 | start-up | stub |  | open |
-| 17 | `sceGnmMapComputeQueueWithPriority` | libSceGnmDriver | `A+uGq+3KFtQ` | 3 | start-up | stub |  | open |
-| 18 | `Need_sceLibcInternal` (data) | libSceLibcInternal | `ZT4ODD2Ts9o` | 3 | start-up | stub |  | open |
-| 19 | `sceSystemServiceReceiveEvent` | libSceSystemService | `656LMQSrg6U` | 3 | start-up | stub |  | open |
-| 20 | `sceGnmAddEqEvent` | libSceGnmDriver | `b0xyllnVY-I` | 3 | per frame | stub |  | open |
-| 21 | `sceGnmDeleteEqEvent` | libSceGnmDriver | `PVT+fuoS9gU` | 3 | per frame | stub |  | open |
-| 22 | `sceGnmFlushGarlic` | libSceGnmDriver | `iBt3Oe00Kvc` | 3 | per frame | stub |  | open |
-| 23 | `sceGnmGetEqEventType` | libSceGnmDriver | `UoYY0DWMC0U` | 3 | per frame | stub |  | open |
-| 24 | `sceGnmGetEqTimeStamp` | libSceGnmDriver | `H7-fgvEutM0` | 3 | per frame | stub |  | open |
-| 25 | `sceGnmInsertPushColorMarker` | libSceGnmDriver | `aPIZJTXC+cU` | 3 | per frame | stub |  | open |
-| 26 | `sceGnmInsertSetColorMarker` | libSceGnmDriver | `aj3L-iaFmyk` | 3 | per frame | stub |  | open |
-| 27 | `sceGnmRequestFlipAndSubmitDone` | libSceGnmDriver | `gObODli-OH8` | 3 | per frame | stub |  | open |
-| 28 | `sceGnmSetGsRingSizes` | libSceGnmDriver | `jtkqXpAOY6w` | 3 | per frame | stub |  | open |
-| 29 | `sceGnmUpdateGsShader` | libSceGnmDriver | `nLM2i2+65hA` | 3 | per frame | stub |  | open |
-| 30 | `sceGnmUpdateHsShader` | libSceGnmDriver | `GNlx+y7xPdE` | 3 | per frame | stub |  | open |
-| 31 | `sceMsgDialogOpen` | libSceMsgDialog | `b06Hh0DPEaE` | 3 | feature: dialogs | stub |  | open |
-| 32 | `sceSaveDataDialogInitialize` | libSceSaveDataDialog | `s9e3+YpRnzw` | 3 | feature: dialogs | no library |  | no library |
-| 33 | `sceSaveDataDialogOpen` | libSceSaveDataDialog | `4tPhsP6FpDI` | 3 | feature: dialogs | no library |  | no library |
-| 34 | `sceSaveDataDialogTerminate` | libSceSaveDataDialog | `YuH2FA7azqQ` | 3 | feature: dialogs | no library |  | no library |
-| 35 | `sceSaveDataDialogUpdateStatus` | libSceSaveDataDialog | `KK3Bdg1RWK0` | 3 | feature: dialogs | no library |  | no library |
-| 36 | `sceNetConnect` | libSceNet | `OXXX4mUk3uk` | 3 | feature: network | stub |  | open |
-| 37 | `sceNetHtons` | libSceNet | `iWQWrwiSt8A` | 3 | feature: network | stub |  | open |
-| 38 | `sceNetRecv` | libSceNet | `9wO9XrMsNhc` | 3 | feature: network | stub |  | open |
-| 39 | `sceNetResolverCreate` | libSceNet | `C4UgDHHPvdw` | 3 | feature: network | stub |  | open |
-| 40 | `sceNetResolverDestroy` | libSceNet | `kJlYH5uMAWI` | 3 | feature: network | stub |  | open |
-| 41 | `sceNetResolverStartNtoa` | libSceNet | `Nd91WaWmG2w` | 3 | feature: network | stub |  | open |
-| 42 | `sceNetSocket` | libSceNet | `Q4qBuN-c0ZM` | 3 | feature: network | stub |  | open |
-| 43 | `sceGnmDebugHardwareStatus` | libSceGnmDriver | `qpGITzPE+Zc` | 3 | debug / tooling | stub |  | open |
-| 44 | `sceGnmDisableMipStatsReport` | libSceGnmDriver | `HHo1BAljZO8` | 3 | debug / tooling | stub |  | open |
-| 45 | `sceGnmDriverCaptureInProgress` | libSceGnmDriver | `TLV4mswiZ4A` | 3 | debug / tooling | stub |  | open |
-| 46 | `sceGnmDriverTriggerCapture` | libSceGnmDriver | `d88anrgNoKY` | 3 | debug / tooling | stub |  | open |
-| 47 | `sceGnmRequestMipStatsReportAndReset` | libSceGnmDriver | `f85orjx7qts` | 3 | debug / tooling | stub |  | open |
-| 48 | `sceGnmSetupMipStatsReport` | libSceGnmDriver | `+xuDhxlWRPg` | 3 | debug / tooling | stub |  | open |
-| 49 | `sceRazorCaptureImmediate` | libSceGnmDriver | `u9YKpRRHe-M` | 3 | debug / tooling | stub |  | open |
-| 50 | `sceRazorIsLoaded` | libSceGnmDriver | `f33OrruQYbM` | 3 | debug / tooling | stub |  | open |
-| 51 | (unnamed) | libkernel | `VkTAsrZDcJ0` | 2 | start-up | no export |  | not listed |
-| 52 | `getpagesize` | libkernel | `k+AXqu2-eBc` | 2 | start-up | stub |  | open |
-| 53 | `mmap` | libkernel | `BPE9s9vQQXo` | 2 | start-up | stub |  | open |
-| 54 | `msync` | libkernel | `tZY4+SZNFhA` | 2 | start-up | stub |  | open |
-| 55 | `munmap` | libkernel | `UqDGjXA5yUM` | 2 | start-up | stub |  | open |
-| 56 | `rename` | libkernel | `NN01qLRhiqU` | 2 | start-up | stub |  | open |
-| 57 | `rmdir` | libkernel | `c7ZnT7V1B98` | 2 | start-up | stub |  | open |
-| 58 | `sceKernelGetModuleInfoForUnwind` | libkernel | `RpQJJVKTiFM` | 2 | start-up | stub |  | open |
-| 59 | `sceKernelInternalMemoryGetModuleSegmentInfo` | libkernel | `-YTW+qXc3CQ` | 2 | start-up | stub |  | open |
-| 60 | `scePthreadMutexTimedlock` | libkernel | `IafI2PxcPnQ` | 2 | start-up | stub |  | open |
-| 61 | `sigreturn` | libkernel | `mo0bFmWppIw` | 2 | start-up | stub |  | open |
-| 62 | `sceAppContentAddcontEnqueueDownload` | libSceAppContentUtil | `7gxh+5QubhY` | 2 | start-up | stub |  | open |
-| 63 | `sceAppContentDownloadDataFormat` | libSceAppContentUtil | `CN7EbEV7MFU` | 2 | start-up | stub |  | open |
-| 64 | `sceAppContentDownloadDataGetAvailableSpaceKb` | libSceAppContentUtil | `Gl6w5i0JokY` | 2 | start-up | stub |  | open |
-| 65 | `sceAppContentGetAddcontDownloadProgress` | libSceAppContentUtil | `5bvvbUSiFs4` | 2 | start-up | stub |  | open |
-| 66 | `sceAppContentTemporaryDataFormat` | libSceAppContentUtil | `a5N7lAG0y2Q` | 2 | start-up | stub |  | open |
-| 67 | `sceAppContentTemporaryDataGetAvailableSpaceKb` | libSceAppContentUtil | `SaKib2Ug0yI` | 2 | start-up | stub |  | open |
-| 68 | `sceAppContentTemporaryDataMount2` | libSceAppContentUtil | `buYbeLOGWmA` | 2 | start-up | stub |  | open |
-| 69 | `sceAppContentTemporaryDataUnmount` | libSceAppContentUtil | `bcolXMmp6qQ` | 2 | start-up | stub |  | open |
-| 70 | `sceGnmCreateWorkloadStream` | libSceGnmDriver | `5udAm+6boVg` | 2 | start-up | stub |  | open |
-| 71 | `sceGnmDestroyWorkloadStream` | libSceGnmDriver | `UtObDRQiGbs` | 2 | start-up | stub |  | open |
-| 72 | `sceGnmGetGpuInfoStatus` | libSceGnmDriver | `tZCSL5ulnB4` | 2 | start-up | stub |  | open |
-| 73 | `sceGnmGetNumTcaUnits` | libSceGnmDriver | `KnldROUkWJY` | 2 | start-up | stub |  | open |
-| 74 | `sceGnmGetOffChipTessellationBufferSize` | libSceGnmDriver | `FFVZcCu3zWU` | 2 | start-up | stub |  | open |
-| 75 | `sceGnmGetShaderProgramBaseAddress` | libSceGnmDriver | `nEyFbYUloIM` | 2 | start-up | stub |  | open |
-| 76 | `sceAjmBatchJobRunSplitBufferRa` | libSceAjm | `7jdAXK+2fMo` | 2 | per frame | stub |  | open |
-| 77 | `sceGnmBeginWorkload` | libSceGnmDriver | `ihxrbsoSKWc` | 2 | per frame | stub |  | open |
-| 78 | `sceGnmDingDongForWorkload` | libSceGnmDriver | `byXlqupd8cE` | 2 | per frame | stub |  | open |
-| 79 | `sceGnmDrawIndexIndirectCountMulti` | libSceGnmDriver | `thbPcG7E7qk` | 2 | per frame | stub |  | open |
-| 80 | `sceGnmDrawIndexMultiInstanced` | libSceGnmDriver | `jHdPvIzlpKc` | 2 | per frame | stub |  | open |
-| 81 | `sceGnmDrawIndirectCountMulti` | libSceGnmDriver | `cUCo8OvArrw` | 2 | per frame | stub |  | open |
-| 82 | `sceGnmDrawOpaqueAuto` | libSceGnmDriver | `stDSYW2SBVM` | 2 | per frame | stub |  | open |
-| 83 | `sceGnmEndWorkload` | libSceGnmDriver | `Fa3x75OOLRA` | 2 | per frame | stub |  | open |
-| 84 | `sceGnmInsertDingDongMarker` | libSceGnmDriver | `NfvOrNzy6sk` | 2 | per frame | stub |  | open |
-| 85 | `sceGnmRequestFlipAndSubmitDoneForWorkload` | libSceGnmDriver | `6YRHhh5mHCs` | 2 | per frame | stub |  | open |
-| 86 | `sceGnmResetVgtControl` | libSceGnmDriver | `MYRtYhojKdA` | 2 | per frame | stub |  | open |
-| 87 | `sceGnmSetEmbeddedPsShader` | libSceGnmDriver | `X9Omw9dwv5M` | 2 | per frame | stub |  | open |
-| 88 | `sceGnmSetEmbeddedVsShader` | libSceGnmDriver | `+AFvOEXrKJk` | 2 | per frame | stub |  | open |
-| 89 | `sceGnmSetWaveLimitMultipliers` | libSceGnmDriver | `XiyzNZ9J4nQ` | 2 | per frame | stub |  | open |
-| 90 | `sceGnmSubmitAndFlipCommandBuffersForWorkload` | libSceGnmDriver | `Ga6r7H6Y0RI` | 2 | per frame | stub |  | open |
-| 91 | `sceGnmSubmitCommandBuffersForWorkload` | libSceGnmDriver | `jRcI8VcgTz4` | 2 | per frame | stub |  | open |
-| 92 | `sceVideoOutSubmitFlip` | libSceVideoOut | `U46NwOiJpys` | 2 | per frame | stub |  | open |
-| 93 | `sceNpCommerceDialogOpen` | libSceNpCommerce | `DfSCDRA3EjY` | 2 | feature: PSN / trophies | stub |  | open |
-| 94 | `sceNpCommerceDialogUpdateStatus` | libSceNpCommerce | `LR5cwFMMCVE` | 2 | feature: PSN / trophies | stub |  | open |
-| 95 | `sceNpCreateAsyncRequest` | libSceNpManager | `eiqMCt9UshI` | 2 | feature: PSN / trophies | stub |  | open |
-| 96 | `sceNpPollAsync` | libSceNpManager | `uqcPJLWL08M` | 2 | feature: PSN / trophies | stub |  | open |
-| 97 | `sceNpTrophyGetGameInfo` | libSceNpTrophy | `YYP3f2W09og` | 2 | feature: PSN / trophies | stub |  | open |
-| 98 | `sceNpTrophyGetTrophyInfo` | libSceNpTrophy | `qqUVGDgQBm0` | 2 | feature: PSN / trophies | stub |  | open |
-| 99 | `sceNpWebApiUtilityParseNpId` | libSceNpWebApi | `or0e885BlXo` | 2 | feature: PSN / trophies | stub |  | open |
-| 100 | `sceNetAccept` | libSceNet | `PIWqhn9oSxc` | 2 | feature: network | stub |  | open |
-| 101 | `sceNetBind` | libSceNet | `bErx49PgxyY` | 2 | feature: network | stub |  | open |
-| 102 | `sceNetInetNtop` | libSceNet | `9vA2aW+CHuA` | 2 | feature: network | stub |  | open |
-| 103 | `sceNetInetPton` | libSceNet | `8Kcp5d-q1Uo` | 2 | feature: network | stub |  | open |
-| 104 | `sceNetListen` | libSceNet | `kOj1HiAGE54` | 2 | feature: network | stub |  | open |
-| 105 | `sceNetNtohs` | libSceNet | `Rbvt+5Y2iEw` | 2 | feature: network | stub |  | open |
-| 106 | `sceNetRecvfrom` | libSceNet | `304ooNZxWDY` | 2 | feature: network | stub |  | open |
-| 107 | `sceNetResolverStartAton` | libSceNet | `Apb4YDxKsRI` | 2 | feature: network | stub |  | open |
-| 108 | `sceNetSend` | libSceNet | `beRjXBn-z+o` | 2 | feature: network | stub |  | open |
-| 109 | `sceNetSendto` | libSceNet | `gvD1greCu0A` | 2 | feature: network | stub |  | open |
-| 110 | `sceNetSetsockopt` | libSceNet | `2mKX2Spso7I` | 2 | feature: network | stub |  | open |
-| 111 | `sceNetShutdown` | libSceNet | `TSM6whtekok` | 2 | feature: network | stub |  | open |
-| 112 | `sceNetSocketAbort` | libSceNet | `zJGf8xjFnQE` | 2 | feature: network | stub |  | open |
-| 113 | `sceNetSocketClose` | libSceNet | `45ggEzakPJQ` | 2 | feature: network | stub |  | open |
-| 114 | `sceGnmDriverTraceInProgress` | libSceGnmDriver | `R6z1xM3pW-w` | 2 | debug / tooling | stub |  | open |
-| 115 | `sceGnmGetGpuBlockStatus` | libSceGnmDriver | `oL4hGI1PMpw` | 2 | debug / tooling | stub |  | open |
-| 116 | `sceGnmGetLastWaitedAddress` | libSceGnmDriver | `iFirFzgYsvw` | 2 | debug / tooling | stub |  | open |
-| 117 | `sceGnmGetProtectionFaultTimeStamp` | libSceGnmDriver | `fzJdEihTFV4` | 2 | debug / tooling | stub |  | open |
-| 118 | `sceGnmGetShaderStatus` | libSceGnmDriver | `k7iGTvDQPLQ` | 2 | debug / tooling | stub |  | open |
-| 119 | `sceNpProfileDialogGetResult` | libSceNpProfileDialog | `8rhLl1-0W-o` | 2 | debug / tooling | no library |  | no library |
-| 120 | `sceNpProfileDialogInitialize` | libSceNpProfileDialog | `Lg+NCE6pTwQ` | 2 | debug / tooling | no library |  | no library |
-| 121 | `sceNpProfileDialogTerminate` | libSceNpProfileDialog | `0Sp9vJcB1-w` | 2 | debug / tooling | no library |  | no library |
-| 122 | `sceNpProfileDialogUpdateStatus` | libSceNpProfileDialog | `haVZE9FgKqE` | 2 | debug / tooling | no library |  | no library |
-| 123 | `sceAppContentInitialize` | dlcldr | `R9lA82OraNs` | 1 | start-up | bundled module lacks it |  | no library |
-| 124 | (unnamed) | libkernel | `9JYNqN6jAKI` | 1 | start-up | no export |  | not listed |
-| 125 | (unnamed) | libkernel | `DFmMT80xcNI` | 1 | start-up | no export |  | not listed |
-| 126 | (unnamed) | libkernel | `OjWstbIRPUo` | 1 | start-up | no export |  | not listed |
-| 127 | `_nanosleep` | libkernel | `NhpspxdjEKU` | 1 | start-up | stub |  | open |
-| 128 | `_sceKernelRtldThreadAtexitDecrement` | libkernel | `8OnWXlgQlvo` | 1 | start-up | stub |  | open |
-| 129 | `_sceKernelRtldThreadAtexitIncrement` | libkernel | `Tz4RNUCBbGI` | 1 | start-up | stub |  | open |
-| 130 | `close` | libkernel | `bY-PO6JhzhQ` | 1 | start-up | stub |  | open |
-| 131 | `connect` | libkernel | `XVL8So3QJUk` | 1 | start-up | stub |  | open |
-| 132 | `fstat` | libkernel | `mqQMh1zPPT8` | 1 | start-up | stub |  | open |
-| 133 | `getpid` | libkernel | `HoLVWNanBBc` | 1 | start-up | stub |  | open |
-| 134 | (unnamed) | libkernel | `kOcnerypnQA` | 1 | start-up | no export |  | not listed |
-| 135 | `madvise` | libkernel | `Jahsnh4KKkg` | 1 | start-up | stub |  | open |
-| 136 | `mkdir` | libkernel | `JGMio+21L4c` | 1 | start-up | stub |  | open |
-| 137 | `pthread_cond_timedwait` | libkernel | `27bAgiJmOh0` | 1 | start-up | stub |  | open |
-| 138 | `pthread_getschedparam` | libkernel | `FIs3-UQT9sg` | 1 | start-up | stub |  | open |
-| 139 | `pthread_setschedparam` | libkernel | `Xs9hdiD7sAA` | 1 | start-up | stub |  | open |
-| 140 | `recv` | libkernel | `Ez8xjo9UF4E` | 1 | start-up | stub |  | open |
-| 141 | `sceCoredumpAttachMemoryRegion` | libkernel | `+YX0z-GUSNw` | 1 | start-up | stub |  | open |
-| 142 | `sceCoredumpAttachUserMemoryFile` | libkernel | `DoKHmUw1yiQ` | 1 | start-up | stub |  | open |
-| 143 | `sceCoredumpSetUserDataType` | libkernel | `Uxqkdta7wEg` | 1 | start-up | stub |  | open |
-| 144 | `sceCoredumpWriteUserData` | libkernel | `Dbbkj6YHWdo` | 1 | start-up | stub |  | open |
-| 145 | `sceKernelAvailableFlexibleMemorySize` | libkernel | `aNz11fnnzi4` | 1 | start-up | stub |  | open |
-| 146 | `sceKernelChmod` | libkernel | `fgIsQ10xYVA` | 1 | start-up | stub |  | open |
-| 147 | `sceKernelDlsym` | libkernel | `LwG8g3niqwA` | 1 | start-up | stub |  | open |
-| 148 | `sceKernelGetEventFilter` | libkernel | `23CPPI1tyBY` | 1 | start-up | stub |  | open |
-| 149 | `sceKernelGetEventId` | libkernel | `mJ7aghmgvfc` | 1 | start-up | stub |  | open |
-| 150 | `sceKernelGetEventUserData` | libkernel | `vz+pg2zdopI` | 1 | start-up | stub |  | open |
-| 151 | `sceKernelGetdents` | libkernel | `j2AIqSqJP0w` | 1 | start-up | stub |  | open |
-| 152 | `sceKernelIsStack` | libkernel | `yDBwVAolDgg` | 1 | start-up | stub |  | open |
-| 153 | `sceKernelSendNotificationRequest` | libkernel | `zl7hupSO0C0` | 1 | start-up | stub |  | open |
-| 154 | `sceKernelUtimes` | libkernel | `0Cq8ipKr9n0` | 1 | start-up | stub |  | open |
-| 155 | `scePthreadAttrGetdetachstate` | libkernel | `JaRMy+QcpeU` | 1 | start-up | stub |  | open |
-| 156 | `scePthreadAttrGetstack` | libkernel | `-quPa4SEJUw` | 1 | start-up | stub |  | open |
-| 157 | `scePthreadAttrGetstackaddr` | libkernel | `Ru36fiTtJzA` | 1 | start-up | stub |  | open |
-| 158 | `scePthreadCancel` | libkernel | `qBDmpCyGssE` | 1 | start-up | stub |  | open |
-| 159 | `scePthreadGetname` | libkernel | `How7B8Oet6k` | 1 | start-up | stub |  | open |
-| 160 | `scePthreadRename` | libkernel | `GBUY7ywdULE` | 1 | start-up | stub |  | open |
-| 161 | `scePthreadRwlockTimedrdlock` | libkernel | `iPtZRWICjrM` | 1 | start-up | stub |  | open |
-| 162 | `scePthreadRwlockTimedwrlock` | libkernel | `adh--6nIqTk` | 1 | start-up | stub |  | open |
-| 163 | `select` | libkernel | `T8fER+tIGgk` | 1 | start-up | stub |  | open |
-| 164 | `send` | libkernel | `fZOeZIOEmLw` | 1 | start-up | stub |  | open |
-| 165 | `shutdown` | libkernel | `TUuiYS2kE8s` | 1 | start-up | stub |  | open |
-| 166 | `sleep` | libkernel | `0wu33hunNdE` | 1 | start-up | stub |  | open |
-| 167 | (unnamed) | libSceAppContentUtil | `+OlXCu8qxUk` | 1 | start-up | no export |  | not listed |
-| 168 | (unnamed) | libSceAppContentUtil | `3wUaDTGmjcQ` | 1 | start-up | no export |  | not listed |
-| 169 | (unnamed) | libSceAppContentUtil | `74-1x3lyZK8` | 1 | start-up | no export |  | not listed |
-| 170 | (unnamed) | libSceAppContentUtil | `9Gq5rOkWzNU` | 1 | start-up | no export |  | not listed |
-| 171 | (unnamed) | libSceAppContentUtil | `B5gVeVurdUA` | 1 | start-up | no export |  | not listed |
-| 172 | (unnamed) | libSceAppContentUtil | `D3H+cjfzzFY` | 1 | start-up | no export |  | not listed |
-| 173 | (unnamed) | libSceAppContentUtil | `EqMtBHWu-5M` | 1 | start-up | no export |  | not listed |
-| 174 | (unnamed) | libSceAppContentUtil | `QuApZnMo9MM` | 1 | start-up | no export |  | not listed |
-| 175 | (unnamed) | libSceAppContentUtil | `S5eMvWnbbXg` | 1 | start-up | no export |  | not listed |
-| 176 | (unnamed) | libSceAppContentUtil | `TCqT7kPuGx0` | 1 | start-up | no export |  | not listed |
-| 177 | (unnamed) | libSceAppContentUtil | `bVtF7v2uqT0` | 1 | start-up | no export |  | not listed |
-| 178 | (unnamed) | libSceAppContentUtil | `efX3lrPwdKA` | 1 | start-up | no export |  | not listed |
-| 179 | (unnamed) | libSceAppContentUtil | `gpGZDB4ZlrI` | 1 | start-up | no export |  | not listed |
-| 180 | (unnamed) | libSceAppContentUtil | `kJmjt81mXKQ` | 1 | start-up | no export |  | not listed |
-| 181 | (unnamed) | libSceAppContentUtil | `xhb-r8etmAA` | 1 | start-up | no export |  | not listed |
-| 182 | (unnamed) | libSceAppContentUtil | `z9hgjLd1SGA` | 1 | start-up | no export |  | not listed |
-| 183 | (unnamed) | libSceDiscMap | `ioKMruft1ek` | 1 | start-up | no export |  | not listed |
-| 184 | (unnamed) | libSceGnmDriver | `EJapNl2+pgU` | 1 | start-up | no export |  | not listed |
-| 185 | (unnamed) | libSceGnmDriver | `Kl0Z3LH07QI` | 1 | start-up | no export |  | not listed |
-| 186 | (unnamed) | libSceGnmDriver | `dewXw5roLs0` | 1 | start-up | no export |  | not listed |
-| 187 | (unnamed) | libSceJobManager | `4g1ee34TMH8` | 1 | start-up | no library |  | no library |
-| 188 | (unnamed) | libSceJobManager | `GS9DSbzC+MY` | 1 | start-up | no library |  | no library |
-| 189 | (unnamed) | libSceJobManager | `Nm2BhAwYNFk` | 1 | start-up | no library |  | no library |
-| 190 | (unnamed) | libSceJobManager | `VTKezfYu-v4` | 1 | start-up | no library |  | no library |
-| 191 | (unnamed) | libSceJobManager | `W-yXgQmaozU` | 1 | start-up | no library |  | no library |
-| 192 | (unnamed) | libSceJobManager | `chxnvsxxfBY` | 1 | start-up | no library |  | no library |
-| 193 | (unnamed) | libSceJobManager | `cwMzzdesLlY` | 1 | start-up | no library |  | no library |
-| 194 | `sceMouseInit` | libSceMouse | `Qs0wWulgl7U` | 1 | start-up | no library |  | no library |
-| 195 | `sceMouseOpen` | libSceMouse | `RaqxZIf6DvE` | 1 | start-up | no library |  | no library |
-| 196 | `sceMoveGetDeviceInfo` | libSceMove | `GWXTyxs4QbE` | 1 | start-up | no library |  | no library |
-| 197 | `sceRtcGetTime_t` | libSceRtc | `BtqmpTRXHgk` | 1 | start-up | stub |  | open |
-| 198 | `sceRtcParseDateTime` | libSceRtc | `NxEI1KByvCI` | 1 | start-up | stub |  | open |
-| 199 | `sceShareUtilityOpenShareMenuDefault` | libSceShareUtility | `8hZ2EEl2Tto` | 1 | start-up | stub |  | open |
-| 200 | `sceSysmoduleGetModuleInfoForUnwind` | libSceSysmodule | `4fU5yvOkVG4` | 1 | start-up | stub |  | open |
-| 201 | `sceSysmoduleLoadModuleInternalWithArg` | libSceSysmodule | `hHrGoGoNf+s` | 1 | start-up | stub |  | open |
-| 202 | (unnamed) | libSceSystemService | `-+3hY+y8bNo` | 1 | start-up | no export |  | not listed |
-| 203 | (unnamed) | libSceSystemService | `hvoLYhc4cq0` | 1 | start-up | no export |  | not listed |
-| 204 | `sceUserServiceRegisterEventCallback` | libSceUserService | `wuI7c7UNk0A` | 1 | start-up | stub |  | open |
-| 205 | `sceUserServiceUnregisterEventCallback` | libSceUserService | `spW--yoLQ9o` | 1 | start-up | stub |  | open |
-| 206 | `sceVideoOutSetWindowModeMargins` | libSceVideoOut | `MTxxrOCeSig` | 1 | start-up | stub |  | open |
-| 207 | `sceVideoOutSubmitChangeBufferAttribute` | libSceVideoOut | `IOdgHlCGU-k` | 1 | start-up | stub |  | open |
-| 208 | `sceVideoOutUnregisterBuffers` | libSceVideoOut | `N5KDtkIjjJ4` | 1 | start-up | stub |  | open |
-| 209 | `sceAjmBatchJobInlineBuffer` | libSceAjm | `stlghnic3Jc` | 1 | per frame | stub |  | open |
-| 210 | `sceAudio3dPortSetAttribute` | libSceAudio3d | `Yq9bfUQ0uJg` | 1 | per frame | stub |  | open |
-| 211 | `sceGnmDrawIndexIndirectMulti` | libSceGnmDriver | `5q95ravnueg` | 1 | per frame | stub |  | open |
-| 212 | `sceGnmDrawIndirectMulti` | libSceGnmDriver | `f5QQLp9rzGk` | 1 | per frame | stub |  | open |
-| 213 | `sceMouseClose` | libSceMouse | `cAnT0Rw-IwU` | 1 | per frame | no library |  | no library |
-| 214 | `sceMouseRead` | libSceMouse | `x8qnXqh-tiM` | 1 | per frame | no library |  | no library |
-| 215 | `sceMoveSetVibration` | libSceMove | `IFQwtT2CeY0` | 1 | per frame | no library |  | no library |
-| 216 | `sceVideoOutGetEventData` | libSceVideoOut | `rWUTcKdkUzQ` | 1 | per frame | stub |  | open |
-| 217 | `sceVideoOutGetResolutionStatus` | libSceVideoOut | `6kPnj51T62Y` | 1 | per frame | stub |  | open |
-| 218 | `sceVideoOutWaitVblank` | libSceVideoOut | `j6RaAUlaLv0` | 1 | per frame | stub |  | open |
-| 219 | (unnamed) | libSceSaveData | `7Bt5pBC-Aco` | 1 | feature: save data | no export |  | not listed |
-| 220 | (unnamed) | libSceSaveData | `h3YURzXGSVQ` | 1 | feature: save data | no export |  | not listed |
-| 221 | `sceSaveDataBackup` | libSceSaveData | `z1JA8-iJt3k` | 1 | feature: save data | stub |  | open |
-| 222 | `sceSaveDataCheckBackupData` | libSceSaveData | `RQOqDbk3bSU` | 1 | feature: save data | stub |  | open |
-| 223 | `sceSaveDataGetEventResult` | libSceSaveData | `j8xKtiFj0SY` | 1 | feature: save data | stub |  | open |
-| 224 | `sceSaveDataRestoreBackupData` | libSceSaveData | `lU9YRFsgwSU` | 1 | feature: save data | stub |  | open |
-| 225 | `sceSaveDataTransferringMount` | libSceSaveData | `WAzWTZm1H+I` | 1 | feature: save data | stub |  | open |
-| 226 | (unnamed) | libSceSaveData | `v7AAAMo0Lz4` | 1 | feature: save data | no export |  | not listed |
-| 227 | `sceErrorDialogInitialize` | libSceErrorDialog | `I88KChlynSs` | 1 | feature: dialogs | no library |  | no library |
-| 228 | `sceErrorDialogOpen` | libSceErrorDialog | `M2ZF-ClLhgY` | 1 | feature: dialogs | no library |  | no library |
-| 229 | `sceErrorDialogTerminate` | libSceErrorDialog | `9XAxK2PMwk8` | 1 | feature: dialogs | no library |  | no library |
-| 230 | `sceErrorDialogUpdateStatus` | libSceErrorDialog | `WWiGuh9XfgQ` | 1 | feature: dialogs | no library |  | no library |
-| 231 | `sceInvitationDialogGetResultA` | libSceInvitationDialog | `WuuUhuKOxwQ` | 1 | feature: dialogs | no library |  | no library |
-| 232 | `sceInvitationDialogInitialize` | libSceInvitationDialog | `XvA5KS56wcs` | 1 | feature: dialogs | no library |  | no library |
-| 233 | `sceInvitationDialogOpenA` | libSceInvitationDialog | `sAxbHhAWMXM` | 1 | feature: dialogs | no library |  | no library |
-| 234 | `sceInvitationDialogTerminate` | libSceInvitationDialog | `B6HVJtDYxEE` | 1 | feature: dialogs | no library |  | no library |
-| 235 | `sceInvitationDialogUpdateStatus` | libSceInvitationDialog | `9+g9iOq+7kg` | 1 | feature: dialogs | no library |  | no library |
-| 236 | `sceMsgDialogProgressBarSetValue` | libSceMsgDialog | `wTpfglkmv34` | 1 | feature: dialogs | stub |  | open |
-| 237 | `sceSaveDataDialogGetResult` | libSceSaveDataDialog | `yEiJ-qqr6Cg` | 1 | feature: dialogs | no library |  | no library |
-| 238 | `sceSigninDialogGetResult` | libSceSigninDialog | `nqG7rqnYw1U` | 1 | feature: dialogs | no library |  | no library |
-| 239 | `sceSigninDialogInitialize` | libSceSigninDialog | `mlYGfmqE3fQ` | 1 | feature: dialogs | no library |  | no library |
-| 240 | `sceSigninDialogOpen` | libSceSigninDialog | `JlpJVoRWv7U` | 1 | feature: dialogs | no library |  | no library |
-| 241 | `sceSigninDialogTerminate` | libSceSigninDialog | `LXlmS6PvJdU` | 1 | feature: dialogs | no library |  | no library |
-| 242 | `sceSigninDialogUpdateStatus` | libSceSigninDialog | `Bw31liTFT3A` | 1 | feature: dialogs | no library |  | no library |
-| 243 | `sceNpAuthCreateAsyncRequest` | libSceNpAuth | `N+mr7GjTvr8` | 1 | feature: PSN / trophies | stub |  | open |
-| 244 | `sceNpAuthPollAsync` | libSceNpAuth | `gjSyfzSsDcE` | 1 | feature: PSN / trophies | stub |  | open |
-| 245 | `sceNpCommerceDialogGetResult` | libSceNpCommerce | `r42bWcQbtZY` | 1 | feature: PSN / trophies | stub |  | open |
-| 246 | `sceNpCmpNpId` | libSceNpCommon | `i8UmXTSq7N4` | 1 | feature: PSN / trophies | no library |  | no library |
-| 247 | `sceNpCmpOnlineId` | libSceNpCommon | `dj+O5aD2a0Q` | 1 | feature: PSN / trophies | no library |  | no library |
-| 248 | `sceNpGetParentalControlInfo` | libSceNpManager | `ilwLM4zOmu4` | 1 | feature: PSN / trophies | stub |  | open |
-| 249 | `sceNpNotifyPlusFeature` | libSceNpManager | `Gaxrp3EWY-M` | 1 | feature: PSN / trophies | stub |  | open |
-| 250 | `sceNpRegisterPlusEventCallback` | libSceNpManager | `GImICnh+boA` | 1 | feature: PSN / trophies | stub |  | open |
-| 251 | `sceNpUnregisterPlusEventCallback` | libSceNpManager | `xViqJdDgKl0` | 1 | feature: PSN / trophies | stub |  | open |
-| 252 | `sceNpSignalingActivateConnection` | libSceNpSignaling | `0UvTFeomAUM` | 1 | feature: PSN / trophies | no library |  | no library |
-| 253 | `sceNpSignalingCreateContext` | libSceNpSignaling | `5yYjEdd4t8Y` | 1 | feature: PSN / trophies | no library |  | no library |
-| 254 | `sceNpSignalingDeactivateConnection` | libSceNpSignaling | `6UEembipgrM` | 1 | feature: PSN / trophies | no library |  | no library |
-| 255 | `sceNpSignalingDeleteContext` | libSceNpSignaling | `hx+LIg-1koI` | 1 | feature: PSN / trophies | no library |  | no library |
-| 256 | `sceNpSignalingGetConnectionStatus` | libSceNpSignaling | `bD-JizUb3JM` | 1 | feature: PSN / trophies | no library |  | no library |
-| 257 | `sceNpSignalingInitialize` | libSceNpSignaling | `3KOuC4RmZZU` | 1 | feature: PSN / trophies | no library |  | no library |
-| 258 | `sceNpSignalingTerminate` | libSceNpSignaling | `NPhw0UXaNrk` | 1 | feature: PSN / trophies | no library |  | no library |
-| 259 | `sceNpTrophyAbortHandle` | libSceNpTrophy | `aTnHs7W-9Uk` | 1 | feature: PSN / trophies | stub |  | open |
-| 260 | `sceNpTrophyGetGameIcon` | libSceNpTrophy | `HLwz1fRIycA` | 1 | feature: PSN / trophies | stub |  | open |
-| 261 | `sceNpTrophyGetGroupIcon` | libSceNpTrophy | `w4uMPmErD4I` | 1 | feature: PSN / trophies | stub |  | open |
-| 262 | `sceNpTrophyGetGroupInfo` | libSceNpTrophy | `wTUwGfspKic` | 1 | feature: PSN / trophies | stub |  | open |
-| 263 | `sceNpTrophyGetTrophyIcon` | libSceNpTrophy | `eBL+l6HG9xk` | 1 | feature: PSN / trophies | stub |  | open |
-| 264 | `sceNpTrophyShowTrophyList` | libSceNpTrophy | `d9jpdPz5f-8` | 1 | feature: PSN / trophies | stub |  | open |
-| 265 | `sceNpBandwidthTestAbort` | libSceNpUtility | `kvdMF48mB3Y` | 1 | feature: PSN / trophies | stub |  | open |
-| 266 | `sceNpBandwidthTestGetStatus` | libSceNpUtility | `BYIZGKm6bO4` | 1 | feature: PSN / trophies | stub |  | open |
-| 267 | `sceNpBandwidthTestInitStart` | libSceNpUtility | `jktww3yJXnc` | 1 | feature: PSN / trophies | stub |  | open |
-| 268 | `sceNpBandwidthTestShutdown` | libSceNpUtility | `pLr1fEQS1z8` | 1 | feature: PSN / trophies | stub |  | open |
-| 269 | `sceNpLookupAbortRequest` | libSceNpUtility | `eYz4v5Uek9U` | 1 | feature: PSN / trophies | stub |  | open |
-| 270 | `sceNpLookupCreateAsyncRequest` | libSceNpUtility | `JA4+sS39GMs` | 1 | feature: PSN / trophies | stub |  | open |
-| 271 | `sceNpLookupDeleteRequest` | libSceNpUtility | `wLaxchvEEnk` | 1 | feature: PSN / trophies | stub |  | open |
-| 272 | `sceNpLookupDeleteTitleCtx` | libSceNpUtility | `mtqDK9zkoIE` | 1 | feature: PSN / trophies | stub |  | open |
-| 273 | `sceNpLookupNpId` | libSceNpUtility | `T6tnM1Uti4g` | 1 | feature: PSN / trophies | stub |  | open |
-| 274 | `sceNpLookupPollAsync` | libSceNpUtility | `V4EVrruHuy8` | 1 | feature: PSN / trophies | stub |  | open |
-| 275 | `sceNpWordFilterAbortRequest` | libSceNpUtility | `rAOOqDAxBIk` | 1 | feature: PSN / trophies | stub |  | open |
-| 276 | `sceNpWordFilterCreateRequest` | libSceNpUtility | `iCq5xW5KQW4` | 1 | feature: PSN / trophies | stub |  | open |
-| 277 | `sceNpWordFilterDeleteRequest` | libSceNpUtility | `PYFS1H70bDs` | 1 | feature: PSN / trophies | stub |  | open |
-| 278 | `sceNpWordFilterDeleteTitleCtx` | libSceNpUtility | `t0P5z5yuFPA` | 1 | feature: PSN / trophies | stub |  | open |
-| 279 | `sceNpWordFilterSanitizeComment` | libSceNpUtility | `Jj4mkpFO2gE` | 1 | feature: PSN / trophies | stub |  | open |
-| 280 | `sceNpWebApiCreatePushEventFilter` | libSceNpWebApi | `y5Ta5JCzQHY` | 1 | feature: PSN / trophies | stub |  | open |
-| 281 | `sceNpWebApiDeletePushEventFilter` | libSceNpWebApi | `zE+R6Rcx3W0` | 1 | feature: PSN / trophies | stub |  | open |
-| 282 | `sceHttpGetAllResponseHeaders` | libSceHttp | `aCYPMSUIaP8` | 1 | feature: network | stub |  | open |
-| 283 | `sceHttpGetMemoryPoolStats` | libSceHttp | `16sMmVuOvgU` | 1 | feature: network | stub |  | open |
-| 284 | `sceHttpSetChunkedTransferEnabled` | libSceHttp | `PDxS48xGQLs` | 1 | feature: network | stub |  | open |
-| 285 | `sceNetGetMacAddress` | libSceNet | `6Oc0bLsIYe0` | 1 | feature: network | stub |  | open |
-| 286 | `sceNetGetMemoryPoolStats` | libSceNet | `rMyh97BU5pY` | 1 | feature: network | stub |  | open |
-| 287 | `sceNetGetsockname` | libSceNet | `hoOAofhhRvE` | 1 | feature: network | stub |  | open |
-| 288 | `sceNetGetsockopt` | libSceNet | `xphrZusl78E` | 1 | feature: network | stub |  | open |
-| 289 | `sceNetHtonl` | libSceNet | `9T2pDF2Ryqg` | 1 | feature: network | stub |  | open |
-| 290 | `sceNetNtohl` | libSceNet | `pQGpHYopAIY` | 1 | feature: network | stub |  | open |
-| 291 | `sceNetCtlCheckCallbackForNpToolkit` | libSceNetCtl | `u5oqtlIP+Fw` | 1 | feature: network | stub |  | open |
-| 292 | `sceNetCtlRegisterCallbackForNpToolkit` | libSceNetCtl | `wIsKy+TfeLs` | 1 | feature: network | stub |  | open |
-| 293 | `sceNetCtlUnregisterCallbackForNpToolkit` | libSceNetCtl | `2oUqKR5odGc` | 1 | feature: network | stub |  | open |
-| 294 | `sceSslGetMemoryPoolStats` | libSceSsl | `-PoIzr3PEk0` | 1 | feature: network | stub |  | open |
-| 295 | `sceAudioInClose` | libSceAudioIn | `Jh6WbHhnI68` | 1 | feature: video / voice / camera | no library |  | no library |
-| 296 | `sceAudioInInput` | libSceAudioIn | `LozEOU8+anM` | 1 | feature: video / voice / camera | no library |  | no library |
-| 297 | `sceAudioInOpen` | libSceAudioIn | `5NE8Sjc7VC8` | 1 | feature: video / voice / camera | no library |  | no library |
-| 298 | `sceVoiceConnectIPortToOPort` | libSceVoice | `oV9GAdJ23Gw` | 1 | feature: video / voice / camera | no library |  | no library |
-| 299 | `sceVoiceCreatePort` | libSceVoice | `nXpje5yNpaE` | 1 | feature: video / voice / camera | no library |  | no library |
-| 300 | `sceVoiceDeletePort` | libSceVoice | `b7kJI+nx2hg` | 1 | feature: video / voice / camera | no library |  | no library |
-| 301 | `sceVoiceDisconnectIPortFromOPort` | libSceVoice | `ajVj3QG2um4` | 1 | feature: video / voice / camera | no library |  | no library |
-| 302 | `sceVoiceEnd` | libSceVoice | `Oo0S5PH7FIQ` | 1 | feature: video / voice / camera | no library |  | no library |
-| 303 | `sceVoiceGetPortInfo` | libSceVoice | `CrLqDwWLoXM` | 1 | feature: video / voice / camera | no library |  | no library |
-| 304 | `sceVoiceInit` | libSceVoice | `9TrhuGzberQ` | 1 | feature: video / voice / camera | no library |  | no library |
-| 305 | `sceVoiceReadFromOPort` | libSceVoice | `cQ6DGsQEjV4` | 1 | feature: video / voice / camera | no library |  | no library |
-| 306 | `sceVoiceStart` | libSceVoice | `54phPH2LZls` | 1 | feature: video / voice / camera | no library |  | no library |
-| 307 | `sceVoiceStop` | libSceVoice | `Ao2YNSA7-Qo` | 1 | feature: video / voice / camera | no library |  | no library |
-| 308 | `sceVoiceWriteToIPort` | libSceVoice | `YeJl6yDlhW0` | 1 | feature: video / voice / camera | no library |  | no library |
-| 309 | `sceGnmInsertThreadTraceMarker` | libSceGnmDriver | `URDgJcXhQOs` | 1 | debug / tooling | stub |  | open |
-| 310 | `sceRazorCaptureCommandBuffersOnlyImmediate` | libSceGnmDriver | `xeTLfxVIQO4` | 1 | debug / tooling | stub |  | open |
-| 311 | `sceRazorCaptureCommandBuffersOnlySinceLastFlip` | libSceGnmDriver | `9thMn+uB1is` | 1 | debug / tooling | stub |  | open |
-| 312 | `sceRazorCaptureSinceLastFlip` | libSceGnmDriver | `4UFagYlfuAM` | 1 | debug / tooling | stub |  | open |
-| 313 | `sceNpProfileDialogOpen` | libSceNpProfileDialog | `uj9Cz7Tk0cc` | 1 | debug / tooling | no library |  | no library |
-| 314 | `sceNpProfileDialogOpenA` | libSceNpProfileDialog | `nrQRlLKzdwE` | 1 | debug / tooling | no library |  | no library |
-| 315 | `sceNpTrophyCaptureScreenshot` | libSceNpTrophy | `cqGkYAN-gRw` | 1 | debug / tooling | stub |  | open |
+| 1 | `__elf_phdr_match_addr` | libkernel | `Fjc4-n1+y2g` | 3 | start-up | stub |  | open |
+| 2 | `__pthread_cxa_finalize` | libkernel | `kbw4UHHSYy0` | 3 | start-up | stub |  | open |
+| 3 | `_is_signal_return` | libkernel | `crb5j7mkk1c` | 3 | start-up | stub |  | open |
+| 4 | `sceKernelGetModuleInfoFromAddr` | libkernel | `f7KBOafysXo` | 3 | start-up | stub |  | open |
+| 5 | `sceGnmAreSubmitsAllowed` | libSceGnmDriver | `b08AgtPlHPg` | 3 | start-up | stub |  | open |
+| 6 | `sceGnmLogicalCuIndexToPhysicalCuIndex` | libSceGnmDriver | `26PM5Mzl8zc` | 3 | start-up | stub |  | open |
+| 7 | `sceGnmLogicalCuMaskToPhysicalCuMask` | libSceGnmDriver | `RU74kek-N0c` | 3 | start-up | stub |  | open |
+| 8 | `sceGnmMapComputeQueueWithPriority` | libSceGnmDriver | `A+uGq+3KFtQ` | 3 | start-up | stub |  | open |
+| 9 | `sceGnmAddEqEvent` | libSceGnmDriver | `b0xyllnVY-I` | 3 | per frame | stub |  | open |
+| 10 | `sceGnmDeleteEqEvent` | libSceGnmDriver | `PVT+fuoS9gU` | 3 | per frame | stub |  | open |
+| 11 | `sceGnmFlushGarlic` | libSceGnmDriver | `iBt3Oe00Kvc` | 3 | per frame | stub |  | open |
+| 12 | `sceGnmGetEqEventType` | libSceGnmDriver | `UoYY0DWMC0U` | 3 | per frame | stub |  | open |
+| 13 | `sceGnmGetEqTimeStamp` | libSceGnmDriver | `H7-fgvEutM0` | 3 | per frame | stub |  | open |
+| 14 | `sceGnmInsertPushColorMarker` | libSceGnmDriver | `aPIZJTXC+cU` | 3 | per frame | stub |  | open |
+| 15 | `sceGnmInsertSetColorMarker` | libSceGnmDriver | `aj3L-iaFmyk` | 3 | per frame | stub |  | open |
+| 16 | `sceGnmRequestFlipAndSubmitDone` | libSceGnmDriver | `gObODli-OH8` | 3 | per frame | stub |  | open |
+| 17 | `sceGnmSetGsRingSizes` | libSceGnmDriver | `jtkqXpAOY6w` | 3 | per frame | stub |  | open |
+| 18 | `sceGnmUpdateGsShader` | libSceGnmDriver | `nLM2i2+65hA` | 3 | per frame | stub |  | open |
+| 19 | `sceGnmUpdateHsShader` | libSceGnmDriver | `GNlx+y7xPdE` | 3 | per frame | stub |  | open |
+| 20 | `sceMsgDialogOpen` | libSceMsgDialog | `b06Hh0DPEaE` | 3 | feature: dialogs | stub |  | open |
+| 21 | `sceSaveDataDialogInitialize` | libSceSaveDataDialog | `s9e3+YpRnzw` | 3 | feature: dialogs | no library |  | no library |
+| 22 | `sceSaveDataDialogOpen` | libSceSaveDataDialog | `4tPhsP6FpDI` | 3 | feature: dialogs | no library |  | no library |
+| 23 | `sceSaveDataDialogTerminate` | libSceSaveDataDialog | `YuH2FA7azqQ` | 3 | feature: dialogs | no library |  | no library |
+| 24 | `sceSaveDataDialogUpdateStatus` | libSceSaveDataDialog | `KK3Bdg1RWK0` | 3 | feature: dialogs | no library |  | no library |
+| 25 | `sceGnmDebugHardwareStatus` | libSceGnmDriver | `qpGITzPE+Zc` | 3 | debug / tooling | stub |  | open |
+| 26 | `sceGnmDisableMipStatsReport` | libSceGnmDriver | `HHo1BAljZO8` | 3 | debug / tooling | stub |  | open |
+| 27 | `sceGnmDriverCaptureInProgress` | libSceGnmDriver | `TLV4mswiZ4A` | 3 | debug / tooling | stub |  | open |
+| 28 | `sceGnmDriverTriggerCapture` | libSceGnmDriver | `d88anrgNoKY` | 3 | debug / tooling | stub |  | open |
+| 29 | `sceGnmRequestMipStatsReportAndReset` | libSceGnmDriver | `f85orjx7qts` | 3 | debug / tooling | stub |  | open |
+| 30 | `sceGnmSetupMipStatsReport` | libSceGnmDriver | `+xuDhxlWRPg` | 3 | debug / tooling | stub |  | open |
+| 31 | `sceRazorCaptureImmediate` | libSceGnmDriver | `u9YKpRRHe-M` | 3 | debug / tooling | stub |  | open |
+| 32 | `sceRazorIsLoaded` | libSceGnmDriver | `f33OrruQYbM` | 3 | debug / tooling | stub |  | open |
+| 33 | `getpagesize` | libkernel | `k+AXqu2-eBc` | 2 | start-up | stub |  | open |
+| 34 | `mmap` | libkernel | `BPE9s9vQQXo` | 2 | start-up | stub |  | open |
+| 35 | `msync` | libkernel | `tZY4+SZNFhA` | 2 | start-up | stub |  | open |
+| 36 | `munmap` | libkernel | `UqDGjXA5yUM` | 2 | start-up | stub |  | open |
+| 37 | `rename` | libkernel | `NN01qLRhiqU` | 2 | start-up | stub |  | open |
+| 38 | `rmdir` | libkernel | `c7ZnT7V1B98` | 2 | start-up | stub |  | open |
+| 39 | `sceKernelGetModuleInfoForUnwind` | libkernel | `RpQJJVKTiFM` | 2 | start-up | stub |  | open |
+| 40 | `sceKernelInternalMemoryGetModuleSegmentInfo` | libkernel | `-YTW+qXc3CQ` | 2 | start-up | stub |  | open |
+| 41 | `scePthreadMutexTimedlock` | libkernel | `IafI2PxcPnQ` | 2 | start-up | stub |  | open |
+| 42 | `sigfillset` | libkernel | `VkTAsrZDcJ0` | 2 | start-up | stub |  | open |
+| 43 | `sigreturn` | libkernel | `mo0bFmWppIw` | 2 | start-up | stub |  | open |
+| 44 | `sceAppContentAddcontEnqueueDownload` | libSceAppContentUtil | `7gxh+5QubhY` | 2 | start-up | stub |  | open |
+| 45 | `sceAppContentDownloadDataFormat` | libSceAppContentUtil | `CN7EbEV7MFU` | 2 | start-up | stub |  | open |
+| 46 | `sceAppContentDownloadDataGetAvailableSpaceKb` | libSceAppContentUtil | `Gl6w5i0JokY` | 2 | start-up | stub |  | open |
+| 47 | `sceAppContentGetAddcontDownloadProgress` | libSceAppContentUtil | `5bvvbUSiFs4` | 2 | start-up | stub |  | open |
+| 48 | `sceAppContentTemporaryDataFormat` | libSceAppContentUtil | `a5N7lAG0y2Q` | 2 | start-up | stub |  | open |
+| 49 | `sceAppContentTemporaryDataGetAvailableSpaceKb` | libSceAppContentUtil | `SaKib2Ug0yI` | 2 | start-up | stub |  | open |
+| 50 | `sceAppContentTemporaryDataMount2` | libSceAppContentUtil | `buYbeLOGWmA` | 2 | start-up | stub |  | open |
+| 51 | `sceAppContentTemporaryDataUnmount` | libSceAppContentUtil | `bcolXMmp6qQ` | 2 | start-up | stub |  | open |
+| 52 | `sceGnmCreateWorkloadStream` | libSceGnmDriver | `5udAm+6boVg` | 2 | start-up | stub |  | open |
+| 53 | `sceGnmDestroyWorkloadStream` | libSceGnmDriver | `UtObDRQiGbs` | 2 | start-up | stub |  | open |
+| 54 | `sceGnmGetGpuInfoStatus` | libSceGnmDriver | `tZCSL5ulnB4` | 2 | start-up | stub |  | open |
+| 55 | `sceGnmGetNumTcaUnits` | libSceGnmDriver | `KnldROUkWJY` | 2 | start-up | stub |  | open |
+| 56 | `sceGnmGetOffChipTessellationBufferSize` | libSceGnmDriver | `FFVZcCu3zWU` | 2 | start-up | stub |  | open |
+| 57 | `sceGnmGetShaderProgramBaseAddress` | libSceGnmDriver | `nEyFbYUloIM` | 2 | start-up | stub |  | open |
+| 58 | `sceAjmBatchJobRunSplitBufferRa` | libSceAjm | `7jdAXK+2fMo` | 2 | per frame | stub |  | open |
+| 59 | `sceGnmBeginWorkload` | libSceGnmDriver | `ihxrbsoSKWc` | 2 | per frame | stub |  | open |
+| 60 | `sceGnmDingDongForWorkload` | libSceGnmDriver | `byXlqupd8cE` | 2 | per frame | stub |  | open |
+| 61 | `sceGnmDrawIndexIndirectCountMulti` | libSceGnmDriver | `thbPcG7E7qk` | 2 | per frame | stub |  | open |
+| 62 | `sceGnmDrawIndexMultiInstanced` | libSceGnmDriver | `jHdPvIzlpKc` | 2 | per frame | stub |  | open |
+| 63 | `sceGnmDrawIndirectCountMulti` | libSceGnmDriver | `cUCo8OvArrw` | 2 | per frame | stub |  | open |
+| 64 | `sceGnmDrawOpaqueAuto` | libSceGnmDriver | `stDSYW2SBVM` | 2 | per frame | stub |  | open |
+| 65 | `sceGnmEndWorkload` | libSceGnmDriver | `Fa3x75OOLRA` | 2 | per frame | stub |  | open |
+| 66 | `sceGnmInsertDingDongMarker` | libSceGnmDriver | `NfvOrNzy6sk` | 2 | per frame | stub |  | open |
+| 67 | `sceGnmRequestFlipAndSubmitDoneForWorkload` | libSceGnmDriver | `6YRHhh5mHCs` | 2 | per frame | stub |  | open |
+| 68 | `sceGnmResetVgtControl` | libSceGnmDriver | `MYRtYhojKdA` | 2 | per frame | stub |  | open |
+| 69 | `sceGnmSetEmbeddedPsShader` | libSceGnmDriver | `X9Omw9dwv5M` | 2 | per frame | stub |  | open |
+| 70 | `sceGnmSetEmbeddedVsShader` | libSceGnmDriver | `+AFvOEXrKJk` | 2 | per frame | stub |  | open |
+| 71 | `sceGnmSetWaveLimitMultipliers` | libSceGnmDriver | `XiyzNZ9J4nQ` | 2 | per frame | stub |  | open |
+| 72 | `sceGnmSubmitAndFlipCommandBuffersForWorkload` | libSceGnmDriver | `Ga6r7H6Y0RI` | 2 | per frame | stub |  | open |
+| 73 | `sceGnmSubmitCommandBuffersForWorkload` | libSceGnmDriver | `jRcI8VcgTz4` | 2 | per frame | stub |  | open |
+| 74 | `sceVideoOutSubmitFlip` | libSceVideoOut | `U46NwOiJpys` | 2 | per frame | stub |  | open |
+| 75 | `sceNpCommerceDialogOpen` | libSceNpCommerce | `DfSCDRA3EjY` | 2 | feature: PSN / trophies | stub |  | open |
+| 76 | `sceNpCommerceDialogUpdateStatus` | libSceNpCommerce | `LR5cwFMMCVE` | 2 | feature: PSN / trophies | stub |  | open |
+| 77 | `sceNpCreateAsyncRequest` | libSceNpManager | `eiqMCt9UshI` | 2 | feature: PSN / trophies | stub |  | open |
+| 78 | `sceNpPollAsync` | libSceNpManager | `uqcPJLWL08M` | 2 | feature: PSN / trophies | stub |  | open |
+| 79 | `sceNpTrophyGetGameInfo` | libSceNpTrophy | `YYP3f2W09og` | 2 | feature: PSN / trophies | stub |  | open |
+| 80 | `sceNpTrophyGetTrophyInfo` | libSceNpTrophy | `qqUVGDgQBm0` | 2 | feature: PSN / trophies | stub |  | open |
+| 81 | `sceNpWebApiUtilityParseNpId` | libSceNpWebApi | `or0e885BlXo` | 2 | feature: PSN / trophies | stub |  | open |
+| 82 | `sceNetAccept` | libSceNet | `PIWqhn9oSxc` | 2 | feature: network | stub |  | open |
+| 83 | `sceNetBind` | libSceNet | `bErx49PgxyY` | 2 | feature: network | stub |  | open |
+| 84 | `sceNetListen` | libSceNet | `kOj1HiAGE54` | 2 | feature: network | stub |  | open |
+| 85 | `sceNetRecvfrom` | libSceNet | `304ooNZxWDY` | 2 | feature: network | stub |  | open |
+| 86 | `sceNetResolverStartAton` | libSceNet | `Apb4YDxKsRI` | 2 | feature: network | stub |  | open |
+| 87 | `sceNetSend` | libSceNet | `beRjXBn-z+o` | 2 | feature: network | stub |  | open |
+| 88 | `sceNetSendto` | libSceNet | `gvD1greCu0A` | 2 | feature: network | stub |  | open |
+| 89 | `sceNetSetsockopt` | libSceNet | `2mKX2Spso7I` | 2 | feature: network | stub |  | open |
+| 90 | `sceNetShutdown` | libSceNet | `TSM6whtekok` | 2 | feature: network | stub |  | open |
+| 91 | `sceNetSocketAbort` | libSceNet | `zJGf8xjFnQE` | 2 | feature: network | stub |  | open |
+| 92 | `sceGnmDriverTraceInProgress` | libSceGnmDriver | `R6z1xM3pW-w` | 2 | debug / tooling | stub |  | open |
+| 93 | `sceGnmGetGpuBlockStatus` | libSceGnmDriver | `oL4hGI1PMpw` | 2 | debug / tooling | stub |  | open |
+| 94 | `sceGnmGetLastWaitedAddress` | libSceGnmDriver | `iFirFzgYsvw` | 2 | debug / tooling | stub |  | open |
+| 95 | `sceGnmGetProtectionFaultTimeStamp` | libSceGnmDriver | `fzJdEihTFV4` | 2 | debug / tooling | stub |  | open |
+| 96 | `sceGnmGetShaderStatus` | libSceGnmDriver | `k7iGTvDQPLQ` | 2 | debug / tooling | stub |  | open |
+| 97 | `sceNpProfileDialogGetResult` | libSceNpProfileDialog | `8rhLl1-0W-o` | 2 | debug / tooling | no library |  | no library |
+| 98 | `sceNpProfileDialogInitialize` | libSceNpProfileDialog | `Lg+NCE6pTwQ` | 2 | debug / tooling | no library |  | no library |
+| 99 | `sceNpProfileDialogTerminate` | libSceNpProfileDialog | `0Sp9vJcB1-w` | 2 | debug / tooling | no library |  | no library |
+| 100 | `sceNpProfileDialogUpdateStatus` | libSceNpProfileDialog | `haVZE9FgKqE` | 2 | debug / tooling | no library |  | no library |
+| 101 | `sceAppContentInitialize` | dlcldr | `R9lA82OraNs` | 1 | start-up | bundled module lacks it |  | no library |
+| 102 | `__Ux86_64_setcontext` | libkernel | `OjWstbIRPUo` | 1 | start-up | stub |  | open |
+| 103 | `_nanosleep` | libkernel | `NhpspxdjEKU` | 1 | start-up | stub |  | open |
+| 104 | `_sceKernelRtldThreadAtexitDecrement` | libkernel | `8OnWXlgQlvo` | 1 | start-up | stub |  | open |
+| 105 | `_sceKernelRtldThreadAtexitIncrement` | libkernel | `Tz4RNUCBbGI` | 1 | start-up | stub |  | open |
+| 106 | `close` | libkernel | `bY-PO6JhzhQ` | 1 | start-up | stub |  | open |
+| 107 | `connect` | libkernel | `XVL8So3QJUk` | 1 | start-up | stub |  | open |
+| 108 | `fstat` | libkernel | `mqQMh1zPPT8` | 1 | start-up | stub |  | open |
+| 109 | `getpid` | libkernel | `HoLVWNanBBc` | 1 | start-up | stub |  | open |
+| 110 | `madvise` | libkernel | `Jahsnh4KKkg` | 1 | start-up | stub |  | open |
+| 111 | `mkdir` | libkernel | `JGMio+21L4c` | 1 | start-up | stub |  | open |
+| 112 | `pthread_cond_timedwait` | libkernel | `27bAgiJmOh0` | 1 | start-up | stub |  | open |
+| 113 | `pthread_getschedparam` | libkernel | `FIs3-UQT9sg` | 1 | start-up | stub |  | open |
+| 114 | `pthread_setschedparam` | libkernel | `Xs9hdiD7sAA` | 1 | start-up | stub |  | open |
+| 115 | `recv` | libkernel | `Ez8xjo9UF4E` | 1 | start-up | stub |  | open |
+| 116 | `sceCoredumpAttachMemoryRegion` | libkernel | `+YX0z-GUSNw` | 1 | start-up | stub |  | open |
+| 117 | `sceCoredumpAttachUserMemoryFile` | libkernel | `DoKHmUw1yiQ` | 1 | start-up | stub |  | open |
+| 118 | `sceCoredumpSetUserDataType` | libkernel | `Uxqkdta7wEg` | 1 | start-up | stub |  | open |
+| 119 | `sceCoredumpWriteUserData` | libkernel | `Dbbkj6YHWdo` | 1 | start-up | stub |  | open |
+| 120 | `sceKernelAvailableFlexibleMemorySize` | libkernel | `aNz11fnnzi4` | 1 | start-up | stub |  | open |
+| 121 | `sceKernelChmod` | libkernel | `fgIsQ10xYVA` | 1 | start-up | stub |  | open |
+| 122 | `sceKernelDlsym` | libkernel | `LwG8g3niqwA` | 1 | start-up | stub |  | open |
+| 123 | `sceKernelGetEventFilter` | libkernel | `23CPPI1tyBY` | 1 | start-up | stub |  | open |
+| 124 | `sceKernelGetEventId` | libkernel | `mJ7aghmgvfc` | 1 | start-up | stub |  | open |
+| 125 | `sceKernelGetEventUserData` | libkernel | `vz+pg2zdopI` | 1 | start-up | stub |  | open |
+| 126 | `sceKernelGetdents` | libkernel | `j2AIqSqJP0w` | 1 | start-up | stub |  | open |
+| 127 | `sceKernelGettimezone` | libkernel | `kOcnerypnQA` | 1 | start-up | stub |  | open |
+| 128 | `sceKernelIsStack` | libkernel | `yDBwVAolDgg` | 1 | start-up | stub |  | open |
+| 129 | `sceKernelSendNotificationRequest` | libkernel | `zl7hupSO0C0` | 1 | start-up | stub |  | open |
+| 130 | `sceKernelUtimes` | libkernel | `0Cq8ipKr9n0` | 1 | start-up | stub |  | open |
+| 131 | `scePthreadAttrGetdetachstate` | libkernel | `JaRMy+QcpeU` | 1 | start-up | stub |  | open |
+| 132 | `scePthreadAttrGetstack` | libkernel | `-quPa4SEJUw` | 1 | start-up | stub |  | open |
+| 133 | `scePthreadAttrGetstackaddr` | libkernel | `Ru36fiTtJzA` | 1 | start-up | stub |  | open |
+| 134 | `scePthreadCancel` | libkernel | `qBDmpCyGssE` | 1 | start-up | stub |  | open |
+| 135 | `scePthreadGetname` | libkernel | `How7B8Oet6k` | 1 | start-up | stub |  | open |
+| 136 | `scePthreadRename` | libkernel | `GBUY7ywdULE` | 1 | start-up | stub |  | open |
+| 137 | `scePthreadRwlockTimedrdlock` | libkernel | `iPtZRWICjrM` | 1 | start-up | stub |  | open |
+| 138 | `scePthreadRwlockTimedwrlock` | libkernel | `adh--6nIqTk` | 1 | start-up | stub |  | open |
+| 139 | `select` | libkernel | `T8fER+tIGgk` | 1 | start-up | stub |  | open |
+| 140 | `send` | libkernel | `fZOeZIOEmLw` | 1 | start-up | stub |  | open |
+| 141 | `shutdown` | libkernel | `TUuiYS2kE8s` | 1 | start-up | stub |  | open |
+| 142 | `sleep` | libkernel | `0wu33hunNdE` | 1 | start-up | stub |  | open |
+| 143 | `sysctl` | libkernel | `DFmMT80xcNI` | 1 | start-up | stub |  | open |
+| 144 | `sceAppContentAddcontEnqueueDownloadByEntitlemetId` | libSceAppContentUtil | `kJmjt81mXKQ` | 1 | start-up | stub |  | open |
+| 145 | `sceAppContentAddcontMountByEntitlemetId` | libSceAppContentUtil | `efX3lrPwdKA` | 1 | start-up | stub |  | open |
+| 146 | `sceAppContentAddcontShrink` | libSceAppContentUtil | `D3H+cjfzzFY` | 1 | start-up | stub |  | open |
+| 147 | `sceAppContentAppParamGetString` | libSceAppContentUtil | `+OlXCu8qxUk` | 1 | start-up | stub |  | open |
+| 148 | `sceAppContentDownload0Expand` | libSceAppContentUtil | `gpGZDB4ZlrI` | 1 | start-up | stub |  | open |
+| 149 | `sceAppContentDownload0Shrink` | libSceAppContentUtil | `S5eMvWnbbXg` | 1 | start-up | stub |  | open |
+| 150 | `sceAppContentDownload1Expand` | libSceAppContentUtil | `B5gVeVurdUA` | 1 | start-up | stub |  | open |
+| 151 | `sceAppContentGetAddcontInfoByEntitlementId` | libSceAppContentUtil | `z9hgjLd1SGA` | 1 | start-up | stub |  | open |
+| 152 | `sceAppContentGetAddcontInfoListByIroTag` | libSceAppContentUtil | `3wUaDTGmjcQ` | 1 | start-up | stub |  | open |
+| 153 | `sceAppContentGetDownloadedStoreCountry` | libSceAppContentUtil | `TCqT7kPuGx0` | 1 | start-up | stub |  | open |
+| 154 | `sceAppContentGetRegion` | libSceAppContentUtil | `74-1x3lyZK8` | 1 | start-up | stub |  | open |
+| 155 | `sceAppContentRequestPatchInstall` | libSceAppContentUtil | `bVtF7v2uqT0` | 1 | start-up | stub |  | open |
+| 156 | `sceAppContentSmallSharedDataFormat` | libSceAppContentUtil | `9Gq5rOkWzNU` | 1 | start-up | stub |  | open |
+| 157 | `sceAppContentSmallSharedDataGetAvailableSpaceKb` | libSceAppContentUtil | `xhb-r8etmAA` | 1 | start-up | stub |  | open |
+| 158 | `sceAppContentSmallSharedDataMount` | libSceAppContentUtil | `QuApZnMo9MM` | 1 | start-up | stub |  | open |
+| 159 | `sceAppContentSmallSharedDataUnmount` | libSceAppContentUtil | `EqMtBHWu-5M` | 1 | start-up | stub |  | open |
+| 160 | (unnamed) | libSceDiscMap | `ioKMruft1ek` | 1 | start-up | no export |  | not listed |
+| 161 | `sceGnmComputeWaitSemaphore` | libSceGnmDriver | `EJapNl2+pgU` | 1 | start-up | stub |  | open |
+| 162 | `sceGnmGetPhysicalCounterFromVirtualized` | libSceGnmDriver | `dewXw5roLs0` | 1 | start-up | stub |  | open |
+| 163 | `sceGnmLogicalTcaUnitToPhysical` | libSceGnmDriver | `Kl0Z3LH07QI` | 1 | start-up | stub |  | open |
+| 164 | `_ZN3sce3Job10JobManager10initializeEPvmjjjmPKNS1_12ConfigParamsE` | libSceJobManager | `GS9DSbzC+MY` | 1 | start-up | no library |  | no library |
+| 165 | `_ZN3sce3Job10JobManager24setPersistentThreadCountEj` | libSceJobManager | `VTKezfYu-v4` | 1 | start-up | no library |  | no library |
+| 166 | `_ZN3sce3Job10JobManager27calculateRequiredMemorySizeEPKNS1_21MemorySizeQueryParamsE` | libSceJobManager | `Nm2BhAwYNFk` | 1 | start-up | no library |  | no library |
+| 167 | `_ZN3sce3Job10JobManager27getSequenceFactoryInterfaceENS1_8PriorityE` | libSceJobManager | `W-yXgQmaozU` | 1 | start-up | no library |  | no library |
+| 168 | `_ZN3sce3Job10JobManager8shutdownEv` | libSceJobManager | `chxnvsxxfBY` | 1 | start-up | no library |  | no library |
+| 169 | `_ZN3sce3Job10JobManagerC1Ev` | libSceJobManager | `cwMzzdesLlY` | 1 | start-up | no library |  | no library |
+| 170 | `_ZN3sce3Job10JobManagerD1Ev` | libSceJobManager | `4g1ee34TMH8` | 1 | start-up | no library |  | no library |
+| 171 | `sceMouseInit` | libSceMouse | `Qs0wWulgl7U` | 1 | start-up | no library |  | no library |
+| 172 | `sceMouseOpen` | libSceMouse | `RaqxZIf6DvE` | 1 | start-up | no library |  | no library |
+| 173 | `sceMoveGetDeviceInfo` | libSceMove | `GWXTyxs4QbE` | 1 | start-up | no library |  | no library |
+| 174 | `sceRtcGetTime_t` | libSceRtc | `BtqmpTRXHgk` | 1 | start-up | stub |  | open |
+| 175 | `sceRtcParseDateTime` | libSceRtc | `NxEI1KByvCI` | 1 | start-up | stub |  | open |
+| 176 | `sceShareUtilityOpenShareMenuDefault` | libSceShareUtility | `8hZ2EEl2Tto` | 1 | start-up | stub |  | open |
+| 177 | `sceSysmoduleGetModuleInfoForUnwind` | libSceSysmodule | `4fU5yvOkVG4` | 1 | start-up | stub |  | open |
+| 178 | `sceSysmoduleLoadModuleInternalWithArg` | libSceSysmodule | `hHrGoGoNf+s` | 1 | start-up | stub |  | open |
+| 179 | `sceSystemServiceGetPlatformPrivacySetting` | libSceSystemService | `hvoLYhc4cq0` | 1 | start-up | stub |  | open |
+| 180 | `sceSystemServiceLaunchWebBrowser` | libSceSystemService | `-+3hY+y8bNo` | 1 | start-up | stub |  | open |
+| 181 | `sceUserServiceRegisterEventCallback` | libSceUserService | `wuI7c7UNk0A` | 1 | start-up | stub |  | open |
+| 182 | `sceUserServiceUnregisterEventCallback` | libSceUserService | `spW--yoLQ9o` | 1 | start-up | stub |  | open |
+| 183 | `sceVideoOutSetWindowModeMargins` | libSceVideoOut | `MTxxrOCeSig` | 1 | start-up | stub |  | open |
+| 184 | `sceVideoOutSubmitChangeBufferAttribute` | libSceVideoOut | `IOdgHlCGU-k` | 1 | start-up | stub |  | open |
+| 185 | `sceVideoOutUnregisterBuffers` | libSceVideoOut | `N5KDtkIjjJ4` | 1 | start-up | stub |  | open |
+| 186 | `sceAjmBatchJobInlineBuffer` | libSceAjm | `stlghnic3Jc` | 1 | per frame | stub |  | open |
+| 187 | `sceAudio3dPortSetAttribute` | libSceAudio3d | `Yq9bfUQ0uJg` | 1 | per frame | stub |  | open |
+| 188 | `sceGnmDrawIndexIndirectMulti` | libSceGnmDriver | `5q95ravnueg` | 1 | per frame | stub |  | open |
+| 189 | `sceGnmDrawIndirectMulti` | libSceGnmDriver | `f5QQLp9rzGk` | 1 | per frame | stub |  | open |
+| 190 | `sceMouseClose` | libSceMouse | `cAnT0Rw-IwU` | 1 | per frame | no library |  | no library |
+| 191 | `sceMouseRead` | libSceMouse | `x8qnXqh-tiM` | 1 | per frame | no library |  | no library |
+| 192 | `sceMoveSetVibration` | libSceMove | `IFQwtT2CeY0` | 1 | per frame | no library |  | no library |
+| 193 | `sceVideoOutGetEventData` | libSceVideoOut | `rWUTcKdkUzQ` | 1 | per frame | stub |  | open |
+| 194 | `sceVideoOutGetResolutionStatus` | libSceVideoOut | `6kPnj51T62Y` | 1 | per frame | stub |  | open |
+| 195 | `sceVideoOutWaitVblank` | libSceVideoOut | `j6RaAUlaLv0` | 1 | per frame | stub |  | open |
+| 196 | `sceSaveDataBackup` | libSceSaveData | `z1JA8-iJt3k` | 1 | feature: save data | stub |  | open |
+| 197 | `sceSaveDataCheckBackupData` | libSceSaveData | `RQOqDbk3bSU` | 1 | feature: save data | stub |  | open |
+| 198 | `sceSaveDataGetEventResult` | libSceSaveData | `j8xKtiFj0SY` | 1 | feature: save data | stub |  | open |
+| 199 | `sceSaveDataGetSaveDataMemory` | libSceSaveData | `7Bt5pBC-Aco` | 1 | feature: save data | stub |  | open |
+| 200 | `sceSaveDataRestoreBackupData` | libSceSaveData | `lU9YRFsgwSU` | 1 | feature: save data | stub |  | open |
+| 201 | `sceSaveDataSetSaveDataMemory` | libSceSaveData | `h3YURzXGSVQ` | 1 | feature: save data | stub |  | open |
+| 202 | `sceSaveDataSetupSaveDataMemory` | libSceSaveData | `v7AAAMo0Lz4` | 1 | feature: save data | stub |  | open |
+| 203 | `sceSaveDataTransferringMount` | libSceSaveData | `WAzWTZm1H+I` | 1 | feature: save data | stub |  | open |
+| 204 | `sceErrorDialogInitialize` | libSceErrorDialog | `I88KChlynSs` | 1 | feature: dialogs | no library |  | no library |
+| 205 | `sceErrorDialogOpen` | libSceErrorDialog | `M2ZF-ClLhgY` | 1 | feature: dialogs | no library |  | no library |
+| 206 | `sceErrorDialogTerminate` | libSceErrorDialog | `9XAxK2PMwk8` | 1 | feature: dialogs | no library |  | no library |
+| 207 | `sceErrorDialogUpdateStatus` | libSceErrorDialog | `WWiGuh9XfgQ` | 1 | feature: dialogs | no library |  | no library |
+| 208 | `sceInvitationDialogGetResultA` | libSceInvitationDialog | `WuuUhuKOxwQ` | 1 | feature: dialogs | no library |  | no library |
+| 209 | `sceInvitationDialogInitialize` | libSceInvitationDialog | `XvA5KS56wcs` | 1 | feature: dialogs | no library |  | no library |
+| 210 | `sceInvitationDialogOpenA` | libSceInvitationDialog | `sAxbHhAWMXM` | 1 | feature: dialogs | no library |  | no library |
+| 211 | `sceInvitationDialogTerminate` | libSceInvitationDialog | `B6HVJtDYxEE` | 1 | feature: dialogs | no library |  | no library |
+| 212 | `sceInvitationDialogUpdateStatus` | libSceInvitationDialog | `9+g9iOq+7kg` | 1 | feature: dialogs | no library |  | no library |
+| 213 | `sceMsgDialogProgressBarSetValue` | libSceMsgDialog | `wTpfglkmv34` | 1 | feature: dialogs | stub |  | open |
+| 214 | `sceSaveDataDialogGetResult` | libSceSaveDataDialog | `yEiJ-qqr6Cg` | 1 | feature: dialogs | no library |  | no library |
+| 215 | `sceSigninDialogGetResult` | libSceSigninDialog | `nqG7rqnYw1U` | 1 | feature: dialogs | no library |  | no library |
+| 216 | `sceSigninDialogInitialize` | libSceSigninDialog | `mlYGfmqE3fQ` | 1 | feature: dialogs | no library |  | no library |
+| 217 | `sceSigninDialogOpen` | libSceSigninDialog | `JlpJVoRWv7U` | 1 | feature: dialogs | no library |  | no library |
+| 218 | `sceSigninDialogTerminate` | libSceSigninDialog | `LXlmS6PvJdU` | 1 | feature: dialogs | no library |  | no library |
+| 219 | `sceSigninDialogUpdateStatus` | libSceSigninDialog | `Bw31liTFT3A` | 1 | feature: dialogs | no library |  | no library |
+| 220 | `sceNpAuthCreateAsyncRequest` | libSceNpAuth | `N+mr7GjTvr8` | 1 | feature: PSN / trophies | stub |  | open |
+| 221 | `sceNpAuthPollAsync` | libSceNpAuth | `gjSyfzSsDcE` | 1 | feature: PSN / trophies | stub |  | open |
+| 222 | `sceNpCommerceDialogGetResult` | libSceNpCommerce | `r42bWcQbtZY` | 1 | feature: PSN / trophies | stub |  | open |
+| 223 | `sceNpCmpNpId` | libSceNpCommon | `i8UmXTSq7N4` | 1 | feature: PSN / trophies | no library |  | no library |
+| 224 | `sceNpCmpOnlineId` | libSceNpCommon | `dj+O5aD2a0Q` | 1 | feature: PSN / trophies | no library |  | no library |
+| 225 | `sceNpGetParentalControlInfo` | libSceNpManager | `ilwLM4zOmu4` | 1 | feature: PSN / trophies | stub |  | open |
+| 226 | `sceNpNotifyPlusFeature` | libSceNpManager | `Gaxrp3EWY-M` | 1 | feature: PSN / trophies | stub |  | open |
+| 227 | `sceNpRegisterPlusEventCallback` | libSceNpManager | `GImICnh+boA` | 1 | feature: PSN / trophies | stub |  | open |
+| 228 | `sceNpUnregisterPlusEventCallback` | libSceNpManager | `xViqJdDgKl0` | 1 | feature: PSN / trophies | stub |  | open |
+| 229 | `sceNpSignalingActivateConnection` | libSceNpSignaling | `0UvTFeomAUM` | 1 | feature: PSN / trophies | no library |  | no library |
+| 230 | `sceNpSignalingCreateContext` | libSceNpSignaling | `5yYjEdd4t8Y` | 1 | feature: PSN / trophies | no library |  | no library |
+| 231 | `sceNpSignalingDeactivateConnection` | libSceNpSignaling | `6UEembipgrM` | 1 | feature: PSN / trophies | no library |  | no library |
+| 232 | `sceNpSignalingDeleteContext` | libSceNpSignaling | `hx+LIg-1koI` | 1 | feature: PSN / trophies | no library |  | no library |
+| 233 | `sceNpSignalingGetConnectionStatus` | libSceNpSignaling | `bD-JizUb3JM` | 1 | feature: PSN / trophies | no library |  | no library |
+| 234 | `sceNpSignalingInitialize` | libSceNpSignaling | `3KOuC4RmZZU` | 1 | feature: PSN / trophies | no library |  | no library |
+| 235 | `sceNpSignalingTerminate` | libSceNpSignaling | `NPhw0UXaNrk` | 1 | feature: PSN / trophies | no library |  | no library |
+| 236 | `sceNpTrophyAbortHandle` | libSceNpTrophy | `aTnHs7W-9Uk` | 1 | feature: PSN / trophies | stub |  | open |
+| 237 | `sceNpTrophyGetGameIcon` | libSceNpTrophy | `HLwz1fRIycA` | 1 | feature: PSN / trophies | stub |  | open |
+| 238 | `sceNpTrophyGetGroupIcon` | libSceNpTrophy | `w4uMPmErD4I` | 1 | feature: PSN / trophies | stub |  | open |
+| 239 | `sceNpTrophyGetGroupInfo` | libSceNpTrophy | `wTUwGfspKic` | 1 | feature: PSN / trophies | stub |  | open |
+| 240 | `sceNpTrophyGetTrophyIcon` | libSceNpTrophy | `eBL+l6HG9xk` | 1 | feature: PSN / trophies | stub |  | open |
+| 241 | `sceNpTrophyShowTrophyList` | libSceNpTrophy | `d9jpdPz5f-8` | 1 | feature: PSN / trophies | stub |  | open |
+| 242 | `sceNpBandwidthTestAbort` | libSceNpUtility | `kvdMF48mB3Y` | 1 | feature: PSN / trophies | stub |  | open |
+| 243 | `sceNpBandwidthTestGetStatus` | libSceNpUtility | `BYIZGKm6bO4` | 1 | feature: PSN / trophies | stub |  | open |
+| 244 | `sceNpBandwidthTestInitStart` | libSceNpUtility | `jktww3yJXnc` | 1 | feature: PSN / trophies | stub |  | open |
+| 245 | `sceNpBandwidthTestShutdown` | libSceNpUtility | `pLr1fEQS1z8` | 1 | feature: PSN / trophies | stub |  | open |
+| 246 | `sceNpLookupAbortRequest` | libSceNpUtility | `eYz4v5Uek9U` | 1 | feature: PSN / trophies | stub |  | open |
+| 247 | `sceNpLookupCreateAsyncRequest` | libSceNpUtility | `JA4+sS39GMs` | 1 | feature: PSN / trophies | stub |  | open |
+| 248 | `sceNpLookupDeleteRequest` | libSceNpUtility | `wLaxchvEEnk` | 1 | feature: PSN / trophies | stub |  | open |
+| 249 | `sceNpLookupDeleteTitleCtx` | libSceNpUtility | `mtqDK9zkoIE` | 1 | feature: PSN / trophies | stub |  | open |
+| 250 | `sceNpLookupNpId` | libSceNpUtility | `T6tnM1Uti4g` | 1 | feature: PSN / trophies | stub |  | open |
+| 251 | `sceNpLookupPollAsync` | libSceNpUtility | `V4EVrruHuy8` | 1 | feature: PSN / trophies | stub |  | open |
+| 252 | `sceNpWordFilterAbortRequest` | libSceNpUtility | `rAOOqDAxBIk` | 1 | feature: PSN / trophies | stub |  | open |
+| 253 | `sceNpWordFilterCreateRequest` | libSceNpUtility | `iCq5xW5KQW4` | 1 | feature: PSN / trophies | stub |  | open |
+| 254 | `sceNpWordFilterDeleteRequest` | libSceNpUtility | `PYFS1H70bDs` | 1 | feature: PSN / trophies | stub |  | open |
+| 255 | `sceNpWordFilterDeleteTitleCtx` | libSceNpUtility | `t0P5z5yuFPA` | 1 | feature: PSN / trophies | stub |  | open |
+| 256 | `sceNpWordFilterSanitizeComment` | libSceNpUtility | `Jj4mkpFO2gE` | 1 | feature: PSN / trophies | stub |  | open |
+| 257 | `sceNpWebApiCreatePushEventFilter` | libSceNpWebApi | `y5Ta5JCzQHY` | 1 | feature: PSN / trophies | stub |  | open |
+| 258 | `sceNpWebApiDeletePushEventFilter` | libSceNpWebApi | `zE+R6Rcx3W0` | 1 | feature: PSN / trophies | stub |  | open |
+| 259 | `sceHttpGetAllResponseHeaders` | libSceHttp | `aCYPMSUIaP8` | 1 | feature: network | stub |  | open |
+| 260 | `sceHttpGetMemoryPoolStats` | libSceHttp | `16sMmVuOvgU` | 1 | feature: network | stub |  | open |
+| 261 | `sceHttpSetChunkedTransferEnabled` | libSceHttp | `PDxS48xGQLs` | 1 | feature: network | stub |  | open |
+| 262 | `sceNetGetMacAddress` | libSceNet | `6Oc0bLsIYe0` | 1 | feature: network | stub |  | open |
+| 263 | `sceNetGetMemoryPoolStats` | libSceNet | `rMyh97BU5pY` | 1 | feature: network | stub |  | open |
+| 264 | `sceNetGetsockname` | libSceNet | `hoOAofhhRvE` | 1 | feature: network | stub |  | open |
+| 265 | `sceNetGetsockopt` | libSceNet | `xphrZusl78E` | 1 | feature: network | stub |  | open |
+| 266 | `sceNetCtlCheckCallbackForNpToolkit` | libSceNetCtl | `u5oqtlIP+Fw` | 1 | feature: network | stub |  | open |
+| 267 | `sceNetCtlRegisterCallbackForNpToolkit` | libSceNetCtl | `wIsKy+TfeLs` | 1 | feature: network | stub |  | open |
+| 268 | `sceNetCtlUnregisterCallbackForNpToolkit` | libSceNetCtl | `2oUqKR5odGc` | 1 | feature: network | stub |  | open |
+| 269 | `sceSslGetMemoryPoolStats` | libSceSsl | `-PoIzr3PEk0` | 1 | feature: network | stub |  | open |
+| 270 | `sceAudioInClose` | libSceAudioIn | `Jh6WbHhnI68` | 1 | feature: video / voice / camera | no library |  | no library |
+| 271 | `sceAudioInInput` | libSceAudioIn | `LozEOU8+anM` | 1 | feature: video / voice / camera | no library |  | no library |
+| 272 | `sceAudioInOpen` | libSceAudioIn | `5NE8Sjc7VC8` | 1 | feature: video / voice / camera | no library |  | no library |
+| 273 | `sceVoiceConnectIPortToOPort` | libSceVoice | `oV9GAdJ23Gw` | 1 | feature: video / voice / camera | no library |  | no library |
+| 274 | `sceVoiceCreatePort` | libSceVoice | `nXpje5yNpaE` | 1 | feature: video / voice / camera | no library |  | no library |
+| 275 | `sceVoiceDeletePort` | libSceVoice | `b7kJI+nx2hg` | 1 | feature: video / voice / camera | no library |  | no library |
+| 276 | `sceVoiceDisconnectIPortFromOPort` | libSceVoice | `ajVj3QG2um4` | 1 | feature: video / voice / camera | no library |  | no library |
+| 277 | `sceVoiceEnd` | libSceVoice | `Oo0S5PH7FIQ` | 1 | feature: video / voice / camera | no library |  | no library |
+| 278 | `sceVoiceGetPortInfo` | libSceVoice | `CrLqDwWLoXM` | 1 | feature: video / voice / camera | no library |  | no library |
+| 279 | `sceVoiceInit` | libSceVoice | `9TrhuGzberQ` | 1 | feature: video / voice / camera | no library |  | no library |
+| 280 | `sceVoiceReadFromOPort` | libSceVoice | `cQ6DGsQEjV4` | 1 | feature: video / voice / camera | no library |  | no library |
+| 281 | `sceVoiceStart` | libSceVoice | `54phPH2LZls` | 1 | feature: video / voice / camera | no library |  | no library |
+| 282 | `sceVoiceStop` | libSceVoice | `Ao2YNSA7-Qo` | 1 | feature: video / voice / camera | no library |  | no library |
+| 283 | `sceVoiceWriteToIPort` | libSceVoice | `YeJl6yDlhW0` | 1 | feature: video / voice / camera | no library |  | no library |
+| 284 | `sceKernelDebugOutText` | libkernel | `9JYNqN6jAKI` | 1 | debug / tooling | stub |  | open |
+| 285 | `sceGnmInsertThreadTraceMarker` | libSceGnmDriver | `URDgJcXhQOs` | 1 | debug / tooling | stub |  | open |
+| 286 | `sceRazorCaptureCommandBuffersOnlyImmediate` | libSceGnmDriver | `xeTLfxVIQO4` | 1 | debug / tooling | stub |  | open |
+| 287 | `sceRazorCaptureCommandBuffersOnlySinceLastFlip` | libSceGnmDriver | `9thMn+uB1is` | 1 | debug / tooling | stub |  | open |
+| 288 | `sceRazorCaptureSinceLastFlip` | libSceGnmDriver | `4UFagYlfuAM` | 1 | debug / tooling | stub |  | open |
+| 289 | `sceNpProfileDialogOpen` | libSceNpProfileDialog | `uj9Cz7Tk0cc` | 1 | debug / tooling | no library |  | no library |
+| 290 | `sceNpProfileDialogOpenA` | libSceNpProfileDialog | `nrQRlLKzdwE` | 1 | debug / tooling | no library |  | no library |
+| 291 | `sceNpTrophyCaptureScreenshot` | libSceNpTrophy | `cqGkYAN-gRw` | 1 | debug / tooling | stub |  | open |

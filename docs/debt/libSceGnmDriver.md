@@ -5,12 +5,13 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 40/99 -->
+<!-- progress: 40/102 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
 - [ ] `sceGnmBeginWorkload` `ihxrbsoSKWc`
 - [x] `sceGnmComputeWaitOnAddress` `ffrNQOshows`
+- [ ] `sceGnmComputeWaitSemaphore` `EJapNl2+pgU`
 - [ ] `sceGnmCreateWorkloadStream` `5udAm+6boVg`
 - [ ] `sceGnmDebugHardwareStatus` `qpGITzPE+Zc`
 - [ ] `sceGnmDeleteEqEvent` `PVT+fuoS9gU`
@@ -50,6 +51,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmGetLastWaitedAddress` `iFirFzgYsvw`
 - [ ] `sceGnmGetNumTcaUnits` `KnldROUkWJY`
 - [ ] `sceGnmGetOffChipTessellationBufferSize` `FFVZcCu3zWU`
+- [ ] `sceGnmGetPhysicalCounterFromVirtualized` `dewXw5roLs0`
 - [ ] `sceGnmGetProtectionFaultTimeStamp` `fzJdEihTFV4`
 - [ ] `sceGnmGetShaderProgramBaseAddress` `nEyFbYUloIM`
 - [ ] `sceGnmGetShaderStatus` `k7iGTvDQPLQ`
@@ -65,6 +67,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceGnmIsUserPaEnabled` `jg33rEKLfVs` — noop: answers 0 (off); user performance analysis is never enabled, as on a retail console
 - [ ] `sceGnmLogicalCuIndexToPhysicalCuIndex` `26PM5Mzl8zc`
 - [ ] `sceGnmLogicalCuMaskToPhysicalCuMask` `RU74kek-N0c`
+- [ ] `sceGnmLogicalTcaUnitToPhysical` `Kl0Z3LH07QI`
 - [x] `sceGnmMapComputeQueue` `29oKvKXzEZo`
 - [ ] `sceGnmMapComputeQueueWithPriority` `A+uGq+3KFtQ`
 - [ ] `sceGnmRegisterGnmLiveCallbackConfig` `t7-VbMosbR4`

@@ -13,6 +13,12 @@ PS4_REGISTER_STUB("x1UB9bwDSOw", "sceSystemServiceDisableMusicPlayer", sceSystem
 namespace { int64_t impl_sceSystemServiceGetGpuLoadEmulationMode() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceGetGpuLoadEmulationMode", "4imyVMxX5-8"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceGetGpuLoadEmulationMode() { return ::ps4::guest_call<&impl_sceSystemServiceGetGpuLoadEmulationMode>("sceSystemServiceGetGpuLoadEmulationMode"); }
 PS4_REGISTER_STUB("4imyVMxX5-8", "sceSystemServiceGetGpuLoadEmulationMode", sceSystemServiceGetGpuLoadEmulationMode);
+namespace { int64_t impl_sceSystemServiceGetPlatformPrivacySetting() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceGetPlatformPrivacySetting", "hvoLYhc4cq0"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceGetPlatformPrivacySetting() { return ::ps4::guest_call<&impl_sceSystemServiceGetPlatformPrivacySetting>("sceSystemServiceGetPlatformPrivacySetting"); }
+PS4_REGISTER_STUB("hvoLYhc4cq0", "sceSystemServiceGetPlatformPrivacySetting", sceSystemServiceGetPlatformPrivacySetting);
+namespace { int64_t impl_sceSystemServiceLaunchWebBrowser() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceLaunchWebBrowser", "-+3hY+y8bNo"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceLaunchWebBrowser() { return ::ps4::guest_call<&impl_sceSystemServiceLaunchWebBrowser>("sceSystemServiceLaunchWebBrowser"); }
+PS4_REGISTER_STUB("-+3hY+y8bNo", "sceSystemServiceLaunchWebBrowser", sceSystemServiceLaunchWebBrowser);
 namespace { int64_t impl_sceSystemServiceLoadExec() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceLoadExec", "JoBqSQt1yyA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceLoadExec() { return ::ps4::guest_call<&impl_sceSystemServiceLoadExec>("sceSystemServiceLoadExec"); }
 PS4_REGISTER_STUB("JoBqSQt1yyA", "sceSystemServiceLoadExec", sceSystemServiceLoadExec);
