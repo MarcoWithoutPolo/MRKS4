@@ -448,6 +448,14 @@ bool prepare_draw_shaders(const std::vector<uint32_t>& regs, PreparedDraw* prepa
     const std::lock_guard<FastMutex> guard(g_lock);
     const auto start = Clock::now();
     bool ok = true;
+    // Tessellation (LS / HS) and geometry (ES / GS) stages are not translated yet: such a draw
+    // is blocked, not drawn with its last stage alone (VGT_SHADER_STAGES_EN).
+    const uint32_t stages = regs[pm4::kVgtShaderStagesEn];
+    if ((stages & 0x3Fu) != 0) {
+        ++g_blocked_by[(stages & 0x7u) != 0 ? "tessellation (LS / HS stages) is not rendered yet" : "geometry shaders (ES / GS stages) are not rendered yet"];
+        ++g_stats.draws_blocked;
+        return false;
+    }
     try {
         const auto& vs = shader_at(ShaderStage::Vertex, shader_address(regs[pm4::kSpiShaderPgmLoVs], regs[pm4::kSpiShaderPgmLoVs + 1]));
         ok = prepare_stage(regs, gcn::ShaderKind::Vertex, vs, prepared != nullptr ? &prepared->vs : nullptr);

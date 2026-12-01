@@ -2793,6 +2793,12 @@ struct Renderer::Impl {
         uint64_t rec_lo = 0, rec_hi = 0, rec_epoch = 0;
         uint64_t edge_lo = 0, edge_hi = 0, edge_epoch = 0;
         bool edge_set = false, rec_set = false;
+        // The parts of it written bindings cover in submission `written_epoch` (offsets in the
+        // page; `written_whole` once there are too many): what an early fetch copies back.
+        uint64_t written_epoch = ~0ull;
+        uint8_t written_count = 0;
+        bool written_whole = false;
+        std::array<std::pair<uint32_t, uint32_t>, 6> written{};
     };
     struct Shadow {
         uint64_t base = 0, end = 0;  // guest range, inside one import
@@ -2829,6 +2835,35 @@ struct Renderer::Impl {
         }
     };
     std::map<uint64_t, Shadow> shadows;  // by base
+    // A written binding's part on each page of [p0, p1], for this submission (see `written`).
+    void note_written(Shadow& sh, uint64_t address, uint64_t bytes, std::size_t p0, std::size_t p1) {
+        for (std::size_t p = p0; p <= p1; ++p) {
+            ShadowPage& pg = sh.pages[p];
+            if (pg.hot) continue;
+            if (pg.written_epoch != epoch) {
+                pg.written_epoch = epoch;
+                pg.written_count = 0;
+                pg.written_whole = false;
+            }
+            if (pg.written_whole) continue;
+            const uint64_t at = sh.base + p * kShadowPage;
+            const uint64_t lo = std::max(address, at) - at, hi = std::min(address + bytes, at + kShadowPage) - at;
+            bool merged = false;
+            for (uint8_t k = 0; k < pg.written_count && !merged; ++k) {
+                auto& r = pg.written[k];
+                if (lo <= r.second && hi >= r.first) {
+                    r = {static_cast<uint32_t>(std::min<uint64_t>(lo, r.first)), static_cast<uint32_t>(std::max<uint64_t>(hi, r.second))};
+                    merged = true;
+                }
+            }
+            if (merged) continue;
+            if (pg.written_count == pg.written.size()) {
+                pg.written_whole = true;
+            } else {
+                pg.written[pg.written_count++] = {static_cast<uint32_t>(lo), static_cast<uint32_t>(hi)};
+            }
+        }
+    }
     bool shadows_on = false;
     // PS4RL_SHADOW_OFF=<letters>: parts of the shadow rules left out, to find which one a
     // misdrawn frame owes to: r records and edges (such stores stay in place), v the verified
@@ -3248,6 +3283,7 @@ struct Renderer::Impl {
         const Shadow::Verified* const verified = sh->verified_at(p0, p1, now);
         if (verified != nullptr && verified->all) {  // (every page Gpu and owned)
             for (std::size_t p = p0; p <= p1; ++p) sh->pages[p].write_epoch = epoch;
+            note_written(*sh, address, bytes, p0, p1);
             *out = {sh->buffer, address - sh->base};
             return true;
         }
@@ -3365,6 +3401,7 @@ struct Renderer::Impl {
         for (std::size_t p = p0; p <= p1; ++p) {
             if (!sh->pages[p].hot) sh->pages[p].write_epoch = epoch;
         }
+        note_written(*sh, address, bytes, p0, p1);
         if (verified == nullptr && gw::generation() == now) sh->verify(p0, p1, now, !any_hot);
         *out = {sh->buffer, address - sh->base};
         return true;
@@ -3430,11 +3467,12 @@ struct Renderer::Impl {
     // wrote it is done (guest watch's fetch, on the faulting thread).
     //
     // The renderer itself, reading guest memory in the middle of a draw, cannot submit: it gets
-    // the bytes so far, and the page stays owned but readable (BytesSoFar) until the GPU's copy
-    // of the whole page back to guest memory has landed - a CPU write before that faults and
-    // waits for it here. (It used to be handed back at once: the game's command buffer, sharing
-    // a 64 KiB page with GPU-written data, then lost what it wrote meanwhile under the copy -
-    // Bloodborne's opening movie, now and then, with dwords of an older frame in a submission.)
+    // the bytes so far. A page the current submission writes goes back to the CPU at once, and
+    // only the ranges its bindings write are copied back later (it used to be the whole page:
+    // the title's command buffer, sharing a 64 KiB page with GPU-written data, lost what it
+    // wrote meanwhile under the copy - Bloodborne's opening movie, now and then, with dwords of
+    // an older frame in a submission). One whose whole-page copy is already recorded
+    // (pages_to_guest) stays owned but readable (BytesSoFar): a CPU write waits for the copy.
     ps4::libkernel::guest_watch::Fetched fetch_owned(uint64_t begin, uint64_t end, void* out) {
         using ps4::libkernel::guest_watch::Fetched;
         Shadow* sh = shadow_of(begin, end - begin, false);
@@ -3474,13 +3512,24 @@ struct Renderer::Impl {
         if (pg.write_epoch >= epoch) {
             if (in_draw) {
                 // The GPU work writing it is not even submitted: the page Hot - later GPU
-                // accesses keep using the shadow, which goes back to guest memory whole before
-                // the next command-processor write.
+                // accesses keep using the shadow - and back to the CPU now. Only the parts this
+                // submission's bindings write go back to guest memory (before the next
+                // command-processor write): the CPU's writes elsewhere on the page meanwhile
+                // stay (the title's command buffer shares pages with GPU-written data).
                 std::memcpy(out, sh->mapped + (begin - sh->base), end - begin);
                 pg.state = PageState::Hot;
-                writebacks.push_back({sh, p * kShadowPage, std::min<uint64_t>(kShadowPage, sh->end - begin)});
+                const uint64_t page_bytes = std::min<uint64_t>(kShadowPage, sh->end - begin);
+                if (pg.written_epoch == epoch && !pg.written_whole && pg.written_count != 0) {
+                    for (uint8_t k = 0; k < pg.written_count; ++k) {
+                        const uint64_t lo = pg.written[k].first & ~uint64_t{3}, hi = std::min<uint64_t>((pg.written[k].second + 3) & ~uint64_t{3}, page_bytes);
+                        if (hi > lo) writebacks.push_back({sh, p * kShadowPage + lo, hi - lo});
+                    }
+                    ++stats.shadow_fetched_ranged;
+                } else {
+                    writebacks.push_back({sh, p * kShadowPage, page_bytes});
+                }
                 ++stats.shadow_fetched_early;
-                return Fetched::BytesSoFar;
+                return Fetched::Bytes;
             }
             flush();
         }

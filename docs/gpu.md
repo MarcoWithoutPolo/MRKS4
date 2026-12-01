@@ -683,10 +683,12 @@ First version:
     back every page narrower accesses had taken into video memory.
   A page on its way back is not guest memory's yet: a CPU access to it waits for that
   submission (`fetch_owned`; before, it was handed over at once and the copy landed on top
-  of whatever the CPU did next). The same holds for a page the renderer itself reads in the
-  middle of recording a draw: it gets the bytes so far and the page stays owned but readable
-  (`guest_watch::Fetched::BytesSoFar`) until the whole-page copy back has landed, so a CPU
-  write waits for it. And a watched page is checked for CPU writes again once it is owned: a
+  of whatever the CPU did next). A page the renderer itself reads in the middle of recording
+  a draw gets the bytes so far; if the current submission writes it, it goes back to the CPU at
+  once and only the ranges that submission's bindings write are copied back after (a few per
+  page, else the whole page); if its whole-page copy is already recorded, it stays owned but
+  readable (`guest_watch::Fetched::BytesSoFar`) and a CPU write waits for the copy (making
+  every such page wait cost Bloodborne's character screen 30 -> 0.8 fps). And a watched page is checked for CPU writes again once it is owned: a
   write between the first check and `own()` was missing from the shadow. Both let Bloodborne's
   command buffers, sharing 64 KiB pages with GPU-written data, lose dwords around its opening
   movie (`PS4RL_CHECK_SUBMIT=1` walks each submitted buffer's packets as it is submitted and,
@@ -712,6 +714,13 @@ First version:
   channel select like a read does: each component goes to the memory channel it would be read
   from (a B G R A target's X is channel 2). Not yet: table loads through
   pointers the shader computes, 64-bit floats.
+- **Constant engine**: a submission's constant command buffer runs alongside its draw command
+  buffer (`CommandProcessor::execute_pair`): WRITE_CONST_RAM / LOAD_CONST_RAM fill a 48 KiB CE
+  RAM, DUMP_CONST_RAM writes it to memory in order with the draw engine's work (as WRITE_DATA),
+  and the counters keep the two in step - the draw engine's WAIT_ON_CE_COUNTER runs the CE
+  until it blocks on WAIT_ON_DE_COUNTER_DIFF (it may run that many dumps ahead of the draws
+  reading them) or ends; INCREMENT_CE_COUNTER / INCREMENT_DE_COUNTER count. Bloodborne uses
+  it once a game is loaded.
 - **Occlusion queries**: EVENT_WRITE ZPASS_DONE / PIXEL_PIPE_STAT_DUMP write 8 depth blocks'
   counts (bit 63 set), each larger than the last: pixels are not counted, so queried objects
   count as visible and are drawn.
