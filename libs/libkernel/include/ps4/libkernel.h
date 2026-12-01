@@ -156,6 +156,8 @@ PS4_API int32_t pthread_create(ScePthread* thread, const ScePthreadAttr* attr, G
 PS4_API int32_t pthread_join(ScePthread thread, void** value);
 PS4_API int32_t pthread_detach(ScePthread thread);
 PS4_API ScePthread pthread_self();
+/// The thread's name (diagnostics; "" if it has none).
+PS4_API const char* pthread_name(ScePthread thread);
 /// Ends the calling guest thread (key destructors run). Throws on the main thread.
 PS4_API void pthread_exit(void* value);
 PS4_API int32_t pthread_getprio(ScePthread thread, int32_t* priority);

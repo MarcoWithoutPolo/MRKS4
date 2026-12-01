@@ -45,16 +45,26 @@ PS4_API void note_write(uint64_t begin, uint64_t end);
 PS4_API void begin_write(uint64_t begin, uint64_t end);
 PS4_API void end_write(uint64_t begin, uint64_t end);
 
+/// What a fetch gave for a unit:
+///  * Nothing: the owner holds nothing newer; guest memory is left as it is, and the unit goes
+///    back to the CPU.
+///  * Bytes: its kUnit current bytes (in `out`); they go to guest memory, the unit to the CPU.
+///  * BytesSoFar: its bytes so far, while writes of the owner's to it are still on their way
+///    (and will reach guest memory later). They go to guest memory and the unit becomes
+///    readable, but stays owned: the first CPU write to it fetches it again, which then waits
+///    for those writes - a write made before they land would be overwritten by them.
+enum class Fetched { Nothing, Bytes, BytesSoFar };
+
 /// GPU-owned memory: the GPU library keeps the current bytes of some units in video memory.
-/// `fetch` writes a unit's kUnit current bytes to `out` (waiting for the GPU as needed); false
-/// if it holds nothing newer there (guest memory is then left as it is). Called on the thread
-/// whose access faulted, without the watch's lock.
-using Fetch = bool (*)(uint64_t begin, uint64_t end, void* out);
+/// `fetch` writes a unit's current bytes to `out` (waiting for the GPU as needed). Called on
+/// the thread whose access faulted, without the watch's lock.
+using Fetch = Fetched (*)(uint64_t begin, uint64_t end, void* out);
 PS4_API void set_owner(Fetch fetch);
 
 /// Hands [begin, end)'s units to the owner: they are made inaccessible, and the first CPU
 /// access to one (read or write; a note_write too) fetches its bytes from the owner into guest
-/// memory, after which it is ordinary writable memory again. `*generation` is for
+/// memory, after which it is ordinary writable memory again (or readable, still owned: see
+/// Fetched::BytesSoFar; owning such a unit again makes it inaccessible again). `*generation` is for
 /// owned_since. False if the range cannot be owned (as for watch, or no owner is set).
 PS4_API bool own(uint64_t begin, uint64_t end, uint64_t* generation);
 
@@ -81,6 +91,7 @@ struct Stats {
     uint64_t refused_writing = 0;  // the OS is writing there (begin_write)
     uint64_t owned = 0;    // units owned now
     uint64_t fetched = 0;  // owned units given back on a CPU access
+    uint64_t read_only = 0;  // fetches that left the unit owned, readable (Fetched::BytesSoFar)
 };
 PS4_API Stats stats();
 

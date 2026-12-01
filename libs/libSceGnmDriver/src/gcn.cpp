@@ -178,6 +178,7 @@ Instruction decode(const uint32_t* code, std::size_t count, std::size_t pos) {
             in.sbase = static_cast<uint8_t>(bits(w, 14, 9) * 2);
             in.dst = bits(w, 21, 15);
             in.opcode = static_cast<uint16_t>(bits(w, 26, 22));
+            literal = !in.imm && in.offset == operand::kLiteral;  // a 32-bit byte offset follows (CI)
             break;
         case Format::VOP2:
             in.src[0] = bits(w, 8, 0);
@@ -378,7 +379,7 @@ std::string disassemble(const Instruction& in) {
             const bool buffer = in.opcode >= 8 && in.opcode <= 12;
             if (in.opcode <= 12) {
                 out += " " + sreg(in.dst, n, 0) + ", " + sreg(in.sbase, buffer ? 4 : 2, 0) + ", " +
-                       (in.imm ? hex(in.offset) : operand_text(in.offset, 0));
+                       (in.imm ? hex(in.offset) : operand_text(in.offset, in.literal));
             } else if (in.opcode == 30) {
                 out += " " + sreg(in.dst, 2, 0);
             }
