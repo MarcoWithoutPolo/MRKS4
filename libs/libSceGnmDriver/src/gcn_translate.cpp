@@ -909,6 +909,30 @@ bool Translator::scalar64(const Instruction& in, const std::string& name) {
         write_scc(nonzero(r));
         return true;
     }
+    if (name == "S_LSHL_B64" || name == "S_LSHR_B64") {  // D = S0 shifted by S1[5:0]; SCC = D != 0
+        const Pair v = read_pair(in, in.src[0]);
+        auto uop = [&](spv::Op o, uint32_t a, uint32_t b) { return m_.op(o, u32_, {a, b}); };
+        const uint32_t sh = uop(spv::OpBitwiseAnd, read(in, in.src[1]), u(63));
+        const uint32_t small = m_.op(spv::OpULessThan, bool_, {sh, u(32)});
+        const uint32_t s32 = uop(spv::OpBitwiseAnd, sh, u(31));
+        const uint32_t none = m_.op(spv::OpIEqual, bool_, {s32, u(0)});
+        const uint32_t back = uop(spv::OpISub, u(32), s32);
+        Pair r;
+        if (name == "S_LSHL_B64") {
+            const uint32_t carried = select(none, u(0), uop(spv::OpShiftRightLogical, v.first, back), u32_);
+            r.first = select(small, uop(spv::OpShiftLeftLogical, v.first, s32), u(0), u32_);
+            r.second = select(small, uop(spv::OpBitwiseOr, uop(spv::OpShiftLeftLogical, v.second, s32), carried),
+                              uop(spv::OpShiftLeftLogical, v.first, s32), u32_);
+        } else {
+            const uint32_t carried = select(none, u(0), uop(spv::OpShiftLeftLogical, v.second, back), u32_);
+            r.first = select(small, uop(spv::OpBitwiseOr, uop(spv::OpShiftRightLogical, v.first, s32), carried),
+                             uop(spv::OpShiftRightLogical, v.second, s32), u32_);
+            r.second = select(small, uop(spv::OpShiftRightLogical, v.second, s32), u(0), u32_);
+        }
+        write_pair(in, in.dst, r);
+        write_scc(nonzero(r));
+        return true;
+    }
     if (name == "S_NOT_B64") {
         const Pair r = inv(read_pair(in, in.src[0]));
         write_pair(in, in.dst, r);
@@ -1409,6 +1433,10 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
             return dst_f(in, m_.op(spv::OpConvertUToF, f32_, {byte}));
         }
     }
+    if (name == "V_CVT_OFF_F32_I4") {  // S0[3:0] as a signed 4-bit number / 16: -0.5 .. 0.4375
+        const uint32_t n = m_.op(spv::OpBitFieldSExtract, i32_, {to_i(U(0)), u(0), u(4)});
+        return dst_f(in, m_.op(spv::OpFMul, f32_, {m_.op(spv::OpConvertSToF, f32_, {n}), f(1.0f / 16.0f)}));
+    }
     if (name == "V_CVT_F16_F32") {  // S0 as a half in D[15:0], D[31:16] zero
         const uint32_t pair = m_.op(spv::OpCompositeConstruct, v2f_, {F(0), f(0.0f)});
         return dst_u(in, uop(spv::OpBitwiseAnd, ext(GLSLstd450PackHalf2x16, u32_, {pair}), u(0xFFFF)));
@@ -1755,10 +1783,12 @@ void Translator::image(const Instruction& in, const std::string& name) {
             break;
         }
     }
+    const bool atomic = name.rfind("IMAGE_ATOMIC_", 0) == 0;
+    if (atomic) base = "IMAGE_ATOMIC";
     if (base.empty()) not_translated(in);
     const bool sampling = base == "IMAGE_SAMPLE" || base == "IMAGE_GATHER4";
     std::set<std::string> mods;
-    for (std::size_t at = base.size(); at < name.size();) {
+    for (std::size_t at = atomic ? name.size() : base.size(); at < name.size();) {
         if (name[at] != '_') not_translated(in);
         const std::size_t end = name.find('_', at + 1);
         const std::string mod = name.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
@@ -1785,6 +1815,10 @@ void Translator::image(const Instruction& in, const std::string& name) {
             // Not an image (types 8..15): a slot the title left stale or empty for this path. The
             // GPU drops stores through such a descriptor and reads zeros.
             if (base == "IMAGE_STORE" || base == "IMAGE_STORE_MIP") return;
+            if (atomic) {  // (dropped; with GLC the pre-op value reads 0)
+                if (in.flags & kFlagGlc) write_vgpr(in.vdata, u(0));
+                return;
+            }
             const unsigned n = base == "IMAGE_GATHER4" ? 4u : static_cast<unsigned>(std::popcount(in.dmask & 0xFu));
             for (unsigned c = 0; c < n; ++c) write_vgpr(in.vdata + c, u(0));
             return;
@@ -1806,6 +1840,57 @@ void Translator::image(const Instruction& in, const std::string& name) {
     }
     const ImageDim id = image_dim(view);
     const uint32_t ctype = comp == ImageComponent::Uint ? u32_ : comp == ImageComponent::Sint ? i32_ : f32_;
+    if (base == "IMAGE_ATOMIC") {
+        // A 32-bit atomic on the texel at the integer coordinates in VADDR (God of War's light
+        // binning), for active lanes; with GLC VDATA gets the value from before. Vulkan wants the
+        // image's format known for atomics: R32ui / R32i, as the T#'s number format says.
+        static const std::map<std::string, spv::Op> ops = {
+            {"ADD", spv::OpAtomicIAdd},  {"SUB", spv::OpAtomicISub}, {"SMIN", spv::OpAtomicSMin}, {"UMIN", spv::OpAtomicUMin},
+            {"SMAX", spv::OpAtomicSMax}, {"UMAX", spv::OpAtomicUMax}, {"AND", spv::OpAtomicAnd},  {"OR", spv::OpAtomicOr},
+            {"XOR", spv::OpAtomicXor},   {"SWAP", spv::OpAtomicExchange}};
+        const auto it = ops.find(name.substr(std::string("IMAGE_ATOMIC_").size()));
+        if (it == ops.end()) not_translated(in);
+        if (comp == ImageComponent::Float) not_translated(in, "an atomic on a float image");
+        if (opt_.draw != nullptr) {  // the texel must be one 32-bit channel (T# data format 4, word 1 [25:20])
+            const auto t = descriptor(in, in.srsrc, (in.flags & kFlagR128) ? 4 : 8, "image descriptor");
+            const uint32_t dfmt = (specialize(in, t[1], 0x03F00000u) >> 20) & 0x3Fu;
+            if (dfmt != 4) not_translated(in, "an atomic on an image of data format " + std::to_string(dfmt));
+        }
+        if (view == ImageView::CubeArray || view == ImageView::Cube) not_translated(in, "atomics on cube images");
+        if (id.dim == spv::Dim1D) m_.capability(spv::CapabilityImage1D);
+        const uint32_t type = m_.type_image(ctype, id.dim, 0, id.arrayed, 0, 2, comp == ImageComponent::Sint ? spv::ImageFormatR32i : spv::ImageFormatR32ui);
+        const auto words = descriptor(in, in.srsrc, (in.flags & kFlagR128) ? 4 : 8, "image descriptor");
+        auto key = key_of(words);
+        key.push_back(0x20000000u | (static_cast<uint32_t>(view) << 16) | (static_cast<uint32_t>(comp) << 8));
+        uint32_t var;
+        if (const auto found = images_.find(key); found != images_.end()) {
+            var = found->second;
+        } else {
+            var = m_.variable(m_.type_pointer(spv::StorageClassUniformConstant, type), spv::StorageClassUniformConstant);
+            const uint32_t binding = next_binding_++;
+            m_.decorate(var, spv::DecorationDescriptorSet, {opt_.descriptor_set});
+            m_.decorate(var, spv::DecorationBinding, {binding});
+            m_.name(var, "atomic_s" + std::to_string(in.srsrc));
+            out_.bindings.push_back({ShaderBinding::Kind::StorageImage, binding, in.srsrc, words, view, comp});
+            images_.emplace(key, var);
+        }
+        out_.writes_memory = true;
+        unsigned a = in.vaddr;
+        std::vector<uint32_t> coord;
+        for (unsigned i = 0; i < id.coords; ++i) coord.push_back(to_i(m_.op(spv::OpLoad, u32_, {vgpr_var(a++)})));
+        const uint32_t data = m_.op(spv::OpLoad, u32_, {vgpr_var(in.vdata)});
+        const bool glc = (in.flags & kFlagGlc) != 0;
+        if_active([&] {
+            const uint32_t ptr = m_.op(spv::OpImageTexelPointer, m_.type_pointer(spv::StorageClassImage, ctype), {var, vec(i32_, coord), u(0)});
+            const uint32_t value = comp == ImageComponent::Sint ? to_i(data) : data;
+            const uint32_t old = m_.op(it->second, ctype, {ptr, u(1), u(0), value});  // device scope, relaxed
+            if (glc) {
+                forget_lanes(in.vdata);
+                m_.op_void(spv::OpStore, {vgpr_var(in.vdata), comp == ImageComponent::Sint ? to_u(old) : old});
+            }
+        });
+        return;
+    }
     if (base == "IMAGE_STORE" || base == "IMAGE_STORE_MIP") {
         // VDATA's dmask components (in order, the rest 0) to the texel at the integer
         // coordinates (and slice) in VADDR, for active lanes. Level 0 only.
