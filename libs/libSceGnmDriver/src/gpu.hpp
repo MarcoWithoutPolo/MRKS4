@@ -68,6 +68,9 @@ private:
     void note_reg_write(const char* what, uint32_t first, const uint32_t* values, uint32_t count);
     void check_null_user_data();
     std::vector<std::string> reg_history_;
+    const uint32_t* cur_dwords_ = nullptr;  // the buffer the processor is in, and where (diagnostics)
+    std::size_t cur_pos_ = 0;
+    int cur_depth_ = 0;
     std::size_t reg_history_next_ = 0;
     void wait_reg_mem(const uint32_t* body, uint32_t n);
     void driver_command(uint32_t command);

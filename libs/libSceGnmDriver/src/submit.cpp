@@ -103,6 +103,27 @@ void check_at_submit(const uint32_t* guest, const std::vector<uint32_t>& copy, u
         const char* v = std::getenv("PS4RL_CHECK_SUBMIT");
         return v != nullptr && *v != '\0' && *v != '0';
     }();
+    // PS4RL_DUMP_DCB=<hex address>:<first dword>:<count>: the words of a buffer submitted from
+    // that address, as submitted (the first 3 times).
+    static const auto dump = [] {
+        struct D {
+            unsigned long long address = 0;
+            unsigned first = 0, count = 0;
+        } d;
+        if (const char* v = std::getenv("PS4RL_DUMP_DCB")) std::sscanf(v, "%llx:%u:%u", &d.address, &d.first, &d.count);
+        return d;
+    }();
+    static int dumped = 0;
+    if (dump.address != 0 && reinterpret_cast<uintptr_t>(guest) == dump.address && dumped < 3) {
+        ++dumped;
+        std::string text;
+        for (uint32_t k = dump.first; k < count && k < dump.first + dump.count; ++k) {
+            char t[24];
+            std::snprintf(t, sizeof t, "%s%u:%x", (k - dump.first) % 8 == 0 ? "\n[ps4]   " : " ", k, copy[k]);
+            text += t;
+        }
+        std::fprintf(stderr, "[ps4] DUMP_DCB 0x%llx (%u dwords):%s\n", dump.address, count, text.c_str());
+    }
     if (!enabled) return;
     uint32_t i = 0;
     while (i < count) {

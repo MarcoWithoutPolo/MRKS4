@@ -50,6 +50,8 @@ PS4_API uint64_t draws_with_shaders_blocked();
 /// lowest-first placement of other mappings does not reach.
 inline constexpr uint64_t kTessellationFactorRingBase = 0xFF00000000ull;
 PS4_API uint64_t sceGnmGetTheTessellationFactorRingBufferBaseAddress();
+/// The GPU core clock in Hz: 800 MHz (base PS4).
+PS4_API uint64_t sceGnmGetGpuCoreClockFrequency();
 
 // ---- Command builders (src/command_builder.cpp): write packets, return dwords written ----
 /// Resets the compute (dispatch) register state. Writes a 3-dword driver packet; throws for a

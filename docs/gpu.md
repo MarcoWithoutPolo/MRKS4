@@ -385,7 +385,8 @@ First version:
   `PS4RL_TRACE_REGS=<first>-<last>[:<from draw>]` (hex register indices) logs each packet
   writing those registers with its values and the draw count; `PS4RL_TRACE_NULL_UD=1` prints the
   last VS program / user-data writes at the first draws whose fetch-shader table pointer (s[2:3])
-  is null; `PS4RL_CHECK_PATCHED=1` reports draw command buffer dwords that were 0 when submitted
+  is null, with the packets before that draw; `PS4RL_DUMP_DCB=<hex address>:<first>:<count>` prints those
+  dwords of a buffer submitted from that address; `PS4RL_CHECK_PATCHED=1` reports draw command buffer dwords that were 0 when submitted
   and are set once the GPU is through (placeholders filled after submitting). A failing
   program's log line names it once each, a pixel shader's with the draw's colour formats and
   DB_SHADER_CONTROL, and an unreadable table with the draw's user data.

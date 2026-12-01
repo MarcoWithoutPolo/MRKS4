@@ -288,6 +288,9 @@ void CommandProcessor::execute_at_depth(const uint32_t* dwords, std::size_t coun
                  " body dwords, " + std::to_string(count - i - 1) + " left)" + where(dwords, count, i, depth));
         }
         current_op_ = pm4::opcode(header);
+        cur_dwords_ = dwords;
+        cur_pos_ = i;
+        cur_depth_ = depth;
         packet(current_op_, dwords + i + 1, n, depth);
         i += 1 + n;
     }
@@ -369,6 +372,18 @@ void CommandProcessor::check_null_user_data() {
                  static_cast<unsigned long long>(draws_skipped_), regs_[pm4::kSpiShaderPgmLoVs + 1], regs_[pm4::kSpiShaderPgmLoVs], regs_[0x2C4C]);
     for (std::size_t k = 0; k < reg_history_.size(); ++k) {
         std::fprintf(stderr, "[ps4]   %s\n", reg_history_[(reg_history_next_ + k) % reg_history_.size()].c_str());
+    }
+    // The packets before the draw, as the processor read them.
+    if (cur_dwords_ != nullptr) {
+        std::string text;
+        const std::size_t from = cur_pos_ > 96 ? cur_pos_ - 96 : 0;
+        for (std::size_t k = from; k <= cur_pos_ + 8; ++k) {
+            char t[24];
+            std::snprintf(t, sizeof t, "%s%zu:%x", (k - from) % 8 == 0 ? "\n[ps4]   " : " ", k, cur_dwords_[k]);
+            text += t;
+        }
+        std::fprintf(stderr, "[ps4]   in buffer 0x%llx (depth %d) at dword %zu:%s\n",
+                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cur_dwords_)), cur_depth_, cur_pos_, text.c_str());
     }
 }
 

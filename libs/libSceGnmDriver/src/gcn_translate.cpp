@@ -712,6 +712,17 @@ void Translator::scalar(const Instruction& in) {
             write_sgpr(in, in.dst, ext(GLSLstd450FindILsb, u32_, {a}));
             return;
         }
+        if (name == "S_BREV_B32") {
+            write_sgpr(in, in.dst, m_.op(spv::OpBitReverse, u32_, {a}));
+            return;
+        }
+        if (name == "S_BITSET0_B32" || name == "S_BITSET1_B32") {  // D[S0[4:0]] = 0 / 1, the rest kept
+            const uint32_t bit = m_.op(spv::OpShiftLeftLogical, u32_, {u(1), m_.op(spv::OpBitwiseAnd, u32_, {a, u(31)})});
+            const uint32_t d = read(in, in.dst);
+            write_sgpr(in, in.dst, name == "S_BITSET1_B32" ? m_.op(spv::OpBitwiseOr, u32_, {d, bit})
+                                                           : m_.op(spv::OpBitwiseAnd, u32_, {d, m_.op(spv::OpNot, u32_, {bit})}));
+            return;
+        }
         not_translated(in);
     }
     if ((name == "S_MOV_B64" || name == "S_WQM_B64") && !dynamic_) {
@@ -916,9 +927,22 @@ void Translator::compare(const Instruction& in) {
     const std::size_t a = name.find('_', 2), b = name.rfind('_');
     const std::string kind = name.substr(2, a - 2), cmp = name.substr(a + 1, b - a - 1), type = name.substr(b + 1);
     if (!dynamic_) not_translated(in, "compares need lane masks");
-    if ((cmp == "CLASS" && type != "F32") || (type != "F32" && type != "I32" && type != "U32")) not_translated(in);
+    const bool wide = type == "U64" || type == "I64";
+    if ((cmp == "CLASS" && type != "F32") || (type != "F32" && type != "I32" && type != "U32" && !wide)) not_translated(in);
+    if (wide && cmp != "EQ" && cmp != "LG" && cmp != "NE" && cmp != "F" && cmp != "TRU") not_translated(in);
     uint32_t cond = 0;
-    if (cmp == "CLASS") {
+    if (wide && cmp != "F" && cmp != "TRU") {  // 64-bit (in)equality: both halves
+        auto halves = [&](uint32_t code) -> std::pair<uint32_t, uint32_t> {
+            if (code >= op::kVgprFirst) {
+                return {m_.op(spv::OpLoad, u32_, {vgpr_var(code - op::kVgprFirst)}), m_.op(spv::OpLoad, u32_, {vgpr_var(code - op::kVgprFirst + 1)})};
+            }
+            return read_pair(in, code);
+        };
+        const auto x = halves(in.src[0]), y = halves(in.src[1]);
+        const uint32_t eq = m_.op(spv::OpLogicalAnd, bool_, {m_.op(spv::OpIEqual, bool_, {x.first, y.first}),
+                                                             m_.op(spv::OpIEqual, bool_, {x.second, y.second})});
+        cond = cmp == "EQ" ? eq : m_.op(spv::OpLogicalNot, bool_, {eq});
+    } else if (cmp == "CLASS") {
         // Bit n of S1 selects class n of S0: 0 signalling NaN, 1 quiet NaN, 2 -inf, 3 -normal,
         // 4 -denormal, 5 -0, 6 +0, 7 +denormal, 8 +normal, 9 +inf.
         const uint32_t bits = to_u(src_f(in, 0)), mask = src_u(in, 1);
@@ -1359,6 +1383,7 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
     if (name == "V_OR_B32") return dst_u(in, uop(spv::OpBitwiseOr, U(0), U(1)));
     if (name == "V_XOR_B32") return dst_u(in, uop(spv::OpBitwiseXor, U(0), U(1)));
     if (name == "V_NOT_B32") return dst_u(in, m_.op(spv::OpNot, u32_, {U(0)}));
+    if (name == "V_BFREV_B32") return dst_u(in, m_.op(spv::OpBitReverse, u32_, {U(0)}));
     if (name == "V_LSHL_B32") return dst_u(in, uop(spv::OpShiftLeftLogical, U(0), shift_amount(U(1))));
     if (name == "V_LSHR_B32") return dst_u(in, uop(spv::OpShiftRightLogical, U(0), shift_amount(U(1))));
     if (name == "V_ASHR_I32") return dst_u(in, uop(spv::OpShiftRightArithmetic, U(0), shift_amount(U(1))));

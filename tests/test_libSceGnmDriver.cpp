@@ -1160,6 +1160,7 @@ TEST_CASE(ten_bit_display_buffers_convert_by_swap) {
 TEST_CASE(tessellation_factor_ring_address_is_mappable) {
     // A fixed, 64 KiB-aligned guest address with room for the title's 0x20000-byte ring, below
     // the 40-bit GPU address limit.
+    CHECK_EQ(ps4::libSceGnmDriver::sceGnmGetGpuCoreClockFrequency(), 800000000ull);  // sceGnmGetGpuCoreClockFrequency
     const uint64_t a = ps4::libSceGnmDriver::sceGnmGetTheTessellationFactorRingBufferBaseAddress();  // sceGnmGetTheTessellationFactorRingBufferBaseAddress
     CHECK_EQ(a % 0x10000, 0u);
     CHECK(a + 0x20000 <= (uint64_t{1} << 40));
