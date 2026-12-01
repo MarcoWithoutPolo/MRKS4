@@ -981,6 +981,14 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) l.push_back(x);
     l.push_back(kEndpgm);
     check_valid(translate_words(l, gcn::ShaderKind::Pixel), "ps_mac_legacy");
+    // v_rcp_clamp / v_rcp_legacy / v_rsq_clamp / v_rsq_legacy v1, v0 (40, 41, 44, 45): an
+    // infinite result becomes +-max_float or +-0.
+    for (const uint32_t op : {40u, 41u, 44u, 45u}) {
+        std::vector<uint32_t> c{vop1(op, 1, 256 + 0)};
+        for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) c.push_back(x);
+        c.push_back(kEndpgm);
+        check_valid(translate_words(c, gcn::ShaderKind::Pixel), "ps_rcp_rsq_variants");
+    }
 }
 
 TEST_CASE(vertex_shaders_start_with_the_vertex_and_instance_index) {

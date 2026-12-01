@@ -1190,6 +1190,14 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         return dst_f(in, r);
     }
     if (name == "V_RSQ_F32") return dst_f(in, ext(GLSLstd450InverseSqrt, f32_, {F(0)}));
+    // _CLAMP: an infinite result becomes +-max_float; _LEGACY: +-0 (Sea Islands ISA).
+    if (name == "V_RCP_CLAMP_F32" || name == "V_RSQ_CLAMP_F32" || name == "V_RCP_LEGACY_F32" || name == "V_RSQ_LEGACY_F32") {
+        const bool rsq = name.rfind("V_RSQ", 0) == 0, legacy = name.find("LEGACY") != std::string::npos;
+        const uint32_t r = rsq ? ext(GLSLstd450InverseSqrt, f32_, {F(0)}) : fop(spv::OpFDiv, f(1.0f), F(0));
+        const uint32_t edge = legacy ? fop(spv::OpFMul, ext(GLSLstd450FSign, f32_, {r}), f(0.0f))
+                                     : fop(spv::OpFMul, ext(GLSLstd450FSign, f32_, {r}), f(3.402823466e38f));
+        return dst_f(in, select(m_.op(spv::OpIsInf, bool_, {r}), edge, r, f32_));
+    }
     if (name == "V_SQRT_F32") return dst_f(in, ext(GLSLstd450Sqrt, f32_, {F(0)}));
     if (name == "V_EXP_F32") return dst_f(in, ext(GLSLstd450Exp2, f32_, {F(0)}));
     if (name == "V_LOG_F32") return dst_f(in, ext(GLSLstd450Log2, f32_, {F(0)}));
