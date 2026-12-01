@@ -764,6 +764,13 @@ TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
     CHECK_EQ(cmd[2], lo(buffer));
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, 3), "mode 3");
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
+    CHECK_EQ(gd::sceGnmDrawIndexOffset(cmd, 9, 12, 6, 0), PS4_OK);  // sceGnmDrawIndexOffset
+    CHECK_EQ(cmd[0], type3(0x35, 4));
+    CHECK_EQ(cmd[1], 18u);
+    CHECK_EQ(cmd[2], 12u);
+    CHECK_EQ(cmd[3], 6u);
+    CHECK_EQ(cmd[5], type3(kNop, 3));
+    CHECK_THROWS_WITH(gd::sceGnmDrawIndexOffset(cmd, 9, 12, 6, 4), "flags 4");
 }
 
 TEST_CASE(bc1_rows_decode_to_rgba) {
