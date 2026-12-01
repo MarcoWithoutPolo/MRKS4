@@ -105,7 +105,8 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     ring.put({type3(0x47, 5), 0, lo(&stamps[0]), (3u << 29) | (hi(&stamps[0]) & 0xFFFF), 0, 0});
     ring.put({type3(0x47, 5), 0, lo(&stamps[1]), (4u << 29) | (hi(&stamps[1]) & 0xFFFF), 0, 0});
     // Occlusion queries (EVENT_WRITE index 1): PIXEL_PIPE_STAT_CONTROL (56) is accepted, and
-    // two ZPASS_DONE dumps (21) write 8 marked counts each, the end larger than the begin.
+    // two dumps (ZPASS_DONE 21, PIXEL_PIPE_STAT_DUMP 57) write 8 marked counts each: the samples
+    // that passed so far (GPU occlusion queries; nothing is drawn between these two).
     static uint64_t zpass[16] = {};
     ring.put({type3(0x46, 3), (1u << 8) | 56, 0, 0});
     ring.put({type3(0x46, 3), (1u << 8) | 21, lo(&zpass[0]), hi(&zpass[0]) & 0xFFFF});
@@ -128,7 +129,8 @@ TEST_CASE(sceGnmMapComputeQueue_and_sceGnmDingDong_run_ring_packets) {
     for (int db = 0; db < 8; ++db) {
         CHECK((zpass[db * 2] >> 63) == 1);
         CHECK((zpass[db * 2 + 1] >> 63) == 1);
-        CHECK((zpass[db * 2 + 1] & ~(1ull << 63)) > (zpass[db * 2] & ~(1ull << 63)));
+        CHECK_EQ(zpass[db * 2 + 1], zpass[db * 2]);  // no draw between them: no samples
+        if (db > 0) CHECK_EQ(zpass[db * 2], 1ull << 63);  // the count is kept in depth block 0
     }
     for (int k = 0; k < 11; ++k) {
         CHECK(stats[0][k] > 0);

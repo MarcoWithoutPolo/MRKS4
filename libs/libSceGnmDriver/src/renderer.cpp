@@ -1509,6 +1509,7 @@ struct Renderer::Impl {
         set_state = SetState{};
         recording = true;
         dirty = true;  // until finish()
+        if (occlusion_on) occlusion_begin();  // (counting goes on across submissions)
         if (profiling) {
             d.vkCmdResetQueryPool(cmd, slots[current].queries, 0, kProfiledDraws * 2);
             slots[current].profiled.clear();
@@ -1538,6 +1539,7 @@ struct Renderer::Impl {
             inplace_reads.clear();
         }
         end_pass();
+        if (occlusion_active >= 0) occlusion_end(0);  // (a query cannot span command buffers)
         flush_writebacks();
         end_run();
         if (!shadows.empty()) {
@@ -1583,6 +1585,11 @@ struct Renderer::Impl {
         si.pCommandBuffers = cmds;
         vk::check(lost_checkpoints(d.vkQueueSubmit(d.queue, 1, &si, fence)), "vkQueueSubmit");
         ++stats.submissions;
+        if (!occlusion_pending.empty()) {  // the counts, written once this submission is done
+            std::vector<OcclusionDump> dumps;
+            dumps.swap(occlusion_pending);
+            when_done([this, dumps] { occlusion_resolve(dumps); });
+        }
         Slot& done = slots[current];
         done.ring_begin = ring_base;
         done.ring_end = ring_base + ring_used;
@@ -3462,6 +3469,66 @@ struct Renderer::Impl {
         return true;
     }
 
+    // ---- occlusion counters (EVENT_WRITE ZPASS_DONE / PIXEL_PIPE_STAT_DUMP) ----
+    // A title brackets draws with two counter dumps and subtracts them (each depth block's
+    // count). Between dumps a Vulkan occlusion query counts the samples that pass; once the GPU
+    // has finished, the running total goes to each dump's address in depth block 0 (blocks 1-7
+    // count nothing), bit 63 marking the value written. A query stays open from dump to dump,
+    // across render passes, closed and reopened at submission ends.
+    static constexpr uint32_t kOcclusionQueries = 4096;
+    VkQueryPool occlusion_pool = VK_NULL_HANDLE;
+    uint32_t occlusion_next = 0;
+    int64_t occlusion_active = -1;  // the query counting now
+    bool occlusion_on = false;      // a dump was seen: keep a query open
+    struct OcclusionDump {
+        int64_t query;     // -1: nothing was counted
+        uint64_t address;  // 0: a submission end (counted, not written)
+    };
+    std::vector<OcclusionDump> occlusion_pending;  // this submission's, in order
+    uint64_t occlusion_total = 0;                  // (completion thread)
+
+    void occlusion_begin() {
+        if (occlusion_pool == VK_NULL_HANDLE) {
+            VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            qi.queryType = VK_QUERY_TYPE_OCCLUSION;
+            qi.queryCount = kOcclusionQueries;
+            vk::check(d.vkCreateQueryPool(d.device, &qi, nullptr, &occlusion_pool), "vkCreateQueryPool (occlusion)");
+        }
+        const uint32_t q = occlusion_next++ % kOcclusionQueries;
+        d.vkCmdResetQueryPool(cmd, occlusion_pool, q, 1);
+        d.vkCmdBeginQuery(cmd, occlusion_pool, q, d.precise_occlusion ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+        occlusion_active = q;
+    }
+    void occlusion_end(uint64_t address) {
+        end_pass();
+        if (occlusion_active >= 0) d.vkCmdEndQuery(cmd, occlusion_pool, static_cast<uint32_t>(occlusion_active));
+        occlusion_pending.push_back({occlusion_active, address});
+        occlusion_active = -1;
+    }
+    void occlusion_dump(uint64_t address) {
+        occlusion_on = true;
+        begin();  // (opens a query when recording starts)
+        occlusion_end(address);
+        occlusion_begin();
+        ++stats.occlusion_dumps;
+    }
+    // Completion thread: the counts of a finished submission, in order.
+    void occlusion_resolve(const std::vector<OcclusionDump>& dumps) {
+        for (const OcclusionDump& o : dumps) {
+            if (o.query >= 0) {
+                uint64_t samples = 0;
+                vk::check(d.vkGetQueryPoolResults(d.device, occlusion_pool, static_cast<uint32_t>(o.query), 1, sizeof samples, &samples,
+                                                  sizeof samples, VK_QUERY_RESULT_64_BIT),
+                          "vkGetQueryPoolResults (occlusion)");
+                occlusion_total += samples;
+            }
+            if (o.address == 0) continue;
+            auto* out = reinterpret_cast<volatile uint64_t*>(static_cast<uintptr_t>(o.address));
+            out[0] = occlusion_total | (1ull << 63);
+            for (uint32_t db = 1; db < 8; ++db) out[db * 2] = 1ull << 63;
+        }
+    }
+
     // ---- completion thread (Renderer::after_gpu) ----
     // A fence-only submission signals once everything submitted before it is done; the thread
     // waits for them in order and runs their callbacks.
@@ -3475,6 +3542,10 @@ struct Renderer::Impl {
 
     void after_gpu(std::function<void()> done) {
         flush();
+        when_done(std::move(done));
+    }
+    // `done` once what was submitted so far has finished (a fence-only submission).
+    void when_done(std::function<void()> done) {
         VkFence f = VK_NULL_HANDLE;
         {
             const std::lock_guard<std::mutex> g(done_lock);
@@ -6114,6 +6185,13 @@ bool Renderer::write_after(uint64_t address, const uint32_t* words, uint32_t cou
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
     impl_->holder = "write_after";
     return impl_->write_after(address, words, count);
+}
+
+void Renderer::occlusion_dump(uint64_t address) {
+    settle();
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
+    impl_->holder = "occlusion_dump";
+    impl_->occlusion_dump(address);
 }
 
 bool Renderer::fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
