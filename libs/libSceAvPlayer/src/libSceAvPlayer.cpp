@@ -36,6 +36,31 @@ constexpr uint32_t kFileChunk = 1u << 20;       // reads through the title's fil
 
 uint32_t align_up(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
 
+// PS4RL_AVPLAYER_STEREO=1: audio of more than two channels (5.1: L R C LFE Ls Rs) is mixed down
+// to stereo before titles get it.
+bool stereo_only() {
+    static const bool on = [] {
+        const char* v = std::getenv("PS4RL_AVPLAYER_STEREO");
+        return v != nullptr && *v != 0 && *v != '0';
+    }();
+    return on;
+}
+uint32_t out_channels(uint32_t channels) { return stereo_only() && channels > 2 ? 2 : channels; }
+std::vector<uint8_t> mix_down(const std::vector<uint8_t>& pcm, uint32_t channels) {
+    const size_t frames = pcm.size() / (2 * channels);
+    std::vector<uint8_t> out(frames * 4);
+    const auto* in = reinterpret_cast<const int16_t*>(pcm.data());
+    auto* o = reinterpret_cast<int16_t*>(out.data());
+    for (size_t i = 0; i < frames; ++i) {
+        const int16_t* f = in + i * channels;
+        const float c = channels > 2 ? f[2] * 0.7071f : 0.0f;
+        const float ls = channels > 4 ? f[4] * 0.7071f : 0.0f, rs = channels > 5 ? f[5] * 0.7071f : 0.0f;
+        o[2 * i] = static_cast<int16_t>(std::clamp((f[0] + c + ls) * 0.5f, -32768.0f, 32767.0f));
+        o[2 * i + 1] = static_cast<int16_t>(std::clamp((f[1] + c + rs) * 0.5f, -32768.0f, 32767.0f));
+    }
+    return out;
+}
+
 // PS4RL_TRACE_AVPLAYER=1: the title's calls and the events (frequent calls: their first 3).
 bool tracing() {
     static const bool on = std::getenv("PS4RL_TRACE_AVPLAYER") != nullptr;
@@ -191,13 +216,19 @@ struct Player {
     // Audio arrives in decoder-sized pieces; titles get whole AAC-sized frames.
     void add_pcm(const media::Sample& s) {
         if (pcm.empty()) pcm_time_ms = static_cast<double>(s.time_ms);
-        pcm.insert(pcm.end(), s.bytes.begin(), s.bytes.end());
+        const uint32_t channels = streams[s.stream].channels;
+        if (out_channels(channels) != channels) {
+            const std::vector<uint8_t> two = mix_down(s.bytes, channels);
+            pcm.insert(pcm.end(), two.begin(), two.end());
+        } else {
+            pcm.insert(pcm.end(), s.bytes.begin(), s.bytes.end());
+        }
         flush_pcm(false);
     }
     void flush_pcm(bool all) {
         const media::MediaStream* a = audio_stream();
         if (a == nullptr) return;
-        const size_t frame = static_cast<size_t>(kAudioFrameSamples) * a->channels * 2;
+        const size_t frame = static_cast<size_t>(kAudioFrameSamples) * out_channels(a->channels) * 2;
         while (pcm.size() >= frame || (all && !pcm.empty())) {
             AudioFrame f;
             f.time_ms = static_cast<uint64_t>(pcm_time_ms < 0 ? 0 : pcm_time_ms);
@@ -325,9 +356,9 @@ int32_t sceAvPlayerGetStreamInfo(Player* player, uint32_t stream, StreamInfo* in
         info->details.video.height = s.height;
         info->details.video.aspect_ratio = s.aspect_ratio;
     } else {
-        info->details.audio.channels = static_cast<uint16_t>(s.channels);
+        info->details.audio.channels = static_cast<uint16_t>(out_channels(s.channels));
         info->details.audio.sample_rate = s.sample_rate;
-        info->details.audio.size = kAudioFrameSamples * s.channels * 2;
+        info->details.audio.size = kAudioFrameSamples * out_channels(s.channels) * 2;
     }
     info->duration_ms = s.duration_ms;
     return PS4_OK;
@@ -455,6 +486,9 @@ bool sceAvPlayerGetVideoDataEx(Player* player, FrameInfoEx* frame) {
             void* b = get(p.init.memory.object, 256, static_cast<uint32_t>(bytes));
             if (b == nullptr) throw std::runtime_error("sceAvPlayerGetVideoDataEx: the title's allocator gave no memory for a frame");
             p.video_buffers.push_back(b);
+            char where[96];
+            std::snprintf(where, sizeof where, " frame buffer %p .. +0x%zx", b, bytes);
+            trace("allocate", player, where);
         }
         p.video_buffer_bytes = bytes;
     }
@@ -508,7 +542,7 @@ bool sceAvPlayerGetAudioData(Player* player, FrameInfo* frame) {
     *frame = FrameInfo{};
     frame->data = p.audio_out.back().data();
     frame->time_stamp_ms = f.time_ms;
-    frame->details.audio.channels = static_cast<uint16_t>(a->channels);
+    frame->details.audio.channels = static_cast<uint16_t>(out_channels(a->channels));
     frame->details.audio.sample_rate = a->sample_rate;
     frame->details.audio.size = static_cast<uint32_t>(p.audio_out.back().size());
     return true;
