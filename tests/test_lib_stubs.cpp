@@ -62,7 +62,7 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
                      "sceGnmDrawIndexAuto", "sceGnmInsertWaitFlipDone",
                      "sceGnmUpdateVsShader", "sceGnmUpdatePsShader350",
                      "sceGnmSetCsShaderWithModifier", "sceGnmDispatchDirect",
-                     "sceGnmDrawIndirect", "sceGnmDrawIndex", "sceGnmDrawIndexIndirect",
+                     "sceGnmDrawIndirect", "sceGnmDrawIndex", "sceGnmDrawIndexOffset", "sceGnmDrawIndexIndirect",
                      "sceGnmGetTheTessellationFactorRingBufferBaseAddress", "sceGnmValidateCommandBuffers",
                      "sceGnmDrawInitDefaultHardwareState200", "sceGnmSetCsShader",
                      "sceGnmInsertPushMarker", "sceGnmInsertSetMarker", "sceGnmInsertPopMarker",

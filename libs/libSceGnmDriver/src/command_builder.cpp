@@ -251,6 +251,19 @@ int32_t sceGnmDrawIndex(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count
     return PS4_OK;
 }
 
+int32_t sceGnmDrawIndexOffset(uint32_t* cmd, uint32_t num_dwords, uint32_t index_offset, uint32_t index_count, uint32_t flags) {
+    namespace pm4 = gnm::pm4;
+    if ((flags & ~kDrawFlagPredicate) != 0) {
+        throw std::runtime_error("sceGnmDrawIndexOffset: draw flags " + std::to_string(flags) + " are not modelled yet");
+    }
+    PacketWriter w("sceGnmDrawIndexOffset", cmd, num_dwords);
+    // DRAW_INDEX_OFFSET_2: max index count (the offset plus the count reach no further), the
+    // offset into the index buffer, the count, initiator (DMA index source = 0).
+    w.packet(pm4::kDrawIndexOffset2, {index_offset + index_count, index_offset, index_count, 0u}, (flags & kDrawFlagPredicate) != 0);
+    w.finish();
+    return PS4_OK;
+}
+
 namespace {
 
 // DRAW_INDIRECT / DRAW_INDEX_INDIRECT: same body, the initiator says where indices come from.
@@ -614,5 +627,10 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndex(uint32_t* cmd, uint32_t num_dwords,
                                                  mode);
 }
 PS4_REGISTER_NID("HlTPoZ-oY7Y", "sceGnmDrawIndex", sceGnmDrawIndex);
+PS4_API int32_t PS4_SYSV_ABI sceGnmDrawIndexOffset(uint32_t* cmd, uint32_t num_dwords, uint32_t index_offset, uint32_t index_count,
+                                                   uint32_t flags) {
+    return ps4::guest_call<&gd::sceGnmDrawIndexOffset>("sceGnmDrawIndexOffset", cmd, num_dwords, index_offset, index_count, flags);
+}
+PS4_REGISTER_NID("oYM+YzfCm2Y", "sceGnmDrawIndexOffset", sceGnmDrawIndexOffset);
 
 }  // extern "C"
