@@ -89,6 +89,15 @@ PadScript parse_pad_script(const std::string& text) {
     return script;
 }
 
+void append_pad_script(PadScript& script, const std::string& text, double now) {
+    PadScript more = parse_pad_script(text);
+    for (PadScriptEvent& e : more.events) {
+        e.at += now;
+        script.events.push_back(std::move(e));
+    }
+    std::stable_sort(script.events.begin(), script.events.end(), [](const PadScriptEvent& a, const PadScriptEvent& b) { return a.at < b.at; });
+}
+
 void apply_pad_script(const PadScript& script, double seconds, HostPadState& state) {
     uint32_t held = 0;
     bool stick_set[2] = {}, trigger_set[2] = {}, accel_set = false, gyro_set = false;
