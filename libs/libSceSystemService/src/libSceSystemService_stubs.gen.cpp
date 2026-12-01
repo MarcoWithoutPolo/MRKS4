@@ -16,9 +16,6 @@ PS4_REGISTER_STUB("4imyVMxX5-8", "sceSystemServiceGetGpuLoadEmulationMode", sceS
 namespace { int64_t impl_sceSystemServiceLoadExec() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceLoadExec", "JoBqSQt1yyA"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceLoadExec() { return ::ps4::guest_call<&impl_sceSystemServiceLoadExec>("sceSystemServiceLoadExec"); }
 PS4_REGISTER_STUB("JoBqSQt1yyA", "sceSystemServiceLoadExec", sceSystemServiceLoadExec);
-namespace { int64_t impl_sceSystemServiceReceiveEvent() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceReceiveEvent", "656LMQSrg6U"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceReceiveEvent() { return ::ps4::guest_call<&impl_sceSystemServiceReceiveEvent>("sceSystemServiceReceiveEvent"); }
-PS4_REGISTER_STUB("656LMQSrg6U", "sceSystemServiceReceiveEvent", sceSystemServiceReceiveEvent);
 namespace { int64_t impl_sceSystemServiceReenableMusicPlayer() { PS4_UNIMPLEMENTED("libSceSystemService", "sceSystemServiceReenableMusicPlayer", "9kPCz7Or+1Y"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSystemServiceReenableMusicPlayer() { return ::ps4::guest_call<&impl_sceSystemServiceReenableMusicPlayer>("sceSystemServiceReenableMusicPlayer"); }
 PS4_REGISTER_STUB("9kPCz7Or+1Y", "sceSystemServiceReenableMusicPlayer", sceSystemServiceReenableMusicPlayer);

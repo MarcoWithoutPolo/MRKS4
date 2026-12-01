@@ -78,6 +78,11 @@ int32_t sceSystemServiceGetStatus(SystemServiceStatus* status) {
     return PS4_OK;
 }
 
+int32_t sceSystemServiceReceiveEvent(void* event) {
+    if (event == nullptr) return kErrorParameter;
+    return kErrorNoEvent;
+}
+
 }  // namespace ps4::libSceSystemService
 
 // ---- Guest entry points -------------------------------------------------------
@@ -105,6 +110,11 @@ PS4_API int32_t PS4_SYSV_ABI sceSystemServiceGetStatus(ss::SystemServiceStatus* 
     return ps4::guest_call<&ss::sceSystemServiceGetStatus>("sceSystemServiceGetStatus", status);
 }
 PS4_REGISTER_NID("rPo6tV8D9bM", "sceSystemServiceGetStatus", sceSystemServiceGetStatus);
+
+PS4_API int32_t PS4_SYSV_ABI sceSystemServiceReceiveEvent(void* event) {
+    return ps4::guest_call<&ss::sceSystemServiceReceiveEvent>("sceSystemServiceReceiveEvent", event);
+}
+PS4_REGISTER_NID("656LMQSrg6U", "sceSystemServiceReceiveEvent", sceSystemServiceReceiveEvent);
 
 PS4_API int32_t PS4_SYSV_ABI sceSystemServiceHideSplashScreen(void) {
     return ps4::guest_call<&ss::sceSystemServiceHideSplashScreen>("sceSystemServiceHideSplashScreen");
