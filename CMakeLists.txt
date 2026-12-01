@@ -100,6 +100,11 @@ target_link_libraries(ps4rl_at9_wav PRIVATE ps4rl_build_flags libSceAjm)
 add_executable(ps4rl_gcn_dis tools/gcn_dis.cpp)
 target_link_libraries(ps4rl_gcn_dis PRIVATE ps4rl_build_flags libSceGnmDriver)
 
+# Local check: rank what the shader translator cannot do yet over folders of dumped shaders
+# (tools/gcn_corpus.cpp; the survey itself is tools/gcn_corpus.hpp, tested by test_gcn_corpus).
+add_executable(ps4rl_gcn_corpus tools/gcn_corpus.cpp)
+target_link_libraries(ps4rl_gcn_corpus PRIVATE ps4rl_build_flags libSceGnmDriver Threads::Threads)
+
 # ---------------------------------------------------------------------------
 # Zydis x86-64 disassembler (MIT) - confirms patch sites before rewriting.
 # Offline builds: -DFETCHCONTENT_SOURCE_DIR_ZYDIS=<path to a zydis checkout with submodules>
