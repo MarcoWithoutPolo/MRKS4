@@ -207,6 +207,49 @@ TEST_CASE(data_import_is_never_bound_to_a_function_stub) {
     CHECK(report.warnings[0].find("only a PS4_UNIMPLEMENTED stub") != std::string::npos);
 }
 
+TEST_CASE(report_lists_missing_imports_as_records) {
+    // What `ps4-relinker --list-missing` prints: one record per import nothing implements.
+    MapNidResolver r = test_resolver();
+    r.add("libSceVideoOut", "TestNidVout", {"sceVideoOutTest", "sceVideoOutTest", false});  // a stub
+    const auto img = ElfImage::from_bytes(synth::build());
+    EmitReport report;
+    (void)PeEmitter().build(img, r, &report);
+    CHECK_EQ(report.missing.size(), std::size_t{2});
+    const MissingImport* vout = nullptr;
+    const MissingImport* data = nullptr;
+    for (const auto& m : report.missing) (m.nid == "TestNidVout" ? vout : data) = &m;
+    CHECK(vout != nullptr && data != nullptr);
+    if (vout == nullptr || data == nullptr) return;
+    CHECK(vout->kind == MissingImport::Kind::Stub);
+    CHECK_EQ(vout->module, std::string("libSceVideoOut"));
+    CHECK_EQ(vout->name, std::string("sceVideoOutTest"));
+    CHECK(vout->function);
+    CHECK(!vout->weak);
+    CHECK_EQ(vout->importer, report.layout.modules[0].name);
+    CHECK(data->kind == MissingImport::Kind::NoExport);  // libkernel has a library, not this NID
+    CHECK_EQ(data->nid, std::string("TestNidData"));
+    CHECK(data->name.empty());
+    CHECK(!data->function);
+    CHECK_EQ(report.stubbed.size(), std::size_t{1});  // the text lists agree
+    CHECK_EQ(report.unresolved.size(), std::size_t{1});
+    CHECK_EQ(std::string(missing_import_kind_name(MissingImport::Kind::NoLibrary)), std::string("no-library"));
+
+    // An implemented import is not listed; a bundled module's own missing imports name the module.
+    const auto exe = ElfImage::from_bytes(synth::build());
+    const auto prx = ElfImage::from_bytes(synth::build_prx());
+    const ElfImage* images[] = {&exe, &prx};
+    EmitReport linked;
+    (void)PeEmitter().build(std::span<const ElfImage* const>(images), test_resolver(), &linked);
+    CHECK_EQ(linked.missing.size(), std::size_t{2});  // exe's TestNidData + the module's weak ref
+    bool from_module = false;
+    for (const auto& m : linked.missing) {
+        CHECK(m.nid != "TestNidVout");  // bound to the bundled module
+        CHECK(m.nid != "TestNidKern");  // implemented natively
+        if (m.importer == "libSceVideoOut") from_module = m.weak;
+    }
+    CHECK(from_module);
+}
+
 TEST_CASE(build_writes_a_complete_image) {
     const auto img = ElfImage::from_bytes(synth::build());
     EmitReport report;
