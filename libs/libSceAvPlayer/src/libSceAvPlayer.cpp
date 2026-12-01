@@ -294,8 +294,14 @@ int32_t sceAvPlayerAddSource(Player* player, const char* path) {
     }
     p.streams = p.source->streams();
     p.enabled.assign(p.streams.size(), false);
-    std::fprintf(stderr, "[ps4] AvPlayer: %s: %zu streams, %llu ms\n", path, p.streams.size(),
-                 static_cast<unsigned long long>(p.streams.empty() ? 0 : p.streams[0].duration_ms));
+    std::string kinds;
+    for (const media::MediaStream& s : p.streams) {
+        kinds += s.video ? " video " + std::to_string(s.width) + "x" + std::to_string(s.height)
+                         : " audio " + std::to_string(s.channels) + "ch " + std::to_string(s.sample_rate) + "Hz";
+        kinds += ";";
+    }
+    std::fprintf(stderr, "[ps4] AvPlayer: %s: %zu streams, %llu ms:%s\n", path, p.streams.size(),
+                 static_cast<unsigned long long>(p.streams.empty() ? 0 : p.streams[0].duration_ms), kinds.c_str());
     p.event(kStateReady);
     if (p.init.auto_start) sceAvPlayerStart(player);
     return PS4_OK;
@@ -328,7 +334,7 @@ int32_t sceAvPlayerGetStreamInfo(Player* player, uint32_t stream, StreamInfo* in
 }
 
 int32_t sceAvPlayerEnableStream(Player* player, uint32_t stream) {
-    trace("sceAvPlayerEnableStream", player);
+    trace("sceAvPlayerEnableStream", player, (" stream " + std::to_string(stream)).c_str());
     Player& p = with_source("sceAvPlayerEnableStream", player);
     if (stream >= p.streams.size()) throw std::invalid_argument("sceAvPlayerEnableStream: no stream " + std::to_string(stream));
     if (p.started) throw std::runtime_error("sceAvPlayerEnableStream: enabling a stream while playing is not modelled yet");
