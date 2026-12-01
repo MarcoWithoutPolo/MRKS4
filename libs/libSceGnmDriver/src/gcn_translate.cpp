@@ -1830,6 +1830,18 @@ void Translator::image(const Instruction& in, const std::string& name) {
             case 11: view = ImageView::Cube; break;  // faces addressed by V_CUBEID's face number
             case 12: view = ImageView::D1Array; break;
             case 13: view = ImageView::D2Array; break;
+            case 14:
+            case 15: {
+                // 2D MSAA and 2D MSAA array: LAST_LEVEL [19:16] holds the samples (as log2; Sea
+                // Islands ISA, T#: "for msaa, holds number of samples"). Addresses are those of
+                // 2D (array) images with the fragment index last, which one sample ignores:
+                // such an image is a plain 2D (array) image. More samples are not translated.
+                const uint32_t log2_samples = (specialize(in, words[3], 0x000F0000u) >> 16) & 0xFu;
+                if (log2_samples != 0) not_translated(in, "multisampled image of " + std::to_string(1u << log2_samples) + " samples");
+                view = (w3 >> 28) == 14 ? ImageView::D2 : ImageView::D2Array;
+                audit("a multisampled image (T# type 14 / 15) of one sample, read as a 2D image");
+                break;
+            }
             default: not_translated(in, "image type " + std::to_string(w3 >> 28));
         }
         dst_sel = w3 & 0xFFFu;
