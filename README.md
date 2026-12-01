@@ -220,5 +220,5 @@ python tools/gen_stubs.py --db reference/dynlib/dynlib.xml   # or a ps4libdoc JS
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) first (applies to humans too): clean-room policy, loud failures,
+Read [AGENTS.md](AGENTS.md) first (applies to humans too): source policy (what may and may not be copied), loud failures,
 mandatory tests, and the `docs/debt/` claim workflow.
