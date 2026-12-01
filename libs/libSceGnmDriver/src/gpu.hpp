@@ -30,6 +30,10 @@ public:
     CommandProcessor(std::string name, const std::atomic<bool>* stop, uint32_t interrupt_source);
 
     void execute(const uint32_t* dwords, std::size_t count);
+    /// A draw command buffer with its constant command buffer: the constant engine runs the
+    /// latter alongside, as far as the CE / DE counters let it (it fills a ring the draws read,
+    /// and must not run ahead of them by more than the ring holds), and to its end after.
+    void execute_pair(const uint32_t* ccb, std::size_t ccb_count, const uint32_t* dcb, std::size_t dcb_count);
     /// A scout looks ahead of the queue's own processor (GpuQueue::scout): it follows the
     /// registers through the same commands and tells the renderer which compute programs they
     /// dispatch (Renderer::compile_ahead), and does nothing else - no draw, no write, no wait.
@@ -47,6 +51,10 @@ public:
 
 private:
     void execute_at_depth(const uint32_t* dwords, std::size_t count, int depth);
+    /// Runs the constant engine until it waits on the DE counter (WAIT_ON_DE_COUNTER_DIFF), or
+    /// to its end with `to_end` (its waits then pass: the draw engine is done).
+    void run_ce(bool to_end);
+    void ce_packet(uint32_t op, const uint32_t* body, uint32_t n);
     static std::string where(const uint32_t* dwords, std::size_t count, std::size_t at, int depth);
     void packet(uint32_t op, const uint32_t* body, uint32_t n, int depth);
     void set_regs(uint32_t base, const uint32_t* body, uint32_t n, const char* what);
@@ -74,6 +82,11 @@ private:
     uint64_t dispatches_skipped_ = 0;
     uint32_t current_op_ = 0;
     bool scout_ = false;
+    // The constant engine: its RAM, the counters, and where it is in its buffer.
+    std::vector<uint32_t> ce_ram_;
+    uint64_t ce_counter_ = 0, de_counter_ = 0;
+    const uint32_t* ce_dwords_ = nullptr;
+    std::size_t ce_count_ = 0, ce_pos_ = 0;
 };
 
 /// One hardware queue: jobs run in submission order on the queue's own thread, the way a GPU

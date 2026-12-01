@@ -1,5 +1,6 @@
 // Tests for libScePad (AGENTS.md §4): native API ps4::libScePad::*.
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
@@ -259,6 +260,19 @@ TEST_CASE(pad_scripts_parse_and_apply_timed_input) {
     CHECK(s.motion);
     CHECK_EQ(s.acceleration[0], 1.0f);
     CHECK_EQ(s.sensor_time_us, uint64_t{6500000});
+    // append_pad_script (PS4RL_PAD_LIVE): lines sent at 10 s count from then, in time order.
+    pad::PadScript live = script;
+    pad::append_pad_script(live, "0 tap circle\n0.5 tap down\n", 10.0);
+    CHECK_EQ(live.events.size(), 11u);
+    s = {};
+    pad::apply_pad_script(live, 10.05, s);
+    CHECK_EQ(s.buttons & pad::kButtonCircle, pad::kButtonCircle);
+    s = {};
+    pad::apply_pad_script(live, 10.55, s);
+    CHECK_EQ(s.buttons & (pad::kButtonCircle | pad::kButtonDown), pad::kButtonDown);
+    pad::append_pad_script(live, "0 tap cross\n", 3.0);  // an earlier time still sorts in place
+    CHECK(std::is_sorted(live.events.begin(), live.events.end(), [](const pad::PadScriptEvent& a, const pad::PadScriptEvent& b) { return a.at < b.at; }));
+    CHECK_THROWS_WITH(pad::append_pad_script(live, "0 press cross\n", 11.0), "unknown command press");
     CHECK_THROWS_WITH(pad::parse_pad_script("1 tap cross\n2 press cross\n"), "pad script line 2: unknown command press");
     CHECK_THROWS_WITH(pad::parse_pad_script("x tap cross\n"), "line 1: expected a time");
     CHECK_THROWS_WITH(pad::parse_pad_script("1 tap select\n"), "unknown button");

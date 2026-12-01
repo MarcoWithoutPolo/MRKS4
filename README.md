@@ -148,8 +148,9 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceCommonDialog](docs/debt/libSceCommonDialog.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceDiscMap](docs/debt/libSceDiscMap.md) | 2 / 2 | `████████████████████` 100.0% |
 | [libSceFiber](docs/debt/libSceFiber.md) | 6 / 15 | `████████░░░░░░░░░░░░` 40.0% |
-| [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 34 / 98 | `███████░░░░░░░░░░░░░` 34.7% |
+| [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 38 / 98 | `████████░░░░░░░░░░░░` 38.8% |
 | [libSceHttp](docs/debt/libSceHttp.md) | 30 / 83 | `███████░░░░░░░░░░░░░` 36.1% |
+| [libSceImeDialog](docs/debt/libSceImeDialog.md) | 5 / 8 | `████████████░░░░░░░░` 62.5% |
 | [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
 | [libSceMsgDialog](docs/debt/libSceMsgDialog.md) | 4 / 10 | `████████░░░░░░░░░░░░` 40.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 10 / 64 | `███░░░░░░░░░░░░░░░░░` 15.6% |
@@ -174,7 +175,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceUserService](docs/debt/libSceUserService.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 14 / 36 | `████████░░░░░░░░░░░░` 38.9% |
-| **All libraries** | **716 / 3434** | `████░░░░░░░░░░░░░░░░` 20.9% |
+| **All libraries** | **725 / 3442** | `████░░░░░░░░░░░░░░░░` 21.1% |
 <!-- library-progress:end -->
 
 ## Building

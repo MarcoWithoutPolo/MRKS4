@@ -192,9 +192,52 @@ HostPad read_host_pad() {
         std::fprintf(stderr, "[ps4] pad script: %zu events from %s\n", s->events.size(), path);
         return s;
     }();
-    if (script == nullptr) return s;
     static const auto start = std::chrono::steady_clock::now();
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    // PS4RL_PAD_LIVE=<file>: lines appended while the title runs, applied from when they are
+    // read (append_pad_script); the file is looked at every 0.1 s, complete lines only.
+    static const char* live_path = [] {
+        const char* p = std::getenv("PS4RL_PAD_LIVE");
+        return p != nullptr && *p != '\0' ? p : nullptr;
+    }();
+    if (live_path != nullptr) {
+        static std::mutex live_lock;
+        static pad::PadScript live;
+        static std::streamoff read_to = 0;
+        static double checked = -1.0;
+        static std::size_t live_logged = 0;
+        const std::lock_guard<std::mutex> guard(live_lock);
+        if (t - checked >= 0.1) {
+            checked = t;
+            std::ifstream in(live_path, std::ios::binary);
+            if (in) {
+                in.seekg(0, std::ios::end);
+                const std::streamoff size = in.tellg();
+                if (size < read_to) read_to = 0;  // (the file was started over)
+                if (size > read_to) {
+                    in.seekg(read_to);
+                    std::string more(static_cast<std::size_t>(size - read_to), '\0');
+                    in.read(more.data(), static_cast<std::streamsize>(more.size()));
+                    const std::size_t end = more.rfind('\n');
+                    if (end != std::string::npos) {
+                        more.resize(end + 1);
+                        read_to += static_cast<std::streamoff>(more.size());
+                        try {
+                            pad::append_pad_script(live, more, t);
+                        } catch (const std::exception& e) {
+                            std::fprintf(stderr, "[ps4] pad live: %s (ignored)\n", e.what());
+                        }
+                    }
+                }
+            }
+        }
+        pad::apply_pad_script(live, t, s);
+        while (live_logged < live.events.size() && live.events[live_logged].at <= t) {
+            std::fprintf(stderr, "[ps4] pad live %.1f s: %s\n", t, live.events[live_logged].text.c_str());
+            ++live_logged;
+        }
+    }
+    if (script == nullptr) return s;
     pad::apply_pad_script(*script, t, s);
     static std::mutex log_lock;
     static std::size_t logged = 0;
