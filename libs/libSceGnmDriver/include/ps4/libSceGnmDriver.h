@@ -172,6 +172,10 @@ inline constexpr uint32_t kDrawIndexFromBuffer = 1, kDrawIndexInline = 2;
 /// then a NOP; titles reserve 10). Flags as for DrawIndexAuto; other modes throw.
 PS4_API int32_t sceGnmDrawIndex(uint32_t* cmd, uint32_t num_dwords, uint32_t index_count, const void* index_address,
                                 uint32_t flags, uint32_t mode);
+/// An indexed draw from the index buffer set before (INDEX_BASE / INDEX_TYPE), starting
+/// `index_offset` indices into it: DRAW_INDEX_OFFSET_2 in exactly `num_dwords` dwords.
+PS4_API int32_t sceGnmDrawIndexOffset(uint32_t* cmd, uint32_t num_dwords, uint32_t index_offset, uint32_t index_count,
+                                      uint32_t flags);
 /// Writes a DRAW_INDIRECT packet: the draw's arguments are read from the indirect-argument
 /// buffer at `data_offset`; the base vertex / start instance go to user SGPRs of `shader_stage`
 /// (5 dwords, then a NOP; titles reserve 9). Flags as for DrawIndexAuto. Returns 0.

@@ -276,6 +276,10 @@ TEST_CASE(table_loads_with_an_sgpr_offset_known_at_draw_time) {
     CHECK(gcn::evaluate_loads(t, draw, words, nullptr));
     CHECK_EQ(words[0], 14u);
     CHECK_EQ(words[3], 17u);
+    draw.user_data[2] = 19;  // an unaligned byte offset: the address is truncated to a dword
+    CHECK(gcn::evaluate_loads(t, draw, words, nullptr));
+    CHECK_EQ(words[0], 14u);
+    draw.user_data[2] = 16;
     check_valid(t, "ps_sgpr_table_offset");
     // Offset 255 with IMM clear: a 32-bit literal byte offset follows (two dwords).
     const uint32_t by_literal = (0x18u << 27) | (2u << 22) | (4u << 15) | (0u << 9) | 255u;
