@@ -297,6 +297,35 @@ TEST_CASE(table_loads_with_an_sgpr_offset_known_at_draw_time) {
     CHECK_THROWS_WITH(translate_words(c, gcn::ShaderKind::Pixel), "computed by the shader");
 }
 
+TEST_CASE(pointers_loaded_from_constant_buffers_are_known_at_draw_time) {
+    // s_buffer_load_dwordx2 s[4:5], s[0:3], 0x1 reads a pointer from a constant buffer whose V#
+    // is user data s[0:3]; s_load_dwordx4 s[8:11], s[4:5], 0x0 reads through it. Both become
+    // table loads evaluated at draw time.
+    std::vector<uint32_t> w = {smrd(9, 4, 0, 1), sopp(12, 0x7F), smrd(2, 8, 2, 0), sopp(12, 0x7F),
+                               vop1(1, 0, 8), vop1(1, 1, 11)};  // v_mov_b32 v0, s8; v1, s11
+    append(w, exp(0, 0xF, true, true, {0, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    CHECK_EQ(t.loads.size(), 3u);  // the pointer's two words, then the table
+    CHECK(t.loads[2].address_lo.kind == gcn::DwordSource::Kind::Loaded);
+    static const uint32_t table[4] = {21, 22, 23, 24};
+    static uint32_t cbuffer[4] = {};
+    cbuffer[1] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(table));
+    cbuffer[2] = static_cast<uint32_t>(reinterpret_cast<uint64_t>(table) >> 32);
+    gcn::DrawValues draw;
+    draw.user_data[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(cbuffer));
+    draw.user_data[1] = static_cast<uint32_t>(reinterpret_cast<uint64_t>(cbuffer) >> 32);
+    draw.read_memory = [](uint64_t address, uint32_t count, uint32_t* out) {
+        std::memcpy(out, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), count * 4);
+        return true;
+    };
+    std::vector<uint32_t> words;
+    CHECK(gcn::evaluate_loads(t, draw, words, nullptr));
+    CHECK_EQ(words[t.loads[2].first_slot], 21u);
+    CHECK_EQ(words[t.loads[2].first_slot + 3], 24u);
+    check_valid(t, "ps_pointer_from_cbuffer");
+}
+
 TEST_CASE(descriptor_bases_are_40_bit_gpu_addresses) {
     // V#: base [47:0] in bytes; bits past 40 are not part of the address.
     CHECK_EQ(gcn::buffer_base(0xedc12000u, 0x7002u | (2u << 16)), 0x2edc12000ull);
@@ -804,6 +833,43 @@ TEST_CASE(rect_list_geometry_shader_is_valid_spirv) {
     }
 }
 
+TEST_CASE(pointers_spilled_to_vgpr_lanes_keep_their_source) {
+    // v_writelane_b32 v3, s0, 0 / v3, s1, 1, later v_readlane_b32 s4, v3, 0 / s5, v3, 1: the
+    // restored pair is still the user-data pointer, and s_load_dwordx4 s[8:11], s[4:5] reads
+    // the table through it at draw time.
+    std::vector<uint32_t> w;
+    append(w, vop3(258, 3, 0, 128 + 0, 0));    // v_writelane_b32 v3, s0, 0
+    append(w, vop3(258, 3, 1, 128 + 1, 0));    // v_writelane_b32 v3, s1, 1
+    append(w, vop3(257, 4, 256 + 3, 128 + 0, 0));  // v_readlane_b32 s4, v3, 0
+    append(w, vop3(257, 5, 256 + 3, 128 + 1, 0));  // v_readlane_b32 s5, v3, 1
+    w.push_back(smrd(2, 8, 2, 0));
+    w.push_back(sopp(12, 0x7F));
+    w.push_back(vop1(1, 0, 8));
+    w.push_back(vop1(1, 1, 11));
+    append(w, exp(0, 0xF, true, true, {0, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    CHECK_EQ(t.loads.size(), 1u);
+    CHECK(t.loads[0].address_lo.kind == gcn::DwordSource::Kind::UserData);
+    CHECK_EQ(t.loads[0].address_lo.index, 0u);
+    CHECK_EQ(t.loads[0].address_hi.index, 1u);
+    check_valid(t, "ps_lane_spill");
+    // Another write to v3 in between: the restored pair is the shader's own.
+    std::vector<uint32_t> c;
+    append(c, vop3(258, 3, 0, 128 + 0, 0));
+    append(c, vop3(258, 3, 1, 128 + 1, 0));
+    c.push_back(vop1(1, 3, 256 + 0));  // v_mov_b32 v3, v0
+    for (std::size_t i = 6; i < w.size(); ++i) c.push_back(w[i]);
+    CHECK_THROWS_WITH(translate_words(c, gcn::ShaderKind::Pixel), "computed by the shader");
+    // The VOP2 forms compilers use (the lane select in the VGPR field): the same.
+    std::vector<uint32_t> v2 = {vop2(2, 3, 0, 128 + 0), vop2(2, 3, 1, 128 + 1), vop2(1, 4, 256 + 3, 128 + 0),
+                                vop2(1, 5, 256 + 3, 128 + 1)};
+    for (std::size_t i = 8; i < w.size(); ++i) v2.push_back(w[i]);
+    const auto t2 = translate_words(v2, gcn::ShaderKind::Pixel);
+    CHECK_EQ(t2.loads.size(), 1u);
+    CHECK_EQ(t2.loads[0].address_hi.index, 1u);
+}
+
 int main() { return tf::run_all(); }
 
 TEST_CASE(compute_shaders_translate) {
@@ -1048,6 +1114,18 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) ml.push_back(x);
     ml.push_back(kEndpgm);
     check_valid(translate_words(ml, gcn::ShaderKind::Pixel), "ps_mad_legacy");
+    // v_cvt_f32_f16 v1, v0 (VOP1 11), then v_lshl_b64 v[2:3], v[0:1], v1 (VOP3 353).
+    std::vector<uint32_t> hs{vop1(11, 1, 256 + 0)};
+    append(hs, vop3(353, 2, 256 + 0, 256 + 1, 0));
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 2, 3, 1})) hs.push_back(x);
+    hs.push_back(kEndpgm);
+    check_valid(translate_words(hs, gcn::ShaderKind::Pixel), "ps_half_and_shift64");
+    // s_brev_b32 s4, s0; s_bitset0_b32 s4, s1 (SOP1 11, 27); v_bfrev_b32 v1, s4 (VOP1 56);
+    // v_cmp_lg_u64 vcc, v[0:1], v[2:3] (VOPC 229); v_cndmask_b32 v1, v1, v0 (VOP2 0).
+    std::vector<uint32_t> bits = {sop1(11, 4, 0), sop1(27, 4, 1), vop1(56, 1, 4), vopc(229, 256 + 0, 2), vop2(0, 1, 256 + 1, 0)};
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) bits.push_back(x);
+    bits.push_back(kEndpgm);
+    check_valid(translate_words(bits, gcn::ShaderKind::Pixel), "ps_bit_ops");
     // v_rcp_clamp / v_rcp_legacy / v_rsq_clamp / v_rsq_legacy v1, v0 (40, 41, 44, 45): an
     // infinite result becomes +-max_float or +-0.
     for (const uint32_t op : {40u, 41u, 44u, 45u}) {

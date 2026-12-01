@@ -26,6 +26,7 @@ libSceDiscMap,fJgP+wqifno,
 libSceSaveData,TywrFKCoLGY,sceSaveDataInitialize3
 libSceSaveData,0z45PIH+SNI,sceSaveDataMount2
 libSceGnmDriver,+AFvOEXrKJk,sceGnmSetEmbeddedVsShader
+libSceGnmDriver,Fwvh++m9IQI,sceGnmGetGpuCoreClockFrequency
 libSceGnmDriver,0BzLGljcwBo,sceGnmDispatchDirect
 libSceGnmDriver,4v+otIIdjqg,sceGnmDrawIndirect
 libSceGnmDriver,5q95ravnueg,sceGnmDrawIndexIndirectMulti

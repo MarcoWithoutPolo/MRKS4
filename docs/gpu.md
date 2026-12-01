@@ -81,7 +81,10 @@ treat them as ordinary instructions.
   test title's light culling loads one V# seven times). A byte offset in an SGPR (rather than
   an immediate) is added at draw time when its own source is known; offset code 255 is a 32-bit
   literal byte offset in the next dword (Sea Islands; Bloodborne's character preview). Registers the shader computes have no source; a descriptor,
-  pointer or table offset built from them throws.
+  pointer or table offset built from them throws. Two more sources count as known: a dword an
+  S_BUFFER_LOAD read at a constant offset through a known V# (made a table load when a pointer or
+  descriptor needs it - Bloodborne loads pointers from constant buffers), and a scalar spilled to
+  a VGPR lane (V_WRITELANE_B32 with a constant lane) and read back with V_READLANE_B32.
 - **Resources.** Each V# / T# / S# becomes a binding of set 0 (storage buffer, sampled image,
   sampler) described by the sources of its words; the draw binds what the descriptor names.
   Buffer addresses are computed in the shader relative to the bound V# base, with the stride read
@@ -379,6 +382,14 @@ First version:
   disassemble it).
   `PS4RL_TRACE_READERS=<hex address>` names each program that samples or loads the image there
   (with the T#'s formats). Together they find the pass that misdraws.
+  `PS4RL_TRACE_REGS=<first>-<last>[:<from draw>]` (hex register indices) logs each packet
+  writing those registers with its values and the draw count; `PS4RL_TRACE_NULL_UD=1` prints the
+  last VS program / user-data writes at the first draws whose fetch-shader table pointer (s[2:3])
+  is null, with the packets before that draw; `PS4RL_DUMP_DCB=<hex address>:<first>:<count>` prints those
+  dwords of a buffer submitted from that address; `PS4RL_CHECK_PATCHED=1` reports draw command buffer dwords that were 0 when submitted
+  and are set once the GPU is through (placeholders filled after submitting). A failing
+  program's log line names it once each, a pixel shader's with the draw's colour formats and
+  DB_SHADER_CONTROL, and an unreadable table with the draw's user data.
   `PS4RL_TRACE_PROGRAM=<hash>[,<hash>...]` lists what those programs are given: each image
   binding (address, extent, formats, tiling index, type, what was bound - a target, an uploaded
   texture or the reason for a stand-in; again when the outcome changes - and the first bytes of
@@ -716,7 +727,9 @@ First version:
   pointers the shader computes, 64-bit floats.
 - **Constant engine**: a submission's constant command buffer runs alongside its draw command
   buffer (`CommandProcessor::execute_pair`): WRITE_CONST_RAM / LOAD_CONST_RAM fill a 48 KiB CE
-  RAM, DUMP_CONST_RAM writes it to memory in order with the draw engine's work (as WRITE_DATA),
+  RAM, DUMP_CONST_RAM writes it to guest memory at once, in command order (it holds the
+  descriptor tables and constants of the draws that follow, read when they are recorded; on the
+  GPU timeline the draws read stale tables),
   and the counters keep the two in step - the draw engine's WAIT_ON_CE_COUNTER runs the CE
   until it blocks on WAIT_ON_DE_COUNTER_DIFF (it may run that many dumps ahead of the draws
   reading them) or ends; INCREMENT_CE_COUNTER / INCREMENT_DE_COUNTER count. Bloodborne uses

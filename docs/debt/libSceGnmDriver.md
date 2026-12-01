@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 38/98 -->
+<!-- progress: 39/99 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -45,6 +45,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceGnmGetEqEventType` `UoYY0DWMC0U`
 - [ ] `sceGnmGetEqTimeStamp` `H7-fgvEutM0`
 - [ ] `sceGnmGetGpuBlockStatus` `oL4hGI1PMpw`
+- [x] `sceGnmGetGpuCoreClockFrequency` `Fwvh++m9IQI`
 - [ ] `sceGnmGetGpuInfoStatus` `tZCSL5ulnB4`
 - [ ] `sceGnmGetLastWaitedAddress` `iFirFzgYsvw`
 - [ ] `sceGnmGetNumTcaUnits` `KnldROUkWJY`
