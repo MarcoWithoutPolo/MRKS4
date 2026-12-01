@@ -83,6 +83,7 @@ TEST_CASE(groups_imports_by_native_dll) {
     CHECK(native_dll_for_module("libSceMsgDialog").has_value());
     CHECK(native_dll_for_module("libSceRtc").has_value());
     CHECK(native_dll_for_module("libSceAvPlayer").has_value());
+    CHECK(native_dll_for_module("libSceImeDialog").has_value());
     CHECK(!native_dll_for_module("libSceNoNativeLib").has_value());  // a made-up module
 }
 

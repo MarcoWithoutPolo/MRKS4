@@ -48,11 +48,15 @@ struct DwordSource {
 /// S_LOAD_DWORD* of `count` dwords at (address_hi:address_lo) + byte_offset; its words are
 /// slots first_slot .. first_slot + count - 1. Loads are listed in program order, so a pointer
 /// loaded by an earlier load is resolved first.
+/// With `has_offset_source`, the bytes at `offset_source` (an SGPR offset whose draw-time value is
+/// known) are added to byte_offset.
 struct TableLoad {
     DwordSource address_lo, address_hi;
     uint32_t byte_offset;
     uint32_t count;
     uint32_t first_slot;
+    bool has_offset_source = false;
+    DwordSource offset_source{DwordSource::Kind::UserData, 0};
 };
 
 /// The translation assumed (value(source) & mask) == value.

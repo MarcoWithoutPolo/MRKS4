@@ -8,6 +8,7 @@
 
 #include <spirv/unified1/GLSL.std.450.h>
 
+#include <cmath>
 #include <cstdio>
 #include <algorithm>
 #include <cstdlib>
@@ -935,14 +936,23 @@ void Translator::smrd(const Instruction& in) {
         // the words and passes them in the constants block.
         const auto lo = source_of(in.sbase), hi = source_of(in.sbase + 1u);
         if (!lo || !hi) not_translated(in, "pointer in s" + std::to_string(in.sbase) + " was computed by the shader");
-        if (!in.imm) not_translated(in, "table offset in an SGPR");
+        // An offset in an SGPR (bytes) must be known at draw time too: it is added to the
+        // address when the words are read (Bloodborne's character preview indexes a table so).
+        std::optional<DwordSource> offset_source;
+        const bool literal_offset = !in.imm && in.offset == op::kLiteral;  // bytes, in the next dword
+        if (!in.imm && !literal_offset) {
+            offset_source = source_of(in.offset);
+            if (!offset_source) not_translated(in, "table offset in s" + std::to_string(in.offset) + " was computed by the shader");
+        }
         // Words an earlier load already read (same pointer, a range inside it) reuse its slots:
         // compilers reload descriptors (a tiled-light culling shader loads one V# seven times),
         // and the slots are few.
-        const uint32_t byte_offset = in.offset * 4;
+        const uint32_t byte_offset = in.imm ? in.offset * 4 : literal_offset ? in.literal : 0;
         std::optional<uint32_t> reused;
         for (const TableLoad& l : out_.loads) {
-            if (l.address_lo == *lo && l.address_hi == *hi && byte_offset >= l.byte_offset &&
+            const bool same_offset = l.has_offset_source == offset_source.has_value() &&
+                                     (!offset_source || l.offset_source == *offset_source);
+            if (l.address_lo == *lo && l.address_hi == *hi && same_offset && byte_offset >= l.byte_offset &&
                 byte_offset + count * 4 <= l.byte_offset + l.count * 4) {
                 reused = l.first_slot + (byte_offset - l.byte_offset) / 4;
                 break;
@@ -951,7 +961,12 @@ void Translator::smrd(const Instruction& in) {
         const uint32_t first = reused ? *reused : out_.loaded_words;
         if (!reused) {
             if (16 + first + count > kConstantWords) not_translated(in, "more than " + std::to_string(kConstantWords - 16) + " table words");
-            out_.loads.push_back({*lo, *hi, byte_offset, count, first});
+            TableLoad load{*lo, *hi, byte_offset, count, first};
+            if (offset_source) {
+                load.has_offset_source = true;
+                load.offset_source = *offset_source;
+            }
+            out_.loads.push_back(load);
             out_.loaded_words += count;
             if (opt_.draw != nullptr) {
                 std::string error;
@@ -1088,7 +1103,20 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         const uint32_t acc = to_f(m_.op(spv::OpLoad, u32_, {vgpr_var(in.dst)}));
         return dst_f(in, fop(spv::OpFAdd, fop(spv::OpFMul, F(0), F(1)), acc));
     }
+    if (name == "V_MAC_LEGACY_F32") {  // D = S0 * S1 + D, the product by the DX9 rule (0 * anything = 0)
+        const uint32_t acc = to_f(m_.op(spv::OpLoad, u32_, {vgpr_var(in.dst)}));
+        const uint32_t a = F(0), b = F(1);
+        const uint32_t zero = m_.op(spv::OpLogicalOr, bool_, {m_.op(spv::OpFOrdEqual, bool_, {a, f(0.0f)}),
+                                                             m_.op(spv::OpFOrdEqual, bool_, {b, f(0.0f)})});
+        return dst_f(in, fop(spv::OpFAdd, select(zero, f(0.0f), fop(spv::OpFMul, a, b), f32_), acc));
+    }
     if (name == "V_MAD_F32") return dst_f(in, fop(spv::OpFAdd, fop(spv::OpFMul, F(0), F(1)), F(2)));
+    if (name == "V_MAD_LEGACY_F32") {  // S0 * S1 + S2, the product by the DX9 rule (0 * anything = 0)
+        const uint32_t a = F(0), b = F(1);
+        const uint32_t zero = m_.op(spv::OpLogicalOr, bool_, {m_.op(spv::OpFOrdEqual, bool_, {a, f(0.0f)}),
+                                                             m_.op(spv::OpFOrdEqual, bool_, {b, f(0.0f)})});
+        return dst_f(in, fop(spv::OpFAdd, select(zero, f(0.0f), fop(spv::OpFMul, a, b), f32_), F(2)));
+    }
     if (name == "V_FMA_F32") return dst_f(in, ext(GLSLstd450Fma, f32_, {F(0), F(1), F(2)}));
     if (name == "V_MADMK_F32") return dst_f(in, fop(spv::OpFAdd, fop(spv::OpFMul, F(0), to_f(u(in.literal))), F(1)));
     if (name == "V_MADAK_F32") return dst_f(in, fop(spv::OpFAdd, fop(spv::OpFMul, F(0), F(1)), to_f(u(in.literal))));
@@ -1182,6 +1210,14 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         return dst_f(in, r);
     }
     if (name == "V_RSQ_F32") return dst_f(in, ext(GLSLstd450InverseSqrt, f32_, {F(0)}));
+    // _CLAMP: an infinite result becomes +-max_float; _LEGACY: +-0 (Sea Islands ISA).
+    if (name == "V_RCP_CLAMP_F32" || name == "V_RSQ_CLAMP_F32" || name == "V_RCP_LEGACY_F32" || name == "V_RSQ_LEGACY_F32") {
+        const bool rsq = name.rfind("V_RSQ", 0) == 0, legacy = name.find("LEGACY") != std::string::npos;
+        const uint32_t r = rsq ? ext(GLSLstd450InverseSqrt, f32_, {F(0)}) : fop(spv::OpFDiv, f(1.0f), F(0));
+        const uint32_t edge = legacy ? fop(spv::OpFMul, ext(GLSLstd450FSign, f32_, {r}), f(0.0f))
+                                     : fop(spv::OpFMul, ext(GLSLstd450FSign, f32_, {r}), f(3.402823466e38f));
+        return dst_f(in, select(m_.op(spv::OpIsInf, bool_, {r}), edge, r, f32_));
+    }
     if (name == "V_SQRT_F32") return dst_f(in, ext(GLSLstd450Sqrt, f32_, {F(0)}));
     if (name == "V_EXP_F32") return dst_f(in, ext(GLSLstd450Exp2, f32_, {F(0)}));
     if (name == "V_LOG_F32") return dst_f(in, ext(GLSLstd450Log2, f32_, {F(0)}));
@@ -1361,6 +1397,24 @@ uint32_t Translator::typed_component(const Instruction& in, uint32_t buffer, uin
         static const unsigned offsets[4] = {0, 10, 20, 30}, widths[4] = {10, 10, 10, 2};
         const uint32_t word = load_dword(buffer, address);
         return convert_component(in, word, u(offsets[index]), widths[index], nfmt);
+    }
+    if (dfmt == 6 || dfmt == 7) {
+        // 10_11_11 / 11_11_10 float (see the store): X lowest; small unsigned floats with a
+        // 5-bit exponent (bias 15) and a 6- or 5-bit mantissa. W reads 1.
+        if (nfmt != 7) not_translated(in, "data format " + std::to_string(dfmt) + "/" + std::to_string(nfmt));
+        if (index == 3) return u(float_bits(1.0f));
+        static const unsigned widths[2][3] = {{11, 11, 10}, {10, 11, 11}};
+        const unsigned* w = widths[dfmt - 6];
+        const unsigned offset = index == 0 ? 0 : index == 1 ? w[0] : w[0] + w[1], mant = w[index] - 5;
+        const uint32_t v = m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {load_dword(buffer, address), u(offset)}), u((1u << w[index]) - 1)});
+        const uint32_t e = m_.op(spv::OpShiftRightLogical, u32_, {v, u(mant)});
+        const uint32_t m = m_.op(spv::OpBitwiseAnd, u32_, {v, u((1u << mant) - 1)});
+        const uint32_t m23 = m_.op(spv::OpShiftLeftLogical, u32_, {m, u(23 - mant)});
+        const uint32_t normal = m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpIAdd, u32_, {e, u(112)}), u(23)}), m23});
+        const uint32_t special = m_.op(spv::OpBitwiseOr, u32_, {u(0x7F800000u), m23});  // infinity, NaN
+        const uint32_t denormal = to_u(m_.op(spv::OpFMul, f32_, {m_.op(spv::OpConvertUToF, f32_, {m}), f(std::ldexp(1.0f, -14 - static_cast<int>(mant)))}));
+        return select(m_.op(spv::OpIEqual, bool_, {e, u(0)}), denormal,
+                      select(m_.op(spv::OpIEqual, bool_, {e, u(31)}), special, normal, u32_), u32_);
     }
     switch (dfmt) {
         case 1: components = 1, bits = 8; break;
@@ -1933,6 +1987,36 @@ void Translator::buffer_store(const Instruction& in, const std::string& name, ui
         });
         return;
     }
+    if ((dfmt == 6 || dfmt == 7) && nfmt == 7) {
+        // 10_11_11 / 11_11_10 float: three small unsigned floats (5-bit exponent, 6- or 5-bit
+        // mantissa, no sign) in one dword, X lowest. Formats are named from the top component
+        // down: 10_11_11 has X and Y 11 bits, Z 10; 11_11_10 has X 10 bits, Y and Z 11.
+        // Negative and NaN inputs give 0, values past the largest finite one that largest.
+        const unsigned widths[2][3] = {{11, 11, 10}, {10, 11, 11}};
+        const unsigned* bits = widths[dfmt - 6];
+        auto small_float = [&](unsigned i) {
+            if (i >= count) return u(0);
+            const unsigned mant = bits[i] - 5;
+            const float largest = (2.0f - std::ldexp(1.0f, -static_cast<int>(mant))) * 32768.0f;
+            const uint32_t x = ext(GLSLstd450NClamp, f32_, {to_f(vdata(i)), f(0.0f), f(largest)});
+            const uint32_t xb = to_u(x);
+            const uint32_t exponent = m_.op(spv::OpShiftRightLogical, u32_, {xb, u(23)});  // (no sign: x >= 0)
+            // Normal: rebias 127 -> 15 and round the mantissa to nearest (a carry moves into the
+            // exponent, as it should).
+            const uint32_t rebased = m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpISub, u32_, {exponent, u(112)}), u(23)}),
+                                                                   m_.op(spv::OpBitwiseAnd, u32_, {xb, u(0x7FFFFFu)})});
+            const uint32_t normal = m_.op(spv::OpShiftRightLogical, u32_, {m_.op(spv::OpIAdd, u32_, {rebased, u(1u << (22 - mant))}), u(23 - mant)});
+            // Below 2^-14: a denormal, the value in units of 2^-(14 + mant).
+            const uint32_t denormal = m_.op(spv::OpConvertFToU, u32_, {ext(GLSLstd450RoundEven, f32_, {m_.op(spv::OpFMul, f32_, {x, f(std::ldexp(1.0f, 14 + static_cast<int>(mant)))})})});
+            return select(m_.op(spv::OpUGreaterThan, bool_, {exponent, u(112)}), normal, denormal, u32_);
+        };
+        if_active([&] {
+            const uint32_t word = m_.op(spv::OpBitwiseOr, u32_, {small_float(0), m_.op(spv::OpBitwiseOr, u32_, {
+                m_.op(spv::OpShiftLeftLogical, u32_, {small_float(1), u(bits[0])}), m_.op(spv::OpShiftLeftLogical, u32_, {small_float(2), u(bits[0] + bits[1])})})});
+            m_.op_void(spv::OpStore, {buffer_pointer(buffer, address), word});
+        });
+        return;
+    }
     if (dfmt == 10) {
         // 8_8_8_8: the four components converted (unorm / snorm scaled and rounded, uint /
         // sint their low 8 bits) and packed X lowest into one dword; components the
@@ -2253,7 +2337,7 @@ void Translator::export_(const Instruction& in) {
 
 void Translator::export_setup() {
     const char* e = std::getenv("PS4RL_SHADER_EXPORT");
-    if (e == nullptr || opt_.kind != ShaderKind::Pixel || opt_.program == 0) return;
+    if (e == nullptr || opt_.kind == ShaderKind::Compute || opt_.program == 0) return;
     // <hash>:<pcs>:<regs>[:<step>]
     std::vector<std::string> parts;
     for (std::string s = e;;) {
@@ -2292,19 +2376,28 @@ void Translator::export_setup() {
     m_.name(reg_export_.buffer, "shader_export");
     out_.bindings.push_back({ShaderBinding::Kind::Export, binding, 0, {}});
     out_.writes_memory = true;
-    // This pixel's slot.
     const uint32_t words = static_cast<uint32_t>(reg_export_.pcs.size() * (1 + reg_export_.regs.size()));
     const uint32_t scratch = static_cast<uint32_t>(kExportRegionBytes / 4 / words) - 1;
+    const uint32_t step = u(reg_export_.step);
+    reg_export_.base = m_.variable(m_.type_pointer(spv::StorageClassPrivate, u32_), spv::StorageClassPrivate);
+    if (opt_.kind == ShaderKind::Vertex) {
+        // This vertex's slot: every step-th vertex index (the index value, base vertex added).
+        const uint32_t index = to_u(m_.op(spv::OpLoad, i32_, {vertex_index_}));
+        const uint32_t slot = m_.op(spv::OpUDiv, u32_, {index, step});
+        const uint32_t inside = m_.op(spv::OpLogicalAnd, bool_, {m_.op(spv::OpIEqual, bool_, {m_.op(spv::OpUMod, u32_, {index, step}), u(0)}),
+                                                                 m_.op(spv::OpULessThan, bool_, {slot, u(scratch)})});
+        m_.op_void(spv::OpStore, {reg_export_.base, m_.op(spv::OpIMul, u32_, {select(inside, slot, u(scratch), u32_), u(words)})});
+        return;
+    }
+    // This pixel's slot.
     const uint32_t coord = m_.op(spv::OpLoad, v4f_, {frag_coord_var()});
     const uint32_t x = m_.op(spv::OpConvertFToU, u32_, {m_.op(spv::OpCompositeExtract, f32_, {coord, 0})});
     const uint32_t y = m_.op(spv::OpConvertFToU, u32_, {m_.op(spv::OpCompositeExtract, f32_, {coord, 1})});
-    const uint32_t step = u(reg_export_.step);
     const uint32_t on_grid = m_.op(spv::OpLogicalAnd, bool_, {m_.op(spv::OpIEqual, bool_, {m_.op(spv::OpUMod, u32_, {x, step}), u(0)}),
                                                              m_.op(spv::OpIEqual, bool_, {m_.op(spv::OpUMod, u32_, {y, step}), u(0)})});
     const uint32_t slot = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpIMul, u32_, {m_.op(spv::OpUDiv, u32_, {y, step}), u(kExportGridWidth / reg_export_.step)}),
                                                     m_.op(spv::OpUDiv, u32_, {x, step})});
     const uint32_t inside = m_.op(spv::OpLogicalAnd, bool_, {on_grid, m_.op(spv::OpULessThan, bool_, {slot, u(scratch)})});
-    reg_export_.base = m_.variable(m_.type_pointer(spv::StorageClassPrivate, u32_), spv::StorageClassPrivate);
     m_.op_void(spv::OpStore, {reg_export_.base, m_.op(spv::OpIMul, u32_, {select(inside, slot, u(scratch), u32_), u(words)})});
 }
 
@@ -2767,7 +2860,7 @@ bool evaluate_loads(const Translation& t, const DrawValues& draw, std::vector<ui
     };
     for (const TableLoad& load : t.loads) {
         const uint64_t base = (static_cast<uint64_t>(value(load.address_hi) & 0xFFFFu) << 32) | value(load.address_lo);
-        const uint64_t address = base + load.byte_offset;
+        const uint64_t address = base + load.byte_offset + (load.has_offset_source ? value(load.offset_source) : 0u);
         if (base == 0 || address % 4 != 0 || !draw.read_memory ||
             !draw.read_memory(address, load.count, words.data() + load.first_slot)) {
             if (error != nullptr) {

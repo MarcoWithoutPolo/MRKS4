@@ -124,6 +124,21 @@ TEST_CASE(translate_pixel_shader_with_constant_colour) {
     check_valid(e, "ps_export");
     o.program = 0x1111;
     CHECK_EQ(gcn::translate(program, o).bindings.size(), 2u);
+    // A vertex shader's registers by vertex index: v1 before the position export (dword 1).
+    std::vector<uint32_t> vs{vop1(1, 1, 256 + 0)};  // v_mov_b32 v1, v0
+    append(vs, exp(12, 0xF, false, true, {1, 1, 1, 1}));
+    vs.push_back(kEndpgm);
+    gcn::TranslateOptions ov;
+    ov.kind = gcn::ShaderKind::Vertex;
+    ov.program = 0x1234abcd5678ef00ull;
+#ifdef _WIN32
+    _putenv_s("PS4RL_SHADER_EXPORT", "1234abcd5678ef00:1:v1:1");
+#else
+    setenv("PS4RL_SHADER_EXPORT", "1234abcd5678ef00:1:v1:1", 1);
+#endif
+    const auto ve = gcn::translate(gcn::decode_program(vs.data(), vs.size()), ov);
+    CHECK(std::any_of(ve.bindings.begin(), ve.bindings.end(), [](const gcn::ShaderBinding& b) { return b.kind == gcn::ShaderBinding::Kind::Export; }));
+    check_valid(ve, "vs_export");
 #ifdef _WIN32
     _putenv_s("PS4RL_SHADER_EXPORT", "");
 #else
@@ -233,6 +248,53 @@ TEST_CASE(translate_descriptors_loaded_from_tables) {
     CHECK_EQ(t.bindings[1].descriptor[0].index, 2u);  // T# word 0 = slot 2
     CHECK_EQ(t.bindings[2].descriptor[3].index, 13u);
     check_valid(t, "ps_tables");
+}
+
+TEST_CASE(table_loads_with_an_sgpr_offset_known_at_draw_time) {
+    // s_load_dwordx4 s[4:7], s[0:1], s2: the byte offset in user-data s2 is added when the
+    // words are read for a draw; one computed by the shader is refused.
+    const uint32_t by_sgpr = (0x18u << 27) | (2u << 22) | (4u << 15) | (0u << 9) | 2u;  // IMM clear: SGPR offset
+    std::vector<uint32_t> w = {by_sgpr, sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 7)};  // v_mov_b32 v0, s4; v1, s7
+    append(w, exp(0, 0xF, true, true, {0, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    CHECK_EQ(t.loads.size(), 1u);
+    CHECK(t.loads[0].has_offset_source);
+    CHECK(t.loads[0].offset_source.kind == gcn::DwordSource::Kind::UserData);
+    CHECK_EQ(t.loads[0].offset_source.index, 2u);
+    CHECK_EQ(t.loads[0].byte_offset, 0u);
+    static const uint32_t table[8] = {10, 11, 12, 13, 14, 15, 16, 17};
+    gcn::DrawValues draw;
+    draw.user_data[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(table));
+    draw.user_data[1] = static_cast<uint32_t>(reinterpret_cast<uint64_t>(table) >> 32);
+    draw.user_data[2] = 16;  // bytes: words 4..7
+    draw.read_memory = [](uint64_t address, uint32_t count, uint32_t* out) {
+        std::memcpy(out, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), count * 4);
+        return true;
+    };
+    std::vector<uint32_t> words;
+    CHECK(gcn::evaluate_loads(t, draw, words, nullptr));
+    CHECK_EQ(words[0], 14u);
+    CHECK_EQ(words[3], 17u);
+    check_valid(t, "ps_sgpr_table_offset");
+    // Offset 255 with IMM clear: a 32-bit literal byte offset follows (two dwords).
+    const uint32_t by_literal = (0x18u << 27) | (2u << 22) | (4u << 15) | (0u << 9) | 255u;
+    std::vector<uint32_t> lw = {by_literal, 8u, sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 7)};
+    append(lw, exp(0, 0xF, true, true, {0, 1}));
+    lw.push_back(kEndpgm);
+    const auto lp = gcn::decode_program(lw.data(), lw.size());
+    CHECK_EQ(lp[0].size, 2u);
+    CHECK_EQ(lp[0].literal, 8u);
+    const auto lt = translate_words(lw, gcn::ShaderKind::Pixel);
+    CHECK(!lt.loads[0].has_offset_source);
+    CHECK_EQ(lt.loads[0].byte_offset, 8u);
+    CHECK(gcn::evaluate_loads(lt, draw, words, nullptr));
+    CHECK_EQ(words[0], 12u);
+    check_valid(lt, "ps_literal_table_offset");
+    // s_add_u32 s2, s2, 4 first: the offset is the shader's own.
+    std::vector<uint32_t> c = {sop2(0, 2, 2, 128 + 4)};
+    for (std::size_t i = 0; i < w.size(); ++i) c.push_back(w[i]);
+    CHECK_THROWS_WITH(translate_words(c, gcn::ShaderKind::Pixel), "computed by the shader");
 }
 
 TEST_CASE(descriptor_bases_are_40_bit_gpu_addresses) {
@@ -709,6 +771,15 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     }
     draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (2u << 12) | (10u << 15);
     CHECK_THROWS_WITH(gcn::translate(program, o), "typed store of format 10/2");
+    // 10_11_11 and 11_11_10 float (Bloodborne): three small floats packed into one dword.
+    for (const uint32_t dfmt : {6u, 7u}) {
+        draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (dfmt << 15);
+        const auto t = gcn::translate(program, o);
+        CHECK(t.writes_memory);
+        check_valid(t, dfmt == 6 ? "cs_10_11_11_store" : "cs_11_11_10_store");
+    }
+    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (0u << 12) | (6u << 15);
+    CHECK_THROWS_WITH(gcn::translate(program, o), "data format 6/0");  // (unorm: refused by name)
 }
 
 // Rectangle lists (primitive 0x11, Bloodborne's final pass): a geometry shader turns each
@@ -967,6 +1038,24 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) p.push_back(x);
     p.push_back(kEndpgm);
     CHECK(!has_decoration(translate_words(p, gcn::ShaderKind::Pixel).spirv, 42));
+    // v_mac_legacy_f32 v1, v0, v0 (opcode 6): the DX9 product (0 * anything = 0) plus v1.
+    std::vector<uint32_t> l{vop2(6, 1, 256, 0)};
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) l.push_back(x);
+    l.push_back(kEndpgm);
+    check_valid(translate_words(l, gcn::ShaderKind::Pixel), "ps_mac_legacy");
+    // v_mad_legacy_f32 v1, v0, v0, v0 (VOP3 320): the same, with a third source.
+    std::vector<uint32_t> ml = vop3(320, 1, 256, 256, 256);
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) ml.push_back(x);
+    ml.push_back(kEndpgm);
+    check_valid(translate_words(ml, gcn::ShaderKind::Pixel), "ps_mad_legacy");
+    // v_rcp_clamp / v_rcp_legacy / v_rsq_clamp / v_rsq_legacy v1, v0 (40, 41, 44, 45): an
+    // infinite result becomes +-max_float or +-0.
+    for (const uint32_t op : {40u, 41u, 44u, 45u}) {
+        std::vector<uint32_t> c{vop1(op, 1, 256 + 0)};
+        for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) c.push_back(x);
+        c.push_back(kEndpgm);
+        check_valid(translate_words(c, gcn::ShaderKind::Pixel), "ps_rcp_rsq_variants");
+    }
 }
 
 TEST_CASE(vertex_shaders_start_with_the_vertex_and_instance_index) {

@@ -78,6 +78,41 @@ static_assert(sizeof(VsStageRegisters) == 28);
 /// (The translator works out a program's registers itself, so drawing does not depend on it.)
 /// Too little space throws.
 PS4_API int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier);
+/// The LS stage (the vertex shader that feeds the hull shader when tessellation is on).
+struct LsStageRegisters {
+    uint32_t spi_shader_pgm_lo, spi_shader_pgm_hi, spi_shader_pgm_rsrc1, spi_shader_pgm_rsrc2;
+};
+static_assert(sizeof(LsStageRegisters) == 16);
+/// Writes SPI_SHADER_PGM_LO/HI/RSRC1/RSRC2_LS as one SET_SH_REG packet into exactly
+/// `num_dwords` dwords (6 used, the rest a NOP) and returns 0; the modifier is taken as for
+/// sceGnmSetVsShader. (Tessellated draws are not rendered yet: the command processor counts
+/// them as blocked.)
+PS4_API int32_t sceGnmSetLsShader(uint32_t* cmd, uint32_t num_dwords, const LsStageRegisters* regs, uint32_t modifier);
+/// The ES stage (the vertex shader that feeds the geometry shader): as the LS stage.
+using EsStageRegisters = LsStageRegisters;
+/// Writes SPI_SHADER_PGM_LO/HI/RSRC1/RSRC2_ES as sceGnmSetLsShader does for LS (geometry-shader
+/// draws are not rendered yet: the command processor counts them as blocked).
+PS4_API int32_t sceGnmSetEsShader(uint32_t* cmd, uint32_t num_dwords, const EsStageRegisters* regs, uint32_t modifier);
+/// The GS stage (geometry shader) and its output registers.
+struct GsStageRegisters {
+    uint32_t spi_shader_pgm_lo, spi_shader_pgm_hi, spi_shader_pgm_rsrc1, spi_shader_pgm_rsrc2;
+    uint32_t vgt_strmout_config, vgt_gs_out_prim_type, vgt_gs_instance_cnt;
+};
+static_assert(sizeof(GsStageRegisters) == 28);
+/// Writes SPI_SHADER_PGM_LO/HI/RSRC1/RSRC2_GS (SET_SH_REG), VGT_STRMOUT_CONFIG,
+/// VGT_GS_OUT_PRIM_TYPE and VGT_GS_INSTANCE_CNT (SET_CONTEXT_REG) into exactly `num_dwords`
+/// dwords (15 used, the rest a NOP) and returns 0. The first call's arguments are logged.
+PS4_API int32_t sceGnmSetGsShader(uint32_t* cmd, uint32_t num_dwords, const GsStageRegisters* regs);
+/// The HS stage (hull shader) and its tessellation registers.
+struct HsStageRegisters {
+    uint32_t spi_shader_pgm_lo, spi_shader_pgm_hi, spi_shader_pgm_rsrc1, spi_shader_pgm_rsrc2;
+    uint32_t vgt_tf_param, vgt_hos_max_tess_level, vgt_hos_min_tess_level;
+};
+static_assert(sizeof(HsStageRegisters) == 28);
+/// Writes SPI_SHADER_PGM_LO/HI/RSRC1/RSRC2_HS (SET_SH_REG), VGT_TF_PARAM, VGT_HOS_MAX/MIN_TESS_LEVEL
+/// and VGT_LS_HS_CONFIG = `ls_hs_config` (SET_CONTEXT_REG) into exactly `num_dwords` dwords
+/// (18 used, the rest a NOP) and returns 0. The first call's arguments are logged.
+PS4_API int32_t sceGnmSetHsShader(uint32_t* cmd, uint32_t num_dwords, const HsStageRegisters* regs, uint32_t ls_hs_config);
 
 /// The pixel-shader stage registers, in the order of the SDK's PS stage structure (to be
 /// checked against real shader headers in the rendering stage): program address low/high,

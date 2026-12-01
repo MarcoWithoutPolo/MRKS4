@@ -39,6 +39,16 @@ inline constexpr uint32_t kDrawIndirect = 0x24;  // body: data offset, base-vert
 inline constexpr uint32_t kIndexType = 0x2A;  // body: 0 = 16-bit, 1 = 32-bit indices
 inline constexpr uint32_t kDrawIndexAuto = 0x2D;
 inline constexpr uint32_t kIndirectBufferConst = 0x33;
+// Constant engine (CE) packets and the CE / DE counters that keep it in step with the draw
+// engine (AMD's Sea Islands PM4 packet reference).
+inline constexpr uint32_t kLoadConstRam = 0x80;         // body: address lo, hi, dwords [14:0], CE RAM byte offset [15:0]
+inline constexpr uint32_t kWriteConstRam = 0x81;        // body: CE RAM byte offset [15:0], data...
+inline constexpr uint32_t kDumpConstRam = 0x83;         // body: CE RAM byte offset [15:0], dwords [14:0], address lo, hi
+inline constexpr uint32_t kIncrementCeCounter = 0x84;
+inline constexpr uint32_t kIncrementDeCounter = 0x85;
+inline constexpr uint32_t kWaitOnCeCounter = 0x86;      // DE: until the CE counter is past the DE counter
+inline constexpr uint32_t kWaitOnDeCounterDiff = 0x88;  // CE: until CE counter - DE counter < body[0]
+inline constexpr uint32_t kCeRamBytes = 48 * 1024;
 inline constexpr uint32_t kWriteData = 0x37;
 inline constexpr uint32_t kWaitRegMem = 0x3C;
 inline constexpr uint32_t kIndirectBuffer = 0x3F;
@@ -123,6 +133,17 @@ enum class DriverCommand : uint32_t {
 inline constexpr uint32_t kComputePgmLo = 0x2E0C;        // + COMPUTE_PGM_HI
 inline constexpr uint32_t kComputePgmRsrc1 = 0x2E12;     // + COMPUTE_PGM_RSRC2
 inline constexpr uint32_t kComputeNumThreadX = 0x2E07;   // + Y, Z
+inline constexpr uint32_t kSpiShaderPgmLoLs = 0x2D48;  // + HI_LS, RSRC1_LS, RSRC2_LS follow
+inline constexpr uint32_t kSpiShaderPgmLoGs = 0x2C88;  // + HI_GS, RSRC1_GS, RSRC2_GS follow
+inline constexpr uint32_t kVgtGsOutPrimType = 0xA29B;
+inline constexpr uint32_t kVgtGsInstanceCnt = 0xA2E4;
+inline constexpr uint32_t kVgtStrmoutConfig = 0xA2E5;
+inline constexpr uint32_t kSpiShaderPgmLoEs = 0x2CC8;  // + HI_ES, RSRC1_ES, RSRC2_ES follow
+inline constexpr uint32_t kSpiShaderPgmLoHs = 0x2D08;  // + HI_HS, RSRC1_HS, RSRC2_HS follow
+inline constexpr uint32_t kVgtHosMaxTessLevel = 0xA286;  // + VGT_HOS_MIN_TESS_LEVEL
+inline constexpr uint32_t kVgtLsHsConfig = 0xA2D6;
+inline constexpr uint32_t kVgtTfParam = 0xA2DB;
+inline constexpr uint32_t kVgtShaderStagesEn = 0xA2D5;  // LS_EN [1:0], HS_EN [2], ES_EN [4:3], GS_EN [5], VS_EN [7:6]
 inline constexpr uint32_t kSpiShaderPgmLoVs = 0x2C48;  // + HI_VS, RSRC1_VS, RSRC2_VS follow
 inline constexpr uint32_t kSpiVsOutConfig = 0xA1B1;
 inline constexpr uint32_t kSpiShaderPosFormat = 0xA1C3;

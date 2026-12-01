@@ -340,11 +340,16 @@ PS4_NOINLINE std::int64_t unresolved_import(const char* what) noexcept {
 
 }  // namespace
 
+namespace ps4::libkernel {
+void install_crash_report();  // crash_report.cpp
+}
+
 extern "C" {
 
 PS4_API void ps4_start(const ps4::rt::StartInfo* info) {
     int code = 0;
     try {
+        ps4::libkernel::install_crash_report();  // a crash nobody handles says where it happened
         ps4::libkernel::survey::start();  // no-op unless PS4RL_SURVEY is set
         code = ps4::libkernel::rt::run(info);
     } catch (const std::exception& e) {

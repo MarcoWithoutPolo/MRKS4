@@ -58,7 +58,7 @@ TEST_CASE(gnm_driver_stubs_fail_loudly) {
     check_all_stubs(t, n, 98, "sceGnmSubmitCommandBuffers", "zwY0YV91TTI",
                     {"sceGnmSubmitDone", "sceGnmSubmitCommandBuffers", "sceGnmSubmitAndFlipCommandBuffers", "sceGnmMapComputeQueue", "sceGnmDingDong", "sceGnmUnmapComputeQueue",
                      "sceGnmDispatchInitDefaultHardwareState", "sceGnmDrawInitDefaultHardwareState350",
-                     "sceGnmDrawInitToDefaultContextState400", "sceGnmSetVsShader", "sceGnmSetPsShader350",
+                     "sceGnmDrawInitToDefaultContextState400", "sceGnmSetVsShader", "sceGnmSetLsShader", "sceGnmSetHsShader", "sceGnmSetEsShader", "sceGnmSetGsShader", "sceGnmSetPsShader350",
                      "sceGnmDrawIndexAuto", "sceGnmInsertWaitFlipDone",
                      "sceGnmUpdateVsShader", "sceGnmUpdatePsShader350",
                      "sceGnmSetCsShaderWithModifier", "sceGnmDispatchDirect",
