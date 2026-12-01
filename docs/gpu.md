@@ -76,7 +76,7 @@ treat them as ordinary instructions.
 - **Descriptor tables.** Each scalar register's draw-time source is tracked: user data, or a word
   of an `S_LOAD_DWORD*` through a pointer whose own source is known (tables of pointers work).
   Such loads become recipes (`Translation::loads`) that the draw evaluates from guest memory
-  (`evaluate_loads`) and passes in the constants block (240 words). A load of words an earlier
+  (`evaluate_loads`) and passes in the constants block (496 words). A load of words an earlier
   load through the same pointer already read reuses its slots: compilers reload descriptors (the
   test title's light culling loads one V# seven times). A byte offset in an SGPR (rather than
   an immediate) is added at draw time when its own source is known; offset code 255 is a 32-bit

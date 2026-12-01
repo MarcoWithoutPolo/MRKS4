@@ -91,7 +91,7 @@ inline constexpr uint64_t image_base(uint32_t w0, uint32_t w1) {
     return ((w0 | (static_cast<uint64_t>(w1 & 0xFFu) << 32)) << 8) & kGpuAddressMask;
 }
 
-inline constexpr uint32_t kConstantWords = 256;  // user data (16) + table-load slots (240)
+inline constexpr uint32_t kConstantWords = 512;  // user data (16) + table-load slots (496; God of War needs more than 240)
 /// After those, one word per buffer binding: the byte offset of the V# base above the bound
 /// descriptor offset (descriptor offsets must be aligned; V# bases need not be).
 inline constexpr uint32_t kBufferOffsetWords = 64;
