@@ -16,7 +16,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceSystemServiceLoadExec` `JoBqSQt1yyA`
 - [x] `sceSystemServiceParamGetInt` `fZo48un7LK4`
 - [x] `sceSystemServiceParamGetString` `SsC-m-S9JTA`
-- [ ] `sceSystemServiceReceiveEvent` `656LMQSrg6U`
+- [ ] `sceSystemServiceReceiveEvent` `656LMQSrg6U` — claimed: library-backlog
 - [ ] `sceSystemServiceReenableMusicPlayer` `9kPCz7Or+1Y`
 - [ ] `sceSystemServiceSetGpuLoadEmulationMode` `eLWnPuja+Y8`
 - [ ] `sceSystemServiceShowDisplaySafeAreaSettings` `tPfQU2pD4-M`

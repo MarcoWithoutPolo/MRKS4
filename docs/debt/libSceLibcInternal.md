@@ -7,5 +7,5 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 <!-- progress: 1/2 -->
 
-- [ ] `Need_sceLibcInternal` `ZT4ODD2Ts9o`
+- [ ] `Need_sceLibcInternal` `ZT4ODD2Ts9o` — claimed: library-backlog
 - [x] `sceLibcHeapGetTraceInfo` `NWtTN10cJzE`
