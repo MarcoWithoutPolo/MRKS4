@@ -729,7 +729,15 @@ Presenter::~Presenter() {
         impl_->stop = true;
     }
     impl_->changed.notify_all();
-    if (impl_->thread.joinable()) impl_->thread.join();
+    if (!impl_->thread.joinable()) return;
+    // Closing the window calls ExitProcess on the presenter's own thread, and process exit runs
+    // this destructor (a static owns the presenter) on that same thread: joining itself throws
+    // EDEADLK out of a destructor and turns a clean close into an abort (0xC0000409).
+    if (impl_->thread.get_id() == std::this_thread::get_id()) {
+        impl_->thread.detach();
+        return;
+    }
+    impl_->thread.join();
 }
 
 void Presenter::present(const void* pixels, uint32_t width, uint32_t height, uint32_t pitch) {
