@@ -117,6 +117,102 @@ void CommandProcessor::fail(const std::string& what) const {
 
 void CommandProcessor::execute(const uint32_t* dwords, std::size_t count) { execute_at_depth(dwords, count, 0); }
 
+void CommandProcessor::execute_pair(const uint32_t* ccb, std::size_t ccb_count, const uint32_t* dcb, std::size_t dcb_count) {
+    if (ccb == nullptr || ccb_count == 0 || scout_) {  // (a scout follows the draw engine's registers only)
+        execute(dcb, dcb_count);
+        return;
+    }
+    if (ce_ram_.empty()) ce_ram_.assign(pm4::kCeRamBytes / 4, 0);
+    // Each submission pairs its own CE and DE work: the counters start level.
+    ce_counter_ = de_counter_ = 0;
+    ce_dwords_ = ccb;
+    ce_count_ = ccb_count;
+    ce_pos_ = 0;
+    try {
+        execute_at_depth(dcb, dcb_count, 0);
+        run_ce(true);
+    } catch (...) {
+        ce_dwords_ = nullptr;
+        throw;
+    }
+    ce_dwords_ = nullptr;
+}
+
+void CommandProcessor::run_ce(bool to_end) {
+    while (ce_dwords_ != nullptr && ce_pos_ < ce_count_) {
+        const uint32_t header = ce_dwords_[ce_pos_];
+        if (pm4::type(header) == 2) {
+            ++ce_pos_;
+            continue;
+        }
+        if (pm4::type(header) != 3) {
+            current_op_ = 0;
+            fail("constant engine: type-" + std::to_string(pm4::type(header)) + " packet " + hex(header) + " at dword " +
+                 std::to_string(ce_pos_) + " is not modelled" + where(ce_dwords_, ce_count_, ce_pos_, 0));
+        }
+        const uint32_t n = pm4::body_dwords(header);
+        if (ce_pos_ + 1 + n > ce_count_) fail("constant engine: packet at dword " + std::to_string(ce_pos_) + " runs past the end of its buffer");
+        const uint32_t op = pm4::opcode(header);
+        const uint32_t* body = ce_dwords_ + ce_pos_ + 1;
+        if (op == pm4::kWaitOnDeCounterDiff && !to_end) {
+            if (n < 1) fail("WAIT_ON_DE_COUNTER_DIFF without a difference");
+            if (ce_counter_ - de_counter_ >= body[0]) return;  // (the draw engine goes on; this packet runs later)
+        }
+        ce_pos_ += 1 + n;
+        current_op_ = op;
+        ce_packet(op, body, n);
+    }
+}
+
+// CE RAM byte offset and dword count of a LOAD / WRITE / DUMP, checked against its size.
+static uint32_t ce_range(uint32_t offset_bytes, uint32_t dwords, const char* what) {
+    if (offset_bytes % 4 != 0 || offset_bytes + uint64_t{dwords} * 4 > pm4::kCeRamBytes) {
+        throw std::runtime_error(std::string(what) + ": CE RAM range " + std::to_string(offset_bytes) + " + " + std::to_string(dwords) +
+                                 " dwords is outside its " + std::to_string(pm4::kCeRamBytes) + " bytes");
+    }
+    return offset_bytes / 4;
+}
+
+void CommandProcessor::ce_packet(uint32_t op, const uint32_t* body, uint32_t n) {
+    switch (op) {
+        case pm4::kNop:
+        case pm4::kWaitOnDeCounterDiff: return;  // (to the end: the draw engine is done)
+        case pm4::kIncrementCeCounter: ++ce_counter_; return;
+        case pm4::kWriteConstRam: {
+            if (n < 1) fail("WRITE_CONST_RAM without an offset");
+            const uint32_t at = ce_range(body[0] & 0xFFFFu, n - 1, "WRITE_CONST_RAM");
+            std::copy(body + 1, body + n, ce_ram_.begin() + at);
+            return;
+        }
+        case pm4::kLoadConstRam: {
+            if (n < 4) fail("LOAD_CONST_RAM with " + std::to_string(n) + " body dwords");
+            const uint64_t address = (static_cast<uint64_t>(body[1] & 0xFFFFu) << 32) | (body[0] & ~3u);
+            const uint32_t dwords = body[2] & 0x7FFFu;
+            const uint32_t at = ce_range(body[3] & 0xFFFFu, dwords, "LOAD_CONST_RAM");
+            if (dwords == 0) return;
+            sync_renderer("LOAD_CONST_RAM");  // (after the GPU work before it that writes there)
+            const auto* from = gpu_pointer<const uint32_t>(address);
+            std::copy(from, from + dwords, ce_ram_.begin() + at);
+            return;
+        }
+        case pm4::kDumpConstRam: {
+            if (n < 4) fail("DUMP_CONST_RAM with " + std::to_string(n) + " body dwords");
+            const uint32_t dwords = body[1] & 0x7FFFu;
+            const uint32_t at = ce_range(body[0] & 0xFFFFu, dwords, "DUMP_CONST_RAM");
+            const uint64_t address = (static_cast<uint64_t>(body[3] & 0xFFFFu) << 32) | (body[2] & ~3u);
+            if (dwords == 0) return;
+            // In order with the draw engine's work recorded so far, like WRITE_DATA.
+            if (Renderer* r = Renderer::existing(); r != nullptr && r->write_after(address, ce_ram_.data() + at, dwords)) return;
+            sync_renderer("DUMP_CONST_RAM");
+            auto* out = gpu_pointer<uint32_t>(address);
+            std::copy(ce_ram_.begin() + at, ce_ram_.begin() + at + dwords, out);
+            return;
+        }
+        default:
+            fail("constant engine: packet is not modelled yet (PM4 opcode " + hex(op) + ")");
+    }
+}
+
 // For a malformed packet: which buffer (address, dwords, submitted or an indirect buffer), the
 // packet headers before it and the dwords around it - enough to tell a buffer still being
 // written (zeros, a half packet) from a miscounted size.
@@ -468,6 +564,16 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             return;
         }
         case pm4::kWaitRegMem: wait_reg_mem(body, n); return;
+        case pm4::kIncrementDeCounter: ++de_counter_; return;
+        case pm4::kWaitOnCeCounter:
+            // The draws after this read what the constant engine dumped: it runs until its
+            // counter is past this one's (or to the end of its buffer).
+            while (ce_dwords_ != nullptr && ce_pos_ < ce_count_ && ce_counter_ <= de_counter_) {
+                const std::size_t was = ce_pos_;
+                run_ce(false);
+                if (ce_pos_ == was) break;  // (waiting on the DE counter: nothing more to run)
+            }
+            return;
         case pm4::kEventWrite: {
             const uint32_t index = (body[0] >> 8) & 0xFu;
             // Index 0 (other), 4 (partial flushes) and 7 (cache flushes) only order or flush
@@ -497,8 +603,10 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                         r->occlusion_dump(address);
                         return;
                     }
+                    // Without a renderer nothing is drawn: no samples pass, the count stays.
+                    const uint64_t count = fake ? occlusion_count_ : 0;
                     if (Renderer* r = Renderer::existing(); r != nullptr) {
-                        const uint64_t v = occlusion_count_ | (1ull << 63);
+                        const uint64_t v = count | (1ull << 63);
                         const uint32_t words[2] = {static_cast<uint32_t>(v), static_cast<uint32_t>(v >> 32)};
                         bool all = true;
                         for (uint32_t db = 0; db < 8 && all; ++db) all = r->write_after(address + db * 16, words, 2);
@@ -506,7 +614,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                     }
                     sync_renderer("occlusion dump");
                     auto* out = gpu_pointer<volatile uint64_t>(address);
-                    for (uint32_t db = 0; db < 8; ++db) out[db * 2] = occlusion_count_ | (1ull << 63);
+                    for (uint32_t db = 0; db < 8; ++db) out[db * 2] = count | (1ull << 63);
                     return;
                 }
             }

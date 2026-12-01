@@ -78,8 +78,10 @@ treat them as ordinary instructions.
   Such loads become recipes (`Translation::loads`) that the draw evaluates from guest memory
   (`evaluate_loads`) and passes in the constants block (240 words). A load of words an earlier
   load through the same pointer already read reuses its slots: compilers reload descriptors (the
-  test title's light culling loads one V# seven times). Registers the shader computes have no
-  source; a descriptor or pointer built from them throws.
+  test title's light culling loads one V# seven times). A byte offset in an SGPR (rather than
+  an immediate) is added at draw time when its own source is known; offset code 255 is a 32-bit
+  literal byte offset in the next dword (Sea Islands; Bloodborne's character preview). Registers the shader computes have no source; a descriptor,
+  pointer or table offset built from them throws.
 - **Resources.** Each V# / T# / S# becomes a binding of set 0 (storage buffer, sampled image,
   sampler) described by the sources of its words; the draw binds what the descriptor names.
   Buffer addresses are computed in the shader relative to the bound V# base, with the stride read
@@ -362,7 +364,17 @@ First version:
   `PS4RL_SKIP_PROGRAMS=<hash,...>` leaves out draws running those programs.
   `PS4RL_SHADER_PROBE=<dwords>:<pc>:<mrt>:<a>,<b>,<c>` makes the pixel shader of that many dwords
   export VGPRs a, b and c, as they are before the instruction at dword `pc`, to colour target
-  `mrt`: a register read out on screen or in a target dump. `PS4RL_DUMP_SHADERS=<dir>` also
+  `mrt`: a register read out on screen or in a target dump.
+  `PS4RL_SHADER_EXPORT=<program hash>:<pc>[/<pc>...]:<reg>[,<reg>...][:<step>]` records exact
+  32-bit register values (v<n>, s<n>) of a pixel or vertex shader before each chosen instruction,
+  with the lane's EXEC bit, for every step-th pixel (8) - or, in a vertex shader, every step-th
+  vertex index - into a buffer of its own; layout in
+  `gcn_translate.h` (kExportGridWidth). Once the program has run in `PS4RL_SHADER_EXPORT_FRAME`
+  frames (60), the next frame that runs it is kept (past its first `PS4RL_SHADER_EXPORT_SKIP`
+  runs): run k of it goes to
+  `<PS4RL_SHADER_EXPORT_DIR>/export_run<k>.u32`. The instrumented program is slow (every pixel
+  writes host-visible memory). Used to compare a shader's intermediate values with a CPU model,
+  value by value: it showed inFAMOUS's second shadow cascade compares exactly as its atlas says. `PS4RL_DUMP_SHADERS=<dir>` also
   writes each fetch shader (`fetch_<vertex program hash>.bin`; append S_ENDPGM, 0xBF810000, to
   disassemble it).
   `PS4RL_TRACE_READERS=<hex address>` names each program that samples or loads the image there
@@ -671,7 +683,16 @@ First version:
     back every page narrower accesses had taken into video memory.
   A page on its way back is not guest memory's yet: a CPU access to it waits for that
   submission (`fetch_owned`; before, it was handed over at once and the copy landed on top
-  of whatever the CPU did next).
+  of whatever the CPU did next). A page the renderer itself reads in the middle of recording
+  a draw gets the bytes so far; if the current submission writes it, it goes back to the CPU at
+  once and only the ranges that submission's bindings write are copied back after (a few per
+  page, else the whole page); if its whole-page copy is already recorded, it stays owned but
+  readable (`guest_watch::Fetched::BytesSoFar`) and a CPU write waits for the copy (making
+  every such page wait cost Bloodborne's character screen 30 -> 0.8 fps). And a watched page is checked for CPU writes again once it is owned: a
+  write between the first check and `own()` was missing from the shadow. Both let Bloodborne's
+  command buffers, sharing 64 KiB pages with GPU-written data, lose dwords around its opening
+  movie (`PS4RL_CHECK_SUBMIT=1` walks each submitted buffer's packets as it is submitted and,
+  for a malformed one, names the submitting thread and the dwords that still change after).
   Tried and dropped: units fetched back for reads going hot only in a storm (the docks fell
   to 27 fps: each such read waits for the GPU); showing such a unit the GPU's bytes on a read
   without taking it from the GPU (guest watch `allow_reads`: worked, but the pages that
@@ -693,6 +714,13 @@ First version:
   channel select like a read does: each component goes to the memory channel it would be read
   from (a B G R A target's X is channel 2). Not yet: table loads through
   pointers the shader computes, 64-bit floats.
+- **Constant engine**: a submission's constant command buffer runs alongside its draw command
+  buffer (`CommandProcessor::execute_pair`): WRITE_CONST_RAM / LOAD_CONST_RAM fill a 48 KiB CE
+  RAM, DUMP_CONST_RAM writes it to memory in order with the draw engine's work (as WRITE_DATA),
+  and the counters keep the two in step - the draw engine's WAIT_ON_CE_COUNTER runs the CE
+  until it blocks on WAIT_ON_DE_COUNTER_DIFF (it may run that many dumps ahead of the draws
+  reading them) or ends; INCREMENT_CE_COUNTER / INCREMENT_DE_COUNTER count. Bloodborne uses
+  it once a game is loaded.
 - **Occlusion queries**: EVENT_WRITE ZPASS_DONE / PIXEL_PIPE_STAT_DUMP write 8 depth blocks'
   counts (bit 63 set), each larger than the last: pixels are not counted, so queried objects
   count as visible and are drawn.

@@ -112,6 +112,10 @@ struct PadScript {
 PS4_API PadScript parse_pad_script(const std::string& text);
 /// `state` with the script applied as it stands `seconds` after its start.
 PS4_API void apply_pad_script(const PadScript& script, double seconds, HostPadState& state);
+/// PS4RL_PAD_LIVE=<file>: input sent while a title runs. Lines appended to the file (the
+/// script syntax, their times counted from when they are read) join the script `now` seconds
+/// after its start, keeping it in time order. Throws like parse_pad_script.
+PS4_API void append_pad_script(PadScript& script, const std::string& text, double now);
 
 /// The XInput-to-DualShock-4 mapping (for tests): wButtons, triggers, thumbs (y upwards).
 PS4_API HostPadState map_xinput_state(uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger, int16_t lx,

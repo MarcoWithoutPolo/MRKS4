@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -62,6 +64,9 @@ struct PthreadThread {
     int32_t policy = k::kSchedFifo;
     uint64_t affinity = k::kDefaultAffinity;
     uint64_t stack_size = 0;
+    // Set when the thread starts running (shared: a detached thread may be gone before its
+    // creator looks).
+    std::shared_ptr<std::atomic<bool>> started;
 #if defined(_WIN32)
     HANDLE handle = nullptr;
 #else
@@ -194,9 +199,27 @@ void* thread_main(void* p) {
 #endif
     auto* t = static_cast<PthreadThread*>(p);
     t_current = t;
+    if (t->started) t->started->store(true, std::memory_order_release);
+    if (k::trace_threads()) {
+        std::fprintf(stderr, "[ps4] thread '%s' starts (entry %p, arg %p)\n", t->name.c_str(), reinterpret_cast<void*>(t->entry), t->arg);
+    }
     void* result = t->entry(t->arg);  // guest code, System V
     finish(t, result);
     return 0;
+}
+
+// scePthreadCreate returns once the new thread runs. On the console a new thread starts at once
+// (seven cores, most idle), and titles count on it: Bloodborne's movie object waits for its
+// audio thread only if that thread has marked itself running, so skipping the opening movie the
+// moment it starts freed the object under a thread the host had not scheduled yet ("Mutex is
+// not initialized"). The creator yields until the thread has entered its start function (at
+// most 100 ms, then it goes on).
+void wait_started(const std::atomic<bool>& started) {
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    while (!started.load(std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() > give_up) return;
+        std::this_thread::yield();
+    }
 }
 
 PthreadAttr* attr_of(const ScePthreadAttr* attr) {
@@ -204,6 +227,14 @@ PthreadAttr* attr_of(const ScePthreadAttr* attr) {
 }
 
 }  // namespace
+
+bool trace_threads() {
+    static const bool on = [] {
+        const char* v = std::getenv("PS4RL_TRACE_THREADS");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    return on;
+}
 
 // ---- attributes ------------------------------------------------------------------------------
 int32_t pthread_attr_init(ScePthreadAttr* attr) {
@@ -292,6 +323,10 @@ int32_t pthread_create(ScePthread* thread, const ScePthreadAttr* attr, GuestThre
     }
     PthreadThread* raw = t.get();
     *thread = raw;  // visible before the thread runs, as titles expect
+    if (k::trace_threads()) {
+        std::fprintf(stderr, "[ps4] thread '%s' created by '%s' (entry %p, arg %p, priority %d, affinity 0x%llx)\n", raw->name.c_str(),
+                     self->name.c_str(), reinterpret_cast<void*>(entry), arg, raw->priority, static_cast<unsigned long long>(raw->affinity));
+    }
 #if defined(_WIN32)
     // Suspended until the handle is stored, so a fast detached thread cannot free itself first.
     // The stack size is the commit size: the whole stack is committed up front, because PS4
@@ -304,13 +339,16 @@ int32_t pthread_create(ScePthread* thread, const ScePthreadAttr* attr, GuestThre
         return kEAGAIN;
     }
     raw->handle = reinterpret_cast<HANDLE>(h);
+    const std::shared_ptr<std::atomic<bool>> started = raw->started = std::make_shared<std::atomic<bool>>(false);
     t.release();
     ResumeThread(raw->handle);
+    wait_started(*started);
 #else
     pthread_attr_t pa;
     ::pthread_attr_init(&pa);
     ::pthread_attr_setstacksize(&pa, static_cast<size_t>(t->stack_size));
     ::pthread_attr_setdetachstate(&pa, PTHREAD_CREATE_DETACHED);  // lifetime is ours
+    const std::shared_ptr<std::atomic<bool>> started = raw->started = std::make_shared<std::atomic<bool>>(false);
     const int rc = ::pthread_create(&raw->handle, &pa, &thread_main, raw);
     ::pthread_attr_destroy(&pa);
     if (rc != 0) {
@@ -318,6 +356,7 @@ int32_t pthread_create(ScePthread* thread, const ScePthreadAttr* attr, GuestThre
         return kEAGAIN;
     }
     t.release();
+    wait_started(*started);
 #endif
     return 0;
 }
@@ -357,6 +396,7 @@ int32_t pthread_detach(ScePthread thread) {
 }
 
 ScePthread pthread_self() { return current(); }
+const char* pthread_name(ScePthread thread) { return thread != nullptr ? thread->name.c_str() : ""; }
 
 void set_thread_dtors(GuestThreadDtors dtors) { g_thread_dtors.store(dtors); }
 GuestThreadDtors thread_dtors() { return g_thread_dtors.load(); }

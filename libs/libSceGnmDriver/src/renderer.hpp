@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "draw_shaders.hpp"
+#include "ps4/guest_watch.h"
 
 namespace ps4::gnm {
 
@@ -72,6 +73,7 @@ struct RendererStats {
     uint64_t shadow_uploaded = 0;   // bytes copied guest memory -> shadow
     uint64_t shadow_fetched = 0;    // owned pages the CPU touched (copied back)
     uint64_t shadow_fetched_early = 0;  // of those, read mid-draw before the GPU wrote them
+    uint64_t shadow_fetched_ranged = 0;  // of those, copied back only where bindings write
     uint64_t shadow_unowned = 0;    // GPU-written pages guest memory could not be handed over for
     uint64_t shadow_pages_back = 0; // GPU-written pages copied back to guest memory (in-place writes, wide reads)
     uint64_t shadow_wide_reads = 0; // reads made in place although pages in them were the GPU's (Impl::kWideRead)
@@ -152,7 +154,7 @@ public:
     bool copy_after(uint64_t dst, uint64_t src, uint64_t bytes);
     /// libkernel's guest watch fetching a GPU-owned page (see the renderer's shadows): its
     /// current bytes into `out`, once the GPU work that wrote it is done. On any thread.
-    static bool fetch_owned(uint64_t begin, uint64_t end, void* out);
+    static ps4::libkernel::guest_watch::Fetched fetch_owned(uint64_t begin, uint64_t end, void* out);
     /// Submits what was recorded and runs `done` on the renderer's completion thread once the
     /// GPU has finished it (in submission order): an end-of-pipe interrupt is raised from there,
     /// so the command processor goes on recording instead of waiting.
