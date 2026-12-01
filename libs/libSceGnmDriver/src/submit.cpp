@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "capture.hpp"
 #include "draw_shaders.hpp"
 #include "shaders.hpp"
 #include "gpu.hpp"
@@ -443,14 +444,26 @@ void run(gnm::CommandProcessor& cp, const std::vector<std::pair<Buffer, Buffer>>
     }
 }
 
+/// PS4RL_CAPTURE_FRAME: the submission for a frame capture (capture.hpp), or null.
+gnm::capture::Token capture_submission(const std::vector<std::pair<Buffer, Buffer>>& buffers, const gnm::capture::Flip* flip) {
+    if (!gnm::capture::armed()) return nullptr;
+    std::vector<std::pair<gnm::capture::Words, gnm::capture::Words>> pairs;
+    for (const auto& [d, c] : buffers) {
+        pairs.push_back({{c.dwords, c.count, reinterpret_cast<uintptr_t>(c.guest)}, {d.dwords, d.count, reinterpret_cast<uintptr_t>(d.guest)}});
+    }
+    return gnm::capture::graphics(pairs, flip);
+}
+
 }  // namespace
 
 namespace ps4::libSceGnmDriver {
 
 int32_t sceGnmSubmitCommandBuffers(uint32_t count, void* dcb[], uint32_t* dcb_sizes, void* ccb[], uint32_t* ccb_sizes) {
     auto buffers = collect("sceGnmSubmitCommandBuffers", count, dcb, dcb_sizes, ccb, ccb_sizes);
+    auto captured = capture_submission(buffers, nullptr);
     graphics_queue().scout([buffers](gnm::CommandProcessor& cp) { run(cp, buffers); });
-    graphics_queue().submit([buffers = std::move(buffers)](gnm::CommandProcessor& cp) {
+    graphics_queue().submit([buffers = std::move(buffers), captured](gnm::CommandProcessor& cp) {
+        const gnm::capture::Running running(captured, cp);
         run(cp, buffers);
         if (auto* r = gnm::Renderer::get()) r->flush();
     });
@@ -465,8 +478,19 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
     const auto slot = static_cast<int32_t>(display_buffer_index);
     const int32_t queued = libSceVideoOut::queue_flip(handle, slot, flip_mode, flip_arg);
     if (queued != PS4_OK) return queued;
+    gnm::capture::Token captured;
+    if (gnm::capture::armed()) {
+        void* display = nullptr;
+        libSceVideoOut::BufferAttribute attr{};
+        gnm::capture::Flip flip;
+        if (libSceVideoOut::registered_buffer(handle, slot, &display, &attr)) {
+            flip = {reinterpret_cast<uintptr_t>(display), attr.width, attr.height, attr.pixel_format != libSceVideoOut::kPixelFormatA8B8G8R8Srgb};
+        }
+        captured = capture_submission(buffers, &flip);  // (the last captured frame's: guest memory is written now)
+    }
     graphics_queue().scout([buffers](gnm::CommandProcessor& cp) { run(cp, buffers); });
-    graphics_queue().submit([buffers = std::move(buffers), handle, slot, flip_arg](gnm::CommandProcessor& cp) {
+    graphics_queue().submit([buffers = std::move(buffers), handle, slot, flip_arg, captured](gnm::CommandProcessor& cp) {
+        const gnm::capture::Running running(captured, cp);
         run(cp, buffers);
         // The display buffer's render target, read back for the presenter (black if none).
         std::vector<uint32_t> rgba;
@@ -510,7 +534,8 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
             libSceVideoOut::complete_flip(handle, slot, flip_arg, rgba.data(), attr.width, attr.height);
         } else {
             // Nothing drawn there: shown (black) after the work submitted before it. Said once
-            // per display buffer: where the title's picture was expected.
+            // per display buffer: where the title's picture was expected. Not a frame.
+            gnm::capture::flip_not_drawn();
             static std::set<void*> said;
             if (address != nullptr && said.insert(address).second) {
                 std::fprintf(stderr, "[ps4] GPU: flip of display buffer %d at %p (%ux%u, pixel format 0x%x): nothing drawn there, shown black\n",
