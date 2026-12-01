@@ -5,7 +5,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 34/98 -->
+<!-- progress: 38/98 -->
 
 - [ ] `sceGnmAddEqEvent` `b0xyllnVY-I`
 - [ ] `sceGnmAreSubmitsAllowed` `b08AgtPlHPg`
@@ -75,11 +75,11 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceGnmSetCsShaderWithModifier` `Kx-h-nWQJ8A`
 - [ ] `sceGnmSetEmbeddedPsShader` `X9Omw9dwv5M`
 - [ ] `sceGnmSetEmbeddedVsShader` `+AFvOEXrKJk`
-- [ ] `sceGnmSetEsShader` `FUHG8sQ3R58`
+- [x] `sceGnmSetEsShader` `FUHG8sQ3R58`
 - [ ] `sceGnmSetGsRingSizes` `jtkqXpAOY6w`
-- [ ] `sceGnmSetGsShader` `UJwNuMBcUAk`
-- [ ] `sceGnmSetHsShader` `VJNjFtqiF5w`
-- [ ] `sceGnmSetLsShader` `vckdzbQ46SI`
+- [x] `sceGnmSetGsShader` `UJwNuMBcUAk`
+- [x] `sceGnmSetHsShader` `VJNjFtqiF5w`
+- [x] `sceGnmSetLsShader` `vckdzbQ46SI`
 - [x] `sceGnmSetPsShader` `bQVd5YzCal0`
 - [x] `sceGnmSetPsShader350` `5uFKckiJYRM`
 - [ ] `sceGnmSetSpiEnableSqCounters` `0O3xxFaiObw`

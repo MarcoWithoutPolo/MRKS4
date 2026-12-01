@@ -99,21 +99,85 @@ constexpr uint32_t kWaitPollInterval = 10;
 
 namespace ps4::libSceGnmDriver {
 
-int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier) {
-    namespace pm4 = gnm::pm4;
-    if (regs == nullptr) throw std::invalid_argument("sceGnmSetVsShader: null registers");
-    // The modifier: RSRC1 fields the fetch shader needs (VGPRS, SGPRS, VGPR_COMP_CNT), each
-    // raised to at least the modifier's (see the header). Other bits are not understood.
+namespace {
+// A shader modifier: RSRC1 fields the fetch shader needs (VGPRS, SGPRS, VGPR_COMP_CNT), each
+// raised to at least the modifier's (see sceGnmSetVsShader). Other bits are not understood.
+uint32_t modified_rsrc1(const char* fn, uint32_t rsrc1, uint32_t modifier) {
     constexpr uint32_t kVgprs = 0x3Fu, kSgprs = 0xFu << 6, kCompCnt = 3u << 24;
     if ((modifier & ~(kVgprs | kSgprs | kCompCnt)) != 0) {
-        char text[96];
-        std::snprintf(text, sizeof text, "sceGnmSetVsShader: shader modifier 0x%08x has bits not modelled yet", modifier);
+        char text[112];
+        std::snprintf(text, sizeof text, "%s: shader modifier 0x%08x has bits not modelled yet", fn, modifier);
         throw std::runtime_error(text);
     }
-    uint32_t rsrc1 = regs->spi_shader_pgm_rsrc1;
     for (const uint32_t field : {kVgprs, kSgprs, kCompCnt}) {
         if ((modifier & field) > (rsrc1 & field)) rsrc1 = (rsrc1 & ~field) | (modifier & field);
     }
+    return rsrc1;
+}
+}  // namespace
+
+int32_t sceGnmSetLsShader(uint32_t* cmd, uint32_t num_dwords, const LsStageRegisters* regs, uint32_t modifier) {
+    namespace pm4 = gnm::pm4;
+    if (regs == nullptr) throw std::invalid_argument("sceGnmSetLsShader: null registers");
+    const uint32_t rsrc1 = modified_rsrc1("sceGnmSetLsShader", regs->spi_shader_pgm_rsrc1, modifier);
+    PacketWriter w("sceGnmSetLsShader", cmd, num_dwords);
+    w.sh(pm4::kSpiShaderPgmLoLs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, rsrc1, regs->spi_shader_pgm_rsrc2});
+    w.finish();
+    return PS4_OK;
+}
+
+int32_t sceGnmSetEsShader(uint32_t* cmd, uint32_t num_dwords, const EsStageRegisters* regs, uint32_t modifier) {
+    namespace pm4 = gnm::pm4;
+    if (regs == nullptr) throw std::invalid_argument("sceGnmSetEsShader: null registers");
+    const uint32_t rsrc1 = modified_rsrc1("sceGnmSetEsShader", regs->spi_shader_pgm_rsrc1, modifier);
+    PacketWriter w("sceGnmSetEsShader", cmd, num_dwords);
+    w.sh(pm4::kSpiShaderPgmLoEs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, rsrc1, regs->spi_shader_pgm_rsrc2});
+    w.finish();
+    return PS4_OK;
+}
+
+int32_t sceGnmSetGsShader(uint32_t* cmd, uint32_t num_dwords, const GsStageRegisters* regs) {
+    namespace pm4 = gnm::pm4;
+    if (regs == nullptr) throw std::invalid_argument("sceGnmSetGsShader: null registers");
+    static bool said = false;
+    if (!said) {
+        said = true;
+        std::fprintf(stderr, "[ps4] sceGnmSetGsShader: first call: %u dwords; program 0x%x:%x, rsrc1 0x%x, rsrc2 0x%x, STRMOUT_CONFIG 0x%x, OUT_PRIM_TYPE 0x%x, INSTANCE_CNT 0x%x\n",
+                     num_dwords, regs->spi_shader_pgm_hi, regs->spi_shader_pgm_lo, regs->spi_shader_pgm_rsrc1, regs->spi_shader_pgm_rsrc2,
+                     regs->vgt_strmout_config, regs->vgt_gs_out_prim_type, regs->vgt_gs_instance_cnt);
+    }
+    PacketWriter w("sceGnmSetGsShader", cmd, num_dwords);
+    w.sh(pm4::kSpiShaderPgmLoGs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, regs->spi_shader_pgm_rsrc1, regs->spi_shader_pgm_rsrc2});
+    w.context(pm4::kVgtStrmoutConfig, {regs->vgt_strmout_config});
+    w.context(pm4::kVgtGsOutPrimType, {regs->vgt_gs_out_prim_type});
+    w.context(pm4::kVgtGsInstanceCnt, {regs->vgt_gs_instance_cnt});
+    w.finish();
+    return PS4_OK;
+}
+
+int32_t sceGnmSetHsShader(uint32_t* cmd, uint32_t num_dwords, const HsStageRegisters* regs, uint32_t ls_hs_config) {
+    namespace pm4 = gnm::pm4;
+    if (regs == nullptr) throw std::invalid_argument("sceGnmSetHsShader: null registers");
+    static bool said = false;
+    if (!said) {
+        said = true;
+        std::fprintf(stderr, "[ps4] sceGnmSetHsShader: first call: %u dwords; program 0x%x:%x, rsrc1 0x%x, rsrc2 0x%x, TF_PARAM 0x%x, tess levels 0x%x / 0x%x; LS_HS_CONFIG 0x%x\n",
+                     num_dwords, regs->spi_shader_pgm_hi, regs->spi_shader_pgm_lo, regs->spi_shader_pgm_rsrc1, regs->spi_shader_pgm_rsrc2,
+                     regs->vgt_tf_param, regs->vgt_hos_max_tess_level, regs->vgt_hos_min_tess_level, ls_hs_config);
+    }
+    PacketWriter w("sceGnmSetHsShader", cmd, num_dwords);
+    w.sh(pm4::kSpiShaderPgmLoHs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, regs->spi_shader_pgm_rsrc1, regs->spi_shader_pgm_rsrc2});
+    w.context(pm4::kVgtTfParam, {regs->vgt_tf_param});
+    w.context(pm4::kVgtHosMaxTessLevel, {regs->vgt_hos_max_tess_level, regs->vgt_hos_min_tess_level});
+    w.context(pm4::kVgtLsHsConfig, {ls_hs_config});
+    w.finish();
+    return PS4_OK;
+}
+
+int32_t sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dwords, const VsStageRegisters* regs, uint32_t modifier) {
+    namespace pm4 = gnm::pm4;
+    if (regs == nullptr) throw std::invalid_argument("sceGnmSetVsShader: null registers");
+    const uint32_t rsrc1 = modified_rsrc1("sceGnmSetVsShader", regs->spi_shader_pgm_rsrc1, modifier);
     PacketWriter w("sceGnmSetVsShader", cmd, num_dwords);
     w.sh(pm4::kSpiShaderPgmLoVs, {regs->spi_shader_pgm_lo, regs->spi_shader_pgm_hi, rsrc1, regs->spi_shader_pgm_rsrc2});
     w.context(pm4::kSpiVsOutConfig, {regs->spi_vs_out_config});
@@ -409,6 +473,25 @@ PS4_API int32_t PS4_SYSV_ABI sceGnmSetVsShader(uint32_t* cmd, uint32_t num_dword
     return ps4::guest_call<&gd::sceGnmSetVsShader>("sceGnmSetVsShader", cmd, num_dwords, regs, modifier);
 }
 PS4_REGISTER_NID("gAhCn6UiU4Y", "sceGnmSetVsShader", sceGnmSetVsShader);
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetLsShader(uint32_t* cmd, uint32_t num_dwords, const gd::LsStageRegisters* regs,
+                                               uint32_t modifier) {
+    return ps4::guest_call<&gd::sceGnmSetLsShader>("sceGnmSetLsShader", cmd, num_dwords, regs, modifier);
+}
+PS4_REGISTER_NID("vckdzbQ46SI", "sceGnmSetLsShader", sceGnmSetLsShader);
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetEsShader(uint32_t* cmd, uint32_t num_dwords, const gd::EsStageRegisters* regs,
+                                               uint32_t modifier) {
+    return ps4::guest_call<&gd::sceGnmSetEsShader>("sceGnmSetEsShader", cmd, num_dwords, regs, modifier);
+}
+PS4_REGISTER_NID("FUHG8sQ3R58", "sceGnmSetEsShader", sceGnmSetEsShader);
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetGsShader(uint32_t* cmd, uint32_t num_dwords, const gd::GsStageRegisters* regs) {
+    return ps4::guest_call<&gd::sceGnmSetGsShader>("sceGnmSetGsShader", cmd, num_dwords, regs);
+}
+PS4_REGISTER_NID("UJwNuMBcUAk", "sceGnmSetGsShader", sceGnmSetGsShader);
+PS4_API int32_t PS4_SYSV_ABI sceGnmSetHsShader(uint32_t* cmd, uint32_t num_dwords, const gd::HsStageRegisters* regs,
+                                               uint32_t ls_hs_config) {
+    return ps4::guest_call<&gd::sceGnmSetHsShader>("sceGnmSetHsShader", cmd, num_dwords, regs, ls_hs_config);
+}
+PS4_REGISTER_NID("VJNjFtqiF5w", "sceGnmSetHsShader", sceGnmSetHsShader);
 
 PS4_API int32_t PS4_SYSV_ABI sceGnmSetPsShader350(uint32_t* cmd, uint32_t num_dwords,
                                                   const gd::PsStageRegisters* regs) {

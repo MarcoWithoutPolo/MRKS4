@@ -73,6 +73,7 @@ struct RendererStats {
     uint64_t shadow_uploaded = 0;   // bytes copied guest memory -> shadow
     uint64_t shadow_fetched = 0;    // owned pages the CPU touched (copied back)
     uint64_t shadow_fetched_early = 0;  // of those, read mid-draw before the GPU wrote them
+    uint64_t shadow_fetched_ranged = 0;  // of those, copied back only where bindings write
     uint64_t shadow_unowned = 0;    // GPU-written pages guest memory could not be handed over for
     uint64_t shadow_pages_back = 0; // GPU-written pages copied back to guest memory (in-place writes, wide reads)
     uint64_t shadow_wide_reads = 0; // reads made in place although pages in them were the GPU's (Impl::kWideRead)
