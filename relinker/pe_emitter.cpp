@@ -10,6 +10,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 #include "ps4/runtime_abi.hpp"
 #include "unimplemented.hpp"
@@ -176,6 +177,17 @@ std::vector<Placed> place_modules(std::span<const ElfImage* const> images, const
 }
 
 }  // namespace
+
+std::string_view missing_import_kind_name(MissingImport::Kind kind) {
+    switch (kind) {
+        case MissingImport::Kind::Stub: return "stub";
+        case MissingImport::Kind::NoExport: return "no-export";
+        case MissingImport::Kind::NoLibrary: return "no-library";
+        case MissingImport::Kind::NotInModule: return "not-in-module";
+        case MissingImport::Kind::PlainName: return "plain-name";
+    }
+    return "?";
+}
 
 std::string module_name(const ElfImage& image, std::size_t index) {
     if (image.module_info() && !image.module_info()->name.empty()) return image.module_info()->name;
@@ -582,6 +594,13 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
     std::vector<std::string> unresolved_msgs;  // one stub per message
     std::map<std::string, std::size_t> unresolved_index;
     std::set<std::string> stubbed, unresolved_report;
+    std::set<std::tuple<std::size_t, std::string, std::string>> missing_seen;
+    auto note_missing = [&](std::size_t importer, const ImportedSymbol& imp, const std::string& module,
+                            MissingImport::Kind kind, const std::string& name = {}) {
+        if (!missing_seen.emplace(importer, module, imp.nid).second) return;
+        report.missing.push_back(MissingImport{kind, placed[importer].name, module, imp.library, imp.nid,
+                                               name, imp.is_function(), imp.weak});
+    };
     auto unresolved = [&](ImportBinding& b, const ImportedSymbol& imp, const std::string& msg,
                           const std::string& why) {
         unresolved_report.insert(msg + " - " + why);
@@ -609,6 +628,7 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
             const std::string msg = module + "::nid_" + imp.nid + " (" + imp.nid + ")";
             if (imp.plain_name) {  // only weak references are plain; the PS4 linker never resolves them
                 unresolved(b, imp, imp.nid + " (weak, plain name)", "not a NID: never resolved");
+                note_missing(m, imp, module, MissingImport::Kind::PlainName);
                 continue;
             }
 
@@ -616,6 +636,7 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
                 const ExportedSymbol* e = exports[pv->second].find(imp.library, imp.nid);
                 if (e == nullptr) {
                     unresolved(b, imp, msg, "not exported by bundled module " + module);
+                    note_missing(m, imp, module, MissingImport::Kind::NotInModule);
                     continue;
                 }
                 b.kind = ImportBinding::Static;
@@ -649,6 +670,7 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
                 b.kind = ImportBinding::UnresolvedData;
                 unresolved_report.insert(module + "::" + found->name + " (" + imp.nid +
                                          ") - data import without a native definition");
+                note_missing(m, imp, module, MissingImport::Kind::Stub, found->name);
                 continue;
             }
             if (found) {
@@ -656,10 +678,14 @@ std::vector<std::uint8_t> PeEmitter::build(std::span<const ElfImage* const> imag
                 b.dll = std::string(*dll);
                 b.symbol = found->export_name;
                 imports.want(b.dll, b.symbol);
-                if (!found->implemented) stubbed.insert(module + "::" + found->name + " (" + imp.nid + ")");
+                if (!found->implemented) {
+                    stubbed.insert(module + "::" + found->name + " (" + imp.nid + ")");
+                    note_missing(m, imp, module, MissingImport::Kind::Stub, found->name);
+                }
                 continue;
             }
             unresolved(b, imp, msg, dll ? "not exported by " + std::string(*dll) : "no native library for " + module);
+            note_missing(m, imp, module, dll ? MissingImport::Kind::NoExport : MissingImport::Kind::NoLibrary);
         }
     }
 

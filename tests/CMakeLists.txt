@@ -146,6 +146,22 @@ if(WIN32)
   add_test(NAME e2e_bundled_module_runs
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=module -DEXPECT_EXIT=42
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
+  # --list-missing: the same guests' missing imports, listed without writing an executable.
+  add_test(NAME cli_list_missing_stub
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=stub
+      "-DEXPECT=missing.stub.main.libkernel.libkernel.M0z6Dr6TNnM.func.sceKernelReportUnpatchedFunctionCall.*# 1 missing import\\(s\\): 1 PS4_UNIMPLEMENTED stub\\(s\\), 0 without"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_list_missing.cmake)
+  add_test(NAME cli_list_missing_unresolved
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=unresolved
+      "-DEXPECT=missing.no-library.main.libSceNoNativeLib.[^.]+.AAAAAAAAAAA.func.-.*# 1 missing import\\(s\\): 0 PS4_UNIMPLEMENTED stub\\(s\\), 1 without"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_list_missing.cmake)
+  add_test(NAME cli_list_missing_none
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=module
+      "-DEXPECT=# 0 missing import\\(s\\).* 1 import\\(s\\) bound to bundled modules; nothing written"
+      "-DFORBID=missing.(stub|no-)"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_list_missing.cmake)
+  set_tests_properties(cli_list_missing_stub cli_list_missing_unresolved cli_list_missing_none
+    PROPERTIES TIMEOUT 60)
   # Survey mode (docs/survey.md): the same guests run on past the missing function.
   add_test(NAME e2e_unresolved_import_survey
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=unresolved -DSURVEY=ON -DEXPECT_EXIT=42
