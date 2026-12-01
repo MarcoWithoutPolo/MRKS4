@@ -71,6 +71,31 @@ LONG WINAPI on_unhandled(EXCEPTION_POINTERS* e) {
         ++shown;
     }
     std::fprintf(stderr, "\n");
+    // The top of the stack as it is, and 64 bytes behind its first few values that point to
+    // readable memory (objects a frame was working on).
+    std::fprintf(stderr, "[ps4]   stack:");
+    int pointed = 0;
+    for (int i = 0; i < 24 && c->Rsp + 8 * (i + 1) <= end; ++i) {
+        const std::uint64_t v = *reinterpret_cast<const std::uint64_t*>(c->Rsp + 8 * i);
+        std::fprintf(stderr, "%s%016llX", i % 4 == 0 ? "\n[ps4]     " : " ", static_cast<unsigned long long>(v));
+    }
+    std::fprintf(stderr, "\n");
+    for (int i = 0; i < 24 && pointed < 6 && c->Rsp + 8 * (i + 1) <= end; ++i) {
+        const std::uint64_t v = *reinterpret_cast<const std::uint64_t*>(c->Rsp + 8 * i);
+        if (v < 0x10000 || in_code(v) || (v >= c->Rsp && v < end)) continue;
+        MEMORY_BASIC_INFORMATION m{};
+        if (VirtualQuery(reinterpret_cast<const void*>(v), &m, sizeof m) == 0 || m.State != MEM_COMMIT ||
+            (m.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)) == 0 ||
+            v + 64 > reinterpret_cast<std::uintptr_t>(m.BaseAddress) + m.RegionSize) {
+            continue;
+        }
+        ++pointed;
+        std::fprintf(stderr, "[ps4]   at %016llX:", static_cast<unsigned long long>(v));
+        for (int k = 0; k < 8; ++k) {
+            std::fprintf(stderr, " %016llX", static_cast<unsigned long long>(reinterpret_cast<const std::uint64_t*>(v)[k]));
+        }
+        std::fprintf(stderr, "\n");
+    }
     std::fflush(stderr);
     return EXCEPTION_CONTINUE_SEARCH;
 }

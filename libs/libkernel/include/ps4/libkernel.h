@@ -124,6 +124,8 @@ struct SceSchedParam {
 using GuestThreadEntry = void*(PS4_SYSV_ABI*)(void*);
 using GuestKeyDestructor = void(PS4_SYSV_ABI*)(void*);
 using GuestOnceRoutine = void(PS4_SYSV_ABI*)();
+/// PS4RL_TRACE_THREADS=1: thread creations and starts and mutex destructions are logged.
+PS4_API bool trace_threads();
 /// Runs the calling thread's C++ thread_local destructors (guest code, System V).
 using GuestThreadDtors = void(PS4_SYSV_ABI*)();
 
