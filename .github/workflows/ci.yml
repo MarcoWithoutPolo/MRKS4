@@ -30,6 +30,8 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
+        env:
+          PS4RL_CI_NO_GPU: "1"  # hosted runners have no Vulkan driver (the presenter test says it skipped)
         run: ctest --test-dir build --output-on-failure
       - name: Repository checks
         run: python tools/check_repo.py
