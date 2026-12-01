@@ -295,10 +295,21 @@ TEST_CASE(table_loads_with_an_sgpr_offset_known_at_draw_time) {
     CHECK(gcn::evaluate_loads(lt, draw, words, nullptr));
     CHECK_EQ(words[0], 12u);
     check_valid(lt, "ps_literal_table_offset");
-    // s_add_u32 s2, s2, 4 first: the offset is the shader's own.
+    // s_add_u32 s2, s2, 4 first: the offset is the shader's own, so the memory from the
+    // pointer on is bound as a window (a made-up V#: the pointer, 1 MiB, uint xyzw) and read at
+    // run time; no table load.
     std::vector<uint32_t> c = {sop2(0, 2, 2, 128 + 4)};
     for (std::size_t i = 0; i < w.size(); ++i) c.push_back(w[i]);
-    CHECK_THROWS_WITH(translate_words(c, gcn::ShaderKind::Pixel), "computed by the shader");
+    const auto ct = translate_words(c, gcn::ShaderKind::Pixel);
+    CHECK_EQ(ct.loads.size(), 0u);
+    const auto win = std::find_if(ct.bindings.begin(), ct.bindings.end(), [](const gcn::ShaderBinding& b) { return b.kind == gcn::ShaderBinding::Kind::Buffer; });
+    CHECK(win != ct.bindings.end());
+    CHECK(win->read);
+    CHECK(win->descriptor[0].kind == gcn::DwordSource::Kind::UserData);
+    CHECK_EQ(win->descriptor[0].index, 0u);
+    CHECK(win->descriptor[2].kind == gcn::DwordSource::Kind::Constant);
+    CHECK_EQ(win->descriptor[2].index, gcn::kTableWindowBytes);
+    check_valid(ct, "ps_table_window");
 }
 
 TEST_CASE(pointers_loaded_from_constant_buffers_are_known_at_draw_time) {

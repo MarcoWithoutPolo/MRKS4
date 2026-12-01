@@ -344,6 +344,7 @@ private:
     std::vector<DwordSource> descriptor(const Instruction& in, uint32_t sgpr, uint32_t count, const char* what);
     uint32_t specialize(const Instruction& in, const DwordSource& source, uint32_t mask);
     uint32_t buffer_var(const Instruction& in, uint32_t sgpr);
+    uint32_t buffer_var(const Instruction& in, uint32_t sgpr, const std::vector<DwordSource>& words);
     uint32_t load_dword(uint32_t buffer, uint32_t byte_offset);
     uint32_t image_var(const Instruction& in, uint32_t sgpr, ImageView view, ImageComponent comp, bool depth,
                        uint32_t* type);
@@ -487,6 +488,7 @@ std::vector<DwordSource> Translator::descriptor(const Instruction& in, uint32_t 
 }
 
 uint32_t Translator::specialize(const Instruction& in, const DwordSource& source, uint32_t mask) {
+    if (source.kind == DwordSource::Kind::Constant) return source.index & mask;
     if (opt_.draw == nullptr) not_translated(in, "needs draw-time descriptor values");
     const uint32_t value = (source.kind == DwordSource::Kind::UserData ? opt_.draw->user_data[source.index & 15]
                                                                        : slot_values_.at(source.index)) & mask;
@@ -519,13 +521,19 @@ ImageDim image_dim(ImageView v) {
 
 std::vector<uint32_t> key_of(const std::vector<DwordSource>& words) {
     std::vector<uint32_t> key;
-    for (const DwordSource& w : words) key.push_back((static_cast<uint32_t>(w.kind) << 24) | w.index);
+    for (const DwordSource& w : words) {
+        key.push_back(static_cast<uint32_t>(w.kind));
+        key.push_back(w.index);
+    }
     return key;
 }
 }  // namespace
 
 uint32_t Translator::buffer_var(const Instruction& in, uint32_t sgpr) {
-    const auto words = descriptor(in, sgpr, 4, "buffer descriptor");
+    return buffer_var(in, sgpr, descriptor(in, sgpr, 4, "buffer descriptor"));
+}
+
+uint32_t Translator::buffer_var(const Instruction& in, uint32_t sgpr, const std::vector<DwordSource>& words) {
     const auto it = buffers_.find(key_of(words));
     if (it != buffers_.end()) return it->second;
     if (runtime_array_ == 0) {
@@ -1059,7 +1067,21 @@ void Translator::smrd(const Instruction& in) {
         const bool literal_offset = !in.imm && in.offset == op::kLiteral;  // bytes, in the next dword
         if (!in.imm && !literal_offset) {
             offset_source = source_of(in.offset);
-            if (!offset_source) not_translated(in, "table offset in s" + std::to_string(in.offset) + " was computed by the shader");
+            if (!offset_source) {
+                // Computed by the shader (a loop index, the workgroup id): the memory from the
+                // pointer on is bound as a buffer (a V# made of the pointer's sources: base,
+                // stride 0, kTableWindowBytes records, 32-bit uint xyzw) and read at run time.
+                const DwordSource c3{DwordSource::Kind::Constant, 4u | 5u << 3 | 6u << 6 | 7u << 9 | 4u << 12 | 4u << 15};
+                const uint32_t window = buffer_var(in, in.sbase, {*lo, *hi, DwordSource{DwordSource::Kind::Constant, kTableWindowBytes}, c3});
+                if (const auto bit = buffer_bindings_.find(window); bit != buffer_bindings_.end()) out_.bindings[bit->second].read = true;
+                // (Byte offset, truncated to a dword like the address.)
+                const uint32_t base = m_.op(spv::OpBitwiseAnd, u32_, {read(in, in.offset), u(~3u)});
+                for (unsigned i = 0; i < count; ++i) {
+                    write_sgpr(in, in.dst + i, load_dword(window, m_.op(spv::OpIAdd, u32_, {base, u(4 * i)})));
+                }
+                audit("a table read at a shader-computed offset (bound as a window of memory)");
+                return;
+            }
         }
         // Words an earlier load already read (same pointer, a range inside it) reuse its slots:
         // compilers reload descriptors (a tiled-light culling shader loads one V# seven times),
@@ -3033,7 +3055,9 @@ Translation Translator::run(const std::vector<Instruction>& program) {
 bool evaluate_loads(const Translation& t, const DrawValues& draw, std::vector<uint32_t>& words, std::string* error) {
     words.assign(t.loaded_words, 0);
     auto value = [&](const DwordSource& s) {
-        return s.kind == DwordSource::Kind::UserData ? draw.user_data[s.index & 15] : words.at(s.index);
+        return s.kind == DwordSource::Kind::UserData ? draw.user_data[s.index & 15]
+               : s.kind == DwordSource::Kind::Constant ? s.index
+                                                        : words.at(s.index);
     };
     for (const TableLoad& load : t.loads) {
         const uint64_t base = (static_cast<uint64_t>(value(load.address_hi) & 0xFFFFu) << 32) | value(load.address_lo);
@@ -3055,7 +3079,8 @@ bool evaluate_loads(const Translation& t, const DrawValues& draw, std::vector<ui
 
 bool matches(const Translation& t, const DrawValues& draw, const std::vector<uint32_t>& words) {
     for (const Specialization& sp : t.specializations) {
-        const uint32_t v = sp.source.kind == DwordSource::Kind::UserData ? draw.user_data[sp.source.index & 15]
+        const uint32_t v = sp.source.kind == DwordSource::Kind::Constant ? sp.source.index
+                           : sp.source.kind == DwordSource::Kind::UserData ? draw.user_data[sp.source.index & 15]
                                                                           : (sp.source.index < words.size() ? words[sp.source.index] : 0u);
         if ((v & sp.mask) != sp.value) return false;
     }
