@@ -628,11 +628,13 @@ void CommandProcessor::count_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64
 }
 
 void CommandProcessor::note_skipped(const char* kind, const std::string& first) {
-    // Stage G1 (docs/gpu.md): draws and dispatches are not rendered yet. Said once per
-    // queue and kind, so a run's log shows the GPU work that is being dropped.
+    // Without a renderer (headless runs, tests, a machine with no Vulkan driver) draws and
+    // dispatches are only counted. Said once per queue and kind, so a run's log shows the GPU
+    // work that is being dropped; with a renderer nothing is said (it reports what it skips).
+    if (!scout_ && Renderer::existing() != nullptr) return;
     if ((std::string(kind) == "draw" ? draws_skipped_ : dispatches_skipped_) == 0) {
         const bool draw = std::string(kind) == "draw";
-        std::fprintf(stderr, "[ps4] GPU %s: %s are not rendered yet (stage G1); first: %s\n", name_.c_str(),
+        std::fprintf(stderr, "[ps4] GPU %s: %s are not rendered (no renderer in this run); first: %s\n", name_.c_str(),
                      draw ? "draws" : "dispatches", first.c_str());
     }
 }
