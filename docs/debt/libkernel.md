@@ -5,20 +5,20 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 201/472 -->
+<!-- progress: 204/472 -->
 
-- [ ] `__elf_phdr_match_addr` `Fjc4-n1+y2g` — claimed: library-backlog
+- [x] `__elf_phdr_match_addr` `Fjc4-n1+y2g`
 - [x] `__error` `9BcDykPmo1I`
 - [x] `__progname` `djxxOmW6-aw`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
 - [ ] `__pthread_cleanup_push_imp` `1xvtUVx1-Sg`
-- [ ] `__pthread_cxa_finalize` `kbw4UHHSYy0` — claimed: library-backlog
+- [x] `__pthread_cxa_finalize` `kbw4UHHSYy0` — noop: drops the unloading module's pthread_atfork handlers; libkernel exports no pthread_atfork and a title cannot fork, so none exist
 - [x] `__stack_chk_fail` `Ou3iL1abvng`
 - [x] `__stack_chk_guard` `f7uOxY9mM1U`
 - [x] `__tls_get_addr` `vNe1w4diLCs`
 - [ ] `__Ux86_64_setcontext` `OjWstbIRPUo`
 - [x] `_exit` `6Z83sYWFlA8`
-- [ ] `_is_signal_return` `crb5j7mkk1c` — claimed: library-backlog
+- [x] `_is_signal_return` `crb5j7mkk1c`
 - [ ] `_nanosleep` `NhpspxdjEKU`
 - [x] `_read` `DRuBt2pvICk`
 - [x] `_sceKernelRtldSetApplicationHeapAPI` `p5EcQeEeJAE`

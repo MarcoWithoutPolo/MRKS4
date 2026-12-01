@@ -7,24 +7,15 @@
 
 #include <cstdint>
 
-namespace { int64_t impl_ps4___elf_phdr_match_addr() { PS4_UNIMPLEMENTED("libkernel", "__elf_phdr_match_addr", "Fjc4-n1+y2g"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4___elf_phdr_match_addr() { return ::ps4::guest_call<&impl_ps4___elf_phdr_match_addr>("__elf_phdr_match_addr"); }
-PS4_REGISTER_STUB("Fjc4-n1+y2g", "__elf_phdr_match_addr", ps4___elf_phdr_match_addr);
 namespace { int64_t impl_ps4___pthread_cleanup_pop_imp() { PS4_UNIMPLEMENTED("libkernel", "__pthread_cleanup_pop_imp", "iWsFlYMf3Kw"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4___pthread_cleanup_pop_imp() { return ::ps4::guest_call<&impl_ps4___pthread_cleanup_pop_imp>("__pthread_cleanup_pop_imp"); }
 PS4_REGISTER_STUB("iWsFlYMf3Kw", "__pthread_cleanup_pop_imp", ps4___pthread_cleanup_pop_imp);
 namespace { int64_t impl_ps4___pthread_cleanup_push_imp() { PS4_UNIMPLEMENTED("libkernel", "__pthread_cleanup_push_imp", "1xvtUVx1-Sg"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4___pthread_cleanup_push_imp() { return ::ps4::guest_call<&impl_ps4___pthread_cleanup_push_imp>("__pthread_cleanup_push_imp"); }
 PS4_REGISTER_STUB("1xvtUVx1-Sg", "__pthread_cleanup_push_imp", ps4___pthread_cleanup_push_imp);
-namespace { int64_t impl_ps4___pthread_cxa_finalize() { PS4_UNIMPLEMENTED("libkernel", "__pthread_cxa_finalize", "kbw4UHHSYy0"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4___pthread_cxa_finalize() { return ::ps4::guest_call<&impl_ps4___pthread_cxa_finalize>("__pthread_cxa_finalize"); }
-PS4_REGISTER_STUB("kbw4UHHSYy0", "__pthread_cxa_finalize", ps4___pthread_cxa_finalize);
 namespace { int64_t impl_ps4___Ux86_64_setcontext() { PS4_UNIMPLEMENTED("libkernel", "__Ux86_64_setcontext", "OjWstbIRPUo"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4___Ux86_64_setcontext() { return ::ps4::guest_call<&impl_ps4___Ux86_64_setcontext>("__Ux86_64_setcontext"); }
 PS4_REGISTER_STUB("OjWstbIRPUo", "__Ux86_64_setcontext", ps4___Ux86_64_setcontext);
-namespace { int64_t impl_ps4__is_signal_return() { PS4_UNIMPLEMENTED("libkernel", "_is_signal_return", "crb5j7mkk1c"); } }
-extern "C" PS4_API int64_t PS4_SYSV_ABI ps4__is_signal_return() { return ::ps4::guest_call<&impl_ps4__is_signal_return>("_is_signal_return"); }
-PS4_REGISTER_STUB("crb5j7mkk1c", "_is_signal_return", ps4__is_signal_return);
 namespace { int64_t impl_ps4__nanosleep() { PS4_UNIMPLEMENTED("libkernel", "_nanosleep", "NhpspxdjEKU"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI ps4__nanosleep() { return ::ps4::guest_call<&impl_ps4__nanosleep>("_nanosleep"); }
 PS4_REGISTER_STUB("NhpspxdjEKU", "_nanosleep", ps4__nanosleep);
