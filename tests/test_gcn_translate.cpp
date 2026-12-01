@@ -874,6 +874,22 @@ TEST_CASE(pointers_spilled_to_vgpr_lanes_keep_their_source) {
     CHECK_EQ(t2.loads[0].address_hi.index, 1u);
 }
 
+TEST_CASE(branch_targets_take_the_sources_of_their_predecessors) {
+    // 0: s_cbranch_scc0 L; 1: s_load_dwordx4 s[0:3], s[0:1], 0 (overwrites the pointer);
+    // 3: s_branch END; L 4: s_load_dwordx2 s[4:5], s[0:1], 0x2 - reached only from 0, where
+    // s[0:1] is still user data (God of War's pixel shader 0dfee5137a86c57f).
+    std::vector<uint32_t> w = {sopp(4, rel(0, 4)), smrd(2, 0, 0, 0), sopp(12, 0x7F), sopp(2, rel(3, 6)),
+                               smrd(1, 4, 0, 2), sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 5)};
+    append(w, exp(0, 0xF, true, true, {0, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    // Through the user-data pointer, the words lie inside the first load's: it is reused (a
+    // second load through the overwritten s[0:1] would be one through loaded words).
+    CHECK_EQ(t.loads.size(), 1u);
+    CHECK(t.loads[0].address_lo.kind == gcn::DwordSource::Kind::UserData);
+    check_valid(t, "ps_branch_sources");
+}
+
 int main() { return tf::run_all(); }
 
 TEST_CASE(compute_shaders_translate) {
@@ -1126,7 +1142,8 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     check_valid(translate_words(hs, gcn::ShaderKind::Pixel), "ps_half_and_shift64");
     // s_brev_b32 s4, s0; s_bitset0_b32 s4, s1 (SOP1 11, 27); v_bfrev_b32 v1, s4 (VOP1 56);
     // v_cmp_lg_u64 vcc, v[0:1], v[2:3] (VOPC 229); v_cndmask_b32 v1, v1, v0 (VOP2 0).
-    std::vector<uint32_t> bits = {sop1(11, 4, 0), sop1(27, 4, 1), vop1(56, 1, 4), vopc(229, 256 + 0, 2), vop2(0, 1, 256 + 1, 0)};
+    std::vector<uint32_t> bits = {sop1(11, 4, 0), sop1(27, 4, 1), vop1(56, 1, 4), vopc(229, 256 + 0, 2), vop2(0, 1, 256 + 1, 0),
+                                  vop2(34, 1, 4, 1)};  // v_bcnt_u32_b32 v1, s4, v1 (VOP2 34)
     for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) bits.push_back(x);
     bits.push_back(kEndpgm);
     check_valid(translate_words(bits, gcn::ShaderKind::Pixel), "ps_bit_ops");

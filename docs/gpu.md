@@ -84,7 +84,9 @@ treat them as ordinary instructions.
   pointer or table offset built from them throws. Two more sources count as known: a dword an
   S_BUFFER_LOAD read at a constant offset through a known V# (made a table load when a pointer or
   descriptor needs it - Bloodborne loads pointers from constant buffers), and a scalar spilled to
-  a VGPR lane (V_WRITELANE_B32 with a constant lane) and read back with V_READLANE_B32.
+  a VGPR lane (V_WRITELANE_B32 with a constant lane) and read back with V_READLANE_B32. With
+  branches, a block starts with the sources all the blocks branching or falling into it agree on
+  (a register they disagree on has none; a loop's back edge is not merged in).
 - **Resources.** Each V# / T# / S# becomes a binding of set 0 (storage buffer, sampled image,
   sampler) described by the sources of its words; the draw binds what the descriptor names.
   Buffer addresses are computed in the shader relative to the bound V# base, with the stride read
