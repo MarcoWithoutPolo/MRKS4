@@ -359,7 +359,10 @@ First version:
 - **NaN rules**: GCN's float min / max ignore a NaN operand, its clamp turns NaN into 0 and its
   float-to-integer conversions give 0 for NaN and saturate; the translation uses NMin / NMax /
   NClamp and explicit checks, since titles rely on max(x, 0) to clean NaNs.
-- **Diagnostics**: `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
+- **Diagnostics**: `PS4RL_VK_VALIDATION=1` enables the Khronos validation layer (Vulkan SDK) and
+  prints its errors and warnings to stderr as `[ps4] VULKAN ...` lines (each message id up to 8
+  times, 400 lines at most), after a line saying validation is on - so a log without such lines
+  means none were raised; `2` adds information messages. `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
   `PS4RL_DUMP_TARGETS_AT` (900) - or, with `PS4RL_DUMP_TARGETS_BEFORE=<program hash>`, mid-frame:
   just before that program's `PS4RL_DUMP_TARGETS_AT`-th draw or dispatch (a G-buffer as the
   lighting pass reads it, before later passes reuse the target); with
