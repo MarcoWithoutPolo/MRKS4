@@ -599,6 +599,12 @@ TEST_CASE(images_of_every_kind_translate) {
     CHECK(find_binding(msaa_store, gcn::ShaderBinding::Kind::StorageImage)->view == gcn::ImageView::D2Array);
     CHECK_THROWS_WITH(image_shader(mimg(32, 0xF, 8, 2), 0, (14u << 28) | (2u << 16) | kRgba, "ps_msaa4"), "multisampled image of 4 samples");
 
+    // Gathers on 1D and 3D images are not defined (the ISA lists 2D, 2D array and cube; SPIR-V
+    // rejects OpImageGather on them): refused rather than made into an invalid module.
+    CHECK_THROWS_WITH(image_shader(mimg(87, 2, 8, 2), 0, (10u << 28) | kRgba, "ps_gather_3d"), "gathers on 1D or 3D images");
+    CHECK_THROWS_WITH(image_shader(mimg(87, 2, 8, 2), 0, (12u << 28) | kRgba, "ps_gather_1d_array"), "gathers on 1D or 3D images");
+    image_shader(mimg(87, 2, 8, 2), 0, (13u << 28) | kRgba, "ps_gather_2d_array");  // (valid)
+
     // A depth export (MRTZ, target 8) next to the colour.
     std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 0, 0, 0)};
     append(w, exp(8, 1, false, false, {2}));

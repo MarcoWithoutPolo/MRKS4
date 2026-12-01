@@ -2123,6 +2123,10 @@ void Translator::image(const Instruction& in, const std::string& name) {
         if (base == "IMAGE_GATHER4") {
             // One channel (dmask) of the four texels of the footprint, in the order (0,1),
             // (1,1), (1,0), (0,0) - Vulkan's too. The T# channel select picks the source.
+            // Gathers are defined on 2D, 2D array and cube images only (Sea Islands ISA, image
+            // address table; Vulkan's OpImageGather likewise): others are refused, not made
+            // into a module the driver rejects.
+            if (id.dim != spv::Dim2D && id.dim != spv::DimCube) not_translated(in, "gathers on 1D or 3D images");
             unsigned ch = 0;
             while (ch < 4 && ((in.dmask >> ch) & 1u) == 0) ++ch;
             if (ch == 4 || (in.dmask & ~(1u << ch)) != 0) not_translated(in, "gather with dmask " + std::to_string(in.dmask));
