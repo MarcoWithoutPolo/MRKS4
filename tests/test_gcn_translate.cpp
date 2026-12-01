@@ -1135,7 +1135,7 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     ml.push_back(kEndpgm);
     check_valid(translate_words(ml, gcn::ShaderKind::Pixel), "ps_mad_legacy");
     // v_cvt_f32_f16 v1, v0 (VOP1 11), then v_lshl_b64 v[2:3], v[0:1], v1 (VOP3 353).
-    std::vector<uint32_t> hs{vop1(11, 1, 256 + 0)};
+    std::vector<uint32_t> hs{vop1(11, 1, 256 + 0), vop1(10, 1, 256 + 1)};  // then v_cvt_f16_f32 v1, v1 (VOP1 10)
     append(hs, vop3(353, 2, 256 + 0, 256 + 1, 0));
     for (uint32_t x : exp(0, 0xF, false, true, {1, 2, 3, 1})) hs.push_back(x);
     hs.push_back(kEndpgm);

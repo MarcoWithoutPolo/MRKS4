@@ -1355,6 +1355,10 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
             return dst_f(in, m_.op(spv::OpConvertUToF, f32_, {byte}));
         }
     }
+    if (name == "V_CVT_F16_F32") {  // S0 as a half in D[15:0], D[31:16] zero
+        const uint32_t pair = m_.op(spv::OpCompositeConstruct, v2f_, {F(0), f(0.0f)});
+        return dst_u(in, uop(spv::OpBitwiseAnd, ext(GLSLstd450PackHalf2x16, u32_, {pair}), u(0xFFFF)));
+    }
     if (name == "V_CVT_F32_F16") {  // the half in S0[15:0]
         return dst_f(in, m_.op(spv::OpCompositeExtract, f32_, {ext(GLSLstd450UnpackHalf2x16, v2f_, {U(0)}), 0}));
     }
