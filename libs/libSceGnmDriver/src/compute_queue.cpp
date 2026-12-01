@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "capture.hpp"
 #include "gpu.hpp"
 #include "pm4.hpp"
 #include "renderer.hpp"
@@ -95,7 +96,9 @@ void sceGnmDingDong(uint32_t queue_id, uint32_t next_offset_dw) {
     q->submitted = next_offset_dw;
     const auto ahead = std::make_shared<const std::vector<uint32_t>>(packets);
     q->worker->scout([ahead](gnm::CommandProcessor& cp) { cp.execute(ahead->data(), ahead->size()); });
-    q->worker->submit([q, packets = std::move(packets), next_offset_dw](gnm::CommandProcessor& cp) {
+    auto captured = gnm::capture::compute(q->pipe, q->queue, reinterpret_cast<uintptr_t>(q->read_ptr), packets, next_offset_dw);
+    q->worker->submit([q, packets = std::move(packets), next_offset_dw, captured](gnm::CommandProcessor& cp) {
+        const gnm::capture::Running running(captured, cp);  // (PS4RL_CAPTURE_FRAME)
         // The batch is recorded in one piece (Renderer::hold): between the graphics queue's
         // draws each dispatch would end the render pass open there.
         gnm::Renderer* const held = gnm::Renderer::existing();

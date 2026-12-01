@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "pm4.hpp"
+#include "capture.hpp"
 #include "draw_shaders.hpp"
 #include "profiler.hpp"
 #include "renderer.hpp"
@@ -116,6 +117,38 @@ void CommandProcessor::fail(const std::string& what) const {
 }
 
 void CommandProcessor::execute(const uint32_t* dwords, std::size_t count) { execute_at_depth(dwords, count, 0); }
+
+capture::ProcessorState CommandProcessor::save_state() const {
+    capture::ProcessorState s;
+    s.regs = regs_;
+    s.ce_ram = ce_ram_;
+    s.occlusion_count = occlusion_count_;
+    s.pipeline_stat_count = pipeline_stat_count_;
+    s.indirect_args = indirect_args_;
+    s.index_base = index_base_;
+    s.draws = draws_skipped_;
+    s.dispatches = dispatches_skipped_;
+    s.index_type = index_type_;
+    s.instances = instances_;
+    s.index_count = index_count_;
+    return s;
+}
+
+void CommandProcessor::restore_state(const capture::ProcessorState& s) {
+    if (s.regs.size() != kRegisterCount) throw std::runtime_error("GPU " + name_ + ": a saved register file of " + std::to_string(s.regs.size()) + " registers");
+    if (!s.ce_ram.empty() && s.ce_ram.size() != pm4::kCeRamBytes / 4) throw std::runtime_error("GPU " + name_ + ": a saved CE RAM of the wrong size");
+    regs_ = s.regs;
+    ce_ram_ = s.ce_ram;
+    occlusion_count_ = s.occlusion_count;
+    pipeline_stat_count_ = s.pipeline_stat_count;
+    indirect_args_ = s.indirect_args;
+    index_base_ = s.index_base;
+    draws_skipped_ = s.draws;
+    dispatches_skipped_ = s.dispatches;
+    index_type_ = s.index_type;
+    instances_ = s.instances;
+    index_count_ = s.index_count;
+}
 
 void CommandProcessor::execute_pair(const uint32_t* ccb, std::size_t ccb_count, const uint32_t* dcb, std::size_t dcb_count,
                                     const uint32_t* dcb_guest) {
@@ -432,6 +465,16 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
         fail("WAIT_REG_MEM compare function 7 is reserved");
     };
     auto done = [&] { return met(*word); };
+    // A frame replay (capture.cpp) does not look at memory: its queues take turns as the live
+    // run's did, and a wait that held its queue there holds it until the schedule says.
+    switch (capture::wait_point()) {
+        case capture::WaitPoint::Live: break;
+        case capture::WaitPoint::Met: return;
+        case capture::WaitPoint::Blocked:
+            sync_renderer("WAIT_REG_MEM");  // (as the live run did once it found the wait unmet)
+            capture::wait_turn();
+            return;
+    }
     // Met already: go on, as the GPU's command processor does (it waits for memory, not for
     // earlier work). Otherwise the value may come from GPU work recorded before (a label
     // written on the GPU), so that runs first.
@@ -461,6 +504,7 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
             sleep();
         }
     }
+    capture::waited();  // (a capture records when the queue went on)
 }
 
 void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t address, uint32_t lo, uint32_t hi) {

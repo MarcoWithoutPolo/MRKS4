@@ -766,6 +766,75 @@ built in build-release/): 26–27 frames a second, was 10 (synchronous) and 3.8 
 Next: present from the renderer's own device instead of reading frames back, import guest memory
 (VK_EXT_external_memory_host) instead of copying buffers, and cache descriptor sets.
 
+## Frame capture and replay
+
+A graphics question asked of a running title costs a run: boot, menus, loading, minutes each
+time. A capture takes one frame's GPU work off the title; `ps4rl_replay` runs it again through
+the same command processor and renderer, with no game process, in seconds.
+
+**Capturing.** `PS4RL_CAPTURE_FRAME=<n>` with `PS4RL_CAPTURE_DIR=<dir>` (a folder outside the
+repository: a capture holds the title's assets and never leaves the machine) records frame n,
+numbered as `PS4RL_DUMP_FRAMES` numbers frames (flips with nothing drawn do not count);
+`PS4RL_CAPTURE_FRAMES=<k>` records frames n-k+1 to n. `PS4RL_CAPTURE_EXIT=1` ends the
+process 3 s after the capture is complete (the frame dumps of the same frames are written
+meanwhile). What is recorded (`src/capture.cpp`, format in `include/ps4/gnm_capture.h`):
+
+- every submission made for those frames, graphics and compute (`sceGnmSubmit*`,
+  `sceGnmDingDong`), with its command words as submitted and their guest addresses
+  (`memory.bin` holds the indirect buffers they call);
+- each queue's command-processor state when its first recorded submission starts (registers,
+  CE RAM, index and indirect-argument bases, counters);
+- the order the queues took turns in: a position in one sequence for each submission's start on
+  its queue and for each WAIT_REG_MEM that held a queue, when the queue went on;
+- when the title submits frame n's flip (on its own thread, before the flip goes to the queue):
+  every committed guest mapping libkernel knows and the executable's sections
+  (`sceKernelVirtualQuery`), pages of zeros left out, and the GDS. Pages the renderer's
+  GPU-written shadows own are read through the guest watch, which fetches them.
+  `memory.bin` is written then; `commands.bin` (and a readable `capture.txt`) once the queues
+  have run every recorded submission.
+
+**Replaying.** `ps4rl_replay <capture dir> [<output dir>]` (built next to the libraries; the
+MinGW runtime first on `PATH`). The launcher maps each memory region at its own address before
+it loads any library of ours, so no allocation of theirs can be there first (a region it cannot
+map is named; address-space layout is random, so running again helps), then loads
+libSceGnmDriver and calls its `ps4_gnm_replay`. Every queue gets a command processor with its
+saved state and a thread of its own, and the threads run one at a time, in the live run's
+order: a submission starts when the live run started it, and a WAIT_REG_MEM that held its queue
+there holds it again (after syncing the renderer, as there) until the queue went on in the live
+run; other waits pass without looking at memory, which holds the frame's end. Draws are
+recorded on the queue's own thread (`PS4RL_DRAW_THREAD=0` is the default here), so the renderer
+records the same work in the same order every time. Each flip's display buffer is written as
+`<output dir>/frame_<n>.png` (the live run's frame numbers); the output directory defaults to
+`replay_<date>_<time>_<pid>` in the working directory, so several replays of one capture can
+run at once - the capture itself is only read.
+
+The `PS4RL_*` diagnostics work as in a live run and count frames as the live run did
+(`Renderer::set_frame_number`): `PS4RL_TRACE_FRAME=<n>`, `PS4RL_DUMP_TARGETS_BEFORE`,
+`PS4RL_DUMP_TARGETS_FRAMES`, `PS4RL_TRACE_PROGRAM`, `PS4RL_DUMP_SHADERS`, `PS4RL_SKIP_PROGRAMS`...
+`PS4RL_DUMP_TARGETS` without `_BEFORE` dumps at the last captured frame, or at
+`PS4RL_DUMP_TARGETS_AT` when that names a captured frame. `PS4RL_REPLAY_REPEAT=<r>` replays the
+frames r times in a row (memory as the passes before left it; later passes' PNGs are
+`frame_<n>_r<k>.png`): `PS4RL_SHADER_EXPORT` keeps the frame after the one that arms it, so
+with one captured frame use `PS4RL_SHADER_EXPORT_FRAME=1` and `PS4RL_REPLAY_REPEAT=2`.
+
+**Limits** (said here rather than solved):
+
+- Images the GPU keeps across frames start empty: render targets drawn in earlier frames
+  (history buffers for temporal effects, shadow maps or atlases updated only some frames,
+  exposure adapted over time) read as the renderer's stand-ins, or as whatever guest memory
+  holds at their address. Capturing two or three frames (`PS4RL_CAPTURE_FRAMES`) lets the
+  first ones draw what the last reads.
+- Guest memory is as it was when frame n's flip was submitted, for all captured frames: data
+  the CPU rewrote after submitting it (single-buffered constants of an earlier captured frame)
+  and buffers the GPU carries from frame to frame (particle state, counters) are as the end of
+  frame n left them - by then the GPU had run part of frame n already.
+- The order the queues take turns in is the live run's at the granularity of submissions and
+  of waits that held a queue: a compute batch the live run recorded between two draws of a
+  graphics submission it did not wait for is recorded after that submission here. Work that
+  depends on such an order was a race in the live run too.
+- Thread stacks are not captured (libkernel does not report them); nothing the GPU reads is
+  expected there.
+
 ## Stages
 
 | Stage | Goal | State |

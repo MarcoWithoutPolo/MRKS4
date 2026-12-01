@@ -6308,6 +6308,12 @@ void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_
     }
 }
 
+void Renderer::set_frame_number(long frame) {
+    settle();
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
+    impl_->frames_read = frame;
+}
+
 void Renderer::dump_targets(const std::string& dir) {
     settle();
     const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
