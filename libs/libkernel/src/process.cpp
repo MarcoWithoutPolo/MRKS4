@@ -182,8 +182,7 @@ namespace k = ps4::libkernel;
 extern "C" {
 
 PS4_API void PS4_SYSV_ABI ps4__exit(int32_t status) {
-    // Not through guest_call: _exit never returns and throws nothing.
-    k::posix__exit(status);
+    ps4::guest_call<&k::posix__exit>("_exit", status);  // never returns
 }
 PS4_REGISTER_NID("6Z83sYWFlA8", "_exit", ps4__exit);
 

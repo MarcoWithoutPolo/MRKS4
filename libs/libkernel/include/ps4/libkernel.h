@@ -407,6 +407,29 @@ PS4_API std::vector<uint64_t> code_addresses_on_stack(const void* stack, uint64_
 /// addresses (code_addresses_on_stack over up to 64 KiB of its stack) to stderr.
 PS4_API void sceKernelPrintBacktraceWithModuleInfo();
 
+// ---- Helpers for the title's libc (src/libc_support.cpp) ----
+/// Elf64_Phdr (56 bytes).
+struct ElfPhdr {
+    uint32_t p_type, p_flags;
+    uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align;
+};
+static_assert(sizeof(ElfPhdr) == 56);
+inline constexpr uint32_t kPtLoad = 1, kPfX = 1;
+/// The leading fields of FreeBSD's struct dl_phdr_info.
+struct DlPhdrInfo {
+    uint64_t dlpi_addr;  ///< load bias: runtime address = p_vaddr + dlpi_addr
+    const char* dlpi_name;
+    const ElfPhdr* dlpi_phdr;
+    uint16_t dlpi_phnum;
+};
+/// __elf_phdr_match_addr: 1 if addr lies in an executable PT_LOAD segment of the module, else 0.
+PS4_API int32_t elf_phdr_match_addr(const DlPhdrInfo* info, uint64_t addr);
+/// __pthread_cxa_finalize: drops the unloading module's fork handlers; none can exist (no
+/// pthread_atfork, no fork), so it does nothing.
+PS4_API void pthread_cxa_finalize(const DlPhdrInfo* info);
+/// _is_signal_return: 0, no frame is a signal trampoline (no signal is ever delivered).
+PS4_API int32_t is_signal_return(uint64_t pc);
+
 // ---- Time (src/time.cpp) ----
 // FreeBSD clock IDs.
 inline constexpr int32_t kClockRealtime = 0;

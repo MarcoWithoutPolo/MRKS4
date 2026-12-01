@@ -154,8 +154,8 @@ TEST_CASE(unimplemented_functions_fail_loudly) {
 TEST_CASE(nid_table_lists_implemented_and_stubbed_functions) {
     std::size_t count = 0;
     CHECK(ps4_libkernel_nid_table(&count) != nullptr);
-    // libkernel + libScePosix NIDs in dynlib.xml (414) + libkernel lines in docs/nids_extra.csv (50)
-    CHECK_EQ(count, std::size_t{464});
+    // libkernel + libScePosix NIDs in dynlib.xml (414) + libkernel lines in docs/nids_extra.csv (58)
+    CHECK_EQ(count, std::size_t{472});
     const ps4::NidEntry* table = ps4_libkernel_nid_table(nullptr);
     std::set<std::string> nids;
     for (std::size_t i = 0; i < count; ++i) {
@@ -2592,6 +2592,27 @@ TEST_CASE(code_addresses_on_stack_finds_values_pointing_into_code) {
     CHECK_EQ(kernel::code_addresses_on_stack(stack, sizeof stack, 1).size(), std::size_t{1});
     CHECK_EQ(backtrace_probe_function(1), 4);
     kernel::sceKernelPrintBacktraceWithModuleInfo();  // prints to stderr and returns
+}
+
+TEST_CASE(elf_phdr_match_addr_finds_executable_load_segments) {
+    kernel::ElfPhdr ph[3]{};
+    ph[0] = {kernel::kPtLoad, 5 /* R+X */, 0, 0x0, 0, 0x1000, 0x1800, 0x4000};
+    ph[1] = {kernel::kPtLoad, 6 /* R+W */, 0, 0x4000, 0, 0x100, 0x2000, 0x4000};
+    ph[2] = {2 /* PT_DYNAMIC */, 5, 0, 0x8000, 0, 0x100, 0x100, 8};
+    const kernel::DlPhdrInfo info{0x800000, "libc.prx", ph, 3};
+    CHECK_EQ(kernel::elf_phdr_match_addr(&info, 0x800000), 1);       // __elf_phdr_match_addr
+    CHECK_EQ(kernel::elf_phdr_match_addr(&info, 0x8017FF), 1);
+    CHECK_EQ(kernel::elf_phdr_match_addr(&info, 0x801800), 0);       // past p_memsz
+    CHECK_EQ(kernel::elf_phdr_match_addr(&info, 0x804010), 0);       // data segment: not code
+    CHECK_EQ(kernel::elf_phdr_match_addr(&info, 0x808010), 0);       // not PT_LOAD
+    CHECK_EQ(kernel::elf_phdr_match_addr(&info, 0x7FFFFF), 0);
+    CHECK_EQ(kernel::elf_phdr_match_addr(nullptr, 0x800000), 0);
+    kernel::pthread_cxa_finalize(&info);  // __pthread_cxa_finalize: no fork handlers to drop
+    CHECK_EQ(kernel::is_signal_return(0x800010), 0);  // _is_signal_return
+    for (const char* name : {"__elf_phdr_match_addr", "__pthread_cxa_finalize", "_is_signal_return"}) {
+        const ps4::NidEntry* e = find_entry(name);
+        CHECK(e != nullptr && e->implemented);
+    }
 }
 
 int main() {
