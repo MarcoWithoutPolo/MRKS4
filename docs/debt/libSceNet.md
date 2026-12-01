@@ -12,7 +12,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNetBandwidthControlSetPolicy` `7Z1hhsEmkQU`
 - [ ] `sceNetBind` `bErx49PgxyY`
 - [ ] `sceNetClearDnsCache` `eyLyLJrdEOU`
-- [ ] `sceNetConnect` `OXXX4mUk3uk`
+- [ ] `sceNetConnect` `OXXX4mUk3uk` — claimed: library-backlog
 - [ ] `sceNetDumpAbort` `+ezgWao0wo8`
 - [ ] `sceNetDumpCreate` `bghgkeLKq1Q`
 - [ ] `sceNetDumpDestroy` `xZ54Il-u1vs`
@@ -32,27 +32,27 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNetGetsockname` `hoOAofhhRvE`
 - [ ] `sceNetGetsockopt` `xphrZusl78E`
 - [ ] `sceNetGetStatisticsInfo` `GA5ZDaLtUBE`
-- [ ] `sceNetHtonl` `9T2pDF2Ryqg`
+- [ ] `sceNetHtonl` `9T2pDF2Ryqg` — claimed: library-backlog
 - [ ] `sceNetHtonll` `3CHi1K1wsCQ`
-- [ ] `sceNetHtons` `iWQWrwiSt8A`
-- [ ] `sceNetInetNtop` `9vA2aW+CHuA`
-- [ ] `sceNetInetPton` `8Kcp5d-q1Uo`
+- [ ] `sceNetHtons` `iWQWrwiSt8A` — claimed: library-backlog
+- [ ] `sceNetInetNtop` `9vA2aW+CHuA` — claimed: library-backlog
+- [ ] `sceNetInetPton` `8Kcp5d-q1Uo` — claimed: library-backlog
 - [x] `sceNetInit` `Nlev7Lg8k3A`
 - [ ] `sceNetListen` `kOj1HiAGE54`
-- [ ] `sceNetNtohl` `pQGpHYopAIY`
+- [ ] `sceNetNtohl` `pQGpHYopAIY` — claimed: library-backlog
 - [ ] `sceNetNtohll` `tOrRi-v3AOM`
-- [ ] `sceNetNtohs` `Rbvt+5Y2iEw`
+- [ ] `sceNetNtohs` `Rbvt+5Y2iEw` — claimed: library-backlog
 - [x] `sceNetPoolCreate` `dgJBaeJnGpo`
 - [x] `sceNetPoolDestroy` `K7RlrTkI-mw`
-- [ ] `sceNetRecv` `9wO9XrMsNhc`
+- [ ] `sceNetRecv` `9wO9XrMsNhc` — claimed: library-backlog
 - [ ] `sceNetRecvfrom` `304ooNZxWDY`
 - [ ] `sceNetRecvmsg` `wvuUDv0jrMI`
 - [ ] `sceNetResolverAbort` `AzqoBha7js4`
-- [ ] `sceNetResolverCreate` `C4UgDHHPvdw`
-- [ ] `sceNetResolverDestroy` `kJlYH5uMAWI`
+- [ ] `sceNetResolverCreate` `C4UgDHHPvdw` — claimed: library-backlog
+- [ ] `sceNetResolverDestroy` `kJlYH5uMAWI` — claimed: library-backlog
 - [ ] `sceNetResolverGetError` `J5i3hiLJMPk`
 - [ ] `sceNetResolverStartAton` `Apb4YDxKsRI`
-- [ ] `sceNetResolverStartNtoa` `Nd91WaWmG2w`
+- [ ] `sceNetResolverStartNtoa` `Nd91WaWmG2w` — claimed: library-backlog
 - [ ] `sceNetSend` `beRjXBn-z+o`
 - [ ] `sceNetSendmsg` `2eKbgcboJso`
 - [ ] `sceNetSendto` `gvD1greCu0A`
@@ -67,7 +67,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNetShowRoute` `cEMX1VcPpQ8`
 - [ ] `sceNetShowRouteWithMemory` `0-XSSp1kEFM`
 - [ ] `sceNetShutdown` `TSM6whtekok`
-- [ ] `sceNetSocket` `Q4qBuN-c0ZM`
+- [ ] `sceNetSocket` `Q4qBuN-c0ZM` — claimed: library-backlog
 - [ ] `sceNetSocketAbort` `zJGf8xjFnQE`
-- [ ] `sceNetSocketClose` `45ggEzakPJQ`
+- [ ] `sceNetSocketClose` `45ggEzakPJQ` — claimed: library-backlog
 - [x] `sceNetTerm` `cTGkc6-TBlI`
