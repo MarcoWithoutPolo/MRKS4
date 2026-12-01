@@ -830,6 +830,27 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     CHECK_THROWS_WITH(gcn::translate(program, o), "data format 6/0");  // (unorm: refused by name)
 }
 
+TEST_CASE(format_loads_of_reserved_formats_and_undefined_selects) {
+    // buffer_load_format_xyzw v[4:7], v0, s[0:3], 0 idxen (God of War): data format 15
+    // (reserved) reads zeros like INVALID; channel selects 2 and 3 (undefined) read 0.
+    const uint32_t idxen = 1u << 13, soffset0 = 128u << 24;
+    std::vector<uint32_t> w = {(0x38u << 26) | (3u << 18) | idxen, soffset0 | (0u << 16) | (4u << 8) | 0u, sopp(12, 0x0F70), kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.compute_rsrc2 = 1u << 7;
+    gcn::DrawValues draw;
+    o.draw = &draw;
+    draw.user_data[1] = 16u << 16;
+    draw.user_data[2] = 4;
+    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (15u << 15);
+    check_valid(gcn::translate(program, o), "cs_reserved_format_load");
+    draw.user_data[3] = 4u | (2u << 3) | (3u << 6) | (7u << 9) | (7u << 12) | (14u << 15);  // X, 2, 3, W of 32_32_32_32 float
+    const auto t = gcn::translate(program, o);
+    CHECK(std::find(t.audits.begin(), t.audits.end(), "a descriptor channel select of 2 or 3 (undefined) reads 0") != t.audits.end());
+    check_valid(t, "cs_undefined_select_load");
+}
+
 // Rectangle lists (primitive 0x11, Bloodborne's final pass): a geometry shader turns each
 // three-corner triangle into a four-corner strip, passing every parameter through.
 TEST_CASE(rect_list_geometry_shader_is_valid_spirv) {
@@ -1178,7 +1199,10 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     // v_cmp_lg_u64 vcc, v[0:1], v[2:3] (VOPC 229); v_cndmask_b32 v1, v1, v0 (VOP2 0).
     std::vector<uint32_t> bits = {sop1(11, 4, 0), sop1(27, 4, 1), vop1(56, 1, 4), vopc(229, 256 + 0, 2), vop2(0, 1, 256 + 1, 0),
                                   vop2(34, 1, 4, 1),   // v_bcnt_u32_b32 v1, s4, v1 (VOP2 34)
-                                  vop2(43, 1, 256 + 1, 0)};  // v_ldexp_f32 v1, v1, v0 (VOP2 43)
+                                  vop2(43, 1, 256 + 1, 0),   // v_ldexp_f32 v1, v1, v0 (VOP2 43)
+                                  sop1(3, 124, 129),          // s_mov_b32 m0, 1
+                                  vop1(67, 1, 256 + 0),       // v_movrels_b32 v1, v[0 + m0]
+                                  vop1(66, 2, 256 + 1)};      // v_movreld_b32 v[2 + m0], v1
     for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) bits.push_back(x);
     bits.push_back(kEndpgm);
     check_valid(translate_words(bits, gcn::ShaderKind::Pixel), "ps_bit_ops");

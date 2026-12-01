@@ -1205,6 +1205,30 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         write_sgpr(in, in.dst, v);
         return;
     }
+    // VGPRs indexed by M0 at run time (an array in registers): each VGPR is a variable of its
+    // own, so the access selects among the 64 from the base on (M0 past that is not modelled).
+    if (name == "V_MOVRELS_B32" || name == "V_MOVRELD_B32" || name == "V_MOVRELSD_B32") {
+        constexpr uint32_t kSpan = 64;
+        const uint32_t m0 = read(in, op::kM0);
+        const bool rel_src = name != "V_MOVRELD_B32", rel_dst = name != "V_MOVRELS_B32";
+        if (rel_src && in.src[0] < op::kVgprFirst) not_translated(in, "relative source that is not a VGPR");
+        uint32_t value = U(0);
+        if (rel_src) {
+            const uint32_t base = in.src[0] - op::kVgprFirst;
+            for (uint32_t k = 0; k < kSpan && base + k < 256; ++k) {
+                const uint32_t here = m_.op(spv::OpIEqual, bool_, {m0, u(k)});
+                value = select(here, m_.op(spv::OpLoad, u32_, {vgpr_var(base + k)}), value, u32_);
+            }
+        }
+        if (!rel_dst) return dst_u(in, value);
+        for (uint32_t k = 0; k < kSpan && in.dst + k < 256; ++k) {
+            const uint32_t at = m_.op(spv::OpIEqual, bool_, {m0, u(k)});
+            const uint32_t here = dynamic_ ? m_.op(spv::OpLogicalAnd, bool_, {at, active()}) : at;
+            forget_lanes(in.dst + k);
+            m_.op_void(spv::OpStore, {vgpr_var(in.dst + k), select(here, value, m_.op(spv::OpLoad, u32_, {vgpr_var(in.dst + k)}), u32_)});
+        }
+        return;
+    }
     if (name == "V_LDEXP_F32") return dst_f(in, ext(GLSLstd450Ldexp, f32_, {F(0), to_i(U(1))}));  // S0 * 2^S1 (S1 an integer)
     if (name == "V_BCNT_U32_B32") return dst_u(in, uop(spv::OpIAdd, m_.op(spv::OpBitCount, u32_, {U(0)}), U(1)));  // bits set in S0, plus S1
     if (name == "V_MBCNT_LO_U32_B32" || name == "V_MBCNT_HI_U32_B32") {
@@ -1566,8 +1590,9 @@ uint32_t Translator::swizzle(const uint32_t raw[4], uint32_t dst_sel, unsigned c
         case 5: return raw[1];
         case 6: return raw[2];
         case 7: return raw[3];
-        default: throw std::runtime_error("GCN translate: descriptor channel select " +
-                                          std::to_string((dst_sel >> (3 * channel)) & 7u));
+        default:  // 2 and 3 are not defined (Sea Islands ISA, V#): read as 0 (God of War has one)
+            audit("a descriptor channel select of 2 or 3 (undefined) reads 0");
+            return u(0);
     }
 }
 
@@ -1690,9 +1715,10 @@ void Translator::buffer_load(const Instruction& in, const std::string& name) {
         const uint32_t w3 = specialize(in, words[3], 0x7FFFFu);
         const uint32_t dfmt = (w3 >> 15) & 0xFu, nfmt = (w3 >> 12) & 7u;
         const unsigned loaded = static_cast<unsigned>(name.size() - std::string("BUFFER_LOAD_FORMAT_").size());
-        if (dfmt == 0) {
+        if (dfmt == 0 || dfmt == 15) {
             // Data format INVALID marks an unbound resource (Sea Islands ISA, MUBUF): the
-            // load returns 0 in every channel, whatever the channel selects say.
+            // load returns 0 in every channel, whatever the channel selects say. 15 is
+            // reserved: taken the same way.
             for (unsigned i = 0; i < loaded; ++i) write_vgpr(in.vdata + i, u(0));
             return;
         }
