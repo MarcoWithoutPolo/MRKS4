@@ -117,11 +117,16 @@ void CommandProcessor::fail(const std::string& what) const {
 
 void CommandProcessor::execute(const uint32_t* dwords, std::size_t count) { execute_at_depth(dwords, count, 0); }
 
-void CommandProcessor::execute_pair(const uint32_t* ccb, std::size_t ccb_count, const uint32_t* dcb, std::size_t dcb_count) {
+void CommandProcessor::execute_pair(const uint32_t* ccb, std::size_t ccb_count, const uint32_t* dcb, std::size_t dcb_count,
+                                    const uint32_t* dcb_guest) {
     if (ccb == nullptr || ccb_count == 0 || scout_) {  // (a scout follows the draw engine's registers only)
         execute(dcb, dcb_count);
         return;
     }
+    // (The copy is this driver's own vector: the CE may patch it.)
+    de_guest_ = dcb_guest != nullptr && dcb_guest != dcb ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(dcb_guest)) : 0;
+    de_copy_ = de_guest_ != 0 ? const_cast<uint32_t*>(dcb) : nullptr;
+    de_count_ = dcb_count;
     if (ce_ram_.empty()) ce_ram_.assign(pm4::kCeRamBytes / 4, 0);
     // Each submission pairs its own CE and DE work: the counters start level.
     ce_counter_ = de_counter_ = 0;
@@ -133,9 +138,11 @@ void CommandProcessor::execute_pair(const uint32_t* ccb, std::size_t ccb_count, 
         run_ce(true);
     } catch (...) {
         ce_dwords_ = nullptr;
+        de_copy_ = nullptr;
         throw;
     }
     ce_dwords_ = nullptr;
+    de_copy_ = nullptr;
 }
 
 void CommandProcessor::run_ce(bool to_end) {
@@ -201,11 +208,27 @@ void CommandProcessor::ce_packet(uint32_t op, const uint32_t* body, uint32_t n) 
             const uint32_t at = ce_range(body[0] & 0xFFFFu, dwords, "DUMP_CONST_RAM");
             const uint64_t address = (static_cast<uint64_t>(body[3] & 0xFFFFu) << 32) | (body[2] & ~3u);
             if (dwords == 0) return;
-            // In order with the draw engine's work recorded so far, like WRITE_DATA.
-            if (Renderer* r = Renderer::existing(); r != nullptr && r->write_after(address, ce_ram_.data() + at, dwords)) return;
-            sync_renderer("DUMP_CONST_RAM");
+            // Into guest memory now, in command order: what the CE dumps are the descriptor
+            // tables and constants of the draws that follow, which the renderer reads when it
+            // records them (a write on the GPU timeline would land after those reads - they saw
+            // stale tables: all-ones descriptors, null pointers). The CE / DE counters keep the
+            // title from overwriting a slot before the draws reading it were recorded.
             auto* out = gpu_pointer<uint32_t>(address);
             std::copy(ce_ram_.begin() + at, ce_ram_.begin() + at + dwords, out);
+            // Into the draw command buffer being run: its copy gets the words too.
+            if (de_copy_ != nullptr) {
+                const uint64_t end = address + uint64_t{dwords} * 4, de_end = de_guest_ + uint64_t{de_count_} * 4;
+                const uint64_t lo = std::max(address, de_guest_), hi = std::min(end, de_end);
+                if (lo < hi) {
+                    static bool said = false;
+                    if (!said) {
+                        said = true;
+                        std::fprintf(stderr, "[ps4] constant engine: DUMP_CONST_RAM into the draw command buffer being run (dword %llu, %llu dwords)\n",
+                                     static_cast<unsigned long long>((lo - de_guest_) / 4), static_cast<unsigned long long>((hi - lo) / 4));
+                    }
+                    std::copy(ce_ram_.begin() + at + (lo - address) / 4, ce_ram_.begin() + at + (hi - address) / 4, de_copy_ + (lo - de_guest_) / 4);
+                }
+            }
             return;
         }
         default:
@@ -275,6 +298,78 @@ void CommandProcessor::set_regs(uint32_t base, const uint32_t* body, uint32_t n,
     const uint32_t first = base + (body[0] & 0xFFFFu);
     if (first + (n - 1) > regs_.size()) fail(std::string(what) + " past the register file");
     std::memcpy(&regs_[first], body + 1, (n - 1) * sizeof(uint32_t));
+    // PS4RL_TRACE_REGS=<first hex>-<last hex>[:<from draw>]: each write touching those
+    // registers, with the values and the draw count (the first 400), to find who sets what.
+    static const auto traced = [] {
+        struct R {
+            uint32_t lo = 1, hi = 0;
+            uint64_t from = 0;
+        } r;
+        if (const char* v = std::getenv("PS4RL_TRACE_REGS")) {
+            unsigned long long f = 0;
+            std::sscanf(v, "%x-%x:%llu", &r.lo, &r.hi, &f);
+            r.from = f;
+        }
+        return r;
+    }();
+    note_reg_write(what, first, body + 1, n - 1);
+    static int traced_count = 0;
+    if (traced.lo <= traced.hi && first <= traced.hi && first + n - 2 >= traced.lo && draws_skipped_ >= traced.from && traced_count < 400 && !scout_) {
+        ++traced_count;
+        std::string values;
+        for (uint32_t k = 0; k + 1 < n && k < 16; ++k) {
+            char t[16];
+            std::snprintf(t, sizeof t, " %x", body[1 + k]);
+            values += t;
+        }
+        std::fprintf(stderr, "[ps4] %s regs: %s 0x%x..0x%x =%s (draw %llu)\n", name_.c_str(), what, first, first + n - 2, values.c_str(),
+                     static_cast<unsigned long long>(draws_skipped_));
+    }
+}
+
+namespace {
+bool trace_null_user_data() {
+    static const bool on = [] {
+        const char* v = std::getenv("PS4RL_TRACE_NULL_UD");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    return on;
+}
+}  // namespace
+
+void CommandProcessor::note_reg_write(const char* what, uint32_t first, const uint32_t* values, uint32_t count) {
+    if (!trace_null_user_data() || scout_) return;
+    const uint32_t last = first + count - 1;
+    const bool vs = first <= 0x2C5Bu && last >= 0x2C48u, stages = first <= pm4::kVgtShaderStagesEn && last >= pm4::kVgtShaderStagesEn;
+    if (!vs && !stages) return;
+    std::string line = std::string(what) + " 0x";
+    char t[24];
+    std::snprintf(t, sizeof t, "%x =", first);
+    line += t;
+    for (uint32_t k = 0; k < count && k < 8; ++k) {
+        std::snprintf(t, sizeof t, " %x", values[k]);
+        line += t;
+    }
+    std::snprintf(t, sizeof t, " (draw %llu)", static_cast<unsigned long long>(draws_skipped_));
+    line += t;
+    if (reg_history_.size() < 48) {
+        reg_history_.push_back(line);
+    } else {
+        reg_history_[reg_history_next_] = line;
+        reg_history_next_ = (reg_history_next_ + 1) % reg_history_.size();
+    }
+}
+
+void CommandProcessor::check_null_user_data() {
+    static int shown = 0;
+    if (!trace_null_user_data() || scout_ || shown >= 3) return;
+    if (regs_[0x2C4C] == 0 || regs_[0x2C4E] != 0 || regs_[0x2C4F] != 0) return;
+    ++shown;
+    std::fprintf(stderr, "[ps4] NULL_UD: draw %llu: VS 0x%x%08x, user data s0 0x%x, s2:3 null; the last writes before it:\n",
+                 static_cast<unsigned long long>(draws_skipped_), regs_[pm4::kSpiShaderPgmLoVs + 1], regs_[pm4::kSpiShaderPgmLoVs], regs_[0x2C4C]);
+    for (std::size_t k = 0; k < reg_history_.size(); ++k) {
+        std::fprintf(stderr, "[ps4]   %s\n", reg_history_[(reg_history_next_ + k) % reg_history_.size()].c_str());
+    }
 }
 
 void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
@@ -449,6 +544,7 @@ void CommandProcessor::dma_data(const uint32_t* body, uint32_t n) {
 }
 
 void CommandProcessor::count_draw(const DrawCall* call) {
+    check_null_user_data();
     // The programs this draw would run (stage G3 translates them).
     try {
         shader_at(ShaderStage::Vertex, shader_address(regs_[pm4::kSpiShaderPgmLoVs], regs_[pm4::kSpiShaderPgmLoVs + 1]));
