@@ -542,7 +542,9 @@ void dump_texture(uint64_t base, uint32_t w1, uint32_t w2, uint32_t w3, uint32_t
 }
 
 uint32_t source_value(const PreparedStage& st, const gcn::DwordSource& s) {
-    return s.kind == gcn::DwordSource::Kind::UserData ? st.draw.user_data[s.index & 15] : st.words.at(s.index);
+    return s.kind == gcn::DwordSource::Kind::UserData ? st.draw.user_data[s.index & 15]
+           : s.kind == gcn::DwordSource::Kind::Constant ? s.index
+                                                        : st.words.at(s.index);
 }
 
 }  // namespace

@@ -39,15 +39,21 @@ enum class ShaderKind : uint8_t { Vertex, Pixel, Compute };
 
 /// Where a scalar dword comes from at draw time: a user-data SGPR, or a word of a table load.
 struct DwordSource {
-    enum class Kind : uint8_t { UserData, Loaded };
+    // Constant: a word the translator fixed itself (`index` is the value) - the parts of a
+    // V# it makes up for a window of memory read at run time (see TableLoad).
+    enum class Kind : uint8_t { UserData, Loaded, Constant };
     Kind kind;
-    uint32_t index;  // user-data SGPR, or slot in the table-load words
+    uint32_t index;  // user-data SGPR, slot in the table-load words, or the value
     bool operator==(const DwordSource& o) const { return kind == o.kind && index == o.index; }
 };
 
 /// S_LOAD_DWORD* of `count` dwords at (address_hi:address_lo) + byte_offset; its words are
 /// slots first_slot .. first_slot + count - 1. Loads are listed in program order, so a pointer
 /// loaded by an earlier load is resolved first.
+/// A table read at an offset the shader computes (a loop index, the workgroup id) cannot be
+/// read at draw time: the memory from its pointer on (kTableWindowBytes) is bound as a buffer,
+/// read at run time.
+inline constexpr uint32_t kTableWindowBytes = 1u << 20;
 /// With `has_offset_source`, the bytes at `offset_source` (an SGPR offset whose draw-time value is
 /// known) are added to byte_offset.
 struct TableLoad {
