@@ -245,6 +245,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     key.inputs.reserve(96);
     gcn::TranslateOptions options;
     options.kind = kind;
+    options.program = program.hash;
     options.user_sgprs = std::min<uint32_t>(user_sgprs, 16);
     options.descriptor_set = vs || cs ? 0 : 1;  // a pipeline gives each graphics stage its own set
     if (cs) {

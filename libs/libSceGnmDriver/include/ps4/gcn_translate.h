@@ -144,7 +144,19 @@ struct TranslateOptions {
     /// wave emulated: lanes are the group's invocations, masks and lane reads go through
     /// workgroup memory, and every LDS access is followed by a barrier.
     uint32_t subgroup_size = 64;
+    /// The program's hash (PS4RL_SHADER_EXPORT names the program it instruments by it).
+    uint64_t program = 0;
 };
+
+/// PS4RL_SHADER_EXPORT=<program hash>:<pc>[/<pc>...]:<reg>[,<reg>...][:<step>] (pixel shaders):
+/// at each instruction dword `pc`, the registers (v<n> or s<n>) as they are before it run, with
+/// the lane's EXEC bit first, for every `step`-th pixel in x and y (default 8), into the export
+/// buffer (ShaderBinding::Kind::Export). A pixel's slot is (y / step) * (kExportGridWidth /
+/// step) + x / step and holds, per pc, the EXEC bit (0 or 1) then the registers, as 32-bit words.
+/// Pixels off the grid write to the region's last slot. The renderer gives each run of the
+/// program in the chosen frame its own region of kExportRegionBytes.
+inline constexpr uint32_t kExportGridWidth = 4096;
+inline constexpr uint64_t kExportRegionBytes = 16ull << 20;
 
 /// A binding of a translated shader (in TranslateOptions::descriptor_set).
 /// How a shader views an image (from the T# type: 8 1D, 9 2D, 10 3D, 11 cube, 12 1D array,
@@ -156,7 +168,8 @@ enum class ImageComponent : uint8_t { Float, Uint, Sint };
 
 struct ShaderBinding {
     // Gds: the global data share; StorageImage: an image the shader writes (IMAGE_STORE).
-    enum class Kind : uint8_t { Constants, Buffer, Image, Sampler, Gds, StorageImage };
+    // Export: the renderer's PS4RL_SHADER_EXPORT buffer (register values for debugging).
+    enum class Kind : uint8_t { Constants, Buffer, Image, Sampler, Gds, StorageImage, Export };
     Kind kind;
     uint32_t binding;
     uint32_t sgpr;                         // first SGPR of the descriptor where it was used
