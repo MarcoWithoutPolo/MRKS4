@@ -8,6 +8,7 @@
 
 #include <spirv/unified1/GLSL.std.450.h>
 
+#include <cmath>
 #include <cstdio>
 #include <algorithm>
 #include <cstdlib>
@@ -1088,6 +1089,13 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         const uint32_t acc = to_f(m_.op(spv::OpLoad, u32_, {vgpr_var(in.dst)}));
         return dst_f(in, fop(spv::OpFAdd, fop(spv::OpFMul, F(0), F(1)), acc));
     }
+    if (name == "V_MAC_LEGACY_F32") {  // D = S0 * S1 + D, the product by the DX9 rule (0 * anything = 0)
+        const uint32_t acc = to_f(m_.op(spv::OpLoad, u32_, {vgpr_var(in.dst)}));
+        const uint32_t a = F(0), b = F(1);
+        const uint32_t zero = m_.op(spv::OpLogicalOr, bool_, {m_.op(spv::OpFOrdEqual, bool_, {a, f(0.0f)}),
+                                                             m_.op(spv::OpFOrdEqual, bool_, {b, f(0.0f)})});
+        return dst_f(in, fop(spv::OpFAdd, select(zero, f(0.0f), fop(spv::OpFMul, a, b), f32_), acc));
+    }
     if (name == "V_MAD_F32") return dst_f(in, fop(spv::OpFAdd, fop(spv::OpFMul, F(0), F(1)), F(2)));
     if (name == "V_FMA_F32") return dst_f(in, ext(GLSLstd450Fma, f32_, {F(0), F(1), F(2)}));
     if (name == "V_MADMK_F32") return dst_f(in, fop(spv::OpFAdd, fop(spv::OpFMul, F(0), to_f(u(in.literal))), F(1)));
@@ -1361,6 +1369,24 @@ uint32_t Translator::typed_component(const Instruction& in, uint32_t buffer, uin
         static const unsigned offsets[4] = {0, 10, 20, 30}, widths[4] = {10, 10, 10, 2};
         const uint32_t word = load_dword(buffer, address);
         return convert_component(in, word, u(offsets[index]), widths[index], nfmt);
+    }
+    if (dfmt == 6 || dfmt == 7) {
+        // 10_11_11 / 11_11_10 float (see the store): X lowest; small unsigned floats with a
+        // 5-bit exponent (bias 15) and a 6- or 5-bit mantissa. W reads 1.
+        if (nfmt != 7) not_translated(in, "data format " + std::to_string(dfmt) + "/" + std::to_string(nfmt));
+        if (index == 3) return u(float_bits(1.0f));
+        static const unsigned widths[2][3] = {{11, 11, 10}, {10, 11, 11}};
+        const unsigned* w = widths[dfmt - 6];
+        const unsigned offset = index == 0 ? 0 : index == 1 ? w[0] : w[0] + w[1], mant = w[index] - 5;
+        const uint32_t v = m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {load_dword(buffer, address), u(offset)}), u((1u << w[index]) - 1)});
+        const uint32_t e = m_.op(spv::OpShiftRightLogical, u32_, {v, u(mant)});
+        const uint32_t m = m_.op(spv::OpBitwiseAnd, u32_, {v, u((1u << mant) - 1)});
+        const uint32_t m23 = m_.op(spv::OpShiftLeftLogical, u32_, {m, u(23 - mant)});
+        const uint32_t normal = m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpIAdd, u32_, {e, u(112)}), u(23)}), m23});
+        const uint32_t special = m_.op(spv::OpBitwiseOr, u32_, {u(0x7F800000u), m23});  // infinity, NaN
+        const uint32_t denormal = to_u(m_.op(spv::OpFMul, f32_, {m_.op(spv::OpConvertUToF, f32_, {m}), f(std::ldexp(1.0f, -14 - static_cast<int>(mant)))}));
+        return select(m_.op(spv::OpIEqual, bool_, {e, u(0)}), denormal,
+                      select(m_.op(spv::OpIEqual, bool_, {e, u(31)}), special, normal, u32_), u32_);
     }
     switch (dfmt) {
         case 1: components = 1, bits = 8; break;
@@ -1930,6 +1956,36 @@ void Translator::buffer_store(const Instruction& in, const std::string& name, ui
                 const uint32_t word = m_.op(spv::OpBitwiseOr, u32_, {half(2 * k), m_.op(spv::OpShiftLeftLogical, u32_, {half(2 * k + 1), u(16)})});
                 m_.op_void(spv::OpStore, {buffer_pointer(buffer, m_.op(spv::OpIAdd, u32_, {address, u(4 * k)})), word});
             }
+        });
+        return;
+    }
+    if ((dfmt == 6 || dfmt == 7) && nfmt == 7) {
+        // 10_11_11 / 11_11_10 float: three small unsigned floats (5-bit exponent, 6- or 5-bit
+        // mantissa, no sign) in one dword, X lowest. Formats are named from the top component
+        // down: 10_11_11 has X and Y 11 bits, Z 10; 11_11_10 has X 10 bits, Y and Z 11.
+        // Negative and NaN inputs give 0, values past the largest finite one that largest.
+        const unsigned widths[2][3] = {{11, 11, 10}, {10, 11, 11}};
+        const unsigned* bits = widths[dfmt - 6];
+        auto small_float = [&](unsigned i) {
+            if (i >= count) return u(0);
+            const unsigned mant = bits[i] - 5;
+            const float largest = (2.0f - std::ldexp(1.0f, -static_cast<int>(mant))) * 32768.0f;
+            const uint32_t x = ext(GLSLstd450NClamp, f32_, {to_f(vdata(i)), f(0.0f), f(largest)});
+            const uint32_t xb = to_u(x);
+            const uint32_t exponent = m_.op(spv::OpShiftRightLogical, u32_, {xb, u(23)});  // (no sign: x >= 0)
+            // Normal: rebias 127 -> 15 and round the mantissa to nearest (a carry moves into the
+            // exponent, as it should).
+            const uint32_t rebased = m_.op(spv::OpBitwiseOr, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpISub, u32_, {exponent, u(112)}), u(23)}),
+                                                                   m_.op(spv::OpBitwiseAnd, u32_, {xb, u(0x7FFFFFu)})});
+            const uint32_t normal = m_.op(spv::OpShiftRightLogical, u32_, {m_.op(spv::OpIAdd, u32_, {rebased, u(1u << (22 - mant))}), u(23 - mant)});
+            // Below 2^-14: a denormal, the value in units of 2^-(14 + mant).
+            const uint32_t denormal = m_.op(spv::OpConvertFToU, u32_, {ext(GLSLstd450RoundEven, f32_, {m_.op(spv::OpFMul, f32_, {x, f(std::ldexp(1.0f, 14 + static_cast<int>(mant)))})})});
+            return select(m_.op(spv::OpUGreaterThan, bool_, {exponent, u(112)}), normal, denormal, u32_);
+        };
+        if_active([&] {
+            const uint32_t word = m_.op(spv::OpBitwiseOr, u32_, {small_float(0), m_.op(spv::OpBitwiseOr, u32_, {
+                m_.op(spv::OpShiftLeftLogical, u32_, {small_float(1), u(bits[0])}), m_.op(spv::OpShiftLeftLogical, u32_, {small_float(2), u(bits[0] + bits[1])})})});
+            m_.op_void(spv::OpStore, {buffer_pointer(buffer, address), word});
         });
         return;
     }

@@ -709,6 +709,15 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     }
     draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (2u << 12) | (10u << 15);
     CHECK_THROWS_WITH(gcn::translate(program, o), "typed store of format 10/2");
+    // 10_11_11 and 11_11_10 float (Bloodborne): three small floats packed into one dword.
+    for (const uint32_t dfmt : {6u, 7u}) {
+        draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (dfmt << 15);
+        const auto t = gcn::translate(program, o);
+        CHECK(t.writes_memory);
+        check_valid(t, dfmt == 6 ? "cs_10_11_11_store" : "cs_11_11_10_store");
+    }
+    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (0u << 12) | (6u << 15);
+    CHECK_THROWS_WITH(gcn::translate(program, o), "data format 6/0");  // (unorm: refused by name)
 }
 
 // Rectangle lists (primitive 0x11, Bloodborne's final pass): a geometry shader turns each
@@ -967,6 +976,11 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) p.push_back(x);
     p.push_back(kEndpgm);
     CHECK(!has_decoration(translate_words(p, gcn::ShaderKind::Pixel).spirv, 42));
+    // v_mac_legacy_f32 v1, v0, v0 (opcode 6): the DX9 product (0 * anything = 0) plus v1.
+    std::vector<uint32_t> l{vop2(6, 1, 256, 0)};
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) l.push_back(x);
+    l.push_back(kEndpgm);
+    check_valid(translate_words(l, gcn::ShaderKind::Pixel), "ps_mac_legacy");
 }
 
 TEST_CASE(vertex_shaders_start_with_the_vertex_and_instance_index) {
