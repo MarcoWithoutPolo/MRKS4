@@ -469,8 +469,10 @@ TEST_CASE(image_descriptors_are_specialized) {
     CHECK_EQ(t.specializations[0].mask, 0xF0000FFFu);
     CHECK_EQ(t.specializations[1].mask, 1u << 20);  // the S#'s FORCE_DEGAMMA (clear: no T# format needed)
     check_valid(t, "ps_swizzle");
-    draw.user_data[3] = 14u << 28;  // 2D MSAA: not translated
-    CHECK_THROWS_WITH(gcn::translate(program, o), "image type 14");
+    draw.user_data[3] = (14u << 28) | (3u << 16);  // 2D MSAA of 8 samples: not translated
+    CHECK_THROWS_WITH(gcn::translate(program, o), "multisampled image of 8 samples");
+    draw.user_data[3] = 3u << 28;  // a reserved type: neither
+    CHECK(gcn::translate(program, o).bindings.size() == 1);  // (read as no image: zeros, nothing bound)
 }
 
 namespace {
@@ -584,6 +586,18 @@ TEST_CASE(images_of_every_kind_translate) {
     CHECK(find_binding(stale_load, gcn::ShaderBinding::Kind::Image) == nullptr);
     const auto stale_store = image_shader(mimg(8, 0xF, 8, 2), 0, (6u << 28) | kRgba, "ps_store_not_image");
     CHECK(find_binding(stale_store, gcn::ShaderBinding::Kind::StorageImage) == nullptr);
+
+    // MSAA images (T# types 14 and 15) of one sample (LAST_LEVEL [19:16] = log2 of the samples
+    // = 0) are 2D and 2D array images, sampled, loaded (x, y[, slice], fragment) and stored as
+    // such (Bloodborne stores to and samples type 15). More samples are refused.
+    const auto msaa = image_shader(mimg(32, 0xF, 8, 2), 0, (14u << 28) | kRgba, "ps_msaa_sample");
+    CHECK(find_binding(msaa, gcn::ShaderBinding::Kind::Image) != nullptr && find_binding(msaa, gcn::ShaderBinding::Kind::Image)->view == gcn::ImageView::D2);
+    CHECK(std::find(msaa.audits.begin(), msaa.audits.end(), "a multisampled image (T# type 14 / 15) of one sample, read as a 2D image") != msaa.audits.end());
+    const auto msaa_array = image_shader(mimg(0, 0xF, 8, 2), 4u << 26, (15u << 28) | kRgba, "ps_msaa_array_load");
+    CHECK(find_binding(msaa_array, gcn::ShaderBinding::Kind::Image)->view == gcn::ImageView::D2Array);
+    const auto msaa_store = image_shader(mimg(8, 0xF, 8, 2), 10u << 20, (15u << 28) | kRgba, "ps_msaa_array_store");
+    CHECK(find_binding(msaa_store, gcn::ShaderBinding::Kind::StorageImage)->view == gcn::ImageView::D2Array);
+    CHECK_THROWS_WITH(image_shader(mimg(32, 0xF, 8, 2), 0, (14u << 28) | (2u << 16) | kRgba, "ps_msaa4"), "multisampled image of 4 samples");
 
     // A depth export (MRTZ, target 8) next to the colour.
     std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 0, 0, 0)};
