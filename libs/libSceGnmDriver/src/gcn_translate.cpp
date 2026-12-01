@@ -1205,6 +1205,7 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         write_sgpr(in, in.dst, v);
         return;
     }
+    if (name == "V_LDEXP_F32") return dst_f(in, ext(GLSLstd450Ldexp, f32_, {F(0), to_i(U(1))}));  // S0 * 2^S1 (S1 an integer)
     if (name == "V_BCNT_U32_B32") return dst_u(in, uop(spv::OpIAdd, m_.op(spv::OpBitCount, u32_, {U(0)}), U(1)));  // bits set in S0, plus S1
     if (name == "V_MBCNT_LO_U32_B32" || name == "V_MBCNT_HI_U32_B32") {
         // Bits of S0 below this lane's position (low or high half of the wave) + S1.
@@ -3070,8 +3071,14 @@ bool evaluate_loads(const Translation& t, const DrawValues& draw, std::vector<ui
         const uint64_t base = (static_cast<uint64_t>(value(load.address_hi) & 0xFFFFu) << 32) | value(load.address_lo);
         // "Memory Address = BASE + OFFSET, truncated to a Dword address" (Sea Islands ISA, SMRD).
         const uint64_t address = (base + load.byte_offset + (load.has_offset_source ? value(load.offset_source) : 0u)) & ~uint64_t{3};
-        if (base == 0 || !draw.read_memory ||
-            !draw.read_memory(address, load.count, words.data() + load.first_slot)) {
+        // A null pointer reads zeros, as the console's GPU does for its unmapped null page:
+        // Bloodborne passes null tables (and so all-zero descriptors: nothing drawn) to some
+        // shadow-caster draws, unconditionally loaded through. Other unreadable memory fails.
+        if (base == 0) {
+            std::fill(words.begin() + load.first_slot, words.begin() + load.first_slot + load.count, 0u);
+            continue;
+        }
+        if (!draw.read_memory || !draw.read_memory(address, load.count, words.data() + load.first_slot)) {
             if (error != nullptr) {
                 char b[96];
                 std::snprintf(b, sizeof b, "table of %u dwords at 0x%llx is not readable", load.count,
