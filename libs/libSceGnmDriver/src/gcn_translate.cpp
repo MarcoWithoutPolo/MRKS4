@@ -665,12 +665,19 @@ void Translator::scalar(const Instruction& in) {
     if (name == "S_NOP" || name == "S_WAITCNT" || name == "S_TTRACEDATA" || name == "S_SETPRIO" || name == "S_DCACHE_INV") {
         return;  // scheduling hints and markers: no effect on results
     }
+    // A constant moved into an SGPR is a known draw-time value too (God of War builds V#s from
+    // user data and literals: s_mov_b32 s10, -1 / s11, 0x2000c004).
     if (name == "S_MOV_B32") {
-        write_sgpr(in, in.dst, read(in, in.src[0]), source_of(in.src[0]));
+        std::optional<DwordSource> source = source_of(in.src[0]);
+        const uint32_t c = in.src[0];
+        if (c == op::kLiteral) source = DwordSource{DwordSource::Kind::Constant, in.literal};
+        else if (c >= 128 && c <= 192) source = DwordSource{DwordSource::Kind::Constant, c - 128};
+        else if (c >= 193 && c <= 208) source = DwordSource{DwordSource::Kind::Constant, static_cast<uint32_t>(-static_cast<int32_t>(c - 192))};
+        write_sgpr(in, in.dst, read(in, in.src[0]), source);
         return;
     }
     if (name == "S_MOVK_I32") {
-        write_sgpr(in, in.dst, u(static_cast<uint32_t>(in.simm16)));
+        write_sgpr(in, in.dst, u(static_cast<uint32_t>(in.simm16)), DwordSource{DwordSource::Kind::Constant, static_cast<uint32_t>(in.simm16)});
         return;
     }
     if (scalar64(in, name)) return;
