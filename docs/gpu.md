@@ -84,7 +84,11 @@ treat them as ordinary instructions.
   pointer or table offset built from them throws. Two more sources count as known: a dword an
   S_BUFFER_LOAD read at a constant offset through a known V# (made a table load when a pointer or
   descriptor needs it - Bloodborne loads pointers from constant buffers), and a scalar spilled to
-  a VGPR lane (V_WRITELANE_B32 with a constant lane) and read back with V_READLANE_B32. With
+  a VGPR lane (V_WRITELANE_B32 with a constant lane) and read back with V_READLANE_B32. A table read at an
+  offset the shader computes (a loop index over a light list, the workgroup id) is read at run
+  time instead: the memory from its pointer on (1 MiB, `kTableWindowBytes`) is bound as a buffer
+  through a V# the translator makes up (`DwordSource::Kind::Constant` words), with the address
+  truncated to a dword as the hardware does. With
   branches, a block starts with the sources all the blocks branching or falling into it agree on
   (a register they disagree on has none; a loop's back edge is not merged in).
 - **Resources.** Each V# / T# / S# becomes a binding of set 0 (storage buffer, sampled image,
