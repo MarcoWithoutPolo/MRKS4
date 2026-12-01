@@ -1872,6 +1872,7 @@ void Translator::image(const Instruction& in, const std::string& name) {
             m_.decorate(var, spv::DecorationBinding, {binding});
             m_.name(var, "atomic_s" + std::to_string(in.srsrc));
             out_.bindings.push_back({ShaderBinding::Kind::StorageImage, binding, in.srsrc, words, view, comp});
+            out_.bindings.back().atomic = true;
             images_.emplace(key, var);
         }
         out_.writes_memory = true;

@@ -735,6 +735,8 @@ struct Renderer::Impl {
             // 10_11_11 float: X in the low 11 bits, Y the next 11, Z the top 10 (unsigned small
             // floats) - Vulkan's B10G11R11_UFLOAT (named high to low). Bloodborne's HDR scene.
             case 6: return {pick(none, none, VK_FORMAT_B10G11R11_UFLOAT_PACK32, none, none, none), 4, 1};
+            // 2_10_10_10: X in the low 10 bits (as the colour target of this format).
+            case 9: return {pick(VK_FORMAT_A2B10G10R10_UNORM_PACK32, none, none, VK_FORMAT_A2B10G10R10_UINT_PACK32, none, none), 4, 1};
             case 10: return {pick(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, none, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_SRGB), 4, 1};
             case 11: return {pick(none, none, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT, none), 8, 1};
             case 12: return {pick(VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT, none), 8, 1};
@@ -1145,7 +1147,9 @@ struct Renderer::Impl {
         return view_1d(it->second, vt, w);
     }
 
-    VkImageView storage_view(const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp) {
+    // `atomic`: the shader declares the image R32ui / R32i (image atomics need a known format),
+    // so the view must be that, the stand-in included.
+    VkImageView storage_view(const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp, bool atomic) {
         const uint64_t base = gcn::image_base(w[0], w[1]);
         const uint32_t width = (w[2] & 0x3FFFu) + 1, height = ((w[2] >> 14) & 0x3FFFu) + 1;
         try {
@@ -1159,6 +1163,9 @@ struct Renderer::Impl {
                 throw std::runtime_error("format " + std::to_string(tf.format) + " cannot be a storage image");
             }
             if (component_of(tf.format) != comp) throw std::runtime_error("storage image component type differs from its format");
+            if (atomic && (tf.format != VK_FORMAT_R32_UINT && tf.format != VK_FORMAT_R32_SINT)) {
+                throw std::runtime_error("an image atomic on format " + std::to_string(tf.format));
+            }
             const uint32_t pitch = w[4] != 0 ? ((w[4] >> 13) & 0x3FFFu) + 1 : 0;  // (a 4-word descriptor has none)
             auto it = targets.find(base);
             if (it != targets.end() && it->second.format == tf.format) fit(it->second, width, height, pitch);
@@ -1203,15 +1210,16 @@ struct Renderer::Impl {
             if (reasons.size() < 64 && reasons.insert(std::string(e.what()) + where).second) {
                 std::fprintf(stderr, "[ps4] GPU: image store goes to a stand-in: %s%s\n", e.what(), where);
             }
-            return storage_placeholder(vt, comp);
+            return storage_placeholder(vt, comp, atomic);
         }
     }
 
-    VkImageView storage_placeholder(gcn::ImageView vt, gcn::ImageComponent comp) {
-        const uint32_t key = 0x10000u | static_cast<uint32_t>(vt) | (static_cast<uint32_t>(comp) << 4);
+    VkImageView storage_placeholder(gcn::ImageView vt, gcn::ImageComponent comp, bool atomic) {
+        const uint32_t key = 0x10000u | static_cast<uint32_t>(vt) | (static_cast<uint32_t>(comp) << 4) | (atomic ? 0x20000u : 0u);
         const auto it = placeholders.find(key);
         if (it != placeholders.end()) return it->second;
-        const VkFormat format = comp == gcn::ImageComponent::Uint   ? VK_FORMAT_R32G32B32A32_UINT
+        const VkFormat format = atomic ? (comp == gcn::ImageComponent::Sint ? VK_FORMAT_R32_SINT : VK_FORMAT_R32_UINT)
+                                : comp == gcn::ImageComponent::Uint ? VK_FORMAT_R32G32B32A32_UINT
                                 : comp == gcn::ImageComponent::Sint ? VK_FORMAT_R32G32B32A32_SINT
                                                                     : VK_FORMAT_R32G32B32A32_SFLOAT;
         const uint32_t layers = vt == gcn::ImageView::Cube || vt == gcn::ImageView::CubeArray ? 6 : 1;
@@ -5165,7 +5173,7 @@ struct Renderer::Impl {
                     for (std::size_t k = 0; k < b.descriptor.size() && k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
                     trace_writer(gcn::image_base(tw[0], tw[1]), "compute (cs hash, 0)", st.program, 0);
                     access_image(gcn::image_base(tw[0], tw[1]), true);
-                    images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component), VK_IMAGE_LAYOUT_GENERAL};
+                    images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component, b.atomic), VK_IMAGE_LAYOUT_GENERAL};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                     w.pImageInfo = &images[i];
                     break;
