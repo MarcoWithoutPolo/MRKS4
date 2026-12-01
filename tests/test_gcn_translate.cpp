@@ -1120,6 +1120,12 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     for (uint32_t x : exp(0, 0xF, false, true, {1, 2, 3, 1})) hs.push_back(x);
     hs.push_back(kEndpgm);
     check_valid(translate_words(hs, gcn::ShaderKind::Pixel), "ps_half_and_shift64");
+    // s_brev_b32 s4, s0; s_bitset0_b32 s4, s1 (SOP1 11, 27); v_bfrev_b32 v1, s4 (VOP1 56);
+    // v_cmp_lg_u64 vcc, v[0:1], v[2:3] (VOPC 229); v_cndmask_b32 v1, v1, v0 (VOP2 0).
+    std::vector<uint32_t> bits = {sop1(11, 4, 0), sop1(27, 4, 1), vop1(56, 1, 4), vopc(229, 256 + 0, 2), vop2(0, 1, 256 + 1, 0)};
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) bits.push_back(x);
+    bits.push_back(kEndpgm);
+    check_valid(translate_words(bits, gcn::ShaderKind::Pixel), "ps_bit_ops");
     // v_rcp_clamp / v_rcp_legacy / v_rsq_clamp / v_rsq_legacy v1, v0 (40, 41, 44, 45): an
     // infinite result becomes +-max_float or +-0.
     for (const uint32_t op : {40u, 41u, 44u, 45u}) {
