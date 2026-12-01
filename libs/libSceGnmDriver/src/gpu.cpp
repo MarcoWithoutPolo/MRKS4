@@ -119,14 +119,20 @@ void CommandProcessor::execute(const uint32_t* dwords, std::size_t count) { exec
 
 void CommandProcessor::execute_pair(const uint32_t* ccb, std::size_t ccb_count, const uint32_t* dcb, std::size_t dcb_count,
                                     const uint32_t* dcb_guest) {
-    if (ccb == nullptr || ccb_count == 0 || scout_) {  // (a scout follows the draw engine's registers only)
-        execute(dcb, dcb_count);
-        return;
-    }
     // (The copy is this driver's own vector: the CE may patch it.)
-    de_guest_ = dcb_guest != nullptr && dcb_guest != dcb ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(dcb_guest)) : 0;
+    de_guest_ = dcb_guest != nullptr && dcb_guest != dcb && !scout_ ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(dcb_guest)) : 0;
     de_copy_ = de_guest_ != 0 ? const_cast<uint32_t*>(dcb) : nullptr;
     de_count_ = dcb_count;
+    if (ccb == nullptr || ccb_count == 0 || scout_) {  // (a scout follows the draw engine's registers only)
+        try {
+            execute(dcb, dcb_count);
+        } catch (...) {
+            de_copy_ = nullptr;
+            throw;
+        }
+        de_copy_ = nullptr;
+        return;
+    }
     if (ce_ram_.empty()) ce_ram_.assign(pm4::kCeRamBytes / 4, 0);
     // Each submission pairs its own CE and DE work: the counters start level.
     ce_counter_ = de_counter_ = 0;
@@ -384,6 +390,22 @@ void CommandProcessor::check_null_user_data() {
         }
         std::fprintf(stderr, "[ps4]   in buffer 0x%llx (depth %d) at dword %zu:%s\n",
                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cur_dwords_)), cur_depth_, cur_pos_, text.c_str());
+        // The SET_SH_REG that wrote s[2:3] as 0: what its words hold in guest memory once the
+        // GPU is through (non-zero: something fills them after the title submits).
+        for (std::size_t k = cur_pos_; k-- > from;) {
+            if (cur_dwords_[k] != 0xC0027600u || cur_dwords_[k + 1] != 0x4Eu) continue;
+            const uint64_t guest = cur_depth_ == 0 && de_guest_ != 0 && cur_dwords_ == de_copy_
+                                       ? de_guest_ + 4 * (k + 2)
+                                       : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(cur_dwords_ + k + 2));
+            if (Renderer* r = Renderer::existing()) {
+                r->after_gpu([guest] {
+                    const auto* w = reinterpret_cast<const volatile uint32_t*>(static_cast<uintptr_t>(guest));
+                    std::fprintf(stderr, "[ps4] NULL_UD: s[2:3] words at 0x%llx after the GPU: %x %x\n",
+                                 static_cast<unsigned long long>(guest), w[0], w[1]);
+                });
+            }
+            break;
+        }
     }
 }
 
