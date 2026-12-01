@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -2496,4 +2497,109 @@ TEST_CASE(guest_watch_keeps_a_unit_fetched_so_far_until_a_write) {
 #endif
 }
 
-int main() { return tf::run_all(); }
+// ---- The process (src/process.cpp) and signal() ----------------------------------------------
+TEST_CASE(__progname_is_the_program_name_data_export) {
+    const ps4::NidEntry* e = find_entry("__progname");
+    CHECK(e != nullptr);
+    if (e == nullptr) return;
+    CHECK(e->implemented);
+    CHECK_EQ(std::string(e->nid), std::string("djxxOmW6-aw"));
+    CHECK(e->address == static_cast<void*>(&ps4___progname));
+    CHECK_EQ(std::string(ps4___progname), std::string("eboot.bin"));
+}
+
+TEST_CASE(stack_chk_fail_and_debug_exceptions_stop_the_title_loudly) {
+    CHECK_THROWS_WITH(kernel::stack_chk_fail(), "smashed stack frame");
+    CHECK_THROWS_WITH(kernel::sceKernelDebugRaiseException(0x80020016u, 7), "sceKernelDebugRaiseException(0x80020016, 0x00000007)");
+    CHECK_THROWS_WITH(kernel::sceKernelDebugRaiseExceptionOnReleaseMode(1, 2),
+                      "sceKernelDebugRaiseExceptionOnReleaseMode(0x00000001, 0x00000002)");
+    for (const char* name : {"_exit", "__stack_chk_fail", "sceKernelDebugRaiseException",
+                             "sceKernelDebugRaiseExceptionOnReleaseMode", "getrusage", "signal", "sceKernelMlock",
+                             "sceKernelPrintBacktraceWithModuleInfo"}) {
+        const ps4::NidEntry* e = find_entry(name);
+        CHECK(e != nullptr && e->implemented);
+    }
+}
+
+TEST_CASE(getrusage_reports_cpu_time_and_peak_size) {
+    // Burn a little CPU so user time is not zero.
+    volatile uint64_t x = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(60);
+    while (std::chrono::steady_clock::now() < until) x = x + 1;
+
+    kernel::KernelRusage self{};
+    CHECK_EQ(kernel::getrusage(kernel::kRusageSelf, &self), 0);
+    CHECK(self.ru_utime.tv_sec > 0 || self.ru_utime.tv_usec > 0);
+    CHECK(self.ru_utime.tv_usec >= 0 && self.ru_utime.tv_usec < 1000000);
+    CHECK(self.ru_maxrss > 0);  // KiB
+    kernel::KernelRusage thread{};
+    CHECK_EQ(kernel::getrusage(kernel::kRusageThread, &thread), 0);
+    CHECK(thread.ru_utime.tv_sec > 0 || thread.ru_utime.tv_usec > 0);
+    kernel::KernelRusage children{};
+    children.ru_maxrss = 99;
+    CHECK_EQ(kernel::getrusage(kernel::kRusageChildren, &children), 0);
+    CHECK_EQ(children.ru_maxrss, int64_t{0});
+    CHECK_EQ(children.ru_utime.tv_sec, int64_t{0});
+
+    *kernel::errno_location() = 0;
+    CHECK_EQ(kernel::getrusage(5, &self), -1);
+    CHECK_EQ(*kernel::errno_location(), kernel::kEINVAL);
+    CHECK_EQ(kernel::getrusage(kernel::kRusageSelf, nullptr), -1);
+    CHECK_EQ(*kernel::errno_location(), kernel::kEFAULT);
+}
+
+TEST_CASE(signal_records_handlers_and_returns_the_previous_one) {
+    const auto h1 = reinterpret_cast<kernel::GuestSignalHandler>(std::uintptr_t{0x1000});
+    const auto h2 = reinterpret_cast<kernel::GuestSignalHandler>(std::uintptr_t{0x2000});
+    constexpr int32_t kSigUsr1 = 30;  // FreeBSD
+    CHECK(kernel::signal(kSigUsr1, h1) == kernel::kSigDfl);
+    CHECK(kernel::signal(kSigUsr1, h2) == h1);
+    CHECK(kernel::signal(kSigUsr1, kernel::kSigIgn) == h2);
+    CHECK(kernel::signal(kSigUsr1, kernel::kSigDfl) == kernel::kSigIgn);
+    *kernel::errno_location() = 0;
+    CHECK(kernel::signal(kernel::kSigKill, h1) == kernel::kSigErr);
+    CHECK_EQ(*kernel::errno_location(), kernel::kEINVAL);
+    CHECK(kernel::signal(kernel::kSigStop, h1) == kernel::kSigErr);
+    CHECK(kernel::signal(0, h1) == kernel::kSigErr);
+    CHECK(kernel::signal(kernel::kSigMax + 1, h1) == kernel::kSigErr);
+    CHECK(kernel::signal(kernel::kSigMax, h1) == kernel::kSigDfl);
+    CHECK(kernel::signal(kernel::kSigMax, kernel::kSigDfl) == h1);
+}
+
+TEST_CASE(sceKernelMlock_checks_the_range_only) {
+    int local = 0;
+    CHECK_EQ(kernel::sceKernelMlock(&local, sizeof local), PS4_OK);
+    CHECK_EQ(kernel::sceKernelMlock(nullptr, 0), PS4_OK);
+    CHECK_EQ(static_cast<uint32_t>(kernel::sceKernelMlock(reinterpret_cast<void*>(~std::uintptr_t{0} - 15), 64)),
+             kernel::kSceKernelErrorBase | static_cast<uint32_t>(kernel::kEINVAL));
+}
+
+namespace {
+__attribute__((noinline)) int backtrace_probe_function(int v) { return v * 3 + 1; }
+}  // namespace
+
+TEST_CASE(code_addresses_on_stack_finds_values_pointing_into_code) {
+    // A fake stack: one address inside this executable's code, among data values.
+    const auto code = reinterpret_cast<uint64_t>(reinterpret_cast<void*>(&backtrace_probe_function));
+    int data = 0;
+    const uint64_t stack[6] = {0, 0x1234, reinterpret_cast<uint64_t>(&data), code + 4, 42, code + 8};
+    const auto found = kernel::code_addresses_on_stack(stack, sizeof stack, 16);
+    CHECK_EQ(found.size(), std::size_t{2});
+    if (found.size() == 2) {
+        CHECK_EQ(found[0], code + 4);
+        CHECK_EQ(found[1], code + 8);
+    }
+    CHECK_EQ(kernel::code_addresses_on_stack(stack, sizeof stack, 1).size(), std::size_t{1});
+    CHECK_EQ(backtrace_probe_function(1), 4);
+    kernel::sceKernelPrintBacktraceWithModuleInfo();  // prints to stderr and returns
+}
+
+int main() {
+    // Death test (tests/CMakeLists.txt): _exit ends the process at once with its status.
+    if (const char* code = std::getenv("TEST_LIBKERNEL_EXIT"); code != nullptr && *code != '\0') {
+        kernel::posix__exit(std::atoi(code));
+        std::printf("NOT_EXITED\n");
+        return 0;
+    }
+    return tf::run_all();
+}

@@ -5,16 +5,16 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 192/464 -->
+<!-- progress: 201/464 -->
 
 - [x] `__error` `9BcDykPmo1I`
-- [ ] `__progname` `djxxOmW6-aw` — claimed: library-backlog
+- [x] `__progname` `djxxOmW6-aw`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
 - [ ] `__pthread_cleanup_push_imp` `1xvtUVx1-Sg`
-- [ ] `__stack_chk_fail` `Ou3iL1abvng` — claimed: library-backlog
+- [x] `__stack_chk_fail` `Ou3iL1abvng`
 - [x] `__stack_chk_guard` `f7uOxY9mM1U`
 - [x] `__tls_get_addr` `vNe1w4diLCs`
-- [ ] `_exit` `6Z83sYWFlA8` — claimed: library-backlog
+- [x] `_exit` `6Z83sYWFlA8`
 - [ ] `_nanosleep` `NhpspxdjEKU`
 - [x] `_read` `DRuBt2pvICk`
 - [x] `_sceKernelRtldSetApplicationHeapAPI` `p5EcQeEeJAE`
@@ -51,7 +51,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `getpagesize` `k+AXqu2-eBc`
 - [ ] `getpeername` `TXFFFiNldU8`
 - [ ] `getpid` `HoLVWNanBBc`
-- [ ] `getrusage` `hHlZQUnlxSM` — claimed: library-backlog
+- [x] `getrusage` `hHlZQUnlxSM`
 - [ ] `getsockname` `RenI1lL1WFk`
 - [ ] `getsockopt` `6O8EwYOgH9Y`
 - [x] `gettimeofday` `n88vx3C5nW8`
@@ -219,8 +219,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelCreateEqueue` `D0OdFMjp46I`
 - [x] `sceKernelCreateEventFlag` `BpFoboUJoZU`
 - [x] `sceKernelCreateSema` `188x57JYp0g`
-- [ ] `sceKernelDebugRaiseException` `OMDRKKAZ8I4` — claimed: library-backlog
-- [ ] `sceKernelDebugRaiseExceptionOnReleaseMode` `zE-wXIZjLoM` — claimed: library-backlog
+- [x] `sceKernelDebugRaiseException` `OMDRKKAZ8I4`
+- [x] `sceKernelDebugRaiseExceptionOnReleaseMode` `zE-wXIZjLoM`
 - [x] `sceKernelDeleteEqueue` `jpFjmgAC5AE`
 - [x] `sceKernelDeleteEventFlag` `8mql9OcQnd4`
 - [ ] `sceKernelDeleteFileEvent` `UmXngHKB6is`
@@ -275,7 +275,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelMapNamedDirectMemory` `NcaWUxfMNIQ`
 - [x] `sceKernelMapNamedFlexibleMemory` `mL8NDH86iQI`
 - [x] `sceKernelMkdir` `1-LFLmRFxxM`
-- [ ] `sceKernelMlock` `3k6kx-zOOSQ` — claimed: library-backlog
+- [x] `sceKernelMlock` `3k6kx-zOOSQ`
 - [ ] `sceKernelMlockall` `EfqmKkirJF0`
 - [ ] `sceKernelMmap` `PGhQHd-dzv8`
 - [x] `sceKernelMprotect` `vSMAm3cxYTY`
@@ -290,7 +290,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelPollSema` `12wOHk8ywb0`
 - [x] `sceKernelPread` `+r3rMFwItV4`
 - [ ] `sceKernelPreadv` `yTj62I7kw4s`
-- [ ] `sceKernelPrintBacktraceWithModuleInfo` `Wl2o5hOVZdw` — claimed: library-backlog
+- [x] `sceKernelPrintBacktraceWithModuleInfo` `Wl2o5hOVZdw`
 - [x] `sceKernelPwrite` `nKWi-N2HBV4`
 - [ ] `sceKernelPwritev` `mBd4AfLP+u8`
 - [x] `sceKernelQueryMemoryProtection` `WFcfL2lzido`
@@ -458,7 +458,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `setcontext` `2VRU7xiqLO8`
 - [ ] `setsockopt` `fFxGkxF2bVo`
 - [ ] `shutdown` `TUuiYS2kE8s`
-- [ ] `signal` `VADc3MNQ3cM` — claimed: library-backlog
+- [x] `signal` `VADc3MNQ3cM`
 - [x] `sigprocmask` `aPcyptbOiZs`
 - [ ] `sigreturn` `mo0bFmWppIw`
 - [ ] `sleep` `0wu33hunNdE`

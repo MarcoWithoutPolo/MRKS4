@@ -31,6 +31,14 @@ PS4_API int32_t PS4_SYSV_ABI sceLibcHeapGetTraceInfo(ps4::libSceLibcInternal::He
 }
 PS4_REGISTER_NID("NWtTN10cJzE", "sceLibcHeapGetTraceInfo", sceLibcHeapGetTraceInfo);
 
+// ---- Data exports ----------------------------------------------------------------
+/// `Need_sceLibcInternal`: a link-time marker. The SDK's stub libraries define one `Need_<lib>`
+/// object per library so that referencing it pulls the library in; a title's libc imports it
+/// and never reads it as anything but an address. It was bound to NULL until now, which a
+/// read would turn into a crash; it is a zero-initialised object here.
+PS4_API int64_t ps4_Need_sceLibcInternal = 0;
+PS4_REGISTER_DATA("ZT4ODD2Ts9o", "Need_sceLibcInternal", ps4_Need_sceLibcInternal);
+
 }  // extern "C"
 
 PS4_DEFINE_NID_TABLE(libSceLibcInternal)

@@ -91,6 +91,16 @@ add_test(NAME test_guest_boundary
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
 set_tests_properties(test_guest_boundary PROPERTIES TIMEOUT 60)
 
+# libkernel _exit: the process ends at once with the given status.
+add_test(NAME test_libkernel_exit
+  COMMAND ${CMAKE_COMMAND}
+    -DEXE=$<TARGET_FILE:test_libkernel>
+    "-DEXPECT=the title ended the process: _exit\\(42\\)"
+    -DFORBID=NOT_EXITED
+    -DEXPECT_RESULT=42
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
+set_tests_properties(test_libkernel_exit PROPERTIES TIMEOUT 60 ENVIRONMENT "TEST_LIBKERNEL_EXIT=42")
+
 # Survey mode (docs/survey.md): unit tests, and death tests: a real error still aborts while
 # survey mode is on, and the summary file is written on the way down (FATAL, and a crash).
 ps4rl_add_test(test_survey libkernel)

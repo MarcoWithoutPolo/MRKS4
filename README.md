@@ -96,7 +96,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | Library | Implemented NIDs | Progress |
 |---|---:|---|
 | [libc](docs/debt/libc.md) | 8 / 2092 | `█░░░░░░░░░░░░░░░░░░░` 0.4% |
-| [libkernel](docs/debt/libkernel.md) | 192 / 464 | `████████░░░░░░░░░░░░` 41.4% |
+| [libkernel](docs/debt/libkernel.md) | 201 / 464 | `█████████░░░░░░░░░░░` 43.3% |
 | [libSceAjm](docs/debt/libSceAjm.md) | 12 / 16 | `███████████████░░░░░` 75.0% |
 | [libSceAppContentUtil](docs/debt/libSceAppContentUtil.md) | 3 / 17 | `████░░░░░░░░░░░░░░░░` 17.6% |
 | [libSceAudio3d](docs/debt/libSceAudio3d.md) | 15 / 21 | `██████████████░░░░░░` 71.4% |
@@ -108,7 +108,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceGnmDriver](docs/debt/libSceGnmDriver.md) | 40 / 99 | `████████░░░░░░░░░░░░` 40.4% |
 | [libSceHttp](docs/debt/libSceHttp.md) | 30 / 83 | `███████░░░░░░░░░░░░░` 36.1% |
 | [libSceImeDialog](docs/debt/libSceImeDialog.md) | 5 / 8 | `████████████░░░░░░░░` 62.5% |
-| [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 1 / 2 | `██████████░░░░░░░░░░` 50.0% |
+| [libSceLibcInternal](docs/debt/libSceLibcInternal.md) | 2 / 2 | `████████████████████` 100.0% |
 | [libSceMsgDialog](docs/debt/libSceMsgDialog.md) | 4 / 10 | `████████░░░░░░░░░░░░` 40.0% |
 | [libSceNet](docs/debt/libSceNet.md) | 10 / 64 | `███░░░░░░░░░░░░░░░░░` 15.6% |
 | [libSceNetCtl](docs/debt/libSceNetCtl.md) | 8 / 13 | `████████████░░░░░░░░` 61.5% |
@@ -128,11 +128,11 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceShareUtility](docs/debt/libSceShareUtility.md) | 3 / 4 | `███████████████░░░░░` 75.0% |
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 3 / 5 | `████████████░░░░░░░░` 60.0% |
-| [libSceSystemService](docs/debt/libSceSystemService.md) | 6 / 13 | `█████████░░░░░░░░░░░` 46.2% |
+| [libSceSystemService](docs/debt/libSceSystemService.md) | 7 / 13 | `███████████░░░░░░░░░` 53.8% |
 | [libSceUserService](docs/debt/libSceUserService.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 14 / 36 | `████████░░░░░░░░░░░░` 38.9% |
-| **All libraries** | **727 / 3443** | `████░░░░░░░░░░░░░░░░` 21.1% |
+| **All libraries** | **738 / 3443** | `████░░░░░░░░░░░░░░░░` 21.4% |
 <!-- library-progress:end -->
 
 ## Build

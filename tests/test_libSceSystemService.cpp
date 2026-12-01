@@ -78,4 +78,14 @@ TEST_CASE(sceSystemServiceGetHdrToneMapLuminance_is_uncalibrated) {
     CHECK_THROWS_WITH(ss::sceSystemServiceGetHdrToneMapLuminance(nullptr), "null output");
 }
 
+TEST_CASE(sceSystemServiceReceiveEvent_has_no_event_to_give) {
+    namespace ss = ps4::libSceSystemService;
+    unsigned char event[64];
+    std::memset(event, 0xAB, sizeof event);
+    CHECK_EQ(ss::sceSystemServiceReceiveEvent(event), ss::kErrorNoEvent);
+    CHECK_EQ(event[0], 0xAB);  // untouched
+    CHECK_EQ(ss::sceSystemServiceReceiveEvent(nullptr), ss::kErrorParameter);
+    CHECK_EQ(static_cast<uint32_t>(ss::kErrorNoEvent), 0x80A10004u);
+}
+
 int main() { return tf::run_all(); }
