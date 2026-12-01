@@ -109,12 +109,72 @@ private:
         if ((code == op::kExecLo || code == op::kExecHi) && !dynamic_) not_translated(in, "writes EXEC");
         full_.erase(code & ~1u);  // the pair no longer holds a known full mask
         m_.op_void(spv::OpStore, {sgpr_var(in, code), value});
-        if (code <= op::kSgprLast) sources_[code] = source;
+        if (code <= op::kSgprLast) {
+            sources_[code] = source;
+            buffer_words_[code].reset();
+        }
     }
-    std::optional<DwordSource> source_of(uint32_t code) const {
-        return code <= op::kSgprLast ? sources_[code] : std::nullopt;
+    // Where an SGPR's draw-time value comes from. A dword an S_BUFFER_LOAD read at a known
+    // offset through a V# known at draw time becomes a table load here, when something (a
+    // pointer, a descriptor) needs it: Bloodborne's shaders load pointers from constant
+    // buffers. (Not before: most such loads are plain constants, read in the shader.)
+    std::optional<DwordSource> source_of(uint32_t code) {
+        if (code > op::kSgprLast) return std::nullopt;
+        if (!sources_[code] && buffer_words_[code]) {
+            const BufferWord w = *buffer_words_[code];
+            if (const auto slot = table_slots(w.lo, w.hi, w.byte_offset, 1, std::nullopt, nullptr)) {
+                sources_[code] = DwordSource{DwordSource::Kind::Loaded, *slot};
+            }
+        }
+        return sources_[code];
+    }
+    // The constants-block slots of `count` words at (hi:lo) + byte_offset (+ the offset
+    // source's value): an earlier load's that covers them, or a new load. Nothing if the slots
+    // are used up or (with draw values) the words cannot be read; `error` says which.
+    std::optional<uint32_t> table_slots(DwordSource lo, DwordSource hi, uint32_t byte_offset, uint32_t count,
+                                        std::optional<DwordSource> offset_source, std::string* error) {
+        for (const TableLoad& l : out_.loads) {
+            const bool same_offset = l.has_offset_source == offset_source.has_value() &&
+                                     (!offset_source || l.offset_source == *offset_source);
+            if (l.address_lo == lo && l.address_hi == hi && same_offset && byte_offset >= l.byte_offset &&
+                byte_offset + count * 4 <= l.byte_offset + l.count * 4) {
+                return l.first_slot + (byte_offset - l.byte_offset) / 4;
+            }
+        }
+        const uint32_t first = out_.loaded_words;
+        if (16 + first + count > kConstantWords) {
+            if (error != nullptr) *error = "more than " + std::to_string(kConstantWords - 16) + " table words";
+            return std::nullopt;
+        }
+        TableLoad load{lo, hi, byte_offset, count, first};
+        if (offset_source) {
+            load.has_offset_source = true;
+            load.offset_source = *offset_source;
+        }
+        out_.loads.push_back(load);
+        out_.loaded_words += count;
+        if (opt_.draw != nullptr) {
+            std::string why;
+            if (!evaluate_loads(out_, *opt_.draw, slot_values_, &why)) {
+                out_.loads.pop_back();
+                out_.loaded_words -= count;
+                if (error != nullptr) *error = why;
+                return std::nullopt;
+            }
+        }
+        return first;
+    }
+    // Scalars spilled into VGPR lanes (V_WRITELANE_B32 with a constant lane) keep their
+    // draw-time source, so one restored with V_READLANE_B32 does too: Bloodborne's shaders spill
+    // the user-data table pointer this way and later load through the restored copy. Keyed by
+    // vgpr << 6 | lane; any other write to the VGPR forgets its lanes.
+    std::map<uint32_t, DwordSource> lane_sources_;
+    void forget_lanes(uint32_t index) {
+        if (lane_sources_.empty()) return;
+        lane_sources_.erase(lane_sources_.lower_bound(index << 6), lane_sources_.lower_bound((index + 1) << 6));
     }
     void write_vgpr(uint32_t index, uint32_t value) {
+        forget_lanes(index);
         if (dynamic_) value = select(active(), value, m_.op(spv::OpLoad, u32_, {vgpr_var(index)}), u32_);
         m_.op_void(spv::OpStore, {vgpr_var(index), value});
     }
@@ -365,6 +425,11 @@ private:
     uint32_t runtime_array_ = 0;
     uint32_t next_binding_ = 1;
     std::optional<DwordSource> sources_[op::kSgprLast + 1];  // where each SGPR's value comes from
+    struct BufferWord {  // a dword an S_BUFFER_LOAD read: V# base source, byte offset
+        DwordSource lo, hi;
+        uint32_t byte_offset;
+    };
+    std::optional<BufferWord> buffer_words_[op::kSgprLast + 1];
     std::vector<uint32_t> slot_values_;                      // table words for opt_.draw
     bool in_fetch_ = false;
     bool dynamic_ = false;   // real lane masks (see lane_bit)
@@ -948,31 +1013,10 @@ void Translator::smrd(const Instruction& in) {
         // compilers reload descriptors (a tiled-light culling shader loads one V# seven times),
         // and the slots are few.
         const uint32_t byte_offset = in.imm ? in.offset * 4 : literal_offset ? in.literal : 0;
-        std::optional<uint32_t> reused;
-        for (const TableLoad& l : out_.loads) {
-            const bool same_offset = l.has_offset_source == offset_source.has_value() &&
-                                     (!offset_source || l.offset_source == *offset_source);
-            if (l.address_lo == *lo && l.address_hi == *hi && same_offset && byte_offset >= l.byte_offset &&
-                byte_offset + count * 4 <= l.byte_offset + l.count * 4) {
-                reused = l.first_slot + (byte_offset - l.byte_offset) / 4;
-                break;
-            }
-        }
-        const uint32_t first = reused ? *reused : out_.loaded_words;
-        if (!reused) {
-            if (16 + first + count > kConstantWords) not_translated(in, "more than " + std::to_string(kConstantWords - 16) + " table words");
-            TableLoad load{*lo, *hi, byte_offset, count, first};
-            if (offset_source) {
-                load.has_offset_source = true;
-                load.offset_source = *offset_source;
-            }
-            out_.loads.push_back(load);
-            out_.loaded_words += count;
-            if (opt_.draw != nullptr) {
-                std::string error;
-                if (!evaluate_loads(out_, *opt_.draw, slot_values_, &error)) not_translated(in, error);
-            }
-        }
+        std::string error;
+        const auto slot = table_slots(*lo, *hi, byte_offset, count, offset_source, &error);
+        if (!slot) not_translated(in, error);
+        const uint32_t first = *slot;
         for (unsigned i = 0; i < count; ++i) {
             write_sgpr(in, in.dst + i, constant_word(16 + first + i), DwordSource{DwordSource::Kind::Loaded, first + i});
         }
@@ -982,9 +1026,15 @@ void Translator::smrd(const Instruction& in) {
     if (const auto it = buffer_bindings_.find(buffer); it != buffer_bindings_.end()) out_.bindings[it->second].read = true;
     // Immediate offsets count dwords, SGPR offsets bytes.
     const uint32_t base = in.imm ? u(in.offset * 4) : read(in, in.offset);
+    // A known V# and a constant offset: the words can be had at draw time too (source_of).
+    const bool literal_offset = !in.imm && in.offset == op::kLiteral;
+    const auto v_lo = sources_[in.sbase], v_hi = sources_[in.sbase + 1u];
     for (unsigned i = 0; i < count; ++i) {
         const uint32_t address = m_.op(spv::OpIAdd, u32_, {base, u(4 * i)});
         write_sgpr(in, in.dst + i, load_dword(buffer, address));
+        if (v_lo && v_hi && (in.imm || literal_offset) && in.dst + i <= op::kSgprLast) {
+            buffer_words_[in.dst + i] = BufferWord{*v_lo, *v_hi, (in.imm ? in.offset * 4 : in.literal) + 4 * i};
+        }
     }
 }
 
@@ -1252,6 +1302,32 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
             return dst_f(in, m_.op(spv::OpConvertUToF, f32_, {byte}));
         }
     }
+    if (name == "V_CVT_F32_F16") {  // the half in S0[15:0]
+        return dst_f(in, m_.op(spv::OpCompositeExtract, f32_, {ext(GLSLstd450UnpackHalf2x16, v2f_, {U(0)}), 0}));
+    }
+    if (name == "V_LSHL_B64") {  // D.u64 = S0.u64 << S1[5:0], in 32-bit halves
+        uint32_t lo, hi;
+        if (in.src[0] >= op::kVgprFirst) {
+            lo = m_.op(spv::OpLoad, u32_, {vgpr_var(in.src[0] - op::kVgprFirst)});
+            hi = m_.op(spv::OpLoad, u32_, {vgpr_var(in.src[0] - op::kVgprFirst + 1)});
+        } else {
+            const auto p = read_pair(in, in.src[0]);
+            lo = p.first;
+            hi = p.second;
+        }
+        const uint32_t s = uop(spv::OpBitwiseAnd, U(1), u(63));
+        const uint32_t small = m_.op(spv::OpULessThan, bool_, {s, u(32)});
+        const uint32_t s32 = uop(spv::OpBitwiseAnd, s, u(31));
+        // s < 32: hi << s | lo >> (32 - s) (nothing from lo when s is 0); else lo << (s - 32).
+        const uint32_t carried = select(m_.op(spv::OpIEqual, bool_, {s32, u(0)}), u(0),
+                                        uop(spv::OpShiftRightLogical, lo, uop(spv::OpISub, u(32), s32)), u32_);
+        const uint32_t hi_small = uop(spv::OpBitwiseOr, uop(spv::OpShiftLeftLogical, hi, s32), carried);
+        const uint32_t r_hi = select(small, hi_small, uop(spv::OpShiftLeftLogical, lo, s32), u32_);
+        const uint32_t r_lo = select(small, uop(spv::OpShiftLeftLogical, lo, s32), u(0), u32_);
+        write_vgpr(in.dst, r_lo);
+        write_vgpr(in.dst + 1u, r_hi);
+        return;
+    }
     if (name == "V_CVT_PKRTZ_F16_F32") {
         // Packs S0 into the low and S1 into the high half, rounding toward zero: a finite value
         // past the half range becomes +-65504, never infinity (packHalf2x16 rounds to nearest,
@@ -1317,14 +1393,36 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         const uint32_t code = in.format == Format::VOP2 ? in.src[1] - op::kVgprFirst : in.src[1];
         return m_.op(spv::OpBitwiseAnd, u32_, {read(in, code), u(63)});
     };
+    // A constant lane select (an inline constant 0..63): the lane a spill uses.
+    auto constant_lane = [&]() -> std::optional<uint32_t> {
+        // (VOP2: the select is in the VGPR field, as for lane_select.)
+        const uint32_t code = in.format == Format::VOP2 ? in.src[1] - op::kVgprFirst : in.src[1];
+        if (code >= 128 && code <= 128 + 63) return code - 128;
+        if (code == op::kLiteral && in.literal < 64) return in.literal;
+        return std::nullopt;
+    };
     if (name == "V_READLANE_B32") {  // to an SGPR: S0 in the selected lane
         if (!dynamic_) not_translated(in, "lane reads need lane masks");
         const uint32_t v = shuffle(U(0), lane_select());
-        write_sgpr(in, in.dst, v);
+        std::optional<DwordSource> source;
+        if (const auto l = constant_lane(); l && in.src[0] >= op::kVgprFirst) {
+            if (const auto it = lane_sources_.find(((in.src[0] - op::kVgprFirst) << 6) | *l); it != lane_sources_.end()) source = it->second;
+        }
+        write_sgpr(in, in.dst, v, source);
         return;
     }
     if (name == "V_WRITELANE_B32") {  // VDST in lane S1 = S0 (a scalar)
         if (!dynamic_) not_translated(in, "lane writes need lane masks");
+        if (const auto l = constant_lane()) {
+            const uint32_t key = (in.dst << 6) | *l;
+            if (const auto source = source_of(in.src[0])) {
+                lane_sources_[key] = *source;
+            } else {
+                lane_sources_.erase(key);
+            }
+        } else {
+            forget_lanes(in.dst);
+        }
         const uint32_t here = m_.op(spv::OpIEqual, bool_, {lane(), lane_select()});
         m_.op_void(spv::OpStore, {vgpr_var(in.dst), select(here, U(0), m_.op(spv::OpLoad, u32_, {vgpr_var(in.dst)}), u32_)});
         return;
@@ -1923,7 +2021,10 @@ void Translator::buffer_store(const Instruction& in, const std::string& name, ui
                 if (it == ops.end()) not_translated(in);
                 old = m_.op(it->second, u32_, {ptr, scope, sem, vdata(0)});
             }
-            if (glc) m_.op_void(spv::OpStore, {vgpr_var(in.vdata), old});
+            if (glc) {
+                forget_lanes(in.vdata);
+                m_.op_void(spv::OpStore, {vgpr_var(in.vdata), old});
+            }
         });
         return;
     }
@@ -2250,7 +2351,10 @@ void Translator::lds(const Instruction& in, const std::string& name) {
         // CMPST: MEM = (MEM == DATA0) ? DATA1 : MEM.
         const uint32_t old = op == "CMPST_B32" ? m_.op(spv::OpAtomicCompareExchange, u32_, {ptr, scope, sem, sem, data(in.data1), data(in.vdata)})
                                                : m_.op(it->second, u32_, {ptr, scope, sem, data(in.vdata)});
-        if (rtn) m_.op_void(spv::OpStore, {vgpr_var(in.dst), old});
+        if (rtn) {
+            forget_lanes(in.dst);
+            m_.op_void(spv::OpStore, {vgpr_var(in.dst), old});
+        }
     });
 }
 

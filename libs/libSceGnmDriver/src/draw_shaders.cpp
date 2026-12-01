@@ -356,10 +356,27 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         // Log each kind of failure once (the part before any detail in parentheses).
         const std::string kind_of = reason_kind(reason);
         ++g_blocked_by[kind_of];
-        if (g_reasons.size() < 64 && g_reasons.insert(kind_of).second) {
-            std::fprintf(stderr, "[ps4] GPU: %s shader at 0x%llx (%016llx) not translated: %s\n", cs ? "compute" : vs ? "vertex" : "pixel",
+        // Each program's failure once (up to 256), a pixel shader's with what the draw does with
+        // it: colour formats and DB_SHADER_CONTROL (a draw exporting no colour, no depth and no
+        // kill would not run it on the console).
+        char key_text[24];
+        std::snprintf(key_text, sizeof key_text, "%016llx ", static_cast<unsigned long long>(program.hash));
+        if (g_reasons.size() < 256 && g_reasons.insert(key_text + kind_of).second) {
+            char state[256] = "";
+            if (!cs && !vs) {
+                std::snprintf(state, sizeof state, " [col_format 0x%x, db_shader_control 0x%x]", regs[pm4::kSpiShaderZFormat + 1],
+                              regs[pm4::kDbShaderControl]);
+            }
+            std::string user = " user data:";  // (what the draw passed: a table pointer of 0 is the title's or ours)
+            for (uint32_t i = 0; i < user_sgprs && i < 16; ++i) {
+                char w[12];
+                std::snprintf(w, sizeof w, " %x", draw.user_data[i]);
+                user += w;
+            }
+            if (reason.find("not readable") != std::string::npos) std::strncat(state, user.c_str(), sizeof state - std::strlen(state) - 1);
+            std::fprintf(stderr, "[ps4] GPU: %s shader at 0x%llx (%016llx) not translated: %s%s\n", cs ? "compute" : vs ? "vertex" : "pixel",
                          static_cast<unsigned long long>(program.address), static_cast<unsigned long long>(program.hash),
-                         reason.c_str());
+                         reason.c_str(), state);
         }
         return false;
     }
