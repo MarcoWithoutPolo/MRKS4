@@ -422,7 +422,11 @@ TEST_CASE(translate_vertex_shader_with_fetch_shader) {
     words[3] ^= 1u << 15;  // another vertex format: the translation does not fit
     CHECK(!gcn::matches(t, draw, words));
     gcn::DrawValues broken = draw;
-    broken.user_data[2] = broken.user_data[3] = 0;
+    broken.user_data[2] = broken.user_data[3] = 0;  // a null table reads zeros (the console's null page)
+    CHECK(gcn::evaluate_loads(t, broken, words, nullptr));
+    CHECK_EQ(words[3], 0u);
+    broken.user_data[2] = 0x40;  // other memory nobody can read fails
+    broken.read_memory = [](uint64_t, uint32_t, uint32_t*) { return false; };
     std::string error;
     CHECK(!gcn::evaluate_loads(t, broken, words, &error));
     CHECK(error.find("not readable") != std::string::npos);
@@ -1173,7 +1177,8 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     // s_brev_b32 s4, s0; s_bitset0_b32 s4, s1 (SOP1 11, 27); v_bfrev_b32 v1, s4 (VOP1 56);
     // v_cmp_lg_u64 vcc, v[0:1], v[2:3] (VOPC 229); v_cndmask_b32 v1, v1, v0 (VOP2 0).
     std::vector<uint32_t> bits = {sop1(11, 4, 0), sop1(27, 4, 1), vop1(56, 1, 4), vopc(229, 256 + 0, 2), vop2(0, 1, 256 + 1, 0),
-                                  vop2(34, 1, 4, 1)};  // v_bcnt_u32_b32 v1, s4, v1 (VOP2 34)
+                                  vop2(34, 1, 4, 1),   // v_bcnt_u32_b32 v1, s4, v1 (VOP2 34)
+                                  vop2(43, 1, 256 + 1, 0)};  // v_ldexp_f32 v1, v1, v0 (VOP2 43)
     for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) bits.push_back(x);
     bits.push_back(kEndpgm);
     check_valid(translate_words(bits, gcn::ShaderKind::Pixel), "ps_bit_ops");
