@@ -2989,8 +2989,9 @@ bool evaluate_loads(const Translation& t, const DrawValues& draw, std::vector<ui
     };
     for (const TableLoad& load : t.loads) {
         const uint64_t base = (static_cast<uint64_t>(value(load.address_hi) & 0xFFFFu) << 32) | value(load.address_lo);
-        const uint64_t address = base + load.byte_offset + (load.has_offset_source ? value(load.offset_source) : 0u);
-        if (base == 0 || address % 4 != 0 || !draw.read_memory ||
+        // "Memory Address = BASE + OFFSET, truncated to a Dword address" (Sea Islands ISA, SMRD).
+        const uint64_t address = (base + load.byte_offset + (load.has_offset_source ? value(load.offset_source) : 0u)) & ~uint64_t{3};
+        if (base == 0 || !draw.read_memory ||
             !draw.read_memory(address, load.count, words.data() + load.first_slot)) {
             if (error != nullptr) {
                 char b[96];
