@@ -430,6 +430,34 @@ private:
         uint32_t byte_offset;
     };
     std::optional<BufferWord> buffer_words_[op::kSgprLast + 1];
+    // The draw-time sources at a point of the program, for branch targets: a target gets what
+    // all its predecessors agree on (a register they disagree on has no known source).
+    struct SourceState {
+        std::vector<std::optional<DwordSource>> sources;
+        std::vector<std::optional<BufferWord>> buffer_words;
+        std::map<uint32_t, DwordSource> lanes;
+    };
+    SourceState source_state() const {
+        return {std::vector<std::optional<DwordSource>>(std::begin(sources_), std::end(sources_)),
+                std::vector<std::optional<BufferWord>>(std::begin(buffer_words_), std::end(buffer_words_)), lane_sources_};
+    }
+    void set_source_state(const SourceState& st) {
+        std::copy(st.sources.begin(), st.sources.end(), std::begin(sources_));
+        std::copy(st.buffer_words.begin(), st.buffer_words.end(), std::begin(buffer_words_));
+        lane_sources_ = st.lanes;
+    }
+    static void merge_source_state(SourceState& into, const SourceState& other) {
+        for (std::size_t r = 0; r < into.sources.size(); ++r) {
+            if (into.sources[r] && !(other.sources[r] && *other.sources[r] == *into.sources[r])) into.sources[r].reset();
+            const auto& a = into.buffer_words[r];
+            const auto& b = other.buffer_words[r];
+            if (a && !(b && b->lo == a->lo && b->hi == a->hi && b->byte_offset == a->byte_offset)) into.buffer_words[r].reset();
+        }
+        for (auto it = into.lanes.begin(); it != into.lanes.end();) {
+            const auto o = other.lanes.find(it->first);
+            it = o != other.lanes.end() && o->second == it->second ? std::next(it) : into.lanes.erase(it);
+        }
+    }
     std::vector<uint32_t> slot_values_;                      // table words for opt_.draw
     bool in_fetch_ = false;
     bool dynamic_ = false;   // real lane masks (see lane_bit)
@@ -1148,6 +1176,7 @@ void Translator::vector_alu(const Instruction& in, const std::string& name) {
         write_sgpr(in, in.dst, v);
         return;
     }
+    if (name == "V_BCNT_U32_B32") return dst_u(in, uop(spv::OpIAdd, m_.op(spv::OpBitCount, u32_, {U(0)}), U(1)));  // bits set in S0, plus S1
     if (name == "V_MBCNT_LO_U32_B32" || name == "V_MBCNT_HI_U32_B32") {
         // Bits of S0 below this lane's position (low or high half of the wave) + S1.
         if (!dynamic_) not_translated(in, "lane counts need lane masks");
@@ -2680,9 +2709,21 @@ void Translator::emit_blocks(const std::vector<Instruction>& program) {
     }
     m_.op_void(spv::OpSelectionMerge, {sw_merge, spv::SelectionControlMaskNone});
     m_.op_void(spv::OpSwitch, sw);
+    // Sources into each block from the blocks before it that lead there (forward edges; a
+    // loop's back edge comes later and is not merged in).
+    std::map<std::size_t, SourceState> incoming;
+    auto flow_to = [&](std::size_t start) {
+        const auto it = incoming.find(start);
+        if (it == incoming.end()) {
+            incoming.emplace(start, source_state());
+        } else {
+            merge_source_state(it->second, source_state());
+        }
+    };
     for (std::size_t b = 0; b < starts.size(); ++b) {
         m_.block(labels[b]);
         const std::size_t first = starts[b], last = b + 1 < starts.size() ? starts[b + 1] : n;
+        if (const auto it = incoming.find(first); it != incoming.end()) set_source_state(it->second);
         uint32_t next = 0;
         bool decided = false;
         for (std::size_t i = first; i < last && !decided; ++i) {
@@ -2694,9 +2735,11 @@ void Translator::emit_blocks(const std::vector<Instruction>& program) {
                 decided = true;
             } else if (is_branch(in)) {
                 const uint32_t taken = u(block_of.at(target[i]));
+                if (target[i] > i) flow_to(target[i]);
                 if (nm == "S_BRANCH") {
                     next = taken;
                 } else {
+                    if (i + 1 < n) flow_to(i + 1);
                     uint32_t cond = 0;
                     const uint32_t scc = m_.op(spv::OpINotEqual, bool_, {read(in, op::kScc), u(0)});
                     if (nm == "S_CBRANCH_SCC0") cond = m_.op(spv::OpLogicalNot, bool_, {scc});
@@ -2717,6 +2760,7 @@ void Translator::emit_blocks(const std::vector<Instruction>& program) {
         if (!decided) {
             if (last >= n) throw std::runtime_error("GCN translate: program without S_ENDPGM");
             next = u(static_cast<uint32_t>(b + 1));
+            flow_to(last);
         }
         m_.op_void(spv::OpStore, {pc, next});
         m_.op_void(spv::OpBranch, {sw_merge});
