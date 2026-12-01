@@ -422,6 +422,7 @@ VkFormat target_format(const ColorTarget& c) {
         case 3: return pick(VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_SNORM, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8G8_SRGB, x);
         case 4: return pick(x, x, VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT, x, VK_FORMAT_R32_SFLOAT);
         case 5: return pick(VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT, x, VK_FORMAT_R16G16_SFLOAT);
+        case 6: return pick(x, x, x, x, x, VK_FORMAT_B10G11R11_UFLOAT_PACK32);  // 10_11_11 float (see texture_format)
         case 9: return pick(VK_FORMAT_A2B10G10R10_UNORM_PACK32, x, VK_FORMAT_A2B10G10R10_UINT_PACK32, x, x, x);  // R in bits 9:0
         case 10: return pick(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT,
                              VK_FORMAT_R8G8B8A8_SRGB, x);
@@ -729,6 +730,9 @@ struct Renderer::Impl {
             case 3: return {pick(VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_SNORM, none, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8G8_SRGB), 2, 1};
             case 4: return {pick(none, none, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT, none), 4, 1};
             case 5: return {pick(VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT, none), 4, 1};
+            // 10_11_11 float: X in the low 11 bits, Y the next 11, Z the top 10 (unsigned small
+            // floats) - Vulkan's B10G11R11_UFLOAT (named high to low). Bloodborne's HDR scene.
+            case 6: return {pick(none, none, VK_FORMAT_B10G11R11_UFLOAT_PACK32, none, none, none), 4, 1};
             case 10: return {pick(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, none, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_SRGB), 4, 1};
             case 11: return {pick(none, none, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT, none), 8, 1};
             case 12: return {pick(VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT, none), 8, 1};

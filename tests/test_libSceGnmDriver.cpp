@@ -1160,6 +1160,7 @@ TEST_CASE(ten_bit_display_buffers_convert_by_swap) {
 TEST_CASE(tessellation_factor_ring_address_is_mappable) {
     // A fixed, 64 KiB-aligned guest address with room for the title's 0x20000-byte ring, below
     // the 40-bit GPU address limit.
+    CHECK_EQ(ps4::libSceGnmDriver::sceGnmGetGpuCoreClockFrequency(), 800000000ull);  // sceGnmGetGpuCoreClockFrequency
     const uint64_t a = ps4::libSceGnmDriver::sceGnmGetTheTessellationFactorRingBufferBaseAddress();  // sceGnmGetTheTessellationFactorRingBufferBaseAddress
     CHECK_EQ(a % 0x10000, 0u);
     CHECK(a + 0x20000 <= (uint64_t{1} << 40));
@@ -1200,6 +1201,25 @@ TEST_CASE(constant_engine_runs_alongside_the_draw_engine) {
     gd::wait_gpu_idle();
     CHECK_EQ(out[0], 0xAu);
     CHECK_EQ(out[1], 0xBu);
+    // A dump into the draw command buffer itself, ahead of the draw engine: the DE runs the
+    // patched words (the queue runs a copy of what was submitted).
+    static uint32_t out2[1] = {};
+    static uint32_t pdcb[] = {
+        type3(kWaitCe, 1), 0,
+        type3(0x37, 4), 0x500u, lo(&out2[0]), hi(&out2[0]), 0x1u,  // WRITE_DATA to memory: 1, until patched
+    };
+    static uint32_t pccb[] = {
+        type3(kWriteRam, 2), 0x200, 0x77u,
+        type3(kDump, 4), 0x200, 1, lo(&pdcb[6]), hi(&pdcb[6]),
+        type3(kIncCe, 1), 0,
+    };
+    void* pdcbs[1] = {pdcb};
+    uint32_t pdcb_sizes[1] = {sizeof pdcb};
+    void* pccbs[1] = {pccb};
+    uint32_t pccb_sizes[1] = {sizeof pccb};
+    CHECK_EQ(gd::sceGnmSubmitCommandBuffers(1, pdcbs, pdcb_sizes, pccbs, pccb_sizes), PS4_OK);
+    gd::wait_gpu_idle();
+    CHECK_EQ(out2[0], 0x77u);
     // A dump past the end of CE RAM fails loudly.
     static uint32_t bad[] = {type3(kDump, 4), 0xBFFC, 2, lo(slot), hi(slot)};
     void* bads[1] = {bad};

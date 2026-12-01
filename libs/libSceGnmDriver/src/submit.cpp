@@ -103,6 +103,27 @@ void check_at_submit(const uint32_t* guest, const std::vector<uint32_t>& copy, u
         const char* v = std::getenv("PS4RL_CHECK_SUBMIT");
         return v != nullptr && *v != '\0' && *v != '0';
     }();
+    // PS4RL_DUMP_DCB=<hex address>:<first dword>:<count>: the words of a buffer submitted from
+    // that address, as submitted (the first 3 times).
+    static const auto dump = [] {
+        struct D {
+            unsigned long long address = 0;
+            unsigned first = 0, count = 0;
+        } d;
+        if (const char* v = std::getenv("PS4RL_DUMP_DCB")) std::sscanf(v, "%llx:%u:%u", &d.address, &d.first, &d.count);
+        return d;
+    }();
+    static int dumped = 0;
+    if (dump.address != 0 && reinterpret_cast<uintptr_t>(guest) == dump.address && dumped < 3) {
+        ++dumped;
+        std::string text;
+        for (uint32_t k = dump.first; k < count && k < dump.first + dump.count; ++k) {
+            char t[24];
+            std::snprintf(t, sizeof t, "%s%u:%x", (k - dump.first) % 8 == 0 ? "\n[ps4]   " : " ", k, copy[k]);
+            text += t;
+        }
+        std::fprintf(stderr, "[ps4] DUMP_DCB 0x%llx (%u dwords):%s\n", dump.address, count, text.c_str());
+    }
     if (!enabled) return;
     uint32_t i = 0;
     while (i < count) {
@@ -367,10 +388,44 @@ std::vector<std::pair<Buffer, Buffer>> collect(const char* fn, uint32_t count, v
     return out;
 }
 
+// PS4RL_CHECK_PATCHED=1: once the GPU is through a submission, dwords of its draw command
+// buffers that were 0 when submitted and are not now (the first 6 submissions with any): who
+// fills placeholders after submitting - the CPU, or GPU work writing the command buffer.
+void check_patched(const Buffer& d) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("PS4RL_CHECK_PATCHED");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    if (!enabled || d.copy == nullptr || d.guest == nullptr) return;
+    gnm::Renderer* r = gnm::Renderer::existing();
+    if (r == nullptr) return;
+    auto copy = d.copy;
+    const uint32_t* guest = d.guest;
+    const uint32_t count = d.count;
+    r->after_gpu([copy, guest, count] {
+        static std::atomic<int> shown{0};
+        if (shown.load() >= 6) return;
+        std::string found;
+        int n = 0;
+        for (uint32_t k = 0; k < count && n < 24; ++k) {
+            if ((*copy)[k] == 0 && guest[k] != 0) {
+                char t[40];
+                std::snprintf(t, sizeof t, " @%u=%x", k, guest[k]);
+                found += t;
+                ++n;
+            }
+        }
+        if (n == 0 || shown.fetch_add(1) >= 6) return;
+        std::fprintf(stderr, "[ps4] CHECK_PATCHED: dcb 0x%llx (%u dwords): 0 when submitted, set after:%s\n",
+                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(guest)), count, found.c_str());
+    });
+}
+
 void run(gnm::CommandProcessor& cp, const std::vector<std::pair<Buffer, Buffer>>& buffers) {
     try {
         for (const auto& [d, c] : buffers) {
-            cp.execute_pair(c.dwords, c.count, d.dwords, d.count);
+            cp.execute_pair(c.dwords, c.count, d.dwords, d.count, d.guest);
+            if (!cp.scout()) check_patched(d);
         }
     } catch (const std::runtime_error& e) {
         // Which submission it was: every buffer's address and size as the title passed them.
