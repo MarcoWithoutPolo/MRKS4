@@ -2077,11 +2077,19 @@ struct Renderer::Impl {
         export_mapped = static_cast<const uint8_t*>(p);
         std::fprintf(stderr, "[ps4] shader export: on (%s), after %ld frames that run it\n", std::getenv("PS4RL_SHADER_EXPORT"), export_frame());
     }
+    // PS4RL_SHADER_EXPORT_SKIP=<n>: the kept frame's first n runs are not kept (a later pass's).
+    static uint32_t export_skip() {
+        static const uint32_t n = [] {
+            const char* v = std::getenv("PS4RL_SHADER_EXPORT_SKIP");
+            return v != nullptr ? static_cast<uint32_t>(std::strtoul(v, nullptr, 10)) : 0u;
+        }();
+        return n;
+    }
     VkDescriptorBufferInfo export_binding() {
         export_create();
         ++export_this_frame;
         uint32_t region = kExportRegions - 1;
-        if (export_armed) region = std::min(export_runs++, kExportRegions - 2);
+        if (export_armed && export_this_frame > export_skip()) region = std::min(export_runs++, kExportRegions - 2);
         return {export_buffer, region * gcn::kExportRegionBytes, gcn::kExportRegionBytes};
     }
     void export_flip() {
@@ -3272,6 +3280,10 @@ struct Renderer::Impl {
                     any_hot = true;
                     continue;
                 }
+                // Checked again now that the CPU cannot write it any more: a write between the
+                // check above and own() (another thread - the title's command buffer sharing the
+                // page) would otherwise be missing from the shadow, and later copied over.
+                if (pg.state == PageState::Both && gw::written_since(at, end, pg.generation)) pg.state = PageState::Host;
                 taken.emplace_back(p, generation);
             }
         };
@@ -3385,6 +3397,8 @@ struct Renderer::Impl {
                 ShadowPage& pg = w.shadow->pages[p];
                 if (pg.state == PageState::Hot) {  // (a whole page: guest memory's bytes there were replaced)
                     pg.state = PageState::Host;
+                    pg.back = true;  // (the guest watch still owns it, readable: a CPU write waits for the copy)
+                    pg.back_epoch = epoch;
                     mark_gpu_written(w.shadow->base + p * kShadowPage, kShadowPage);  // (see pages_to_guest)
                     mark_inplace(w.shadow->base + p * kShadowPage, kShadowPage);
                 } else if (const uint64_t page = (w.shadow->base + p * kShadowPage) >> kPageShift;
@@ -3414,44 +3428,59 @@ struct Renderer::Impl {
 
     // The CPU touched an owned page: its current bytes from the shadow, once the GPU work that
     // wrote it is done (guest watch's fetch, on the faulting thread).
-    bool fetch_owned(uint64_t begin, uint64_t end, void* out) {
+    //
+    // The renderer itself, reading guest memory in the middle of a draw, cannot submit: it gets
+    // the bytes so far, and the page stays owned but readable (BytesSoFar) until the GPU's copy
+    // of the whole page back to guest memory has landed - a CPU write before that faults and
+    // waits for it here. (It used to be handed back at once: the game's command buffer, sharing
+    // a 64 KiB page with GPU-written data, then lost what it wrote meanwhile under the copy -
+    // Bloodborne's opening movie, now and then, with dwords of an older frame in a submission.)
+    ps4::libkernel::guest_watch::Fetched fetch_owned(uint64_t begin, uint64_t end, void* out) {
+        using ps4::libkernel::guest_watch::Fetched;
         Shadow* sh = shadow_of(begin, end - begin, false);
-        if (sh == nullptr) return false;
+        if (sh == nullptr) return Fetched::Nothing;
         ShadowPage& pg = sh->pages[(begin - sh->base) / kShadowPage];
+        const std::size_t p = (begin - sh->base) / kShadowPage;
+        if (pg.state == PageState::Hot) {
+            // Read mid-draw before; its copy back is recorded at the next flush_writebacks.
+            if (in_draw) {
+                std::memcpy(out, sh->mapped + (begin - sh->base), end - begin);
+                ++stats.shadow_fetched_early;
+                return Fetched::BytesSoFar;
+            }
+            flush();  // (flush_writebacks: the copy, the page Host and on its way back)
+        }
         if (pg.state == PageState::Host && pg.back) {
-            // Its bytes are on their way back to guest memory (pages_to_guest): there once
-            // that submission is done. (The renderer itself, in the middle of a draw, cannot
-            // submit: it gets the shadow's bytes so far, as below.)
-            pg.back = false;
+            // Its bytes are on their way back to guest memory (pages_to_guest, flush_writebacks):
+            // there once that submission is done.
             if (pg.back_epoch >= finished) {
                 if (in_draw && pg.back_epoch >= epoch) {
                     std::memcpy(out, sh->mapped + (begin - sh->base), end - begin);
                     ++stats.shadow_fetched_early;
-                    return true;
+                    return Fetched::BytesSoFar;
                 }
                 if (pg.back_epoch >= epoch) flush();
                 for (Slot& sl : slots) {
                     if (sl.pending && sl.epoch <= pg.back_epoch) wait_slot(sl);
                 }
             }
+            pg.back = false;
             ++stats.shadow_fetched;
-            return false;
+            return Fetched::Nothing;
         }
-        if (pg.state != PageState::Gpu) return false;
+        if (pg.state != PageState::Gpu) return Fetched::Nothing;
         sh->unverify();
         ++shadow_version;
-        const std::size_t p = (begin - sh->base) / kShadowPage;
         if (pg.write_epoch >= epoch) {
             if (in_draw) {
-                // The renderer itself reads it in the middle of a draw, and the GPU work writing
-                // it is not even submitted: the bytes so far for now, and the page Hot - later
-                // GPU accesses keep using the shadow, which goes back to guest memory whole
-                // before the next command-processor write.
+                // The GPU work writing it is not even submitted: the page Hot - later GPU
+                // accesses keep using the shadow, which goes back to guest memory whole before
+                // the next command-processor write.
                 std::memcpy(out, sh->mapped + (begin - sh->base), end - begin);
                 pg.state = PageState::Hot;
                 writebacks.push_back({sh, p * kShadowPage, std::min<uint64_t>(kShadowPage, sh->end - begin)});
                 ++stats.shadow_fetched_early;
-                return true;
+                return Fetched::BytesSoFar;
             }
             flush();
         }
@@ -3461,7 +3490,7 @@ struct Renderer::Impl {
         std::memcpy(out, sh->mapped + (begin - sh->base), end - begin);
         pg.state = PageState::Host;  // (guest memory gets these bytes)
         ++stats.shadow_fetched;
-        return true;
+        return Fetched::Bytes;
     }
 
     bool gpu_write_pending(uint64_t address, uint64_t bytes) const {
@@ -6289,13 +6318,13 @@ bool Renderer::fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
     return impl_->fill_after(address, value, bytes);
 }
 
-bool Renderer::fetch_owned(uint64_t begin, uint64_t end, void* out) {
+ps4::libkernel::guest_watch::Fetched Renderer::fetch_owned(uint64_t begin, uint64_t end, void* out) {
     Renderer* r = existing();
-    if (r == nullptr) return false;
+    if (r == nullptr) return ps4::libkernel::guest_watch::Fetched::Nothing;
     const std::lock_guard<FastRecursiveMutex> guard(r->impl_->lock);
     const char* was = r->impl_->holder;
     r->impl_->holder = "fetch_owned";
-    const bool got = r->impl_->fetch_owned(begin, end, out);
+    const auto got = r->impl_->fetch_owned(begin, end, out);
     r->impl_->holder = was;
     return got;
 }

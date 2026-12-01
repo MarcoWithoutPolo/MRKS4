@@ -396,6 +396,7 @@ int32_t pthread_detach(ScePthread thread) {
 }
 
 ScePthread pthread_self() { return current(); }
+const char* pthread_name(ScePthread thread) { return thread != nullptr ? thread->name.c_str() : ""; }
 
 void set_thread_dtors(GuestThreadDtors dtors) { g_thread_dtors.store(dtors); }
 GuestThreadDtors thread_dtors() { return g_thread_dtors.load(); }

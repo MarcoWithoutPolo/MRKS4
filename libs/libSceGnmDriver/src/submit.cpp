@@ -27,6 +27,7 @@
 #include "pm4.hpp"
 #include "profiler.hpp"
 #include "ps4/guest_watch.h"
+#include "ps4/libkernel.h"
 #include "ps4/libSceGnmDriver.h"
 #include "ps4/libSceVideoOut.h"
 
@@ -93,6 +94,53 @@ struct Buffer {
     std::shared_ptr<const std::vector<uint32_t>> copy;  // the words as submitted (see collect)
 };
 
+// PS4RL_CHECK_SUBMIT=1: each submitted buffer's packet headers are walked as it is submitted;
+// a malformed one is reported with the submitting thread, and the title's memory is read again
+// 20 ms later - dwords that changed since were still being written by someone (another thread
+// writing the same command buffer, or a copy landing on it).
+void check_at_submit(const uint32_t* guest, const std::vector<uint32_t>& copy, uint32_t count) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("PS4RL_CHECK_SUBMIT");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    if (!enabled) return;
+    uint32_t i = 0;
+    while (i < count) {
+        const uint32_t h = copy[i];
+        if (gnm::pm4::type(h) == 2) {
+            ++i;
+        } else if (gnm::pm4::type(h) == 3) {
+            i += 1 + gnm::pm4::body_dwords(h);
+        } else {
+            break;
+        }
+    }
+    if (i == count) return;
+    const char* who = ps4::libkernel::pthread_name(ps4::libkernel::pthread_self());
+    std::fprintf(stderr, "[ps4] CHECK_SUBMIT: buffer 0x%llx (%u dwords) submitted by '%s' is malformed at dword %u (0x%08x)\n",
+                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(guest)), count, who, i, i < count ? copy[i] : 0u);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    uint32_t changed = 0;
+    std::string diffs;
+    for (uint32_t k = 0; k < count; ++k) {
+        if (guest[k] == copy[k]) continue;
+        if (++changed <= 48) {
+            char t[48];
+            std::snprintf(t, sizeof t, " @%u %x->%x", k, copy[k], guest[k]);
+            diffs += t;
+        }
+    }
+    std::fprintf(stderr, "[ps4] CHECK_SUBMIT: 20 ms later %u dwords of it differ:%s\n", changed, diffs.c_str());
+    std::string around;
+    for (uint32_t k = i > 40 ? i - 40 : 0; k < count && k < i + 8; ++k) {
+        char t[16];
+        std::snprintf(t, sizeof t, " %x", copy[k]);
+        around += t;
+    }
+    std::fprintf(stderr, "[ps4] CHECK_SUBMIT: dwords %u.. as submitted:%s\n", i > 40 ? i - 40 : 0, around.c_str());
+    std::fflush(stderr);
+}
+
 // The words of a submitted command buffer as they were when the title submitted it. Titles
 // reuse a command buffer's memory once they think the GPU is done with it - Bloodborne after
 // at most a 100 ms wait, whether or not it is - so the queue, which may run a submission
@@ -110,6 +158,7 @@ Buffer snapshot(const uint32_t* words, uint32_t count) {
     auto copy = std::make_shared<std::vector<uint32_t>>(words, words + count + extra);
     b.dwords = copy->data();
     b.copy = std::move(copy);
+    check_at_submit(words, *b.copy, count);
     return b;
 }
 
@@ -213,10 +262,10 @@ void report_stats(const gnm::CommandProcessor& cp) {
                 static_cast<unsigned long long>(rs.shadow_kept_out));
         {
             const auto ws = ps4::libkernel::guest_watch::stats();
-            out.add("[ps4]   guest watch: %llu units watched, %llu CPU writes caught, %llu noted, %llu hot units, %llu owned (%llu given back), %llu ranges refused (%llu shared or not writable, %llu hot)\n",
+            out.add("[ps4]   guest watch: %llu units watched, %llu CPU writes caught, %llu noted, %llu hot units, %llu owned (%llu given back, %llu left readable), %llu ranges refused (%llu shared or not writable, %llu hot)\n",
                     static_cast<unsigned long long>(ws.watched), static_cast<unsigned long long>(ws.faults),
                     static_cast<unsigned long long>(ws.noted), static_cast<unsigned long long>(ws.hot),
-                    static_cast<unsigned long long>(ws.owned), static_cast<unsigned long long>(ws.fetched),
+                    static_cast<unsigned long long>(ws.owned), static_cast<unsigned long long>(ws.fetched), static_cast<unsigned long long>(ws.read_only),
                     static_cast<unsigned long long>(ws.refused), static_cast<unsigned long long>(ws.refused_view),
                     static_cast<unsigned long long>(ws.refused_hot));
         }
