@@ -206,14 +206,14 @@ TEST_CASE(translation_names_what_it_cannot_do_yet) {
     // A 64-bit float compare: not yet.
     const std::vector<uint32_t> cmp = {vopc(33, 128, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(cmp, gcn::ShaderKind::Vertex), "V_CMP_LT_F64");
-    // A descriptor the shader computed itself.
-    const std::vector<uint32_t> computed = {sop1(3, 0, 128), smrd(8, 4, 0, 0), kEndpgm};
+    // A descriptor the shader computed itself (s_add_u32 s0, s0, 1; a moved constant would be known).
+    const std::vector<uint32_t> computed = {sop2(0, 0, 0, 129), smrd(8, 4, 0, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(computed, gcn::ShaderKind::Pixel), "computed by the shader");
     // EXEC narrowed to an unknown mask.
     const std::vector<uint32_t> exec = {sop1(4, 126, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(exec, gcn::ShaderKind::Pixel), "may clear lanes");
     // A table load through a pointer the shader computed.
-    const std::vector<uint32_t> load = {sop1(3, 0, 128), smrd(2, 4, 0, 0), kEndpgm};
+    const std::vector<uint32_t> load = {sop2(0, 0, 0, 129), smrd(2, 4, 0, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(load, gcn::ShaderKind::Pixel), "pointer in s0 was computed by the shader");
     // A vertex shader calling a fetch shader nobody supplied.
     const std::vector<uint32_t> call = {sop1(33, 0, 0), kEndpgm};
@@ -362,7 +362,7 @@ TEST_CASE(descriptor_bases_are_40_bit_gpu_addresses) {
 
 TEST_CASE(repeated_table_loads_share_slots) {
     // Compilers reload descriptors: a load of words an earlier load (same pointer) already read
-    // reuses its slots, so a shader reloading one table many times fits the 240 slots.
+    // reuses its slots, so a shader reloading one table many times fits the 496 slots.
     std::vector<uint32_t> w = {
         smrd(3, 4, 0, 0),    // s_load_dwordx8 s[4:11], s[0:1], 0x0
         smrd(2, 12, 0, 4),   // s_load_dwordx4 s[12:15], s[0:1], 0x4    (inside the first)
@@ -899,6 +899,25 @@ TEST_CASE(branch_targets_take_the_sources_of_their_predecessors) {
     CHECK_EQ(t.loads.size(), 1u);
     CHECK(t.loads[0].address_lo.kind == gcn::DwordSource::Kind::UserData);
     check_valid(t, "ps_branch_sources");
+}
+
+TEST_CASE(descriptors_built_from_user_data_and_constants) {
+    // s_mov_b32 s8, s0 / s9, s1 / s10, -1 / s11, 0x2000c004, then buffer_load_dword v3, v1,
+    // s[8:11], 0 idxen: the V# is user data and constants, known at draw time (God of War).
+    const uint32_t idxen = 1u << 13, soffset0 = 128u << 24;
+    std::vector<uint32_t> w = {sop1(3, 8, 0), sop1(3, 9, 1), sop1(3, 10, 193), sop1(3, 11, 255), 0x2000c004u,
+                               (0x38u << 26) | (12u << 18) | idxen, soffset0 | (2u << 16) | (3u << 8) | 1u, sopp(12, 0x0F70),
+                               vop1(1, 0, 256 + 3)};
+    append(w, exp(0, 0xF, true, true, {0, 0}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    const auto b = std::find_if(t.bindings.begin(), t.bindings.end(), [](const gcn::ShaderBinding& x) { return x.kind == gcn::ShaderBinding::Kind::Buffer; });
+    CHECK(b != t.bindings.end());
+    CHECK(b->descriptor[0].kind == gcn::DwordSource::Kind::UserData);
+    CHECK(b->descriptor[2].kind == gcn::DwordSource::Kind::Constant);
+    CHECK_EQ(b->descriptor[2].index, 0xFFFFFFFFu);
+    CHECK_EQ(b->descriptor[3].index, 0x2000c004u);
+    check_valid(t, "ps_constant_descriptor");
 }
 
 int main() { return tf::run_all(); }
