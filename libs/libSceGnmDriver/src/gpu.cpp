@@ -497,8 +497,10 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                         r->occlusion_dump(address);
                         return;
                     }
+                    // Without a renderer nothing is drawn: no samples pass, the count stays.
+                    const uint64_t count = fake ? occlusion_count_ : 0;
                     if (Renderer* r = Renderer::existing(); r != nullptr) {
-                        const uint64_t v = occlusion_count_ | (1ull << 63);
+                        const uint64_t v = count | (1ull << 63);
                         const uint32_t words[2] = {static_cast<uint32_t>(v), static_cast<uint32_t>(v >> 32)};
                         bool all = true;
                         for (uint32_t db = 0; db < 8 && all; ++db) all = r->write_after(address + db * 16, words, 2);
@@ -506,7 +508,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
                     }
                     sync_renderer("occlusion dump");
                     auto* out = gpu_pointer<volatile uint64_t>(address);
-                    for (uint32_t db = 0; db < 8; ++db) out[db * 2] = occlusion_count_ | (1ull << 63);
+                    for (uint32_t db = 0; db < 8; ++db) out[db * 2] = count | (1ull << 63);
                     return;
                 }
             }
