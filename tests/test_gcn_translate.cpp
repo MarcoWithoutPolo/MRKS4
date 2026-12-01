@@ -1000,6 +1000,25 @@ TEST_CASE(compute_shaders_translate) {
     CHECK(st.writes_memory);
     CHECK(st.bindings.back().kind == gcn::ShaderBinding::Kind::StorageImage);
     check_valid(st, "cs_image_store");
+    // IMAGE_ATOMIC_ADD (MIMG 17) of v2 at (v0, v1), with GLC (bit 13: the value from before
+    // back in v2): a uint image by its T# (type 2D, number format uint), R32ui for the atomic.
+    {
+        std::vector<uint32_t> atomic = {(0x3Cu << 26) | (17u << 18) | (1u << 13) | (1u << 8), (2u << 8) | 0u, kEndpgm};
+        gcn::DrawValues dv;
+        dv.user_data[1] = (4u << 26) | (4u << 20);  // number format uint, data format 32
+        dv.user_data[3] = (9u << 28) | 04u | (05u << 3) | (06u << 6) | (07u << 9);  // 2D, R G B A
+        gcn::TranslateOptions ao = o;
+        ao.draw = &dv;
+        const auto at = gcn::translate(gcn::decode_program(atomic.data(), atomic.size()), ao);
+        CHECK(at.writes_memory);
+        CHECK(at.bindings.back().kind == gcn::ShaderBinding::Kind::StorageImage);
+        CHECK(at.bindings.back().component == gcn::ImageComponent::Uint);
+        check_valid(at, "cs_image_atomic_add");
+        dv.user_data[1] = (7u << 26) | (4u << 20);  // a float image: refused by name
+        CHECK_THROWS_WITH(gcn::translate(gcn::decode_program(atomic.data(), atomic.size()), ao), "atomic on a float image");
+        dv.user_data[1] = (4u << 26) | (10u << 20);  // 8_8_8_8: not one 32-bit channel
+        CHECK_THROWS_WITH(gcn::translate(gcn::decode_program(atomic.data(), atomic.size()), ao), "data format 10");
+    }
     // Integer ops of compute shaders: V_READLANE_B32 (lane in s4), V_MIN3_U32, V_MUL_HI_U32,
     // V_MAD_U64_U32 (VOP3b: v[6:7] = v0 * v1 + v[2:3], carry to s[8:9]).
     std::vector<uint32_t> ints = {vop2(1, 10, 256 + 0, 4)};
@@ -1202,7 +1221,9 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
                                   vop2(43, 1, 256 + 1, 0),   // v_ldexp_f32 v1, v1, v0 (VOP2 43)
                                   sop1(3, 124, 129),          // s_mov_b32 m0, 1
                                   vop1(67, 1, 256 + 0),       // v_movrels_b32 v1, v[0 + m0]
-                                  vop1(66, 2, 256 + 1)};      // v_movreld_b32 v[2 + m0], v1
+                                  vop1(66, 2, 256 + 1),       // v_movreld_b32 v[2 + m0], v1
+                                  sop2(31, 6, 0, 1),          // s_lshl_b64 s[6:7], s[0:1], s1 (SOP2 31)
+                                  vop1(14, 1, 6)};            // v_cvt_off_f32_i4 v1, s6 (VOP1 14)
     for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) bits.push_back(x);
     bits.push_back(kEndpgm);
     check_valid(translate_words(bits, gcn::ShaderKind::Pixel), "ps_bit_ops");
