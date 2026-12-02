@@ -1643,13 +1643,17 @@ uint32_t Translator::typed_component(const Instruction& in, uint32_t buffer, uin
         return convert_component(in, word, u(offsets[dfmt - 8][index]), widths[dfmt - 8][index], nfmt);
     }
     if (dfmt == 6 || dfmt == 7) {
-        // 10_11_11 / 11_11_10 float (see the store): X lowest; small unsigned floats with a
-        // 5-bit exponent (bias 15) and a 6- or 5-bit mantissa. W reads 1.
-        if (nfmt != 7) not_translated(in, "data format " + std::to_string(dfmt) + "/" + std::to_string(nfmt));
-        if (index == 3) return u(float_bits(1.0f));
+        // 10_11_11 / 11_11_10 (see the store): X lowest. W reads 1.
         static const unsigned widths[2][3] = {{11, 11, 10}, {10, 11, 11}};
         const unsigned* w = widths[dfmt - 6];
+        if (index == 3) return nfmt == 4 || nfmt == 5 ? u(1) : u(float_bits(1.0f));
         const unsigned offset = index == 0 ? 0 : index == 1 ? w[0] : w[0] + w[1], mant = w[index] - 5;
+        if (nfmt != 7) {
+            // Integer fields (unorm, snorm, scaled, uint, sint): converted like any other field
+            // (Bloodborne's vertex fetches read 11_11_10 USCALED).
+            return convert_component(in, load_dword(buffer, address), u(offset), w[index], nfmt);
+        }
+        // Float: small unsigned floats with a 5-bit exponent (bias 15) and a 6- or 5-bit mantissa.
         const uint32_t v = m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {load_dword(buffer, address), u(offset)}), u((1u << w[index]) - 1)});
         const uint32_t e = m_.op(spv::OpShiftRightLogical, u32_, {v, u(mant)});
         const uint32_t m = m_.op(spv::OpBitwiseAnd, u32_, {v, u((1u << mant) - 1)});

@@ -6686,7 +6686,14 @@ struct Renderer::Impl {
             }
             shadow_budget = best / 5 * 2;
             if (const char* mb = std::getenv("PS4RL_SHADOW_MB")) shadow_budget = std::strtoull(mb, nullptr, 10) << 20;
-            shadows_on = (v == nullptr || *v != '0') && best >= (2ull << 30) && shadow_budget >= kShadowWindow / 4;
+            // A frame capture (PS4RL_CAPTURE_FRAME) writes guest memory as it is: bytes only a
+            // shadow holds (what the GPU wrote in earlier frames, an exposure the replay then
+            // starts from) would be missing from it, so capture runs leave GPU writes in guest
+            // memory unless PS4RL_GPU_SHADOWS=1 asks otherwise.
+            const char* capture = std::getenv("PS4RL_CAPTURE_FRAME");
+            const bool capturing = capture != nullptr && *capture != '\0' && std::strtol(capture, nullptr, 10) >= 0;
+            const bool wanted = v != nullptr ? *v != '0' : !capturing;
+            shadows_on = wanted && best >= (2ull << 30) && shadow_budget >= kShadowWindow / 4;
             if (shadows_on) ps4::libkernel::guest_watch::set_owner(&Renderer::fetch_owned);
         }
         for (Slot& sl : slots) {

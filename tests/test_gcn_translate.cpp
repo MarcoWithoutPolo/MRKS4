@@ -883,7 +883,15 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
         check_valid(t, dfmt == 6 ? "cs_10_11_11_store" : "cs_11_11_10_store");
     }
     draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (0u << 12) | (6u << 15);
-    CHECK_THROWS_WITH(gcn::translate(program, o), "data format 6/0");  // (unorm: refused by name)
+    CHECK_THROWS_WITH(gcn::translate(program, o), "typed store of format 6/0");  // (unorm stores: refused by name)
+    // Loads alone of the integer and normalized variants (Bloodborne's vertex fetches read
+    // 11_11_10 USCALED): every field converted like any other.
+    for (const uint32_t dfmt : {6u, 7u}) {
+        for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u}) {
+            draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (dfmt << 15);
+            check_valid(gcn::translate(load, o), "cs_packed_11_load");
+        }
+    }
 }
 
 TEST_CASE(format_loads_of_reserved_formats_and_undefined_selects) {
