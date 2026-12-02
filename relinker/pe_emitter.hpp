@@ -128,6 +128,31 @@ struct PeLayout {
     std::vector<PlacedModule> modules;               ///< link order; TLS module id = index + 1
 };
 
+/// One import that no implementation stands behind, as a record (EmitReport::missing): the
+/// same facts as the `stubbed` / `unresolved` lines, for tools that plan library work
+/// (ps4-relinker --list-missing, tools/import_backlog.py).
+struct MissingImport {
+    enum class Kind {
+        Stub,         ///< bound to a PS4_UNIMPLEMENTED stub of the native library
+        NoExport,     ///< the native library has no export for this NID
+        NoLibrary,    ///< the PS4 module has no native library
+        NotInModule,  ///< the bundled module that should provide it does not export it
+        PlainName,    ///< weak reference by plain name: never resolved on a PS4 either
+    };
+    Kind kind = Kind::NoExport;
+    std::string importer;  ///< linked image that imports it (module_name())
+    std::string module;    ///< PS4 module it is imported from
+    std::string library;   ///< PS4 library inside that module
+    std::string nid;
+    std::string name;      ///< PS4 function name when the native library knows it
+    bool function = true;  ///< false: a data import
+    bool weak = false;
+
+    friend bool operator==(const MissingImport&, const MissingImport&) = default;
+};
+
+std::string_view missing_import_kind_name(MissingImport::Kind kind);
+
 /// What build() did, for the CLI and tests.
 struct EmitReport {
     PeLayout layout;
@@ -140,6 +165,8 @@ struct EmitReport {
     std::size_t import_fixups = 0;
     std::vector<std::string> stubbed;     ///< imports bound to a PS4_UNIMPLEMENTED stub
     std::vector<std::string> unresolved;  ///< imports with no native export at all
+    /// Both lists above as records, one per (importer, module, NID), in link order.
+    std::vector<MissingImport> missing;
     std::vector<std::string> warnings;
     std::size_t static_bindings = 0;        ///< imports bound directly to a bundled module
     std::vector<std::string> module_inits;  ///< bundled modules whose DT_INIT runs, in order

@@ -22,12 +22,21 @@ PS4_REGISTER_STUB("65VH0Qaaz6s", "sceSaveDataGetMountInfo", sceSaveDataGetMountI
 namespace { int64_t impl_sceSaveDataGetParam() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataGetParam", "XgvSuIdnMlw"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataGetParam() { return ::ps4::guest_call<&impl_sceSaveDataGetParam>("sceSaveDataGetParam"); }
 PS4_REGISTER_STUB("XgvSuIdnMlw", "sceSaveDataGetParam", sceSaveDataGetParam);
+namespace { int64_t impl_sceSaveDataGetSaveDataMemory() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataGetSaveDataMemory", "7Bt5pBC-Aco"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataGetSaveDataMemory() { return ::ps4::guest_call<&impl_sceSaveDataGetSaveDataMemory>("sceSaveDataGetSaveDataMemory"); }
+PS4_REGISTER_STUB("7Bt5pBC-Aco", "sceSaveDataGetSaveDataMemory", sceSaveDataGetSaveDataMemory);
 namespace { int64_t impl_sceSaveDataLoadIcon() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataLoadIcon", "cGjO3wM3V28"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataLoadIcon() { return ::ps4::guest_call<&impl_sceSaveDataLoadIcon>("sceSaveDataLoadIcon"); }
 PS4_REGISTER_STUB("cGjO3wM3V28", "sceSaveDataLoadIcon", sceSaveDataLoadIcon);
 namespace { int64_t impl_sceSaveDataRestoreBackupData() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataRestoreBackupData", "lU9YRFsgwSU"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataRestoreBackupData() { return ::ps4::guest_call<&impl_sceSaveDataRestoreBackupData>("sceSaveDataRestoreBackupData"); }
 PS4_REGISTER_STUB("lU9YRFsgwSU", "sceSaveDataRestoreBackupData", sceSaveDataRestoreBackupData);
+namespace { int64_t impl_sceSaveDataSetSaveDataMemory() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataSetSaveDataMemory", "h3YURzXGSVQ"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataSetSaveDataMemory() { return ::ps4::guest_call<&impl_sceSaveDataSetSaveDataMemory>("sceSaveDataSetSaveDataMemory"); }
+PS4_REGISTER_STUB("h3YURzXGSVQ", "sceSaveDataSetSaveDataMemory", sceSaveDataSetSaveDataMemory);
+namespace { int64_t impl_sceSaveDataSetupSaveDataMemory() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataSetupSaveDataMemory", "v7AAAMo0Lz4"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataSetupSaveDataMemory() { return ::ps4::guest_call<&impl_sceSaveDataSetupSaveDataMemory>("sceSaveDataSetupSaveDataMemory"); }
+PS4_REGISTER_STUB("v7AAAMo0Lz4", "sceSaveDataSetupSaveDataMemory", sceSaveDataSetupSaveDataMemory);
 namespace { int64_t impl_sceSaveDataTransferringMount() { PS4_UNIMPLEMENTED("libSceSaveData", "sceSaveDataTransferringMount", "WAzWTZm1H+I"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceSaveDataTransferringMount() { return ::ps4::guest_call<&impl_sceSaveDataTransferringMount>("sceSaveDataTransferringMount"); }
 PS4_REGISTER_STUB("WAzWTZm1H+I", "sceSaveDataTransferringMount", sceSaveDataTransferringMount);
