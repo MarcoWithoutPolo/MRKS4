@@ -3,6 +3,7 @@
 //   ps4-relinker <input.elf> --dump-imports
 //   ps4-relinker <input.elf> --dump-segments
 //   ps4-relinker <input.elf> --dump-entry
+//   ps4-relinker <input.elf> --list-missing [--module <prx.elf>]... [--lib-dir <dir>]
 //   ps4-relinker <input.elf> -o <output.exe> [--module <prx.elf>]... [--app0 <dir>]
 //                [--target windows|linux] [--lib-dir <dir>] [--allow-unpatched]
 //
@@ -52,6 +53,10 @@ void print_usage(std::FILE* to) {
                  "  ps4-relinker <input.elf> --dump-segments   list program headers\n"
                  "  ps4-relinker <input.elf> --dump-entry      disassemble _start; show which argument\n"
                  "                                            registers / stack slots it reads\n"
+                 "  ps4-relinker <input.elf> --list-missing [--module <prx.elf>]... [--lib-dir <dir>]\n"
+                 "                                            resolve every import as a link would and\n"
+                 "                                            list the ones nothing implements; writes\n"
+                 "                                            no executable (see below)\n"
                  "  ps4-relinker <input.elf> -o <output.exe> [--module <prx.elf>]... [--app0 <dir>]\n"
                  "               [--target windows|linux] [--lib-dir <dir>] [--allow-unpatched]\n"
                  "  ps4-relinker --help | --version\n"
@@ -70,6 +75,12 @@ void print_usage(std::FILE* to) {
                  "  --allow-unpatched    turn syscall/fs sites that cannot be rewritten safely into\n"
                  "                       ud2 traps instead of failing\n"
                  "\n"
+                 "--list-missing prints one tab-separated line per import and importing image:\n"
+                 "  missing <kind> <importer> <module> <library> <NID> <func|data>[,weak] <name|->\n"
+                 "kind: stub (a PS4_UNIMPLEMENTED stub), no-export (the native library lacks the\n"
+                 "NID), no-library (no native library for the module), not-in-module (a bundled\n"
+                 "module lacks it), plain-name (weak reference by name, never resolved).\n"
+                 "\n"
                  "The input must be a decrypted PS4 ELF (eboot.elf), not a SELF/PKG.\n"
                  "Copy the native DLLs next to the output .exe to run it.\n",
                  PS4RL_VERSION);
@@ -86,6 +97,7 @@ struct Options {
     bool dump_imports = false;
     bool dump_segments = false;
     bool dump_entry = false;
+    bool list_missing = false;
 };
 
 void dump_segments(const ps4rl::ElfImage& image) {
@@ -178,6 +190,48 @@ std::filesystem::path executable_dir(const char* argv0) {
     return std::filesystem::absolute(argv0).parent_path();
 }
 
+std::vector<ps4rl::ElfImage> load_modules(const Options& opt) {
+    std::vector<ps4rl::ElfImage> modules;
+    modules.reserve(opt.modules.size());
+    for (const auto& path : opt.modules) {
+        try {
+            modules.push_back(ps4rl::ElfImage::from_file(path));
+        } catch (const ps4rl::ElfError& e) {
+            throw ps4rl::ElfError(path + ": " + e.what());
+        }
+    }
+    return modules;
+}
+
+/// --list-missing: the link's import resolution (bundled modules first, then the native
+/// libraries' NID tables) without writing anything. The image is built in memory and dropped,
+/// so the list is exactly what a link of the same inputs reports.
+int list_missing(const ps4rl::ElfImage& image, const Options& opt, const std::filesystem::path& lib_dir) {
+    ps4rl::PeEmitOptions options;
+    options.allow_unpatched = true;  // patch sites do not matter for a list
+    const ps4rl::PeEmitter emitter(options);
+    const ps4rl::DllNidResolver resolver(lib_dir);
+    const auto modules = load_modules(opt);
+    std::vector<const ps4rl::ElfImage*> images = {&image};
+    for (const auto& m : modules) images.push_back(&m);
+    ps4rl::EmitReport report;
+    (void)emitter.build(std::span<const ps4rl::ElfImage* const>(images), resolver, &report);
+
+    std::size_t stubs = 0;
+    for (const auto& mi : report.missing) {
+        if (mi.kind == ps4rl::MissingImport::Kind::Stub) ++stubs;
+        std::printf("missing\t%s\t%s\t%s\t%s\t%s\t%s%s\t%s\n",
+                    std::string(ps4rl::missing_import_kind_name(mi.kind)).c_str(), mi.importer.c_str(),
+                    mi.module.c_str(), mi.library.empty() ? "-" : mi.library.c_str(), mi.nid.c_str(),
+                    mi.function ? "func" : "data", mi.weak ? ",weak" : "",
+                    mi.name.empty() ? "-" : mi.name.c_str());
+    }
+    std::printf("# %zu missing import(s): %zu PS4_UNIMPLEMENTED stub(s), %zu without a native export; "
+                "%zu import(s) bound to bundled modules; nothing written\n",
+                report.missing.size(), stubs, report.missing.size() - stubs, report.static_bindings);
+    return kExitOk;
+}
+
 int translate(const ps4rl::ElfImage& image, const Options& opt, const std::filesystem::path& lib_dir) {
     if (opt.target == "linux") {
         ps4rl::relinker_unimplemented("ElfEmitter::emit (--target linux)");
@@ -202,15 +256,7 @@ int translate(const ps4rl::ElfImage& image, const Options& opt, const std::files
     const ps4rl::PeEmitter emitter(options);
     const ps4rl::DllNidResolver resolver(lib_dir);
     ps4rl::EmitReport report;
-    std::vector<ps4rl::ElfImage> modules;
-    modules.reserve(opt.modules.size());
-    for (const auto& path : opt.modules) {
-        try {
-            modules.push_back(ps4rl::ElfImage::from_file(path));
-        } catch (const ps4rl::ElfError& e) {
-            throw ps4rl::ElfError(path + ": " + e.what());
-        }
-    }
+    const auto modules = load_modules(opt);
     std::vector<const ps4rl::ElfImage*> images = {&image};
     for (const auto& m : modules) images.push_back(&m);
     emitter.emit(std::span<const ps4rl::ElfImage* const>(images), resolver, opt.output, &report);
@@ -278,6 +324,8 @@ int main(int argc, char** argv) {
             opt.dump_segments = true;
         } else if (a == "--dump-entry") {
             opt.dump_entry = true;
+        } else if (a == "--list-missing") {
+            opt.list_missing = true;
         } else if (a == "--allow-unpatched") {
             opt.allow_unpatched = true;
         } else if (a == "--module") {
@@ -311,8 +359,13 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (opt.input.empty() || (!opt.dump_imports && !opt.dump_segments && !opt.dump_entry && opt.output.empty())) {
+    if (opt.input.empty() ||
+        (!opt.dump_imports && !opt.dump_segments && !opt.dump_entry && !opt.list_missing && opt.output.empty())) {
         print_usage(stderr);
+        return kExitUsage;
+    }
+    if (opt.list_missing && !opt.output.empty()) {
+        std::fprintf(stderr, "error: --list-missing writes no executable; drop -o\n");
         return kExitUsage;
     }
 
@@ -324,6 +377,11 @@ int main(int argc, char** argv) {
         if (opt.dump_segments) dump_segments(image);
         if (opt.dump_imports) dump_imports(image);
         if (opt.dump_entry) dump_entry(image);
+        if (opt.list_missing) {
+            const auto lib_dir = opt.lib_dir.empty() ? executable_dir(argv[0])
+                                                     : std::filesystem::path(opt.lib_dir);
+            return list_missing(image, opt, lib_dir);
+        }
         if (!opt.output.empty()) {
             const auto lib_dir = opt.lib_dir.empty() ? executable_dir(argv[0])
                                                      : std::filesystem::path(opt.lib_dir);

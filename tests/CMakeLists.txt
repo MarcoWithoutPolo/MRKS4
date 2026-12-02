@@ -43,6 +43,7 @@ ps4rl_add_test(test_libSceMsgDialog libSceMsgDialog libSceCommonDialog)
 ps4rl_add_test(test_libSceRtc libSceRtc)
 ps4rl_add_test(test_libSceAvPlayer libSceAvPlayer libkernel)
 ps4rl_add_test(test_libSceImeDialog libSceImeDialog)
+ps4rl_add_test(test_libSceSaveDataDialog libSceSaveDataDialog libSceCommonDialog)
 if(WIN32)
   target_link_libraries(test_libSceAvPlayer PRIVATE mfplat mfreadwrite mfuuid ole32)
 endif()
@@ -90,6 +91,16 @@ add_test(NAME test_guest_boundary
     -DFORBID=NOT_ABORTED
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
 set_tests_properties(test_guest_boundary PROPERTIES TIMEOUT 60)
+
+# libkernel _exit: the process ends at once with the given status.
+add_test(NAME test_libkernel_exit
+  COMMAND ${CMAKE_COMMAND}
+    -DEXE=$<TARGET_FILE:test_libkernel>
+    "-DEXPECT=the title ended the process: _exit\\(42\\)"
+    -DFORBID=NOT_EXITED
+    -DEXPECT_RESULT=42
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_death_test.cmake)
+set_tests_properties(test_libkernel_exit PROPERTIES TIMEOUT 60 ENVIRONMENT "TEST_LIBKERNEL_EXIT=42")
 
 # Survey mode (docs/survey.md): unit tests, and death tests: a real error still aborts while
 # survey mode is on, and the summary file is written on the way down (FATAL, and a crash).
@@ -146,6 +157,22 @@ if(WIN32)
   add_test(NAME e2e_bundled_module_runs
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=module -DEXPECT_EXIT=42
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
+  # --list-missing: the same guests' missing imports, listed without writing an executable.
+  add_test(NAME cli_list_missing_stub
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=stub
+      "-DEXPECT=missing.stub.main.libkernel.libkernel.M0z6Dr6TNnM.func.sceKernelReportUnpatchedFunctionCall.*# 1 missing import\\(s\\): 1 PS4_UNIMPLEMENTED stub\\(s\\), 0 without"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_list_missing.cmake)
+  add_test(NAME cli_list_missing_unresolved
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=unresolved
+      "-DEXPECT=missing.no-library.main.libSceNoNativeLib.[^.]+.AAAAAAAAAAA.func.-.*# 1 missing import\\(s\\): 0 PS4_UNIMPLEMENTED stub\\(s\\), 1 without"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_list_missing.cmake)
+  add_test(NAME cli_list_missing_none
+    COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=module
+      "-DEXPECT=# 0 missing import\\(s\\).* 1 import\\(s\\) bound to bundled modules; nothing written"
+      "-DFORBID=missing.(stub|no-)"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_list_missing.cmake)
+  set_tests_properties(cli_list_missing_stub cli_list_missing_unresolved cli_list_missing_none
+    PROPERTIES TIMEOUT 60)
   # Survey mode (docs/survey.md): the same guests run on past the missing function.
   add_test(NAME e2e_unresolved_import_survey
     COMMAND ${CMAKE_COMMAND} ${_e2e_args} -DVARIANT=unresolved -DSURVEY=ON -DEXPECT_EXIT=42

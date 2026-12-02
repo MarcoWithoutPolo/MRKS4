@@ -1,8 +1,9 @@
 # Runs EXE, expects it to terminate unsuccessfully and print EXPECT (a regex) and not FORBID.
 # With FILE and FILE_EXPECT, the file FILE must exist afterwards and match FILE_EXPECT (it is
 # deleted first).
+# With EXPECT_RESULT, the exit code must be exactly that.
 # Usage: cmake -DEXE=<path> -DEXPECT=<regex> -DFORBID=<regex> [-DFILE=<path> -DFILE_EXPECT=<regex>]
-#        -P run_death_test.cmake
+#        [-DEXPECT_RESULT=<code>] -P run_death_test.cmake
 if(DEFINED FILE)
   file(REMOVE "${FILE}")
 endif()
@@ -15,6 +16,9 @@ set(all "${out}${err}")
 message("${all}")
 if(result EQUAL 0)
   message(FATAL_ERROR "death test: process exited successfully, expected abort")
+endif()
+if(DEFINED EXPECT_RESULT AND NOT result STREQUAL "${EXPECT_RESULT}")
+  message(FATAL_ERROR "death test: exit code ${result}, expected ${EXPECT_RESULT}")
 endif()
 if(NOT all MATCHES "${EXPECT}")
   message(FATAL_ERROR "death test: output does not match '${EXPECT}'")

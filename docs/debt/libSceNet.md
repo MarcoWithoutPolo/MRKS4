@@ -5,14 +5,14 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 10/64 -->
+<!-- progress: 23/64 -->
 
 - [ ] `sceNetAccept` `PIWqhn9oSxc`
 - [ ] `sceNetBandwidthControlGetPolicy` `PDkapOwggRw`
 - [ ] `sceNetBandwidthControlSetPolicy` `7Z1hhsEmkQU`
 - [ ] `sceNetBind` `bErx49PgxyY`
 - [ ] `sceNetClearDnsCache` `eyLyLJrdEOU`
-- [ ] `sceNetConnect` `OXXX4mUk3uk`
+- [x] `sceNetConnect` `OXXX4mUk3uk`
 - [ ] `sceNetDumpAbort` `+ezgWao0wo8`
 - [ ] `sceNetDumpCreate` `bghgkeLKq1Q`
 - [ ] `sceNetDumpDestroy` `xZ54Il-u1vs`
@@ -32,27 +32,27 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNetGetsockname` `hoOAofhhRvE`
 - [ ] `sceNetGetsockopt` `xphrZusl78E`
 - [ ] `sceNetGetStatisticsInfo` `GA5ZDaLtUBE`
-- [ ] `sceNetHtonl` `9T2pDF2Ryqg`
+- [x] `sceNetHtonl` `9T2pDF2Ryqg`
 - [ ] `sceNetHtonll` `3CHi1K1wsCQ`
-- [ ] `sceNetHtons` `iWQWrwiSt8A`
-- [ ] `sceNetInetNtop` `9vA2aW+CHuA`
-- [ ] `sceNetInetPton` `8Kcp5d-q1Uo`
+- [x] `sceNetHtons` `iWQWrwiSt8A`
+- [x] `sceNetInetNtop` `9vA2aW+CHuA`
+- [x] `sceNetInetPton` `8Kcp5d-q1Uo`
 - [x] `sceNetInit` `Nlev7Lg8k3A`
 - [ ] `sceNetListen` `kOj1HiAGE54`
-- [ ] `sceNetNtohl` `pQGpHYopAIY`
+- [x] `sceNetNtohl` `pQGpHYopAIY`
 - [ ] `sceNetNtohll` `tOrRi-v3AOM`
-- [ ] `sceNetNtohs` `Rbvt+5Y2iEw`
+- [x] `sceNetNtohs` `Rbvt+5Y2iEw`
 - [x] `sceNetPoolCreate` `dgJBaeJnGpo`
 - [x] `sceNetPoolDestroy` `K7RlrTkI-mw`
-- [ ] `sceNetRecv` `9wO9XrMsNhc`
+- [x] `sceNetRecv` `9wO9XrMsNhc`
 - [ ] `sceNetRecvfrom` `304ooNZxWDY`
 - [ ] `sceNetRecvmsg` `wvuUDv0jrMI`
 - [ ] `sceNetResolverAbort` `AzqoBha7js4`
-- [ ] `sceNetResolverCreate` `C4UgDHHPvdw`
-- [ ] `sceNetResolverDestroy` `kJlYH5uMAWI`
+- [x] `sceNetResolverCreate` `C4UgDHHPvdw`
+- [x] `sceNetResolverDestroy` `kJlYH5uMAWI`
 - [ ] `sceNetResolverGetError` `J5i3hiLJMPk`
 - [ ] `sceNetResolverStartAton` `Apb4YDxKsRI`
-- [ ] `sceNetResolverStartNtoa` `Nd91WaWmG2w`
+- [x] `sceNetResolverStartNtoa` `Nd91WaWmG2w`
 - [ ] `sceNetSend` `beRjXBn-z+o`
 - [ ] `sceNetSendmsg` `2eKbgcboJso`
 - [ ] `sceNetSendto` `gvD1greCu0A`
@@ -67,7 +67,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `sceNetShowRoute` `cEMX1VcPpQ8`
 - [ ] `sceNetShowRouteWithMemory` `0-XSSp1kEFM`
 - [ ] `sceNetShutdown` `TSM6whtekok`
-- [ ] `sceNetSocket` `Q4qBuN-c0ZM`
+- [x] `sceNetSocket` `Q4qBuN-c0ZM`
 - [ ] `sceNetSocketAbort` `zJGf8xjFnQE`
-- [ ] `sceNetSocketClose` `45ggEzakPJQ`
+- [x] `sceNetSocketClose` `45ggEzakPJQ`
 - [x] `sceNetTerm` `cTGkc6-TBlI`

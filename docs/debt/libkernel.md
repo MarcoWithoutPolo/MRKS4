@@ -5,16 +5,20 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 
 ## Functions
 
-<!-- progress: 192/464 -->
+<!-- progress: 204/472 -->
 
+- [x] `__elf_phdr_match_addr` `Fjc4-n1+y2g`
 - [x] `__error` `9BcDykPmo1I`
-- [ ] `__progname` `djxxOmW6-aw`
+- [x] `__progname` `djxxOmW6-aw`
 - [ ] `__pthread_cleanup_pop_imp` `iWsFlYMf3Kw`
 - [ ] `__pthread_cleanup_push_imp` `1xvtUVx1-Sg`
-- [ ] `__stack_chk_fail` `Ou3iL1abvng`
+- [x] `__pthread_cxa_finalize` `kbw4UHHSYy0` — noop: drops the unloading module's pthread_atfork handlers; libkernel exports no pthread_atfork and a title cannot fork, so none exist
+- [x] `__stack_chk_fail` `Ou3iL1abvng`
 - [x] `__stack_chk_guard` `f7uOxY9mM1U`
 - [x] `__tls_get_addr` `vNe1w4diLCs`
-- [ ] `_exit` `6Z83sYWFlA8`
+- [ ] `__Ux86_64_setcontext` `OjWstbIRPUo`
+- [x] `_exit` `6Z83sYWFlA8`
+- [x] `_is_signal_return` `crb5j7mkk1c`
 - [ ] `_nanosleep` `NhpspxdjEKU`
 - [x] `_read` `DRuBt2pvICk`
 - [x] `_sceKernelRtldSetApplicationHeapAPI` `p5EcQeEeJAE`
@@ -51,7 +55,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `getpagesize` `k+AXqu2-eBc`
 - [ ] `getpeername` `TXFFFiNldU8`
 - [ ] `getpid` `HoLVWNanBBc`
-- [ ] `getrusage` `hHlZQUnlxSM`
+- [x] `getrusage` `hHlZQUnlxSM`
 - [ ] `getsockname` `RenI1lL1WFk`
 - [ ] `getsockopt` `6O8EwYOgH9Y`
 - [x] `gettimeofday` `n88vx3C5nW8`
@@ -219,8 +223,9 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelCreateEqueue` `D0OdFMjp46I`
 - [x] `sceKernelCreateEventFlag` `BpFoboUJoZU`
 - [x] `sceKernelCreateSema` `188x57JYp0g`
-- [ ] `sceKernelDebugRaiseException` `OMDRKKAZ8I4`
-- [ ] `sceKernelDebugRaiseExceptionOnReleaseMode` `zE-wXIZjLoM`
+- [ ] `sceKernelDebugOutText` `9JYNqN6jAKI`
+- [x] `sceKernelDebugRaiseException` `OMDRKKAZ8I4`
+- [x] `sceKernelDebugRaiseExceptionOnReleaseMode` `zE-wXIZjLoM`
 - [x] `sceKernelDeleteEqueue` `jpFjmgAC5AE`
 - [x] `sceKernelDeleteEventFlag` `8mql9OcQnd4`
 - [ ] `sceKernelDeleteFileEvent` `UmXngHKB6is`
@@ -262,6 +267,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelGetSanitizerMallocReplaceExternal` `py6L8jiVAN8`
 - [x] `sceKernelGetSanitizerNewReplaceExternal` `bnZxYgAFeA0`
 - [x] `sceKernelGettimeofday` `ejekcaNQNq0`
+- [ ] `sceKernelGettimezone` `kOcnerypnQA`
 - [x] `sceKernelGetTscFrequency` `1j3S3n-tTW4`
 - [ ] `sceKernelInternalMemoryGetModuleSegmentInfo` `-YTW+qXc3CQ`
 - [x] `sceKernelIsAddressSanitizerEnabled` `jh+8XiK4LeE` — noop: answers 0 (off); relinked titles run without AddressSanitizer
@@ -275,7 +281,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelMapNamedDirectMemory` `NcaWUxfMNIQ`
 - [x] `sceKernelMapNamedFlexibleMemory` `mL8NDH86iQI`
 - [x] `sceKernelMkdir` `1-LFLmRFxxM`
-- [ ] `sceKernelMlock` `3k6kx-zOOSQ`
+- [x] `sceKernelMlock` `3k6kx-zOOSQ`
 - [ ] `sceKernelMlockall` `EfqmKkirJF0`
 - [ ] `sceKernelMmap` `PGhQHd-dzv8`
 - [x] `sceKernelMprotect` `vSMAm3cxYTY`
@@ -290,7 +296,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `sceKernelPollSema` `12wOHk8ywb0`
 - [x] `sceKernelPread` `+r3rMFwItV4`
 - [ ] `sceKernelPreadv` `yTj62I7kw4s`
-- [ ] `sceKernelPrintBacktraceWithModuleInfo` `Wl2o5hOVZdw`
+- [x] `sceKernelPrintBacktraceWithModuleInfo` `Wl2o5hOVZdw`
 - [x] `sceKernelPwrite` `nKWi-N2HBV4`
 - [ ] `sceKernelPwritev` `mBd4AfLP+u8`
 - [x] `sceKernelQueryMemoryProtection` `WFcfL2lzido`
@@ -458,7 +464,8 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [ ] `setcontext` `2VRU7xiqLO8`
 - [ ] `setsockopt` `fFxGkxF2bVo`
 - [ ] `shutdown` `TUuiYS2kE8s`
-- [ ] `signal` `VADc3MNQ3cM`
+- [ ] `sigfillset` `VkTAsrZDcJ0`
+- [x] `signal` `VADc3MNQ3cM`
 - [x] `sigprocmask` `aPcyptbOiZs`
 - [ ] `sigreturn` `mo0bFmWppIw`
 - [ ] `sleep` `0wu33hunNdE`
@@ -466,6 +473,7 @@ Claim one line at a time (`— claimed: <agent-id>`), mark `[x]` once implemente
 - [x] `stat` `E6ao34wPw+U`
 - [ ] `swapcontext` `EXH1U-UBywI`
 - [ ] `sync` `Y2OqwJQ3lr8`
+- [ ] `sysctl` `DFmMT80xcNI`
 - [ ] `truncate` `ayrtszI7GBg`
 - [ ] `unlink` `VAzswvTOCzI`
 - [x] `usleep` `QcteRwbsnV0`
