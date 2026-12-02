@@ -75,7 +75,7 @@ Imports of the test title and its bundled modules that our libraries implement (
 | [libScePad](docs/debt/libScePad.md) | 7 / 7 | `████████████████████` 100.0% |
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 10 / 10 | `████████████████████` 100.0% |
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 8 / 8 | `████████████████████` 100.0% |
-| libSceSaveDataDialog (no library yet) | 0 / 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
+| [libSceSaveDataDialog](docs/debt/libSceSaveDataDialog.md) | 0 / 5 | `░░░░░░░░░░░░░░░░░░░░` 0.0% |
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 2 | `████████████████████` 100.0% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 2 / 2 | `████████████████████` 100.0% |
 | [libSceSystemService](docs/debt/libSceSystemService.md) | 5 / 6 | `█████████████████░░░` 83.3% |
@@ -125,6 +125,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libScePlayGo](docs/debt/libScePlayGo.md) | 14 / 15 | `███████████████████░` 93.3% |
 | [libSceRtc](docs/debt/libSceRtc.md) | 12 / 37 | `██████░░░░░░░░░░░░░░` 32.4% |
 | [libSceSaveData](docs/debt/libSceSaveData.md) | 10 / 21 | `██████████░░░░░░░░░░` 47.6% |
+| [libSceSaveDataDialog](docs/debt/libSceSaveDataDialog.md) | 4 / 10 | `████████░░░░░░░░░░░░` 40.0% |
 | [libSceShareUtility](docs/debt/libSceShareUtility.md) | 3 / 4 | `███████████████░░░░░` 75.0% |
 | [libSceSsl](docs/debt/libSceSsl.md) | 2 / 16 | `██░░░░░░░░░░░░░░░░░░` 12.5% |
 | [libSceSysmodule](docs/debt/libSceSysmodule.md) | 3 / 5 | `████████████░░░░░░░░` 60.0% |
@@ -132,7 +133,7 @@ that are implemented (not `PS4_UNIMPLEMENTED` stubs). Generated from `docs/debt/
 | [libSceUserService](docs/debt/libSceUserService.md) | 6 / 9 | `█████████████░░░░░░░` 66.7% |
 | [libSceVideodec](docs/debt/libSceVideodec.md) | 6 / 6 | `████████████████████` 100.0% |
 | [libSceVideoOut](docs/debt/libSceVideoOut.md) | 14 / 36 | `████████░░░░░░░░░░░░` 38.9% |
-| **All libraries** | **754 / 3475** | `████░░░░░░░░░░░░░░░░` 21.7% |
+| **All libraries** | **758 / 3485** | `████░░░░░░░░░░░░░░░░` 21.8% |
 <!-- library-progress:end -->
 
 ## Build
