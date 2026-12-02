@@ -3361,12 +3361,152 @@ Translation::BufferCopy find_buffer_copy(const std::vector<Instruction>& program
     return c;
 }
 
+// Translation::BufferFill, found by evaluating the program symbolically: every register is
+// unknown, a value kt * (thread id x) + kg * (group id x) + c, or a component of the loaded
+// value. Only straight-line code of the operations below is followed; the stores must all
+// write the whole loaded value to one V#, at index thread + kg * group + c_j, with the c_j
+// covering each group's kg elements exactly once (c_j = 0, threads, 2 * threads, ...).
+Translation::BufferFill find_buffer_fill(const std::vector<Instruction>& program, const TranslateOptions& o, const Translation& t) {
+    Translation::BufferFill none;
+    const uint32_t threads = o.threads[0];
+    if (o.kind != ShaderKind::Compute || (o.compute_rsrc2 & (1u << 7)) == 0 || o.threads[1] != 1 || o.threads[2] != 1 || threads == 0) return none;
+    struct Val {
+        enum Kind : uint8_t { Unknown, Affine, Fill } kind = Unknown;
+        int64_t kt = 0, kg = 0, c = 0;
+        uint32_t comp = 0;
+    };
+    auto affine = [](int64_t kt, int64_t kg, int64_t c) { return Val{Val::Affine, kt, kg, c, 0}; };
+    std::vector<Val> s(128), v(256);
+    s[o.user_sgprs] = affine(0, 1, 0);  // TGID_X follows the user SGPRs
+    v[0] = affine(1, 0, 0);             // thread id x
+    std::vector<uint32_t> scalar_written;
+    auto operand = [&](uint32_t code) -> Val {
+        if (code <= operand::kSgprLast) return s[code];
+        if (code >= operand::kVgprFirst) return v[code - operand::kVgprFirst];
+        if (code == operand::kZero) return affine(0, 0, 0);
+        if (code >= operand::kIntPosFirst && code <= operand::kIntPosLast) return affine(0, 0, code - operand::kZero);
+        if (code >= operand::kIntNegFirst && code <= operand::kIntNegLast) return affine(0, 0, -static_cast<int64_t>(code - operand::kIntNegFirst) - 1);
+        return Val{};
+    };
+    auto constant = [](const Val& x) { return x.kind == Val::Affine && x.kt == 0 && x.kg == 0 ? x.c : -1; };
+    auto shl = [&](const Val& x, int64_t n) {
+        if (x.kind != Val::Affine || n < 0 || n > 20) return Val{};
+        return affine(x.kt << n, x.kg << n, x.c << n);
+    };
+    auto shr = [&](const Val& x, int64_t n) {
+        // Exact only where nothing below bit n is left: (kg * group + tid) >> n with the thread
+        // id below 2^n and kg a multiple of 2^n.
+        if (x.kind != Val::Affine || n < 0 || n > 20 || x.c != 0 || x.kg % (int64_t{1} << n) != 0) return Val{};
+        if (x.kt != 0 && !(x.kt == 1 && threads <= (1u << n))) return Val{};
+        return affine(0, x.kg >> n, 0);
+    };
+    auto sum = [&](const Val& a, const Val& b, int64_t sign) {
+        if (a.kind != Val::Affine || b.kind != Val::Affine) return Val{};
+        return affine(a.kt + sign * b.kt, a.kg + sign * b.kg, a.c + sign * b.c);
+    };
+    auto is = [](const Instruction& in, const char* name) {
+        std::size_t k = 0;
+        for (; name[k] != '\0' && in.name[k] != '\0'; ++k) {
+            if (std::tolower(static_cast<unsigned char>(in.name[k])) != name[k]) return false;
+        }
+        return name[k] == in.name[k];
+    };
+    bool loaded = false, ended = false, formatted = false;
+    uint32_t value_sbase = 0, value_offset = 0, dst = ~0u, components = 0;
+    std::vector<int64_t> offsets;
+    int64_t per_group = 0;
+    for (const Instruction& in : program) {
+        if (ended) return none;
+        if (is(in, "s_waitcnt") || is(in, "s_nop")) continue;
+        const bool vop = in.format == Format::VOP2 || in.format == Format::VOP1 || in.format == Format::VOP3;
+        if (is(in, "s_endpgm")) {
+            ended = true;
+        } else if (is(in, "s_mov_b32") && in.dst <= operand::kSgprLast) {
+            s[in.dst] = operand(in.src[0]);
+            scalar_written.push_back(in.dst);
+        } else if (is(in, "s_mov_b32")) {
+            // (vcc_hi and the like: nothing this follows)
+        } else if (is(in, "s_lshl_b32") && in.dst <= operand::kSgprLast) {
+            s[in.dst] = shl(operand(in.src[0]), constant(operand(in.src[1])));
+            scalar_written.push_back(in.dst);
+        } else if (is(in, "s_buffer_load_dwordx4") && !loaded && in.imm && in.dst + 3 <= operand::kSgprLast) {
+            for (uint32_t i = 0; i < 4; ++i) s[in.dst + i] = Val{Val::Fill, 0, 0, 0, i};
+            for (uint32_t i = 0; i < 4; ++i) scalar_written.push_back(in.dst + i);
+            loaded = true;
+            value_sbase = in.sbase;
+            value_offset = in.offset * 4;
+        } else if (vop && is(in, "v_mov_b32")) {
+            v[in.dst & 0xFF] = operand(in.src[0]);
+        } else if (vop && is(in, "v_add_i32")) {
+            v[in.dst & 0xFF] = sum(operand(in.src[0]), operand(in.src[1]), 1);
+        } else if (vop && is(in, "v_sub_i32")) {
+            v[in.dst & 0xFF] = sum(operand(in.src[0]), operand(in.src[1]), -1);
+        } else if (vop && is(in, "v_lshlrev_b32")) {
+            v[in.dst & 0xFF] = shl(operand(in.src[1]), constant(operand(in.src[0])));
+        } else if (vop && is(in, "v_lshrrev_b32")) {
+            v[in.dst & 0xFF] = shr(operand(in.src[1]), constant(operand(in.src[0])));
+        } else if (is(in, "buffer_store_format_xyzw") || is(in, "buffer_store_format_x") || is(in, "buffer_store_dwordx4") ||
+                   is(in, "buffer_store_dword")) {
+            const uint32_t n = is(in, "buffer_store_format_x") || is(in, "buffer_store_dword") ? 1 : 4;
+            const bool f = is(in, "buffer_store_format_xyzw") || is(in, "buffer_store_format_x");
+            if ((in.flags & kFlagIdxen) == 0 || (in.flags & (kFlagOffen | kFlagAddr64 | kFlagLds | kFlagTfe)) != 0 || in.offset != 0 ||
+                in.soffset != operand::kZero) {
+                return none;
+            }
+            if (!offsets.empty() && (in.srsrc != dst || n != components || f != formatted)) return none;
+            for (uint32_t i = 0; i < n; ++i) {
+                const Val& d = v[(in.vdata + i) & 0xFF];
+                if (d.kind != Val::Fill || d.comp != i) return none;
+            }
+            const Val& index = v[in.vaddr];
+            if (index.kind != Val::Affine || index.kt != 1 || index.kg <= 0 || (!offsets.empty() && index.kg != per_group)) return none;
+            dst = in.srsrc;
+            components = n;
+            formatted = f;
+            per_group = index.kg;
+            offsets.push_back(index.c);
+        } else {
+            return none;
+        }
+    }
+    if (!ended || !loaded || offsets.empty()) return none;
+    std::sort(offsets.begin(), offsets.end());
+    for (std::size_t j = 0; j < offsets.size(); ++j) {
+        if (offsets[j] != static_cast<int64_t>(j) * threads) return none;
+    }
+    if (static_cast<int64_t>(offsets.size()) * threads != per_group) return none;
+    for (const uint32_t r : scalar_written) {
+        if ((r >= dst && r < dst + 4) || (r >= value_sbase && r < value_sbase + 4)) return none;
+    }
+    Translation::BufferFill fill;
+    bool have_value = false, have_dst = false;
+    for (uint32_t i = 0; i < t.bindings.size(); ++i) {
+        const ShaderBinding& b = t.bindings[i];
+        if (b.kind != ShaderBinding::Kind::Buffer) continue;
+        if (b.sgpr == value_sbase && !b.written) {
+            fill.value_binding = i;
+            have_value = true;
+        } else if (b.sgpr == dst && b.written && !b.read) {
+            fill.dst_binding = i;
+            have_dst = true;
+        }
+    }
+    if (!have_value || !have_dst) return none;
+    fill.is = true;
+    fill.value_offset = value_offset;
+    fill.per_group = static_cast<uint32_t>(per_group);
+    fill.components = components;
+    fill.formatted = formatted;
+    return fill;
+}
+
 }  // namespace
 
 Translation translate(const std::vector<Instruction>& program, const TranslateOptions& options) {
     if (program.empty()) throw std::invalid_argument("GCN translate: empty program");
     Translation t = Translator(options).run(program);
     t.buffer_copy = find_buffer_copy(program, options, t);
+    t.buffer_fill = find_buffer_fill(program, options, t);
     return t;
 }
 

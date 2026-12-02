@@ -253,6 +253,10 @@ void report_stats(const gnm::CommandProcessor& cp) {
             out.add("[ps4]   renderer: %llu copy-shader dispatches done as buffer copies, %llu carrying a render or depth target\n",
                     static_cast<unsigned long long>(rs.buffer_copies), static_cast<unsigned long long>(rs.target_copies));
         }
+        if (rs.buffer_fills != 0) {
+            out.add("[ps4]   renderer: %llu fill-shader dispatches done as memory fills, %llu clearing a colour target\n",
+                    static_cast<unsigned long long>(rs.buffer_fills), static_cast<unsigned long long>(rs.target_clears));
+        }
         if (rs.cube_copies != 0) {
             out.add("[ps4]   renderer: %llu cubes assembled from targets drawn face by face\n", static_cast<unsigned long long>(rs.cube_copies));
         }
