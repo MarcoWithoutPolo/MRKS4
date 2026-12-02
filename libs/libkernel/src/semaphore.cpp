@@ -93,7 +93,6 @@ int32_t sceKernelWaitSema(KernelSema* sem, int32_t need_count, uint32_t* timeout
     ++s->waiters;
     auto ready = [&] { return s->count >= need_count; };
     bool ok = true;
-    if (!ready()) thread_may_block();
     if (timeout_us == nullptr) {
         s->changed.wait(guard, ready);
     } else {
