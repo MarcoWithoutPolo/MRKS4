@@ -729,8 +729,12 @@ First version:
   counters are refused. GCN waves are 64 lanes; this
   GPU's subgroups may be 32, so a wave's lane masks cover half of it (correct for the
   per-subgroup patterns seen so far). IMAGE_STORE writes a GPU-resident image kept with the
-  render targets (keyed by the T# base, 2D so far), so later draws sample what compute wrote;
-  render targets are storage images too where the format allows. A store follows the T#'s
+  render targets (keyed by the T# base), so later draws sample what compute wrote; 1D, 3D and
+  2D-array images a shader writes are kept the same way (`images_1d`, `volumes`: new ones start
+  as zeros, and an array's T# sees its BASE_ARRAY..LAST_ARRAY slices), cube images not yet.
+  Image atomics (IMAGE_ATOMIC_*) need the image to be one 32-bit integer channel and bind an
+  R32 view. Only what shaders write is in such an image: one the CPU or a DMA fills is not seen yet.
+  Render targets are storage images too where the format allows. A store follows the T#'s
   channel select like a read does: each component goes to the memory channel it would be read
   from (a B G R A target's X is channel 2). Not yet: table loads through
   pointers the shader computes, 64-bit floats.
