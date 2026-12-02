@@ -1103,6 +1103,18 @@ TEST_CASE(indirect_quad_lists_become_indexed_triangle_draws) {
     CHECK_EQ(out[2], 0u);
 }
 
+TEST_CASE(colour_target_slices_follow_each_other) {
+    // Bloodborne's point-light shadow cube: 256x256 16_16 float, SLICE.TILE_MAX 1023 (1024 tiles
+    // of 8x8), each face drawn with VIEW.SLICE_START = face: faces 256 KiB apart.
+    CHECK_EQ(ps4::gnm::color_format_bytes(5), 4u);
+    CHECK_EQ(ps4::gnm::color_format_bytes(12), 8u);
+    CHECK_EQ(ps4::gnm::color_format_bytes(14), 16u);
+    CHECK_EQ(ps4::gnm::color_format_bytes(0), 0u);
+    CHECK_EQ(ps4::gnm::color_slice_address(0x255080000ull, 0, 1023, 5), 0x255080000ull);
+    CHECK_EQ(ps4::gnm::color_slice_address(0x255080000ull, 1, 1023, 5), 0x2550c0000ull);  // as the title's trace shows
+    CHECK_EQ(ps4::gnm::color_slice_address(0x255080000ull, 5, 1023, 5), 0x255080000ull + 5 * 0x40000ull);
+}
+
 TEST_CASE(scissors_are_intersected_within_the_target) {
     // Screen 0..1920 x 0..1080, a generic scissor around a menu panel, the others not programmed.
     const uint32_t screen[2] = {0, (1080u << 16) | 1920u}, none[2] = {0, 0};

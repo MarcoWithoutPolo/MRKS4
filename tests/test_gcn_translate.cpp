@@ -859,8 +859,8 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (6u << 12) | (9u << 15);
     CHECK_THROWS_WITH(gcn::translate(store, o), "typed store of format 9/6");
     // A load alone of 10_10_10_2 (God of War pixel shader 69c953bf8f34c402 reads one with
-    // buffer_load_format_x) and 2_10_10_10, in every number format but float (no 10-bit
-    // floats: refused by name).
+    // buffer_load_format_x) and 2_10_10_10, in every number format; float (no valid pair) reads
+    // as UNORM with an audit.
     std::vector<uint32_t> load_only(w.begin(), w.begin() + 2);
     load_only.push_back(kEndpgm);
     const auto load = gcn::decode_program(load_only.data(), load_only.size());
@@ -870,7 +870,10 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
             check_valid(gcn::translate(load, o), ("cs_load_format_" + std::to_string(dfmt) + "_" + std::to_string(nfmt)).c_str());
         }
         draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (dfmt << 15);
-        CHECK_THROWS_WITH(gcn::translate(load, o), dfmt == 8 ? "2-bit float data" : "10-bit float data");  // X
+        const auto t = gcn::translate(load, o);  // X: 2 bits (8) or 10 bits (9)
+        const std::string expected = (dfmt == 8 ? "2" : "10") + std::string("-bit fields with number format FLOAT read as UNORM");
+        CHECK(std::find(t.audits.begin(), t.audits.end(), expected) != t.audits.end());
+        check_valid(t, "cs_load_format_float_10");
     }
     // 10_11_11 and 11_11_10 float (Bloodborne): three small floats packed into one dword.
     for (const uint32_t dfmt : {6u, 7u}) {
@@ -902,6 +905,34 @@ TEST_CASE(format_loads_of_reserved_formats_and_undefined_selects) {
     const auto t = gcn::translate(program, o);
     CHECK(std::find(t.audits.begin(), t.audits.end(), "a descriptor channel select of 2 or 3 (undefined) reads 0") != t.audits.end());
     check_valid(t, "cs_undefined_select_load");
+}
+
+TEST_CASE(format_loads_of_32_bit_normalized_and_narrow_float_data) {
+    // buffer_load_format_xyzw v[4:7], v0, s[0:3], 0 idxen with Bloodborne's skinned-mesh formats:
+    // 32_32_32_32 unorm / snorm / uscaled / sscaled / snorm_ogl translate; 8_8_8_8 and
+    // 2_10_10_10 with number format FLOAT (no valid pair) read as UNORM, with an audit.
+    const uint32_t idxen = 1u << 13, soffset0 = 128u << 24;
+    std::vector<uint32_t> w = {(0x38u << 26) | (3u << 18) | idxen, soffset0 | (0u << 16) | (4u << 8) | 0u, sopp(12, 0x0F70), kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.compute_rsrc2 = 1u << 7;
+    gcn::DrawValues draw;
+    o.draw = &draw;
+    draw.user_data[1] = 16u << 16;
+    draw.user_data[2] = 4;
+    const uint32_t xyzw = 4u | (5u << 3) | (6u << 6) | (7u << 9);
+    for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 6u}) {
+        draw.user_data[3] = xyzw | (nfmt << 12) | (14u << 15);
+        check_valid(gcn::translate(program, o), "cs_32_bit_normalized_load");
+    }
+    for (const uint32_t dfmt : {10u, 9u}) {
+        draw.user_data[3] = xyzw | (7u << 12) | (dfmt << 15);
+        const auto t = gcn::translate(program, o);
+        const std::string expected = (dfmt == 10 ? "8" : "10") + std::string("-bit fields with number format FLOAT read as UNORM");
+        CHECK(std::find(t.audits.begin(), t.audits.end(), expected) != t.audits.end());
+        check_valid(t, "cs_narrow_float_load");
+    }
 }
 
 // Rectangle lists (primitive 0x11, Bloodborne's final pass): a geometry shader turns each

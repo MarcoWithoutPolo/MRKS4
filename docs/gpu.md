@@ -188,6 +188,17 @@ units on SI/CI, bytes from VI on.) Bloodborne's post-processing reads its consta
 (`s_buffer_load_dword s32, s[28:31], 0x2f2`: not even dword-aligned as bytes); read as bytes,
 every pass of its downsample chain scaled the picture by a wrong constant and the world was black.
 
+**Target slices and cubes.** A draw into slice n of an array or cube colour target
+(CB_COLORn_VIEW.SLICE_START) writes the surface n slices on, each CB_COLORn_SLICE.TILE_MAX + 1
+tiles of 8x8 (`color_slice_address`, gnm_raster.h); the renderer keeps it as a target of its own
+at that address. A shader that samples the first face's address as a cube gets the six faces
+copied into one cube-compatible image, again whenever a face was drawn since (Bloodborne's
+point-light shadow cubes, 256x256 16_16 float, were stand-ins before; stats: "cubes assembled").
+
+**Vertex formats.** 32-bit normalized and scaled buffer data converts the whole dword; 8- and
+10-bit fields with number format FLOAT (no valid pair in the ISA's buffer formats, but Bloodborne's
+skinned meshes name them) read as UNORM, with an audit line.
+
 **Copy programs.** A compute program that only copies dwords from one buffer to another
 (`Translation::BufferCopy`: `dst[i] = src[i]`, i = group x * threads + thread x, below dst's
 records) is dispatched as a buffer copy. A render or depth target the source memory holds (the
