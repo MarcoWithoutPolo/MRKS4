@@ -20,7 +20,9 @@
 
 namespace ps4::gnm {
 
-enum class ShaderStage { Vertex, Pixel, Compute };
+// Local and Hull: a tessellated draw's LS and HS programs (their domain shader runs in the
+// vertex slot).
+enum class ShaderStage { Vertex, Pixel, Compute, Local, Hull };
 
 struct ShaderProgram {
     ShaderStage stage;

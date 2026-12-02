@@ -42,7 +42,7 @@ inline constexpr uint32_t kVgtPrimitiveType = 0xC242;
 
 // VGT_DI_PRIM_TYPE.
 inline constexpr uint32_t kPrimPointList = 1, kPrimLineList = 2, kPrimLineStrip = 3, kPrimTriList = 4, kPrimTriFan = 5,
-                          kPrimTriStrip = 6, kPrimRectList = 0x11, kPrimQuadList = 0x13;
+                          kPrimTriStrip = 6, kPrimPatch = 9, kPrimRectList = 0x11, kPrimQuadList = 0x13;
 
 struct ColorTarget {
     uint64_t address = 0;   // CB_COLORn_BASE << 8

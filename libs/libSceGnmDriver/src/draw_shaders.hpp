@@ -22,9 +22,21 @@ struct PreparedStage {
     uint64_t program = 0;  // the program's content hash (shader dumps name it)
 };
 
+/// A tessellated draw's shape (VGT_LS_HS_CONFIG, VGT_TF_PARAM, VGT_HOS_MIN / MAX_TESS_LEVEL,
+/// RSRC2_LS.LDS_SIZE; docs/gpu.md, "Tessellation").
+struct TessDraw {
+    bool on = false;
+    uint32_t patches = 1, input_cp = 1, output_cp = 1;  // a HS threadgroup's patches; control points
+    uint32_t lds_bytes = 0;                             // a threadgroup's LDS
+    uint32_t tf_param = 0;
+    float min_level = 1.0f, max_level = 64.0f;
+};
+
 struct PreparedDraw {
-    PreparedStage vs;
+    PreparedStage vs;  // with tessellation: the domain shader (a tessellation evaluation shader)
     PreparedStage ps;  // translation null: no pixel shader
+    PreparedStage ls, hs;  // tessellation: the LS and HS programs as compute shaders
+    TessDraw tess;
 };
 
 /// The dispatch's compute shader (COMPUTE_PGM_*), translated for its user data and thread
