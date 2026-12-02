@@ -871,6 +871,10 @@ run at once - the capture itself is only read.
 The `PS4RL_*` diagnostics work as in a live run and count frames as the live run did
 (`Renderer::set_frame_number`): `PS4RL_TRACE_FRAME=<n>`, `PS4RL_DUMP_TARGETS_BEFORE`,
 `PS4RL_DUMP_TARGETS_FRAMES`, `PS4RL_TRACE_PROGRAM`, `PS4RL_DUMP_SHADERS`, `PS4RL_SKIP_PROGRAMS`...
+A capture run leaves GPU writes in guest memory (no shadows, unless `PS4RL_GPU_SHADOWS=1`): the
+memory file is guest memory as it is, and bytes only a shadow held - what the GPU wrote in
+earlier frames, such as Bloodborne's exposure and the constants built from it - were missing,
+so a gameplay replay came out black.
 `PS4RL_DUMP_TARGETS` without `_BEFORE` dumps at the last captured frame, or at
 `PS4RL_DUMP_TARGETS_AT` when that names a captured frame. `PS4RL_REPLAY_REPEAT=<r>` replays the
 frames r times in a row (memory as the passes before left it; later passes' PNGs are
