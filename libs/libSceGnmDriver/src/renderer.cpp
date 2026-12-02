@@ -626,6 +626,7 @@ struct Renderer::Impl {
     VkImageView placeholder_view = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
     VkFramebuffer open_fb = VK_NULL_HANDLE;  // render pass open on this framebuffer
+    uint32_t pass_width = 0, pass_height = 0;  // its render area
     HashMap<std::vector<uint32_t>, VkRenderPass> passes_by_key;
     HashMap<std::vector<uint64_t>, VkFramebuffer> framebuffers;  // views + size -> framebuffer
     std::map<uint64_t, Target> depth_targets;
@@ -3689,7 +3690,35 @@ struct Renderer::Impl {
         ++stats.gpu_writes;
         return true;
     }
+    // ---- depth fast clears through HTILE ----
+    // A depth buffer with TILE_SURFACE_ENABLE has a hierarchical-Z buffer (HTILE: one dword
+    // per 8x8 tile, at DB_HTILE_DATA_BASE). Titles clear such a depth buffer by filling its
+    // HTILE buffer, not by drawing (Bloodborne's scene depth): the tiles then read as
+    // DB_DEPTH_CLEAR. The depth image here has no HTILE, so a fill that covers most of a known
+    // HTILE buffer marks its depth target cleared, and the next draw using that target clears
+    // the image to DB_DEPTH_CLEAR (and DB_STENCIL_CLEAR) first. Known: from the draws that used
+    // the target with HTILE on.
+    struct Htile {
+        uint64_t depth = 0;   // the depth buffer's address
+        uint64_t bytes = 0;   // 4 per 8x8 tile
+        bool cleared = false;  // a fill covered it since the last draw using it
+    };
+    std::map<uint64_t, Htile> htiles;  // by HTILE base
+    void htile_written(uint64_t address, uint64_t bytes) {
+        if (htiles.empty() || bytes == 0) return;
+        auto it = htiles.upper_bound(address + bytes - 1);
+        while (it != htiles.begin()) {
+            --it;
+            const uint64_t lo = std::max(address, it->first), hi = std::min(address + bytes, it->first + it->second.bytes);
+            if (it->first + it->second.bytes <= address) break;
+            if (hi > lo && (hi - lo) * 4 >= it->second.bytes * 3) {
+                it->second.cleared = true;
+                ++stats.htile_clears;
+            }
+        }
+    }
     bool fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
+        htile_written(address, bytes);
         flush_writebacks();  // (what the CPU may read after this write)
         Span s;
         if (!whole_span(address, bytes, &s)) return false;
@@ -5729,6 +5758,8 @@ struct Renderer::Impl {
             rb.renderPass = pass(at);
             rb.framebuffer = fb;
             rb.renderArea = {{0, 0}, {w, h}};
+            pass_width = w;
+            pass_height = h;
             ++stats.passes;
             d.vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
             if (d.vkCmdSetCheckpointNV != nullptr) checkpoint("pass %ux%u, %u colour, target 0x%llx", w, h, at.count, static_cast<unsigned long long>(s.targets[0].address));
@@ -5756,6 +5787,25 @@ struct Renderer::Impl {
         const VkRect2D scissor = clip.empty() ? VkRect2D{{0, 0}, {0, 0}}
                                               : VkRect2D{{clip.x0, clip.y0},
                                                          {static_cast<uint32_t>(clip.x1 - clip.x0), static_cast<uint32_t>(clip.y1 - clip.y0)}};
+        if (at.depth != VK_FORMAT_UNDEFINED && s.htile != 0) {
+            // (See htile_written.) The target is known with its HTILE from here on; a fill
+            // since the last draw using it cleared the whole surface.
+            const Target* dt = nullptr;
+            if (const auto f = depth_targets.find(s.z_write); f != depth_targets.end()) dt = &f->second;
+            if (dt != nullptr) {
+                Htile& h = htiles[s.htile];
+                h.depth = s.z_write;
+                h.bytes = uint64_t{(dt->width + 7) / 8} * ((dt->height + 7) / 8) * 4;
+                if (h.cleared) {
+                    h.cleared = false;
+                    VkClearAttachment ca{};
+                    ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | (has_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
+                    ca.clearValue.depthStencil = {std::clamp(s.depth_clear, 0.0f, 1.0f), s.stencil_clear};
+                    VkClearRect cr{{{0, 0}, {pass_width, pass_height}}, 0, 1};
+                    d.vkCmdClearAttachments(cmd, 1, &ca, 1, &cr);
+                }
+            }
+        }
         if ((depth_clear || stencil_clear) && at.depth != VK_FORMAT_UNDEFINED && !clip.empty()) {
             // DB_RENDER_CONTROL.DEPTH_CLEAR_ENABLE / STENCIL_CLEAR_ENABLE: the draw writes
             // DB_DEPTH_CLEAR / DB_STENCIL_CLEAR.

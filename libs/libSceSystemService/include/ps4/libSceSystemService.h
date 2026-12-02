@@ -64,6 +64,19 @@ struct SystemServiceStatus {
 /// count is 0 and every flag is false. Throws for a NULL output.
 PS4_API int32_t sceSystemServiceGetStatus(SystemServiceStatus* status);
 
+/// SCE_SYSTEM_SERVICE_ERROR_PARAMETER / _NO_EVENT. Not in reference/ or the psdevwiki table;
+/// numbers from GPCS4 (github.com/Inori/GPCS4, SceModules/SceSystemService/
+/// sce_systemservice_error.h: -2136932349 and -2136932348), per the owner's rule for
+/// undocumented constants.
+inline constexpr int32_t kErrorParameter = static_cast<int32_t>(0x80A10003u);
+inline constexpr int32_t kErrorNoEvent = static_cast<int32_t>(0x80A10004u);
+/// sceSystemServiceReceiveEvent(SceSystemServiceEvent*): takes the next pending system event.
+/// The system never posts one to a relinked title (no system UI, no PS button, no content
+/// launch; sceSystemServiceGetStatus reports 0 pending), so the answer is always
+/// kErrorNoEvent and the event is left as it is. NULL: kErrorParameter. The event's layout
+/// is not needed for that and is not modelled.
+PS4_API int32_t sceSystemServiceReceiveEvent(void* event);
+
 /// Ends the boot splash screen the system shows until the title is ready. The window shows
 /// no splash (it opens black), so this records that the title asked; splash_hidden() reports it.
 PS4_API int32_t sceSystemServiceHideSplashScreen();

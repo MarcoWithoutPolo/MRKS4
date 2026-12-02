@@ -121,6 +121,7 @@ int32_t sceKernelWaitEventFlag(KernelEventFlag* ef, uint64_t pattern, uint32_t m
     ++f->waiters;
     auto ready = [&] { return satisfied(f->bits, pattern, mode); };
     bool ok = true;
+    if (!ready()) thread_may_block();
     if (timeout_us == nullptr) {
         f->changed.wait(guard, ready);
     } else {
