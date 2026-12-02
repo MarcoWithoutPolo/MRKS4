@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,23 @@ gcn::Translation translate_words(const std::vector<uint32_t>& words, gcn::Shader
 }
 
 void append(std::vector<uint32_t>& v, const std::vector<uint32_t>& w) { v.insert(v.end(), w.begin(), w.end()); }
+
+// MUBUF: op vdata, vaddr, s[4 * srsrc_quad:+3], soffset (128: 0) [idxen] [offen] offset:<offset>
+std::vector<uint32_t> mubuf(uint32_t op, uint32_t vdata, uint32_t vaddr, uint32_t srsrc_quad, uint32_t soffset, bool idxen, bool offen,
+                            uint32_t offset = 0) {
+    return {(0x38u << 26) | (op << 18) | (idxen ? 1u << 13 : 0u) | (offen ? 1u << 12 : 0u) | offset,
+            (soffset << 24) | (srsrc_quad << 16) | (vdata << 8) | vaddr};
+}
+// DS: op vdst, addr, data0 offset:<offset> (offset0 | offset1 << 8 for the *2 forms)
+std::vector<uint32_t> ds(uint32_t op, uint32_t vdst, uint32_t addr, uint32_t data0, uint32_t offset = 0) {
+    return {(0x36u << 26) | (op << 18) | offset, (vdst << 24) | (data0 << 8) | addr};
+}
+// Opcodes used below (Sea Islands): SOP2 S_LSHL_B32 30; SOP1 S_AND_SAVEEXEC_B64 36; SOPP
+// S_WAITCNT 12; VOP1 V_MOV_B32 1; VOP2 V_MUL_U32_U24 11, V_LSHRREV_B32 22, V_LSHLREV_B32 26,
+// V_ADD_I32 37, V_SUB_I32 38; VOPC V_CMP_GT_U32 196; SMRD S_BUFFER_LOAD_DWORDX4 10; MUBUF
+// BUFFER_LOAD_FORMAT_X 0, BUFFER_STORE_FORMAT_X 4, BUFFER_STORE_FORMAT_XYZW 7, BUFFER_STORE_DWORD
+// 28; DS DS_WRITE_B32 13, DS_READ_B32 54. Operand codes: s<n> n, inline integer k 128 + k,
+// 1.0 242, VCC 106, v<n> in a 9-bit source 256 + n.
 
 void check_valid(const gcn::Translation& t, const char* tag) {
     if (!spirv_test::validator_available()) return;
@@ -810,14 +828,24 @@ TEST_CASE(scalar_bitfield_masks_translate) {
     o.kind = gcn::ShaderKind::Compute;
     o.compute_rsrc2 = 1u << 7;
     check_valid(gcn::translate(gcn::decode_program(w.data(), w.size()), o), "cs_s_bfm_b32");
+    // s_bfe_i32 s2, s0, 0x180000 (a hull shader's): the low 24 bits of s0, sign-extended.
+    w = {sop2(40, 2, 0, 255), 0x180000u, kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    CHECK_EQ(std::string(program[0].name), std::string("S_BFE_I32"));
+    check_valid(gcn::translate(program, o), "cs_s_bfe_i32");
 }
 
 TEST_CASE(dword_copy_programs_are_recognised) {
-    // Bloodborne's buffer copy: s_mov_b32 vcc_hi, 7; s_lshl_b32 s0, s12, 6; v_add_i32 v0, s0, v0;
-    // buffer_load_format_x v1, v0, s[4:7], 0 idxen; v_cmp_gt_u32 vcc, s10, v0;
-    // s_and_saveexec_b64 s[0:1], vcc; s_waitcnt; buffer_store_format_x v1, v0, s[8:11], 0 idxen.
-    const std::vector<uint32_t> w = {0xBEEB03FFu, 0x00000007u, 0x8F00860Cu, 0x4A000000u, 0xE0002000u, 0x80010100u,
-                                     0x7D88000Au, 0xBE80246Au, 0xBF8C0F70u, 0xE0102000u, 0x80020100u, kEndpgm};
+    // The shape of Bloodborne's buffer copy, written here: s_lshl_b32 s2, s12, 6;
+    // v_add_i32 v3, s2, v0; buffer_load_format_x v5, v3, s[4:7], 0 idxen; v_cmp_gt_u32 vcc, s10,
+    // v3; s_and_saveexec_b64 s[0:1], vcc; s_waitcnt; buffer_store_format_x v5, v3, s[8:11], 0 idxen.
+    std::vector<uint32_t> w = {sop2(30, 2, 12, 128 + 6), vop2(37, 3, 2, 0)};
+    append(w, mubuf(0, 5, 3, 1, 128, true, false));
+    w.push_back(vopc(196, 10, 3));
+    w.push_back(sop1(36, 0, 106));
+    w.push_back(sopp(12, 0x0F70));
+    append(w, mubuf(4, 5, 3, 2, 128, true, false));
+    w.push_back(kEndpgm);
     const auto program = gcn::decode_program(w.data(), w.size());
     gcn::TranslateOptions o;
     o.kind = gcn::ShaderKind::Compute;
@@ -839,24 +867,31 @@ TEST_CASE(dword_copy_programs_are_recognised) {
     CHECK_EQ(t.bindings[t.buffer_copy.src_binding].sgpr, 4u);
     CHECK_EQ(t.bindings[t.buffer_copy.dst_binding].sgpr, 8u);
     // Not a copy: another group size than the index's shift, or a stored value that is not the
-    // loaded one (v_add_i32 v1, s0, v1 between them).
+    // loaded one (v_add_i32 v5, s2, v5 between them).
     o.threads[0] = 128;
     CHECK(!gcn::translate(program, o).buffer_copy.is);
     o.threads[0] = 64;
     std::vector<uint32_t> changed = w;
-    changed.insert(changed.begin() + 8, 0x4A020200u);
+    changed.insert(changed.begin() + 6, vop2(37, 5, 2, 5));
     CHECK(!gcn::translate(gcn::decode_program(changed.data(), changed.size()), o).buffer_copy.is);
 }
 
 TEST_CASE(fill_programs_are_recognised) {
-    // Bloodborne's target clear: s_lshl_b32 s0, s12, 6; v_add_i32 v0, s0, v0;
-    // s_buffer_load_dwordx4 s[0:3], s[8:11], 0; v0 = (v0 & 63) + (v0 >> 6) * 128 (by shifts and
-    // a subtraction); v[1:4] = v[6:9] = s[0:3]; v5 = v0 + 64; two buffer_store_format_xyzw to
-    // s[4:7]: each group of 64 threads fills 128 elements.
-    const std::vector<uint32_t> w = {0xBEEB03FFu, 0x0000000Fu, 0x8F00860Cu, 0x4A000000u, 0xC2800900u, 0x2C020086u, 0x4C040280u,
-                                     0x34040486u, 0x4A000500u, 0x34020287u, 0x4A000300u, 0xBF8C007Fu, 0x7E020200u, 0x7E040201u,
-                                     0x7E060202u, 0x7E080203u, 0x4A0A00C0u, 0x7E0C0200u, 0x7E0E0201u, 0x7E100202u, 0x7E120203u,
-                                     0xE01C2000u, 0x80010100u, 0xE01C2000u, 0x80010605u, kEndpgm};
+    // The shape of Bloodborne's target clear, written here: s_lshl_b32 s1, s12, 6;
+    // v_add_i32 v2, s1, v0 (64 g + t); s_buffer_load_dwordx4 s[16:19], s[8:11], 0;
+    // v_lshrrev_b32 v3, 6, v2 (g); v_lshlrev_b32 v4, 6, v3; v_sub_i32 v2, v2, v4 (t);
+    // v_lshlrev_b32 v3, 7, v3; v_add_i32 v2, v2, v3 (t + 128 g); s_waitcnt; v[8:11] = s[16:19];
+    // v_add_i32 v6, 64, v2; buffer_store_format_xyzw v[8:11] at v2 and at v6 to s[4:7] idxen:
+    // each group of 64 threads fills 128 elements.
+    std::vector<uint32_t> w = {sop2(30, 1, 12, 128 + 6), vop2(37, 2, 1, 0), smrd(10, 16, 4, 0), vop2(22, 3, 128 + 6, 2),
+                               vop2(26, 4, 128 + 6, 3), vop2(38, 2, 256 + 2, 4), vop2(26, 3, 128 + 7, 3), vop2(37, 2, 256 + 2, 3),
+                               sopp(12, 0x007F)};
+    for (uint32_t k = 0; k < 4; ++k) w.push_back(vop1(1, 8 + k, 16 + k));
+    const std::size_t second_index = w.size();
+    w.push_back(vop2(37, 6, 128 + 64, 2));
+    append(w, mubuf(7, 8, 2, 1, 128, true, false));
+    append(w, mubuf(7, 8, 6, 1, 128, true, false));
+    w.push_back(kEndpgm);
     const auto program = gcn::decode_program(w.data(), w.size());
     gcn::TranslateOptions o;
     o.kind = gcn::ShaderKind::Compute;
@@ -883,11 +918,78 @@ TEST_CASE(fill_programs_are_recognised) {
     // With 128 threads a group the two stores would overlap the next group's: not a fill.
     o.threads[0] = 128;
     CHECK(!gcn::translate(program, o).buffer_fill.is);
-    // The second store 63 elements on instead of 64 (v_add_i32 v5, 63, v0): a gap.
+    // The second store 63 elements on instead of 64 (v_add_i32 v6, 63, v2): a gap.
     o.threads[0] = 64;
     std::vector<uint32_t> gap = w;
-    gap[16] = 0x4A0A00BFu;
+    gap[second_index] = vop2(37, 6, 128 + 63, 2);
     CHECK(!gcn::translate(gcn::decode_program(gap.data(), gap.size()), o).buffer_fill.is);
+}
+
+TEST_CASE(tessellation_stages_translate_with_lds_in_a_buffer) {
+    // A quad-domain tessellated draw in the shape Bloodborne's floors use: one control point a
+    // patch, 4 patches an HS threadgroup, 256 bytes of LDS each.
+    gcn::TranslateOptions o;
+    o.patches = 4;
+    o.input_cp = 1;
+    o.output_cp = 1;
+    o.lds_bytes = 256;
+    o.tf_param = 0x42;  // quad, integer, triangles clockwise
+    auto kinds = [](const gcn::Translation& t) {
+        std::set<gcn::ShaderBinding::Kind> k;
+        for (const auto& b : t.bindings) k.insert(b.kind);
+        return k;
+    };
+    using Kind = gcn::ShaderBinding::Kind;
+    // LS: v_lshlrev_b32 v4, 4, v1; v_mov_b32 v5, 1.0; ds_write_b32 v4, v5; ds_write_b32 v4, v0
+    // offset:4 (its control point's slot: 1.0 and the vertex index).
+    std::vector<uint32_t> ls = {vop2(26, 4, 128 + 4, 1), vop1(1, 5, 242)};
+    append(ls, ds(13, 0, 4, 5));
+    append(ls, ds(13, 0, 4, 0, 4));
+    ls.push_back(kEndpgm);
+    o.kind = gcn::ShaderKind::Compute;
+    o.tess = gcn::TranslateOptions::Tess::Local;
+    o.threads[0] = o.patches * o.input_cp;
+    const auto lt = gcn::translate(gcn::decode_program(ls.data(), ls.size()), o);
+    check_valid(lt, "ls_tess");
+    CHECK(kinds(lt).count(Kind::Lds) == 1);
+    CHECK(kinds(lt).count(Kind::Indices) == 1);
+    // HS: v_mul_u32_u24 v4, 24, v1 (its patch's factors); v_mov_b32 v2, 1.0; two
+    // buffer_store_dword v2, v4, s[4:7], s2 offen (offsets 0 and 16): the tess factor SGPR is s2,
+    // after the two user SGPRs. They go to the tess factor buffer, not to s[4:7].
+    std::vector<uint32_t> hs = {vop2(11, 4, 128 + 24, 1), vop1(1, 2, 242)};
+    append(hs, mubuf(28, 2, 4, 1, 2, false, true));
+    append(hs, mubuf(28, 2, 4, 1, 2, false, true, 16));
+    hs.push_back(kEndpgm);
+    o.tess = gcn::TranslateOptions::Tess::Hull;
+    o.user_sgprs = 2;
+    o.threads[0] = o.patches * o.output_cp;
+    const auto ht = gcn::translate(gcn::decode_program(hs.data(), hs.size()), o);
+    check_valid(ht, "hs_tess");
+    CHECK(kinds(ht).count(Kind::TessFactors) == 1);
+    CHECK(kinds(ht).count(Kind::Buffer) == 0);
+    CHECK(ht.writes_memory);
+    // Domain shader: v_lshlrev_b32 v4, 4, v2 (its patch's slot); ds_read_b32 v5, v4; exp pos0
+    // v0, v1, v5, v5 done (the domain point and the LS's value).
+    std::vector<uint32_t> dsh = {vop2(26, 4, 128 + 4, 2)};
+    append(dsh, ds(54, 5, 4, 0));
+    append(dsh, exp(12, 0xF, false, true, {0, 1, 5, 5}));
+    dsh.push_back(kEndpgm);
+    o.kind = gcn::ShaderKind::Vertex;
+    o.tess = gcn::TranslateOptions::Tess::Domain;
+    o.user_sgprs = 0;
+    const auto dt = gcn::translate(gcn::decode_program(dsh.data(), dsh.size()), o);
+    check_valid(dt, "ds_tess");
+    CHECK(kinds(dt).count(Kind::Lds) == 1);
+    // The generated stages.
+    if (spirv_test::validator_available()) {
+        for (const uint32_t param : {0x42u, 0x41u /* triangles */, 0x40u /* isolines */}) {
+            CHECK_EQ(spirv_test::validate(gcn::tess_control_shader(param, 1, 1.0f, 3.0f), "tcs"), std::string());
+        }
+        CHECK_EQ(spirv_test::validate(gcn::tess_pass_vertex_shader(), "tess_vs"), std::string());
+    }
+    CHECK_EQ(gcn::factors_per_patch(0x42), 6u);
+    CHECK_EQ(gcn::factors_per_patch(0x41), 4u);
+    CHECK_EQ(gcn::factors_per_patch(0x40), 2u);
 }
 
 TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {

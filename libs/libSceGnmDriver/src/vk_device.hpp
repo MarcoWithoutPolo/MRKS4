@@ -130,6 +130,7 @@ struct Device {
     bool depth_clamp = false;        // depthClamp enabled (PA_CL_CLIP_CNTL.ZCLIP_NEAR/FAR_DISABLE)
     bool anisotropy = false;         // samplerAnisotropy enabled
     bool geometry_shader = false;    // geometryShader enabled (rectangle lists)
+    bool tessellation = false;       // tessellationShader enabled (tessellated draws)
     bool precise_occlusion = false;  // occlusionQueryPrecise enabled (sample counts, not just 0 / 1)
     uint32_t subgroup_size = 64;
     /// VK_EXT_external_memory_host: guest memory is imported, so the GPU reads and writes it

@@ -225,6 +225,8 @@ std::unique_ptr<Device> create() {
     enabled.shaderStorageImageWriteWithoutFormat = supported.shaderStorageImageWriteWithoutFormat;  // IMAGE_STORE
     enabled.geometryShader = supported.geometryShader;  // rectangle lists (rect_list_geometry_shader)
     d->geometry_shader = supported.geometryShader == VK_TRUE;
+    enabled.tessellationShader = supported.tessellationShader;  // tessellated draws (LS / HS / domain shader)
+    d->tessellation = supported.tessellationShader == VK_TRUE;
     enabled.occlusionQueryPrecise = supported.occlusionQueryPrecise;  // occlusion counter dumps (ZPASS_DONE)
     d->precise_occlusion = supported.occlusionQueryPrecise == VK_TRUE;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};

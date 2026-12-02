@@ -67,6 +67,7 @@ struct RendererStats {
     uint64_t target_copies = 0;     // of those, render or depth targets copied with the memory
     uint64_t cube_copies = 0;       // cubes assembled from targets drawn face by face
     uint64_t gpu_texels = 0;        // one-texel textures copied from GPU-written memory at their draw
+    uint64_t tessellated = 0;       // tessellated draws drawn (LS and HS dispatched, then the patches)
     uint64_t buffer_fills = 0;      // fill programs' dispatches done as memory fills
     uint64_t target_clears = 0;     // of those, colour targets cleared with the memory
     uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
@@ -112,6 +113,8 @@ struct ProgramTime {
 
 /// The rendering GPU's subgroup size (64 when there is no renderer).
 uint32_t host_subgroup_size();
+/// Whether the rendering GPU draws tessellated draws (false when there is no renderer).
+bool host_tessellation();
 
 class Renderer {
 public:

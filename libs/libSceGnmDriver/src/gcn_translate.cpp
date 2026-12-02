@@ -423,6 +423,15 @@ private:
     std::map<uint32_t, uint32_t> buffer_slots_;  // buffer variable -> its offset word
     std::map<uint32_t, std::size_t> buffer_bindings_;  // buffer variable -> its entry in out_.bindings
     uint32_t gds_var();
+    // Tessellation (TranslateOptions::tess): the draw's storage buffers by kind, the dword index
+    // of this invocation's threadgroup's LDS in the Lds buffer (an id of the entry block), and
+    // Hull's tess factor offset SGPR.
+    std::map<ShaderBinding::Kind, uint32_t> tess_vars_;
+    uint32_t tess_storage(ShaderBinding::Kind kind, const char* name);
+    uint32_t lds_base_ = 0;
+    uint32_t tf_sgpr_ = ~0u;
+    void tess_entry(const Instruction& first, uint32_t group, uint32_t local);  // Local and Hull: the registers
+    void domain_entry(const Instruction& first);
     void append(const Instruction& in, bool consume);
     uint32_t runtime_array_ = 0;
     uint32_t next_binding_ = 1;
@@ -860,6 +869,18 @@ void Translator::scalar(const Instruction& in) {
                 const uint32_t width = m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {b, u(16)}), u(0x7F)});
                 const uint32_t mask = m_.op(spv::OpISub, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {u(1), width}), u(1)});
                 r = m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {a, offset}), mask});
+            } else if (name == "S_BFE_I32") {
+                // S0 >> S1[4:0], sign-extended from its S1[22:16]-bit field (0 bits: 0; 32 or more:
+                // the whole shifted word). Bloodborne's hull shaders sign-extend 24 bits so.
+                const uint32_t offset = m_.op(spv::OpBitwiseAnd, u32_, {b, u(31)});
+                const uint32_t width = m_.op(spv::OpBitwiseAnd, u32_, {m_.op(spv::OpShiftRightLogical, u32_, {b, u(16)}), u(0x7F)});
+                const uint32_t shifted = to_u(m_.op(spv::OpShiftRightArithmetic, i32_, {to_i(a), offset}));
+                const uint32_t up = m_.op(spv::OpISub, u32_, {u(32), ext(GLSLstd450UMin, u32_, {width, u(32)})});
+                const uint32_t narrow = to_u(m_.op(spv::OpShiftRightArithmetic, i32_,
+                                                   {to_i(m_.op(spv::OpShiftLeftLogical, u32_, {shifted, ext(GLSLstd450UMin, u32_, {up, u(31)})})),
+                                                    ext(GLSLstd450UMin, u32_, {up, u(31)})}));
+                r = select(m_.op(spv::OpIEqual, bool_, {width, u(0)}), u(0),
+                           select(m_.op(spv::OpUGreaterThanEqual, bool_, {width, u(32)}), shifted, narrow, u32_), u32_);
             } else not_translated(in);
             write_scc(m_.op(spv::OpINotEqual, bool_, {r, u(0)}));
         }
@@ -1737,6 +1758,15 @@ void Translator::buffer_load(const Instruction& in, const std::string& name) {
         name.find("_LOAD_") == std::string::npos) {
         not_translated(in);  // cache controls (BUFFER_WBINVL1...) are handled in step
     }
+    if (opt_.tess == TranslateOptions::Tess::Hull && in.soffset == tf_sgpr_ && name.find("_STORE_") != std::string::npos) {
+        // A tess factor: to the draw's tess factor buffer, at the offset SGPR (this threadgroup's
+        // first patch) plus the store's own offsets; the title's ring V# is not used.
+        if (name.rfind("BUFFER_STORE_DWORD", 0) != 0 || (in.flags & kFlagIdxen) != 0) not_translated(in, "a tess factor store of this form");
+        uint32_t address = m_.op(spv::OpIAdd, u32_, {read(in, in.soffset), u(in.offset)});
+        if (in.flags & kFlagOffen) address = m_.op(spv::OpIAdd, u32_, {address, m_.op(spv::OpLoad, u32_, {vgpr_var(in.vaddr)})});
+        buffer_store(in, name, tess_storage(ShaderBinding::Kind::TessFactors, "tess_factors"), address);
+        return;
+    }
     const uint32_t buffer = buffer_var(in, in.srsrc);
     // address = soffset + offset + voffset + stride * index (relative to the bound V# base).
     uint32_t address = m_.op(spv::OpIAdd, u32_, {read(in, in.soffset), u(in.offset)});
@@ -2406,6 +2436,76 @@ void Translator::buffer_store(const Instruction& in, const std::string& name, ui
     });
 }
 
+uint32_t Translator::tess_storage(ShaderBinding::Kind kind, const char* name) {
+    if (const auto it = tess_vars_.find(kind); it != tess_vars_.end()) return it->second;
+    if (runtime_array_ == 0) {
+        runtime_array_ = m_.type_runtime_array(u32_);
+        m_.decorate(runtime_array_, spv::DecorationArrayStride, {4});
+    }
+    const uint32_t block = m_.type_struct({runtime_array_});
+    m_.decorate(block, spv::DecorationBlock);
+    m_.member_decorate(block, 0, spv::DecorationOffset, {0});
+    const uint32_t var = m_.variable(m_.type_pointer(spv::StorageClassStorageBuffer, block), spv::StorageClassStorageBuffer);
+    const uint32_t binding = next_binding_++;
+    m_.decorate(var, spv::DecorationDescriptorSet, {opt_.descriptor_set});
+    m_.decorate(var, spv::DecorationBinding, {binding});
+    m_.name(var, name);
+    ShaderBinding b{kind, binding, 0, {}};
+    b.read = true;
+    b.written = kind != ShaderBinding::Kind::Indices;
+    out_.bindings.push_back(b);
+    if (b.written) out_.writes_memory = true;
+    tess_vars_.emplace(kind, var);
+    return var;
+}
+
+// Local and Hull (compute shaders, one invocation per input / output control point of the
+// workgroup's HS threadgroup): the registers the hardware fills (docs/gpu.md, "Tessellation").
+void Translator::tess_entry(const Instruction& first, uint32_t group, uint32_t local) {
+    lds_base_ = m_.op(spv::OpIMul, u32_, {group, u(opt_.lds_bytes / 4)});
+    if (opt_.tess == TranslateOptions::Tess::Local) {
+        // v0 the vertex index (the draw's index for this control point), v1 the control point's
+        // place in the threadgroup, v2 (and v3) the instance: 0.
+        const uint32_t global = m_.op(spv::OpIAdd, u32_, {m_.op(spv::OpIMul, u32_, {group, u(opt_.patches * opt_.input_cp)}), local});
+        const uint32_t indices = tess_storage(ShaderBinding::Kind::Indices, "indices");
+        write_vgpr(0, load_dword(indices, m_.op(spv::OpShiftLeftLogical, u32_, {global, u(2)})));
+        write_vgpr(1, local);
+        write_vgpr(2, u(0));
+        write_vgpr(3, u(0));
+        return;
+    }
+    // Hull: v0 the patch id, v1 the patch's place in the threadgroup [7:0] and the output
+    // control point [12:8]; after the user SGPRs, the threadgroup's tess factor offset (patch p
+    // of the draw at p * 4 * factors_per_patch bytes: no control word).
+    const uint32_t p = m_.op(spv::OpUDiv, u32_, {local, u(opt_.output_cp)}), c = m_.op(spv::OpUMod, u32_, {local, u(opt_.output_cp)});
+    const uint32_t first_patch = m_.op(spv::OpIMul, u32_, {group, u(opt_.patches)});
+    write_vgpr(0, m_.op(spv::OpIAdd, u32_, {first_patch, p}));
+    write_vgpr(1, m_.op(spv::OpBitwiseOr, u32_, {p, m_.op(spv::OpShiftLeftLogical, u32_, {c, u(8)})}));
+    tf_sgpr_ = opt_.user_sgprs;
+    m_.op_void(spv::OpStore, {sgpr_var(first, tf_sgpr_), m_.op(spv::OpIMul, u32_, {first_patch, u(4 * factors_per_patch(opt_.tf_param))})});
+    sources_[tf_sgpr_] = std::nullopt;
+}
+
+// The domain shader as a tessellation evaluation shader: v0, v1 the domain point (u, v), v2 the
+// patch's place in its HS threadgroup, v3 the patch id.
+void Translator::domain_entry(const Instruction& first) {
+    (void)first;
+    const uint32_t v3f = m_.type_vector(f32_, 3);
+    const uint32_t coord = m_.variable(m_.type_pointer(spv::StorageClassInput, v3f), spv::StorageClassInput);
+    m_.decorate(coord, spv::DecorationBuiltIn, {spv::BuiltInTessCoord});
+    interface_.push_back(coord);
+    const uint32_t primitive = m_.variable(m_.type_pointer(spv::StorageClassInput, i32_), spv::StorageClassInput);
+    m_.decorate(primitive, spv::DecorationBuiltIn, {spv::BuiltInPrimitiveId});
+    interface_.push_back(primitive);
+    const uint32_t tc = m_.op(spv::OpLoad, v3f, {coord});
+    const uint32_t id = to_u(m_.op(spv::OpLoad, i32_, {primitive}));
+    write_vgpr(0, to_u(m_.op(spv::OpCompositeExtract, f32_, {tc, 0})));
+    write_vgpr(1, to_u(m_.op(spv::OpCompositeExtract, f32_, {tc, 1})));
+    write_vgpr(2, m_.op(spv::OpUMod, u32_, {id, u(opt_.patches)}));
+    write_vgpr(3, id);
+    lds_base_ = m_.op(spv::OpIMul, u32_, {m_.op(spv::OpUDiv, u32_, {id, u(opt_.patches)}), u(opt_.lds_bytes / 4)});
+}
+
 uint32_t Translator::gds_var() {
     if (gds_ == 0) {
         if (runtime_array_ == 0) {
@@ -2459,6 +2559,14 @@ void Translator::append(const Instruction& in, bool consume) {
 }
 
 uint32_t Translator::lds_pointer(uint32_t byte_address) {
+    if (opt_.tess != TranslateOptions::Tess::None) {
+        // A tessellated draw's LS, HS and domain shader share their threadgroup's LDS: its slice
+        // of the Lds buffer (TranslateOptions::tess).
+        if (lds_base_ == 0) throw std::runtime_error("GCN translate: LDS access before the tessellation registers are set");
+        const uint32_t buffer = tess_storage(ShaderBinding::Kind::Lds, "lds");
+        const uint32_t index = m_.op(spv::OpIAdd, u32_, {lds_base_, m_.op(spv::OpShiftRightLogical, u32_, {byte_address, u(2)})});
+        return m_.op(spv::OpAccessChain, m_.type_pointer(spv::StorageClassStorageBuffer, u32_), {buffer, u(0), index});
+    }
     if (opt_.kind != ShaderKind::Compute) {
         // A wave of a vertex or pixel shader has LDS too, and compilers spill registers there
         // when a large shader runs out of them: every lane to a slot of its own, at its number
@@ -2691,7 +2799,7 @@ void Translator::export_(const Instruction& in) {
 
 void Translator::export_setup() {
     const char* e = std::getenv("PS4RL_SHADER_EXPORT");
-    if (e == nullptr || opt_.kind == ShaderKind::Compute || opt_.program == 0) return;
+    if (e == nullptr || opt_.kind == ShaderKind::Compute || opt_.program == 0 || opt_.tess != TranslateOptions::Tess::None) return;
     // <hash>:<pcs>:<regs>[:<step>]
     std::vector<std::string> parts;
     for (std::string s = e;;) {
@@ -3127,8 +3235,13 @@ Translation Translator::run(const std::vector<Instruction>& program) {
         }
         const uint32_t components = ((opt_.compute_rsrc2 >> 11) & 3u) + 1;
         for (uint32_t c = 0; c < components && c < 3; ++c) write_vgpr(c, m_.op(spv::OpCompositeExtract, u32_, {l, c}));
+        if (opt_.tess == TranslateOptions::Tess::Local || opt_.tess == TranslateOptions::Tess::Hull) {
+            tess_entry(program.front(), m_.op(spv::OpCompositeExtract, u32_, {g, 0}), m_.op(spv::OpCompositeExtract, u32_, {l, 0}));
+        }
     }
-    if (opt_.kind == ShaderKind::Vertex) {  // v0: the vertex index
+    if (opt_.kind == ShaderKind::Vertex && opt_.tess == TranslateOptions::Tess::Domain) {
+        domain_entry(program.front());
+    } else if (opt_.kind == ShaderKind::Vertex) {  // v0: the vertex index
         vertex_index_ = m_.variable(m_.type_pointer(spv::StorageClassInput, i32_), spv::StorageClassInput);
         m_.decorate(vertex_index_, spv::DecorationBuiltIn, {spv::BuiltInVertexIndex});
         interface_.push_back(vertex_index_);
@@ -3206,7 +3319,21 @@ Translation Translator::run(const std::vector<Instruction>& program) {
     }
     m_.op_void(spv::OpReturn, {});
     m_.end_function();
-    if (opt_.kind == ShaderKind::Vertex) {
+    if (opt_.kind == ShaderKind::Vertex && opt_.tess == TranslateOptions::Tess::Domain) {
+        // VGT_TF_PARAM: TYPE 0 isoline, 1 triangle, 2 quad; PARTITIONING 0 integer, 1 pow2 (the
+        // fixed function treats it as integer), 2 fractional odd, 3 fractional even; TOPOLOGY 0
+        // point, 1 line, 2 triangle clockwise, 3 counter-clockwise (docs/gpu.md).
+        m_.capability(spv::CapabilityTessellation);
+        m_.entry_point(spv::ExecutionModelTessellationEvaluation, main, "main", interface_);
+        const uint32_t type = opt_.tf_param & 3u, partitioning = (opt_.tf_param >> 2) & 7u, topology = (opt_.tf_param >> 5) & 7u;
+        m_.execution_mode(main, type == 0 ? spv::ExecutionModeIsolines : type == 1 ? spv::ExecutionModeTriangles : spv::ExecutionModeQuads);
+        m_.execution_mode(main, partitioning == 2   ? spv::ExecutionModeSpacingFractionalOdd
+                                : partitioning == 3 ? spv::ExecutionModeSpacingFractionalEven
+                                                    : spv::ExecutionModeSpacingEqual);
+        if (topology == 0) m_.execution_mode(main, spv::ExecutionModePointMode);
+        else if (topology == 3) m_.execution_mode(main, spv::ExecutionModeVertexOrderCcw);
+        else m_.execution_mode(main, spv::ExecutionModeVertexOrderCw);
+    } else if (opt_.kind == ShaderKind::Vertex) {
         m_.entry_point(spv::ExecutionModelVertex, main, "main", interface_);
     } else if (opt_.kind == ShaderKind::Compute) {
         m_.entry_point(spv::ExecutionModelGLCompute, main, "main", interface_);
@@ -3599,6 +3726,86 @@ std::vector<uint32_t> rect_list_geometry_shader(uint32_t param_exports) {
     m.execution_mode(main, spv::ExecutionModeInvocations, {1});
     m.execution_mode(main, spv::ExecutionModeOutputTriangleStrip);
     m.execution_mode(main, spv::ExecutionModeOutputVertices, {4});
+    return m.assemble();
+}
+
+std::vector<uint32_t> tess_pass_vertex_shader() {
+    Module m;
+    m.capability(spv::CapabilityShader);
+    m.memory_model(spv::AddressingModelLogical, spv::MemoryModelGLSL450);
+    const uint32_t void_t = m.type_void();
+    const uint32_t main = m.begin_function(void_t, m.type_function(void_t, {}));
+    m.block();
+    m.op_void(spv::OpReturn, {});
+    m.end_function();
+    m.entry_point(spv::ExecutionModelVertex, main, "main", {});
+    return m.assemble();
+}
+
+std::vector<uint32_t> tess_control_shader(uint32_t tf_param, uint32_t output_cp, float min_level, float max_level) {
+    Module m;
+    m.capability(spv::CapabilityShader);
+    m.capability(spv::CapabilityTessellation);
+    const uint32_t glsl = m.ext_inst_import("GLSL.std.450");
+    m.memory_model(spv::AddressingModelLogical, spv::MemoryModelGLSL450);
+    const uint32_t void_t = m.type_void(), u32 = m.type_int(32, false), i32 = m.type_int(32, true), f32 = m.type_float(32);
+    const uint32_t bool_t = m.type_bool();
+    const uint32_t outer_t = m.type_array(f32, 4), inner_t = m.type_array(f32, 2);
+    std::vector<uint32_t> interface_vars;
+    const uint32_t outer = m.variable(m.type_pointer(spv::StorageClassOutput, outer_t), spv::StorageClassOutput);
+    m.decorate(outer, spv::DecorationBuiltIn, {spv::BuiltInTessLevelOuter});
+    m.decorate(outer, spv::DecorationPatch);
+    const uint32_t inner = m.variable(m.type_pointer(spv::StorageClassOutput, inner_t), spv::StorageClassOutput);
+    m.decorate(inner, spv::DecorationBuiltIn, {spv::BuiltInTessLevelInner});
+    m.decorate(inner, spv::DecorationPatch);
+    const uint32_t primitive = m.variable(m.type_pointer(spv::StorageClassInput, i32), spv::StorageClassInput);
+    m.decorate(primitive, spv::DecorationBuiltIn, {spv::BuiltInPrimitiveId});
+    interface_vars = {outer, inner, primitive};
+    // The tess factor buffer (set 2, binding 0): uint data[].
+    const uint32_t runtime = m.type_runtime_array(u32);
+    m.decorate(runtime, spv::DecorationArrayStride, {4});
+    const uint32_t block = m.type_struct({runtime});
+    m.decorate(block, spv::DecorationBlock);
+    m.member_decorate(block, 0, spv::DecorationOffset, {0});
+    m.member_decorate(block, 0, spv::DecorationNonWritable);
+    const uint32_t factors = m.variable(m.type_pointer(spv::StorageClassStorageBuffer, block), spv::StorageClassStorageBuffer);
+    m.decorate(factors, spv::DecorationDescriptorSet, {2});
+    m.decorate(factors, spv::DecorationBinding, {0});
+    const uint32_t main = m.begin_function(void_t, m.type_function(void_t, {}));
+    m.block();
+    const uint32_t per_patch = factors_per_patch(tf_param);
+    const uint32_t id = m.op(spv::OpBitcast, u32, {m.op(spv::OpLoad, i32, {primitive})});
+    const uint32_t base = m.op(spv::OpIMul, u32, {id, m.constant_u32(per_patch)});
+    const uint32_t word_ptr = m.type_pointer(spv::StorageClassStorageBuffer, u32);
+    std::vector<uint32_t> f(per_patch);
+    for (uint32_t k = 0; k < per_patch; ++k) {
+        const uint32_t at = m.op(spv::OpIAdd, u32, {base, m.constant_u32(k)});
+        const uint32_t raw = m.op(spv::OpBitcast, f32, {m.op(spv::OpLoad, u32, {m.op(spv::OpAccessChain, word_ptr, {factors, m.constant_u32(0), at})})});
+        // VGT_HOS_MIN / MAX_TESS_LEVEL clamp a factor; one not above 0 (or NaN) culls the patch
+        // and is kept as it is, so the tessellator culls it too.
+        const uint32_t clamped = m.op(spv::OpExtInst, f32, {glsl, GLSLstd450FClamp, raw, m.constant_f32(min_level), m.constant_f32(max_level)});
+        f[k] = m.op(spv::OpSelect, f32, {m.op(spv::OpFOrdGreaterThan, bool_t, {raw, m.constant_f32(0.0f)}), clamped, raw});
+    }
+    const uint32_t f_out = m.type_pointer(spv::StorageClassOutput, f32);
+    auto set = [&](uint32_t var, uint32_t k, uint32_t value) {
+        m.op_void(spv::OpStore, {m.op(spv::OpAccessChain, f_out, {var, m.constant_u32(k)}), value});
+    };
+    const uint32_t type = tf_param & 3u;
+    if (type == 0) {  // isoline: the ring has the two outer factors swapped
+        set(outer, 0, f[1]);
+        set(outer, 1, f[0]);
+    } else if (type == 1) {  // triangle: three edges, then the inside
+        for (uint32_t k = 0; k < 3; ++k) set(outer, k, f[k]);
+        set(inner, 0, f[3]);
+    } else {  // quad: four edges, then the two insides
+        for (uint32_t k = 0; k < 4; ++k) set(outer, k, f[k]);
+        set(inner, 0, f[4]);
+        set(inner, 1, f[5]);
+    }
+    m.op_void(spv::OpReturn, {});
+    m.end_function();
+    m.entry_point(spv::ExecutionModelTessellationControl, main, "main", interface_vars);
+    m.execution_mode(main, spv::ExecutionModeOutputVertices, {std::max(output_cp, 1u)});
     return m.assemble();
 }
 

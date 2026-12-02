@@ -199,6 +199,32 @@ point-light shadow cubes, 256x256 16_16 float, were stand-ins before; stats: "cu
 10-bit fields with number format FLOAT (no valid pair in the ISA's buffer formats, but Bloodborne's
 skinned meshes name them) read as UNORM, with an audit line.
 
+**Tessellation.** A draw with VGT_SHADER_STAGES_EN = LS + HS + a domain shader in the VS stage
+(0x45) is drawn with Vulkan's tessellator; LS and HS run as they are, their LDS emulated by a
+buffer (no pattern matching of the compiler's LDS addressing):
+
+- *LS* and *HS* are translated as compute shaders (`TranslateOptions::tess` Local / Hull): one
+  workgroup per HS threadgroup of VGT_LS_HS_CONFIG.NUM_PATCHES patches, an invocation per input
+  control point (LS: v0 its vertex index, from the draw's indices, v1 its place in the
+  threadgroup, v2 / v3 the instance, 0) or per output control point (HS: v0 the patch id, v1
+  the patch's place [7:0] and the control point [12:8]; after the user SGPRs, the tess factor
+  offset). Their LDS is the threadgroup's slice of a storage buffer, RSRC2_LS.LDS_SIZE x 512
+  bytes each. The HS's stores whose offset register is the tess factor SGPR go to the draw's
+  factor buffer, patch p's factors at p x 4 x factors_per_patch bytes (2 isoline, 4 triangle,
+  6 quad; no control word), not to the title's ring.
+- The draw records both as dispatches (renderer `tess_prepass`), then draws the patches
+  (patches x HS_NUM_INPUT_CP vertices, a patch list) with a pass-through vertex shader, a
+  generated control shader (`gcn::tess_control_shader`: the factors read back, clamped to
+  VGT_HOS_MIN / MAX_TESS_LEVEL unless they cull the patch) and the domain shader as a
+  tessellation evaluation shader (kind Vertex, tess Domain: v0 / v1 the domain point, v2 the
+  patch's place in its threadgroup, v3 the patch id; its LDS reads read the buffer). Domain,
+  spacing and winding come from VGT_TF_PARAM.
+- Not modelled: off-chip HS outputs (OC_LDS_EN), geometry shaders after the domain shader,
+  indirect tessellated draws. `PS4RL_TRACE_TESS=1` logs each LS / HS / domain shader
+  combination once with its registers (with `PS4RL_DUMP_SHADERS`, their programs as ls_ / hs_
+  / vs_<hash>.bin). Bloodborne's clinic (its floors, walls, the table) is drawn so: one control
+  point a patch, quad domain, factors 3 / 1.
+
 **Fill programs.** A compute program that stores one value, loaded from a buffer, to every
 element of another (`Translation::BufferFill`, found by evaluating the program's registers as
 `kt * thread + kg * group + c` or a loaded component: each group must cover its block of

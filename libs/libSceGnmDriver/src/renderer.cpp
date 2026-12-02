@@ -482,6 +482,7 @@ VkPrimitiveTopology topology(uint32_t prim) {
         case kPrimTriFan: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
         case kPrimTriStrip: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
         case kPrimRectList: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;  // through the rectangle geometry shader
+        case kPrimPatch: return VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;        // tessellated draws only
         default: throw std::runtime_error("primitive type " + std::to_string(prim) + " is not rendered yet");
     }
 }
@@ -2907,7 +2908,16 @@ struct Renderer::Impl {
     };
     KeySet run_reads, run_writes;
     bool run_known = false;
-    static constexpr uint64_t kImageKey = 1ull << 63, kGdsKey = (1ull << 62) | 1;
+    static constexpr uint64_t kImageKey = 1ull << 63, kGdsKey = (1ull << 62) | 1, kTessKey = (1ull << 62) | 2;
+    // A tessellated draw's buffers (tess_prepass): the LDS of its HS threadgroups, its control
+    // points' vertex indices, its patches' tess factors - upload-ring space for this draw.
+    struct TessBuffers {
+        struct Part {
+            Span span{};
+            VkDeviceSize bytes = 0;
+        };
+        Part lds, indices, factors;
+    } tess_buffers;
     struct Access {
         uint64_t first, last;  // keys first..last
         bool read, write;      // loads (or samples); stores or atomic updates
@@ -4623,6 +4633,9 @@ struct Renderer::Impl {
                         break;
                     case gcn::ShaderBinding::Kind::Gds: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
                     case gcn::ShaderBinding::Kind::Export: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
+                    case gcn::ShaderBinding::Kind::Lds:
+                    case gcn::ShaderBinding::Kind::Indices:
+                    case gcn::ShaderBinding::Kind::TessFactors: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; break;
                     case gcn::ShaderBinding::Kind::Image: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; break;
                     case gcn::ShaderBinding::Kind::StorageImage: lb.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; break;
                     case gcn::ShaderBinding::Kind::Sampler: lb.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; break;
@@ -4652,6 +4665,60 @@ struct Renderer::Impl {
         vk::check(d.vkCreatePipelineLayout(d.device, &ci, nullptr, &layout), "vkCreatePipelineLayout");
         layouts.emplace(key, layout);
         return layout;
+    }
+
+    // A tessellated draw's pipeline: set 0 the domain shader (tessellation evaluation), set 1
+    // the pixel shader, set 2 the control shader's tess factors.
+    std::map<std::pair<const gcn::Translation*, const gcn::Translation*>, VkPipelineLayout> tess_layouts;
+    VkPipelineLayout pipeline_layout_tess(const gcn::Translation* ds, const gcn::Translation* ps) {
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
+        const auto key = std::make_pair(ds, ps);
+        if (const auto it = tess_layouts.find(key); it != tess_layouts.end()) return it->second;
+        const VkDescriptorSetLayout sets[3] = {set_layout(ds, 0, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT),
+                                               set_layout(ps, 1, VK_SHADER_STAGE_FRAGMENT_BIT), tess_control_layout()};
+        VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        ci.setLayoutCount = 3;
+        ci.pSetLayouts = sets;
+        VkPipelineLayout layout;
+        vk::check(d.vkCreatePipelineLayout(d.device, &ci, nullptr, &layout), "vkCreatePipelineLayout (tessellation)");
+        tess_layouts.emplace(key, layout);
+        return layout;
+    }
+    // The tessellation words of a pipeline key: they end the key, before its last word (the
+    // draw's own-target sampling): VGT_TF_PARAM, the control points (input | output << 8), the
+    // factor clamp's two floats. (A tessellated draw's topology is a patch list, which no
+    // other draw has.)
+    static constexpr uint32_t kTessKeyWords = 4;
+    static void tess_key(const TessDraw& t, std::vector<uint32_t>* state) {
+        state->push_back(t.tf_param);
+        state->push_back(t.input_cp | (t.output_cp << 8));
+        state->push_back(std::bit_cast<uint32_t>(t.min_level));
+        state->push_back(std::bit_cast<uint32_t>(t.max_level));
+    }
+    // The pass-through vertex stage and the control shaders (by their key words), cached.
+    VkShaderModule tess_vs_module = VK_NULL_HANDLE;
+    std::map<std::vector<uint32_t>, VkShaderModule> tcs_modules;
+    VkShaderModule make_module(const std::vector<uint32_t>& code, const char* what) {
+        VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        ci.codeSize = code.size() * 4;
+        ci.pCode = code.data();
+        VkShaderModule m;
+        vk::check(d.vkCreateShaderModule(d.device, &ci, nullptr, &m), what);
+        return m;
+    }
+    VkShaderModule tess_control_module(const std::vector<uint32_t>& words) {  // the kTessKeyWords words
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
+        if (const auto it = tcs_modules.find(words); it != tcs_modules.end()) return it->second;
+        const VkShaderModule m = make_module(gcn::tess_control_shader(words[0], (words[1] >> 8) & 0xFFu, std::bit_cast<float>(words[2]),
+                                                                       std::bit_cast<float>(words[3])),
+                                             "vkCreateShaderModule (tessellation control)");
+        tcs_modules.emplace(words, m);
+        return m;
+    }
+    VkShaderModule tess_pass_module() {
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
+        if (tess_vs_module == VK_NULL_HANDLE) tess_vs_module = make_module(gcn::tess_pass_vertex_shader(), "vkCreateShaderModule (tessellation vertex)");
+        return tess_vs_module;
     }
 
     // The rectangle-list geometry shader for a vertex shader's parameters (cached by them).
@@ -4735,8 +4802,9 @@ struct Renderer::Impl {
     // Culling and polygon offset of a draw (ps4/gnm_raster.h): for triangles and quads, the
     // offset with a depth buffer only.
     static RasterState raster_of(const RenderState& s, const Attachments& at) {
+        // (Patches: tessellated into triangles; a point or line topology draws no faces.)
         const bool polygons = s.primitive == kPrimTriList || s.primitive == kPrimTriFan || s.primitive == kPrimTriStrip ||
-                              s.primitive == kPrimQuadList;
+                              s.primitive == kPrimQuadList || s.primitive == kPrimPatch;
         if (!polygons) return {};
         RasterState r = raster_state(s.mode, s.poly_offset_format, s.poly_offset, at.depth != VK_FORMAT_D16_UNORM);
         if (at.depth == VK_FORMAT_UNDEFINED) r.bias = false;
@@ -4793,6 +4861,10 @@ struct Renderer::Impl {
         VkPipelineLayout layout;
         VkRenderPass pass;
         VkShaderModule gs = VK_NULL_HANDLE;  // rectangle lists (rect_list_geometry_shader)
+        // Tessellated draws: the control and evaluation stages (vs is then the pass-through
+        // vertex stage) and the patch's control points.
+        VkShaderModule tcs = VK_NULL_HANDLE, tes = VK_NULL_HANDLE;
+        uint32_t patch_points = 0;
     };
     struct Compiled {
         bool done = false;  // (with compile_lock)
@@ -4835,8 +4907,17 @@ struct Renderer::Impl {
             const std::lock_guard<std::mutex> g(compile_lock);
             if (const auto it = compiling.find(k); it != compiling.end()) return it->second;
         }
-        Recipe recipe{k, at, s, topo, module(k.vs), k.ps != nullptr ? module(k.ps) : VK_NULL_HANDLE, pipeline_layout(k.vs, k.ps), pass(at)};
+        const bool tess = topo == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+        if (tess && k.state.size() < kTessKeyWords + 1) throw std::runtime_error("a patch list without its tessellation key");
+        Recipe recipe{k, at, s, topo, tess ? tess_pass_module() : module(k.vs), k.ps != nullptr ? module(k.ps) : VK_NULL_HANDLE,
+                      tess ? pipeline_layout_tess(k.vs, k.ps) : pipeline_layout(k.vs, k.ps), pass(at)};
         if (s.primitive == kPrimRectList) recipe.gs = rect_module(k.vs->param_exports);
+        if (tess) {
+            const std::vector<uint32_t> words(k.state.end() - 1 - kTessKeyWords, k.state.end() - 1);
+            recipe.tcs = tess_control_module(words);
+            recipe.tes = module(k.vs);
+            recipe.patch_points = words[1] & 0xFFu;
+        }
         const std::lock_guard<std::mutex> g(compile_lock);
         const auto [it, fresh] = compiling.try_emplace(k);
         if (!fresh) return it->second;
@@ -4919,7 +5000,7 @@ struct Renderer::Impl {
     // draw(), which goes the same way and does what else follows from them). False when it
     // draws nothing or cannot be drawn: draw() says why.
     bool predict_key(const RenderState& s, const PreparedDraw& p, Attachments* at, PipelineKey* key, VkPrimitiveTopology* topo) {
-        if (p.vs.translation == nullptr) return false;
+        if (p.vs.translation == nullptr || p.tess.on) return false;  // (tessellated draws: compiled when drawn)
         if (p.ps.translation != nullptr) {
             for (uint32_t i = 0; i < 8; ++i) {
                 if (((s.target_mask >> (4 * i)) & 0xFu) == 0 || s.targets[i].format == 0 || s.targets[i].address == 0) continue;
@@ -5006,7 +5087,7 @@ struct Renderer::Impl {
         const Attachments& at = recipe.at;
         const RenderState& s = recipe.state;
         const VkPrimitiveTopology topo = recipe.topo;
-        VkPipelineShaderStageCreateInfo stages[3]{};
+        VkPipelineShaderStageCreateInfo stages[5]{};
         uint32_t stage_count = 0;
         auto add_stage = [&](VkShaderStageFlagBits stage, VkShaderModule m) {
             stages[stage_count] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
@@ -5016,11 +5097,17 @@ struct Renderer::Impl {
             ++stage_count;
         };
         add_stage(VK_SHADER_STAGE_VERTEX_BIT, recipe.vs);
+        if (recipe.tcs != VK_NULL_HANDLE) {
+            add_stage(VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, recipe.tcs);
+            add_stage(VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, recipe.tes);
+        }
         if (recipe.gs != VK_NULL_HANDLE) add_stage(VK_SHADER_STAGE_GEOMETRY_BIT, recipe.gs);
         if (k.ps != nullptr) add_stage(VK_SHADER_STAGE_FRAGMENT_BIT, recipe.ps);
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = topo;
+        VkPipelineTessellationStateCreateInfo ts{VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO};
+        ts.patchControlPoints = std::max(recipe.patch_points, 1u);
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
         vp.viewportCount = 1;
         vp.scissorCount = 1;
@@ -5100,6 +5187,7 @@ struct Renderer::Impl {
         pci.pStages = stages;
         pci.pVertexInputState = &vi;
         pci.pInputAssemblyState = &ia;
+        pci.pTessellationState = recipe.tcs != VK_NULL_HANDLE ? &ts : nullptr;
         pci.pViewportState = &vp;
         pci.pRasterizationState = &rs;
         pci.pMultisampleState = &ms;
@@ -5684,6 +5772,20 @@ struct Renderer::Impl {
                     w.pBufferInfo = &buffers[i];
                     break;
                 }
+                case gcn::ShaderBinding::Kind::Lds:
+                case gcn::ShaderBinding::Kind::Indices:
+                case gcn::ShaderBinding::Kind::TessFactors: {  // the tessellated draw's own buffers (tess_prepass)
+                    draft_ok = false;
+                    const TessBuffers::Part& part = b.kind == gcn::ShaderBinding::Kind::Lds       ? tess_buffers.lds
+                                                    : b.kind == gcn::ShaderBinding::Kind::Indices ? tess_buffers.indices
+                                                                                                  : tess_buffers.factors;
+                    if (part.bytes == 0) throw std::runtime_error("a tessellation buffer bound outside a tessellated draw");
+                    set_accesses.push_back({kTessKey, kTessKey, true, b.kind != gcn::ShaderBinding::Kind::Indices});
+                    buffers[i] = {part.span.buffer, part.span.offset, part.bytes};
+                    w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    w.pBufferInfo = &buffers[i];
+                    break;
+                }
                 case gcn::ShaderBinding::Kind::Image: {
                     // T# base address: bits [39:0] of the descriptor, in 256-byte units. An image
                     // that is a render target drawn here samples it (render to texture); other
@@ -5897,6 +5999,77 @@ struct Renderer::Impl {
         return ds;
     }
 
+    // A tessellated draw's LS and HS (docs/gpu.md, "Tessellation"), as two dispatches of one
+    // workgroup per HS threadgroup: the LS fills the threadgroups' LDS (a buffer) from the
+    // control points' vertices, the HS reads it and writes its outputs there and each patch's
+    // tess factors to the factor buffer the draw's control shader reads. Returns the number of
+    // patches (0: nothing to draw).
+    uint32_t tess_prepass(const PreparedDraw& p, const DrawCall& dc) {
+        const TessDraw& t = p.tess;
+        if (dc.indirect != 0) throw std::runtime_error("indirect tessellated draws are not rendered yet");
+        if (p.ls.translation == nullptr || p.hs.translation == nullptr) throw std::runtime_error("tessellation without LS or HS");
+        const uint32_t patches = dc.count / t.input_cp;
+        if (patches == 0) return 0;
+        const uint32_t groups = (patches + t.patches - 1) / t.patches;
+        const uint64_t lanes = uint64_t{groups} * t.patches * t.input_cp;
+        // The control points' vertex indices, for every LS lane (those past the draw: 0).
+        tess_buffers.indices.bytes = lanes * 4;
+        tess_buffers.indices.span = {ring, alloc(lanes * 4)};
+        auto* index = reinterpret_cast<uint32_t*>(ring_ptr + tess_buffers.indices.span.offset);
+        const uint64_t points = std::min<uint64_t>(dc.count, lanes);
+        if (dc.indexed) {
+            const uint32_t size = dc.index_type != 0 ? 4 : 2;
+            if (!guest_readable(dc.index_address, points * size)) throw std::runtime_error("index memory is not readable");
+            const auto* from = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(dc.index_address));
+            for (uint64_t i = 0; i < points; ++i) {
+                uint32_t v = 0;
+                std::memcpy(&v, from + i * size, size);
+                index[i] = v;
+            }
+        } else {
+            for (uint64_t i = 0; i < points; ++i) index[i] = static_cast<uint32_t>(i);
+        }
+        for (uint64_t i = points; i < lanes; ++i) index[i] = 0;
+        tess_buffers.lds.bytes = uint64_t{groups} * t.lds_bytes;
+        tess_buffers.lds.span = {ring, alloc(tess_buffers.lds.bytes)};
+        tess_buffers.factors.bytes = uint64_t{groups} * t.patches * gcn::factors_per_patch(t.tf_param) * 4;
+        tess_buffers.factors.span = {ring, alloc(tess_buffers.factors.bytes)};
+        dispatch(p.ls, groups, 1, 1, 0);
+        dispatch(p.hs, groups, 1, 1, 0);
+        ++stats.tessellated;
+        return patches;
+    }
+
+    // The tessellated draw's control shader set (set 2): its tess factors.
+    VkDescriptorSetLayout tcs_set_layout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout tess_control_layout() {
+        const std::lock_guard<FastRecursiveMutex> shared(objects);
+        if (tcs_set_layout == VK_NULL_HANDLE) {
+            VkDescriptorSetLayoutBinding b{};
+            b.binding = 0;
+            b.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            b.descriptorCount = 1;
+            b.stageFlags = VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
+            VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            ci.bindingCount = 1;
+            ci.pBindings = &b;
+            vk::check(d.vkCreateDescriptorSetLayout(d.device, &ci, nullptr, &tcs_set_layout), "vkCreateDescriptorSetLayout (tessellation)");
+        }
+        return tcs_set_layout;
+    }
+    VkDescriptorSet tess_control_set() {
+        const VkDescriptorSet ds = take_set(tess_control_layout());
+        const VkDescriptorBufferInfo info{tess_buffers.factors.span.buffer, tess_buffers.factors.span.offset, tess_buffers.factors.bytes};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = ds;
+        w.dstBinding = 0;
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w.pBufferInfo = &info;
+        d.vkUpdateDescriptorSets(d.device, 1, &w, 0, nullptr);
+        return ds;
+    }
+
     void draw(const RenderState& s, const PreparedDraw& p, const DrawCall& call) {
         // PS4RL_SKIP_PROGRAMS=<hash>[,<hash>...]: draws running one of these programs (vertex or
         // pixel, the hashes of PS4RL_DUMP_SHADERS) are left out, to find which pass misdraws.
@@ -6021,10 +6194,22 @@ struct Renderer::Impl {
             if (dc.count < 4 || dc.instances == 0) return;  // nothing to draw
         }
         const VkPrimitiveTopology topo = quads ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : topology(s.primitive);
+        if (p.tess.on != (topo == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST)) throw std::runtime_error("patches drawn without tessellation, or the reverse");
         PipelineKey& key = draw_key;  // (kept between draws: no allocation)
         key.vs = p.vs.translation;
         key.ps = p.ps.translation;
         key_state(s, at, topo, &key.state);
+        if (p.tess.on) tess_key(p.tess, &key.state);
+        // A tessellated draw's LS and HS run first, outside the render pass (room for their
+        // buffers in the ring made now: the draw must not flush after them).
+        uint32_t tess_patches = 0;
+        if (p.tess.on) {
+            if (!d.tessellation) throw std::runtime_error("tessellation: the GPU has no tessellation shaders");
+            if (ring_used > kRingBytes / 2 || sets_used + 8 > kMaxSets / 2) flush();
+            begin();
+            tess_patches = tess_prepass(p, dc);
+            if (tess_patches == 0) return;
+        }
         const RasterState raster = raster_of(s, at);
         // PA_CL_CLIP_CNTL.DX_CLIP_SPACE_DEF (bit 19) clear: clip z from -w (OpenGL's), which is
         // not modelled - said once; the draw is clipped from 0 as Vulkan does.
@@ -6033,7 +6218,7 @@ struct Renderer::Impl {
             std::fprintf(stderr, "[ps4] GPU: a draw clips z from -w (PA_CL_CLIP_CNTL 0x%x): not modelled, clipped from 0\n", s.clip_control);
         }
         // Room for this draw's uploads and sets: flush now, never in the middle of the draw.
-        if (ring_used > kRingBytes / 2 || sets_used + 3 > kMaxSets / 2) flush();
+        if (!p.tess.on && (ring_used > kRingBytes / 2 || sets_used + 3 > kMaxSets / 2)) flush();
         begin();
         struct Guard {
             bool& flag;
@@ -6043,8 +6228,10 @@ struct Renderer::Impl {
         // Resources first: uploads end the render pass.
         set_feedback = 0;
         set_offsets.clear();
-        VkDescriptorSet sets[2] = {stage_set(p.vs, 0, VK_SHADER_STAGE_VERTEX_BIT, drawing_to), VK_NULL_HANDLE};
+        VkDescriptorSet sets[2] = {stage_set(p.vs, 0, p.tess.on ? VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT : VK_SHADER_STAGE_VERTEX_BIT, drawing_to),
+                                   VK_NULL_HANDLE};
         if (p.ps.translation != nullptr) sets[1] = stage_set(p.ps, 1, VK_SHADER_STAGE_FRAGMENT_BIT, drawing_to);
+        const VkDescriptorSet tcs_set = p.tess.on ? tess_control_set() : VK_NULL_HANDLE;
         key.state.push_back(set_feedback);  // (last: pipeline_of reads it)
         VkDeviceSize index_at = 0;
         VkBuffer index_buffer = ring;
@@ -6086,6 +6273,8 @@ struct Renderer::Impl {
             indexed = true;
             index32 = true;
             if (gpu_quads) quad_arguments = convert_quad_arguments(call.indirect, true, n);
+        } else if (p.tess.on) {
+            indexed = false;  // (the LS read the control points' indices: tess_prepass)
         } else if (dc.indexed) {
             // (An indirect draw without INDEX_BUFFER_SIZE may index up to its allocation's end.)
             uint64_t index_bytes = dc.indirect != 0 && dc.count == 0 ? kMaxBufferBytes : uint64_t{dc.count} * (dc.index_type ? 4 : 2);
@@ -6204,8 +6393,10 @@ struct Renderer::Impl {
             d.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
             set_state.pipeline = pipe;
         }
-        d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout(key.vs, key.ps), 0,
-                                  p.ps.translation != nullptr ? 2 : 1, sets, static_cast<uint32_t>(set_offsets.size()), set_offsets.data());
+        const VkPipelineLayout draw_layout = p.tess.on ? pipeline_layout_tess(key.vs, key.ps) : pipeline_layout(key.vs, key.ps);
+        d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_layout, 0, p.ps.translation != nullptr ? 2 : 1, sets,
+                                  static_cast<uint32_t>(set_offsets.size()), set_offsets.data());
+        if (p.tess.on) d.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, draw_layout, 2, 1, &tcs_set, 0, nullptr);
         if (!set_state.viewport || std::memcmp(&set_state.v, &v, sizeof v) != 0) {
             d.vkCmdSetViewport(cmd, 0, 1, &v);
             set_state.v = v;
@@ -6269,7 +6460,9 @@ struct Renderer::Impl {
                        static_cast<unsigned long long>(p.ps.program), s.primitive, indexed ? index_count : dc.count, std::max(dc.instances, 1u),
                        dc.indirect != 0 ? " indirect" : "", gpu_quads ? " quads" : "");
         }
-        if (gpu_quads) {
+        if (p.tess.on) {  // the patches: their control points' data is in the LDS buffer
+            d.vkCmdDraw(cmd, tess_patches * p.tess.input_cp, 1, 0, 0);
+        } else if (gpu_quads) {
             d.vkCmdDrawIndexedIndirect(cmd, ring, quad_arguments, 1, 20);
         } else if (dc.indirect != 0) {  // the arguments, in place (the GPU wrote them)
             uint64_t arg_bytes = indexed ? 20 : 16;
@@ -6740,6 +6933,7 @@ std::atomic<Renderer*> g_existing{nullptr};
 Renderer* Renderer::existing() { return g_existing.load(std::memory_order_acquire); }
 
 uint32_t host_subgroup_size() { return Renderer::existing() != nullptr ? vk::device().subgroup_size : 64; }
+bool host_tessellation() { return Renderer::existing() != nullptr && vk::device().tessellation; }
 
 Renderer* Renderer::get() {
     static Renderer* renderer = []() -> Renderer* {
