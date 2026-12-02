@@ -73,6 +73,8 @@ const char* stage_name(ShaderStage stage) {
         case ShaderStage::Vertex: return "vs";
         case ShaderStage::Pixel: return "ps";
         case ShaderStage::Compute: return "cs";
+        case ShaderStage::Local: return "ls";
+        case ShaderStage::Hull: return "hs";
     }
     return "?";
 }
