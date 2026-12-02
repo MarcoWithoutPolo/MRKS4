@@ -27,7 +27,7 @@ namespace ps4::gnm::capture {
 
 inline constexpr char kMemoryFile[] = "memory.bin";
 inline constexpr char kCommandsFile[] = "commands.bin";
-inline constexpr uint32_t kVersion = 1;
+inline constexpr uint32_t kVersion = 3;
 inline constexpr uint64_t kEndOfRegion = ~0ull;
 
 /// The replay entry point libSceGnmDriver exports (C linkage, host ABI):
@@ -216,11 +216,14 @@ struct Buffer {
     std::vector<uint32_t> words;
 };
 
-/// A wait (WAIT_REG_MEM) that held its queue in the live run: the ordinal-th wait of its
-/// submission, and the schedule position at which the queue went on.
+/// A wait (WAIT_REG_MEM) in the live run: the ordinal-th wait of its submission, the schedule
+/// position at which the queue went on past it, and whether it held the queue (its value was
+/// not there yet) or was met at once. Every wait is a turn: work another queue did before a
+/// wait was met may be what the wait was for.
 struct Wait {
     uint32_t ordinal = 0;
     uint64_t resume = 0;
+    bool held = false;
 };
 
 /// One submission: a graphics submission (pairs of constant and draw command buffers, maybe
@@ -230,6 +233,9 @@ struct Job {
     uint64_t start = 0;   // schedule position at which the live run started it
     std::vector<std::pair<Buffer, Buffer>> pairs;  // (ccb, dcb); compute: (empty, packets)
     std::vector<Wait> waits;
+    // The indirect buffers its processor ran, as it read them then: the title rewrites command
+    // memory from frame to frame, and memory.bin holds it as it was at the last frame.
+    std::vector<Buffer> indirect;
     uint32_t ring_offset = 0;  // compute: the read offset published once it ran
     bool flip = false;
     uint64_t frame = 0;  // flip: the frame number (as PS4RL_DUMP_FRAMES counts frames)
@@ -341,6 +347,12 @@ inline void write_commands(const std::string& path, const Capture& c) {
         for (const Wait& w : j.waits) {
             o.u32(w.ordinal);
             o.u64(w.resume);
+            o.u32(w.held ? 1 : 0);
+        }
+        o.u64(j.indirect.size());
+        for (const Buffer& b : j.indirect) {
+            o.u64(b.guest);
+            o.vec(b.words);
         }
         o.u32(j.ring_offset);
         o.u32(j.flip ? 1 : 0);
@@ -389,10 +401,16 @@ inline Capture read_commands(const std::string& path) {
             dcb.guest = i.u64();
             dcb.words = i.vec<uint32_t>();
         }
-        j.waits.resize(static_cast<std::size_t>(i.count(12)));
+        j.waits.resize(static_cast<std::size_t>(i.count(16)));
         for (Wait& w : j.waits) {
             w.ordinal = i.u32();
             w.resume = i.u64();
+            w.held = i.u32() != 0;
+        }
+        j.indirect.resize(static_cast<std::size_t>(i.count(16)));
+        for (Buffer& b : j.indirect) {
+            b.guest = i.u64();
+            b.words = i.vec<uint32_t>();
         }
         j.ring_offset = i.u32();
         j.flip = i.u32() != 0;

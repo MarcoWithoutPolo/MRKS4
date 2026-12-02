@@ -787,12 +787,16 @@ process 3 s after the capture is complete (the frame dumps of the same frames ar
 meanwhile). What is recorded (`src/capture.cpp`, format in `include/ps4/gnm_capture.h`):
 
 - every submission made for those frames, graphics and compute (`sceGnmSubmit*`,
-  `sceGnmDingDong`), with its command words as submitted and their guest addresses
-  (`memory.bin` holds the indirect buffers they call);
+  `sceGnmDingDong`), with its command words as submitted and their guest addresses, and every
+  indirect buffer its processor ran, as it read it then (titles rebuild command memory each
+  frame: a compute doorbell is one INDIRECT_BUFFER packet, and the buffer it names holds the
+  frame's dispatches);
 - each queue's command-processor state when its first recorded submission starts (registers,
   CE RAM, index and indirect-argument bases, counters);
 - the order the queues took turns in: a position in one sequence for each submission's start on
-  its queue and for each WAIT_REG_MEM that held a queue, when the queue went on;
+  its queue and for each WAIT_REG_MEM, when the queue went on past it, and whether it held the
+  queue (its value was not there yet) or was met at once. A met wait is a turn too: the other
+  queue's work it waited for ran before it;
 - when the title submits frame n's flip (on its own thread, before the flip goes to the queue):
   every committed guest mapping libkernel knows and the executable's sections
   (`sceKernelVirtualQuery`), pages of zeros left out, and the GDS. Pages the renderer's
@@ -806,9 +810,10 @@ it loads any library of ours, so no allocation of theirs can be there first (a r
 map is named; address-space layout is random, so running again helps), then loads
 libSceGnmDriver and calls its `ps4_gnm_replay`. Every queue gets a command processor with its
 saved state and a thread of its own, and the threads run one at a time, in the live run's
-order: a submission starts when the live run started it, and a WAIT_REG_MEM that held its queue
-there holds it again (after syncing the renderer, as there) until the queue went on in the live
-run; other waits pass without looking at memory, which holds the frame's end. Draws are
+order: a submission starts when the live run started it (its indirect buffers written back to
+guest memory first), and at each WAIT_REG_MEM its queue hands the turn on until the live run's
+queue went on past it (a wait that held the queue there syncs the renderer first, as there).
+No wait looks at memory, which holds the frame's end. Draws are
 recorded on the queue's own thread (`PS4RL_DRAW_THREAD=0` is the default here), so the renderer
 records the same work in the same order every time. Each flip's display buffer is written as
 `<output dir>/frame_<n>.png` (the live run's frame numbers); the output directory defaults to
@@ -836,7 +841,7 @@ with one captured frame use `PS4RL_SHADER_EXPORT_FRAME=1` and `PS4RL_REPLAY_REPE
   and buffers the GPU carries from frame to frame (particle state, counters) are as the end of
   frame n left them - by then the GPU had run part of frame n already.
 - The order the queues take turns in is the live run's at the granularity of submissions and
-  of waits that held a queue: a compute batch the live run recorded between two draws of a
+  of waits: a compute batch the live run recorded between two draws of a
   graphics submission it did not wait for is recorded after that submission here. Work that
   depends on such an order was a race in the live run too.
 - Thread stacks are not captured (libkernel does not report them); nothing the GPU reads is
