@@ -281,14 +281,15 @@ TEST_CASE(table_loads_with_an_sgpr_offset_known_at_draw_time) {
     CHECK_EQ(words[0], 14u);
     draw.user_data[2] = 16;
     check_valid(t, "ps_sgpr_table_offset");
-    // Offset 255 with IMM clear: a 32-bit literal byte offset follows (two dwords).
+    // Offset 255 with IMM clear: a 32-bit literal offset follows (two dwords). Like the 8-bit
+    // immediate it counts dwords: 2 is byte 8.
     const uint32_t by_literal = (0x18u << 27) | (2u << 22) | (4u << 15) | (0u << 9) | 255u;
-    std::vector<uint32_t> lw = {by_literal, 8u, sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 7)};
+    std::vector<uint32_t> lw = {by_literal, 2u, sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 7)};
     append(lw, exp(0, 0xF, true, true, {0, 1}));
     lw.push_back(kEndpgm);
     const auto lp = gcn::decode_program(lw.data(), lw.size());
     CHECK_EQ(lp[0].size, 2u);
-    CHECK_EQ(lp[0].literal, 8u);
+    CHECK_EQ(lp[0].literal, 2u);
     const auto lt = translate_words(lw, gcn::ShaderKind::Pixel);
     CHECK(!lt.loads[0].has_offset_source);
     CHECK_EQ(lt.loads[0].byte_offset, 8u);

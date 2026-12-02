@@ -249,6 +249,10 @@ void report_stats(const gnm::CommandProcessor& cp) {
         static gnm::RendererStats last_r;
         const gnm::RendererStats rs = r->stats();
         if (rs.htile_clears != 0) out.add("[ps4]   renderer: %llu depth fast clears through HTILE\n", static_cast<unsigned long long>(rs.htile_clears));
+        if (rs.buffer_copies != 0) {
+            out.add("[ps4]   renderer: %llu copy-shader dispatches done as buffer copies, %llu carrying a render or depth target\n",
+                    static_cast<unsigned long long>(rs.buffer_copies), static_cast<unsigned long long>(rs.target_copies));
+        }
         out.add("[ps4]   renderer: %llu drawn (+%llu), record %.0f ms (%.0f ms of it waiting for the renderer), GPU wait %.0f ms, read-back %.0f ms in %.1f s, %llu submissions\n",
                      static_cast<unsigned long long>(rs.drawn), static_cast<unsigned long long>(rs.drawn - last_r.drawn),
                      (rs.record_ns - last_r.record_ns) / 1e6, (rs.lock_ns - last_r.lock_ns) / 1e6, (rs.wait_ns - last_r.wait_ns) / 1e6,

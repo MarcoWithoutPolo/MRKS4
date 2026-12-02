@@ -204,6 +204,18 @@ struct Translation {
     uint32_t colour_targets = 0; // pixel shaders: MRTs written (bit n = mrt n; not MRT 1's second source)
     bool dual_source = false;    // pixel shaders: MRT 1 was exported as target 0's second blend source
     bool writes_memory = false;  // buffer stores or atomics (storage buffers are writable)
+    /// Compute shaders that do nothing but copy dwords from one buffer to another:
+    /// dst[i] = src[i] for i = group id x * threads + thread id x (below dst's records when
+    /// `guarded`), one dword each, by index (V# stride). The renderer may copy the memory - and
+    /// a render target that lives there - instead of running the shader.
+    struct BufferCopy {
+        bool is = false;
+        uint32_t src_binding = 0, dst_binding = 0;  // indices into `bindings`
+        uint32_t threads = 0;                       // per group (x)
+        bool formatted = false;  // BUFFER_*_FORMAT_X: the V# data format converts (32-bit only is a copy)
+        bool guarded = false;    // the store is skipped from dst's record count on
+    };
+    BufferCopy buffer_copy;
     // What the program does that is translated but makes little sense, or is translated only
     // roughly: signs of a decoding or translation mistake to look at before it shows on screen,
     // and the approximations a picture may owe a difference to. One line each.
