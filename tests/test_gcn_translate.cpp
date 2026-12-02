@@ -1013,6 +1013,7 @@ TEST_CASE(compute_shaders_translate) {
         CHECK(at.writes_memory);
         CHECK(at.bindings.back().kind == gcn::ShaderBinding::Kind::StorageImage);
         CHECK(at.bindings.back().component == gcn::ImageComponent::Uint);
+        CHECK(at.bindings.back().atomic);  // (the renderer binds an R32 view, its stand-in included)
         check_valid(at, "cs_image_atomic_add");
         dv.user_data[1] = (7u << 26) | (4u << 20);  // a float image: refused by name
         CHECK_THROWS_WITH(gcn::translate(gcn::decode_program(atomic.data(), atomic.size()), ao), "atomic on a float image");
