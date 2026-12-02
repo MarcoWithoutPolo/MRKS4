@@ -5,9 +5,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #if defined(_WIN32)
@@ -32,6 +34,31 @@ uint32_t Device::memory_type(uint32_t bits, VkMemoryPropertyFlags flags) const {
 
 namespace {
 
+std::string validation_line(const char* severity, const char* id_name, const char* message) {
+    return std::string("[ps4] VULKAN ") + severity + ": " + (id_name != nullptr ? id_name : "(no id)") + ": " +
+           (message != nullptr ? message : "");
+}
+
+// The validation layer's messages (PS4RL_VK_VALIDATION=1), on whichever thread made the call.
+VKAPI_ATTR VkBool32 VKAPI_CALL validation_message(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
+                                                  const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
+    static std::mutex lock;
+    static std::map<int32_t, uint32_t> seen;  // message id -> times shown
+    static uint32_t lines = 0;
+    if (data == nullptr) return VK_FALSE;
+    const std::lock_guard<std::mutex> guard(lock);
+    uint32_t& times = seen[data->messageIdNumber];
+    if (++times > 8 || lines >= 400) return VK_FALSE;
+    ++lines;
+    const char* kind = (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0     ? "error"
+                       : (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0 ? "warning"
+                                                                                           : "info";
+    const std::string line = validation_line(kind, data->pMessageIdName, data->pMessage);
+    std::fprintf(stderr, "%s%s\n", line.c_str(), times == 8 ? " (this message is not shown again)" : lines == 400 ? " (no more validation lines)" : "");
+    std::fflush(stderr);
+    return VK_FALSE;  // (never abort the call)
+}
+
 std::unique_ptr<Device> create() {
     auto d = std::make_unique<Device>();
 #if defined(_WIN32)
@@ -54,11 +81,38 @@ std::unique_ptr<Device> create() {
     ici.pApplicationInfo = &app;
     const char* layer = "VK_LAYER_KHRONOS_validation";
     const char* validation = std::getenv("PS4RL_VK_VALIDATION");
-    if (validation != nullptr && *validation == '1') {
+    const bool validate = validation != nullptr && (*validation == '1' || *validation == '2');
+    const bool verbose = validate && *validation == '2';  // 2: information messages too (to check the routing)
+    // With validation, the layer's messages go to stderr through a debug-utils messenger (the
+    // layer's own default is stdout, which is lost when a run is ended from outside): errors
+    // and warnings, each distinct message id up to 8 times, 400 lines at most. The line saying
+    // it is on makes a quiet log conclusive.
+    const char* debug_utils = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    VkDebugUtilsMessengerCreateInfoEXT messenger{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    messenger.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
+    messenger.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+    if (verbose) {
+        messenger.messageSeverity |= VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT;
+        messenger.messageType |= VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+    }
+    messenger.pfnUserCallback = validation_message;
+    if (validate) {
         ici.enabledLayerCount = 1;
         ici.ppEnabledLayerNames = &layer;
+        ici.enabledExtensionCount = 1;
+        ici.ppEnabledExtensionNames = &debug_utils;
+        ici.pNext = &messenger;  // (instance creation itself is covered too)
     }
     check(d->vkCreateInstance(&ici, nullptr, &d->instance), "vkCreateInstance");
+    if (validate) {
+        const auto create_messenger = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+            d->vkGetInstanceProcAddr(d->instance, "vkCreateDebugUtilsMessengerEXT"));
+        VkDebugUtilsMessengerEXT handle = VK_NULL_HANDLE;  // lives as long as the instance (the process)
+        const bool on = create_messenger != nullptr && create_messenger(d->instance, &messenger, nullptr, &handle) == VK_SUCCESS;
+        std::fprintf(stderr, "[ps4] Vulkan validation: %s\n",
+                     on ? "on (errors and warnings follow as [ps4] VULKAN lines)" : "layer loaded, but its messages cannot be routed to stderr");
+        std::fflush(stderr);
+    }
 #define PS4_GNM_VK_LOAD(name)                                                                                     \
     d->name = reinterpret_cast<PFN_##name>(d->vkGetInstanceProcAddr(d->instance, #name));                       \
     if (d->name == nullptr) throw std::runtime_error("Vulkan: missing " #name);

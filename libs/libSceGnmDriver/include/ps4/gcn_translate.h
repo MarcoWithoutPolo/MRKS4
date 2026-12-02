@@ -39,15 +39,21 @@ enum class ShaderKind : uint8_t { Vertex, Pixel, Compute };
 
 /// Where a scalar dword comes from at draw time: a user-data SGPR, or a word of a table load.
 struct DwordSource {
-    enum class Kind : uint8_t { UserData, Loaded };
+    // Constant: a word the translator fixed itself (`index` is the value) - the parts of a
+    // V# it makes up for a window of memory read at run time (see TableLoad).
+    enum class Kind : uint8_t { UserData, Loaded, Constant };
     Kind kind;
-    uint32_t index;  // user-data SGPR, or slot in the table-load words
+    uint32_t index;  // user-data SGPR, slot in the table-load words, or the value
     bool operator==(const DwordSource& o) const { return kind == o.kind && index == o.index; }
 };
 
 /// S_LOAD_DWORD* of `count` dwords at (address_hi:address_lo) + byte_offset; its words are
 /// slots first_slot .. first_slot + count - 1. Loads are listed in program order, so a pointer
 /// loaded by an earlier load is resolved first.
+/// A table read at an offset the shader computes (a loop index, the workgroup id) cannot be
+/// read at draw time: the memory from its pointer on (kTableWindowBytes) is bound as a buffer,
+/// read at run time.
+inline constexpr uint32_t kTableWindowBytes = 1u << 20;
 /// With `has_offset_source`, the bytes at `offset_source` (an SGPR offset whose draw-time value is
 /// known) are added to byte_offset.
 struct TableLoad {
@@ -85,7 +91,7 @@ inline constexpr uint64_t image_base(uint32_t w0, uint32_t w1) {
     return ((w0 | (static_cast<uint64_t>(w1 & 0xFFu) << 32)) << 8) & kGpuAddressMask;
 }
 
-inline constexpr uint32_t kConstantWords = 256;  // user data (16) + table-load slots (240)
+inline constexpr uint32_t kConstantWords = 512;  // user data (16) + table-load slots (496; God of War needs more than 240)
 /// After those, one word per buffer binding: the byte offset of the V# base above the bound
 /// descriptor offset (descriptor offsets must be aligned; V# bases need not be).
 inline constexpr uint32_t kBufferOffsetWords = 64;
@@ -184,6 +190,7 @@ struct ShaderBinding {
     uint32_t offset_slot = 0;              // buffers: constant word holding the base's extra offset
     bool written = false;                  // buffers: the shader stores to or atomically updates it
     bool read = false;                     // buffers: the shader loads from it (an atomic update is not a load)
+    bool atomic = false;                   // storage images: used by image atomics, declared R32ui / R32i
 };
 
 struct Translation {
@@ -197,6 +204,33 @@ struct Translation {
     uint32_t colour_targets = 0; // pixel shaders: MRTs written (bit n = mrt n; not MRT 1's second source)
     bool dual_source = false;    // pixel shaders: MRT 1 was exported as target 0's second blend source
     bool writes_memory = false;  // buffer stores or atomics (storage buffers are writable)
+    /// Compute shaders that do nothing but copy dwords from one buffer to another:
+    /// dst[i] = src[i] for i = group id x * threads + thread id x (below dst's records when
+    /// `guarded`), one dword each, by index (V# stride). The renderer may copy the memory - and
+    /// a render target that lives there - instead of running the shader.
+    struct BufferCopy {
+        bool is = false;
+        uint32_t src_binding = 0, dst_binding = 0;  // indices into `bindings`
+        uint32_t threads = 0;                       // per group (x)
+        bool formatted = false;  // BUFFER_*_FORMAT_X: the V# data format converts (32-bit only is a copy)
+        bool guarded = false;    // the store is skipped from dst's record count on
+    };
+    BufferCopy buffer_copy;
+    /// Compute shaders that do nothing but store one value, loaded from a buffer, to every
+    /// element of another: each group fills `per_group` consecutive elements (indices
+    /// group id x * per_group + 0..per_group-1, by V# stride). Titles clear render targets so,
+    /// through a buffer view of their memory; the renderer fills the memory and clears the
+    /// target instead of running the shader.
+    struct BufferFill {
+        bool is = false;
+        uint32_t value_binding = 0;   // index into `bindings`: the buffer the value is read from
+        uint32_t value_offset = 0;    // bytes into it (four dwords: x, y, z, w)
+        uint32_t dst_binding = 0;     // index into `bindings`
+        uint32_t per_group = 0;       // elements a group stores
+        uint32_t components = 0;      // stored per element: 1 (x) or 4 (x, y, z, w)
+        bool formatted = false;       // BUFFER_STORE_FORMAT_*: converted to the V# format
+    };
+    BufferFill buffer_fill;
     // What the program does that is translated but makes little sense, or is translated only
     // roughly: signs of a decoding or translation mistake to look at before it shows on screen,
     // and the approximations a picture may owe a difference to. One line each.

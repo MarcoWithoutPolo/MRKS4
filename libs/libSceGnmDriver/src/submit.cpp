@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "capture.hpp"
 #include "draw_shaders.hpp"
 #include "shaders.hpp"
 #include "gpu.hpp"
@@ -103,6 +104,27 @@ void check_at_submit(const uint32_t* guest, const std::vector<uint32_t>& copy, u
         const char* v = std::getenv("PS4RL_CHECK_SUBMIT");
         return v != nullptr && *v != '\0' && *v != '0';
     }();
+    // PS4RL_DUMP_DCB=<hex address>:<first dword>:<count>: the words of a buffer submitted from
+    // that address, as submitted (the first 3 times).
+    static const auto dump = [] {
+        struct D {
+            unsigned long long address = 0;
+            unsigned first = 0, count = 0;
+        } d;
+        if (const char* v = std::getenv("PS4RL_DUMP_DCB")) std::sscanf(v, "%llx:%u:%u", &d.address, &d.first, &d.count);
+        return d;
+    }();
+    static int dumped = 0;
+    if (dump.address != 0 && reinterpret_cast<uintptr_t>(guest) == dump.address && dumped < 3) {
+        ++dumped;
+        std::string text;
+        for (uint32_t k = dump.first; k < count && k < dump.first + dump.count; ++k) {
+            char t[24];
+            std::snprintf(t, sizeof t, "%s%u:%x", (k - dump.first) % 8 == 0 ? "\n[ps4]   " : " ", k, copy[k]);
+            text += t;
+        }
+        std::fprintf(stderr, "[ps4] DUMP_DCB 0x%llx (%u dwords):%s\n", dump.address, count, text.c_str());
+    }
     if (!enabled) return;
     uint32_t i = 0;
     while (i < count) {
@@ -226,6 +248,18 @@ void report_stats(const gnm::CommandProcessor& cp) {
     if (auto* r = gnm::Renderer::get()) {
         static gnm::RendererStats last_r;
         const gnm::RendererStats rs = r->stats();
+        if (rs.htile_clears != 0) out.add("[ps4]   renderer: %llu depth fast clears through HTILE\n", static_cast<unsigned long long>(rs.htile_clears));
+        if (rs.buffer_copies != 0) {
+            out.add("[ps4]   renderer: %llu copy-shader dispatches done as buffer copies, %llu carrying a render or depth target\n",
+                    static_cast<unsigned long long>(rs.buffer_copies), static_cast<unsigned long long>(rs.target_copies));
+        }
+        if (rs.buffer_fills != 0) {
+            out.add("[ps4]   renderer: %llu fill-shader dispatches done as memory fills, %llu clearing a colour target\n",
+                    static_cast<unsigned long long>(rs.buffer_fills), static_cast<unsigned long long>(rs.target_clears));
+        }
+        if (rs.cube_copies != 0) {
+            out.add("[ps4]   renderer: %llu cubes assembled from targets drawn face by face\n", static_cast<unsigned long long>(rs.cube_copies));
+        }
         out.add("[ps4]   renderer: %llu drawn (+%llu), record %.0f ms (%.0f ms of it waiting for the renderer), GPU wait %.0f ms, read-back %.0f ms in %.1f s, %llu submissions\n",
                      static_cast<unsigned long long>(rs.drawn), static_cast<unsigned long long>(rs.drawn - last_r.drawn),
                      (rs.record_ns - last_r.record_ns) / 1e6, (rs.lock_ns - last_r.lock_ns) / 1e6, (rs.wait_ns - last_r.wait_ns) / 1e6,
@@ -367,10 +401,44 @@ std::vector<std::pair<Buffer, Buffer>> collect(const char* fn, uint32_t count, v
     return out;
 }
 
+// PS4RL_CHECK_PATCHED=1: once the GPU is through a submission, dwords of its draw command
+// buffers that were 0 when submitted and are not now (the first 6 submissions with any): who
+// fills placeholders after submitting - the CPU, or GPU work writing the command buffer.
+void check_patched(const Buffer& d) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("PS4RL_CHECK_PATCHED");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    if (!enabled || d.copy == nullptr || d.guest == nullptr) return;
+    gnm::Renderer* r = gnm::Renderer::existing();
+    if (r == nullptr) return;
+    auto copy = d.copy;
+    const uint32_t* guest = d.guest;
+    const uint32_t count = d.count;
+    r->after_gpu([copy, guest, count] {
+        static std::atomic<int> shown{0};
+        if (shown.load() >= 6) return;
+        std::string found;
+        int n = 0;
+        for (uint32_t k = 0; k < count && n < 24; ++k) {
+            if ((*copy)[k] == 0 && guest[k] != 0) {
+                char t[40];
+                std::snprintf(t, sizeof t, " @%u=%x", k, guest[k]);
+                found += t;
+                ++n;
+            }
+        }
+        if (n == 0 || shown.fetch_add(1) >= 6) return;
+        std::fprintf(stderr, "[ps4] CHECK_PATCHED: dcb 0x%llx (%u dwords): 0 when submitted, set after:%s\n",
+                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(guest)), count, found.c_str());
+    });
+}
+
 void run(gnm::CommandProcessor& cp, const std::vector<std::pair<Buffer, Buffer>>& buffers) {
     try {
         for (const auto& [d, c] : buffers) {
-            cp.execute_pair(c.dwords, c.count, d.dwords, d.count);
+            cp.execute_pair(c.dwords, c.count, d.dwords, d.count, d.guest);
+            if (!cp.scout()) check_patched(d);
         }
     } catch (const std::runtime_error& e) {
         // Which submission it was: every buffer's address and size as the title passed them.
@@ -388,14 +456,26 @@ void run(gnm::CommandProcessor& cp, const std::vector<std::pair<Buffer, Buffer>>
     }
 }
 
+/// PS4RL_CAPTURE_FRAME: the submission for a frame capture (capture.hpp), or null.
+gnm::capture::Token capture_submission(const std::vector<std::pair<Buffer, Buffer>>& buffers, const gnm::capture::Flip* flip) {
+    if (!gnm::capture::armed()) return nullptr;
+    std::vector<std::pair<gnm::capture::Words, gnm::capture::Words>> pairs;
+    for (const auto& [d, c] : buffers) {
+        pairs.push_back({{c.dwords, c.count, reinterpret_cast<uintptr_t>(c.guest)}, {d.dwords, d.count, reinterpret_cast<uintptr_t>(d.guest)}});
+    }
+    return gnm::capture::graphics(pairs, flip);
+}
+
 }  // namespace
 
 namespace ps4::libSceGnmDriver {
 
 int32_t sceGnmSubmitCommandBuffers(uint32_t count, void* dcb[], uint32_t* dcb_sizes, void* ccb[], uint32_t* ccb_sizes) {
     auto buffers = collect("sceGnmSubmitCommandBuffers", count, dcb, dcb_sizes, ccb, ccb_sizes);
+    auto captured = capture_submission(buffers, nullptr);
     graphics_queue().scout([buffers](gnm::CommandProcessor& cp) { run(cp, buffers); });
-    graphics_queue().submit([buffers = std::move(buffers)](gnm::CommandProcessor& cp) {
+    graphics_queue().submit([buffers = std::move(buffers), captured](gnm::CommandProcessor& cp) {
+        const gnm::capture::Running running(captured, cp);
         run(cp, buffers);
         if (auto* r = gnm::Renderer::get()) r->flush();
     });
@@ -410,8 +490,19 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
     const auto slot = static_cast<int32_t>(display_buffer_index);
     const int32_t queued = libSceVideoOut::queue_flip(handle, slot, flip_mode, flip_arg);
     if (queued != PS4_OK) return queued;
+    gnm::capture::Token captured;
+    if (gnm::capture::armed()) {
+        void* display = nullptr;
+        libSceVideoOut::BufferAttribute attr{};
+        gnm::capture::Flip flip;
+        if (libSceVideoOut::registered_buffer(handle, slot, &display, &attr)) {
+            flip = {reinterpret_cast<uintptr_t>(display), attr.width, attr.height, attr.pixel_format != libSceVideoOut::kPixelFormatA8B8G8R8Srgb};
+        }
+        captured = capture_submission(buffers, &flip);  // (the last captured frame's: guest memory is written now)
+    }
     graphics_queue().scout([buffers](gnm::CommandProcessor& cp) { run(cp, buffers); });
-    graphics_queue().submit([buffers = std::move(buffers), handle, slot, flip_arg](gnm::CommandProcessor& cp) {
+    graphics_queue().submit([buffers = std::move(buffers), handle, slot, flip_arg, captured](gnm::CommandProcessor& cp) {
+        const gnm::capture::Running running(captured, cp);
         run(cp, buffers);
         // The display buffer's render target, read back for the presenter (black if none).
         std::vector<uint32_t> rgba;
@@ -455,7 +546,8 @@ int32_t sceGnmSubmitAndFlipCommandBuffers(uint32_t count, void* dcb[], uint32_t*
             libSceVideoOut::complete_flip(handle, slot, flip_arg, rgba.data(), attr.width, attr.height);
         } else {
             // Nothing drawn there: shown (black) after the work submitted before it. Said once
-            // per display buffer: where the title's picture was expected.
+            // per display buffer: where the title's picture was expected. Not a frame.
+            gnm::capture::flip_not_drawn();
             static std::set<void*> said;
             if (address != nullptr && said.insert(address).second) {
                 std::fprintf(stderr, "[ps4] GPU: flip of display buffer %d at %p (%ux%u, pixel format 0x%x): nothing drawn there, shown black\n",

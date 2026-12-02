@@ -206,14 +206,14 @@ TEST_CASE(translation_names_what_it_cannot_do_yet) {
     // A 64-bit float compare: not yet.
     const std::vector<uint32_t> cmp = {vopc(33, 128, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(cmp, gcn::ShaderKind::Vertex), "V_CMP_LT_F64");
-    // A descriptor the shader computed itself.
-    const std::vector<uint32_t> computed = {sop1(3, 0, 128), smrd(8, 4, 0, 0), kEndpgm};
+    // A descriptor the shader computed itself (s_add_u32 s0, s0, 1; a moved constant would be known).
+    const std::vector<uint32_t> computed = {sop2(0, 0, 0, 129), smrd(8, 4, 0, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(computed, gcn::ShaderKind::Pixel), "computed by the shader");
     // EXEC narrowed to an unknown mask.
     const std::vector<uint32_t> exec = {sop1(4, 126, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(exec, gcn::ShaderKind::Pixel), "may clear lanes");
     // A table load through a pointer the shader computed.
-    const std::vector<uint32_t> load = {sop1(3, 0, 128), smrd(2, 4, 0, 0), kEndpgm};
+    const std::vector<uint32_t> load = {sop2(0, 0, 0, 129), smrd(2, 4, 0, 0), kEndpgm};
     CHECK_THROWS_WITH(translate_words(load, gcn::ShaderKind::Pixel), "pointer in s0 was computed by the shader");
     // A vertex shader calling a fetch shader nobody supplied.
     const std::vector<uint32_t> call = {sop1(33, 0, 0), kEndpgm};
@@ -276,25 +276,70 @@ TEST_CASE(table_loads_with_an_sgpr_offset_known_at_draw_time) {
     CHECK(gcn::evaluate_loads(t, draw, words, nullptr));
     CHECK_EQ(words[0], 14u);
     CHECK_EQ(words[3], 17u);
+    draw.user_data[2] = 19;  // an unaligned byte offset: the address is truncated to a dword
+    CHECK(gcn::evaluate_loads(t, draw, words, nullptr));
+    CHECK_EQ(words[0], 14u);
+    draw.user_data[2] = 16;
     check_valid(t, "ps_sgpr_table_offset");
-    // Offset 255 with IMM clear: a 32-bit literal byte offset follows (two dwords).
+    // Offset 255 with IMM clear: a 32-bit literal offset follows (two dwords). Like the 8-bit
+    // immediate it counts dwords: 2 is byte 8.
     const uint32_t by_literal = (0x18u << 27) | (2u << 22) | (4u << 15) | (0u << 9) | 255u;
-    std::vector<uint32_t> lw = {by_literal, 8u, sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 7)};
+    std::vector<uint32_t> lw = {by_literal, 2u, sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 7)};
     append(lw, exp(0, 0xF, true, true, {0, 1}));
     lw.push_back(kEndpgm);
     const auto lp = gcn::decode_program(lw.data(), lw.size());
     CHECK_EQ(lp[0].size, 2u);
-    CHECK_EQ(lp[0].literal, 8u);
+    CHECK_EQ(lp[0].literal, 2u);
     const auto lt = translate_words(lw, gcn::ShaderKind::Pixel);
     CHECK(!lt.loads[0].has_offset_source);
     CHECK_EQ(lt.loads[0].byte_offset, 8u);
     CHECK(gcn::evaluate_loads(lt, draw, words, nullptr));
     CHECK_EQ(words[0], 12u);
     check_valid(lt, "ps_literal_table_offset");
-    // s_add_u32 s2, s2, 4 first: the offset is the shader's own.
+    // s_add_u32 s2, s2, 4 first: the offset is the shader's own, so the memory from the
+    // pointer on is bound as a window (a made-up V#: the pointer, 1 MiB, uint xyzw) and read at
+    // run time; no table load.
     std::vector<uint32_t> c = {sop2(0, 2, 2, 128 + 4)};
     for (std::size_t i = 0; i < w.size(); ++i) c.push_back(w[i]);
-    CHECK_THROWS_WITH(translate_words(c, gcn::ShaderKind::Pixel), "computed by the shader");
+    const auto ct = translate_words(c, gcn::ShaderKind::Pixel);
+    CHECK_EQ(ct.loads.size(), 0u);
+    const auto win = std::find_if(ct.bindings.begin(), ct.bindings.end(), [](const gcn::ShaderBinding& b) { return b.kind == gcn::ShaderBinding::Kind::Buffer; });
+    CHECK(win != ct.bindings.end());
+    CHECK(win->read);
+    CHECK(win->descriptor[0].kind == gcn::DwordSource::Kind::UserData);
+    CHECK_EQ(win->descriptor[0].index, 0u);
+    CHECK(win->descriptor[2].kind == gcn::DwordSource::Kind::Constant);
+    CHECK_EQ(win->descriptor[2].index, gcn::kTableWindowBytes);
+    check_valid(ct, "ps_table_window");
+}
+
+TEST_CASE(pointers_loaded_from_constant_buffers_are_known_at_draw_time) {
+    // s_buffer_load_dwordx2 s[4:5], s[0:3], 0x1 reads a pointer from a constant buffer whose V#
+    // is user data s[0:3]; s_load_dwordx4 s[8:11], s[4:5], 0x0 reads through it. Both become
+    // table loads evaluated at draw time.
+    std::vector<uint32_t> w = {smrd(9, 4, 0, 1), sopp(12, 0x7F), smrd(2, 8, 2, 0), sopp(12, 0x7F),
+                               vop1(1, 0, 8), vop1(1, 1, 11)};  // v_mov_b32 v0, s8; v1, s11
+    append(w, exp(0, 0xF, true, true, {0, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    CHECK_EQ(t.loads.size(), 3u);  // the pointer's two words, then the table
+    CHECK(t.loads[2].address_lo.kind == gcn::DwordSource::Kind::Loaded);
+    static const uint32_t table[4] = {21, 22, 23, 24};
+    static uint32_t cbuffer[4] = {};
+    cbuffer[1] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(table));
+    cbuffer[2] = static_cast<uint32_t>(reinterpret_cast<uint64_t>(table) >> 32);
+    gcn::DrawValues draw;
+    draw.user_data[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(cbuffer));
+    draw.user_data[1] = static_cast<uint32_t>(reinterpret_cast<uint64_t>(cbuffer) >> 32);
+    draw.read_memory = [](uint64_t address, uint32_t count, uint32_t* out) {
+        std::memcpy(out, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), count * 4);
+        return true;
+    };
+    std::vector<uint32_t> words;
+    CHECK(gcn::evaluate_loads(t, draw, words, nullptr));
+    CHECK_EQ(words[t.loads[2].first_slot], 21u);
+    CHECK_EQ(words[t.loads[2].first_slot + 3], 24u);
+    check_valid(t, "ps_pointer_from_cbuffer");
 }
 
 TEST_CASE(descriptor_bases_are_40_bit_gpu_addresses) {
@@ -318,7 +363,7 @@ TEST_CASE(descriptor_bases_are_40_bit_gpu_addresses) {
 
 TEST_CASE(repeated_table_loads_share_slots) {
     // Compilers reload descriptors: a load of words an earlier load (same pointer) already read
-    // reuses its slots, so a shader reloading one table many times fits the 240 slots.
+    // reuses its slots, so a shader reloading one table many times fits the 496 slots.
     std::vector<uint32_t> w = {
         smrd(3, 4, 0, 0),    // s_load_dwordx8 s[4:11], s[0:1], 0x0
         smrd(2, 12, 0, 4),   // s_load_dwordx4 s[12:15], s[0:1], 0x4    (inside the first)
@@ -378,7 +423,11 @@ TEST_CASE(translate_vertex_shader_with_fetch_shader) {
     words[3] ^= 1u << 15;  // another vertex format: the translation does not fit
     CHECK(!gcn::matches(t, draw, words));
     gcn::DrawValues broken = draw;
-    broken.user_data[2] = broken.user_data[3] = 0;
+    broken.user_data[2] = broken.user_data[3] = 0;  // a null table reads zeros (the console's null page)
+    CHECK(gcn::evaluate_loads(t, broken, words, nullptr));
+    CHECK_EQ(words[3], 0u);
+    broken.user_data[2] = 0x40;  // other memory nobody can read fails
+    broken.read_memory = [](uint64_t, uint32_t, uint32_t*) { return false; };
     std::string error;
     CHECK(!gcn::evaluate_loads(t, broken, words, &error));
     CHECK(error.find("not readable") != std::string::npos);
@@ -421,8 +470,10 @@ TEST_CASE(image_descriptors_are_specialized) {
     CHECK_EQ(t.specializations[0].mask, 0xF0000FFFu);
     CHECK_EQ(t.specializations[1].mask, 1u << 20);  // the S#'s FORCE_DEGAMMA (clear: no T# format needed)
     check_valid(t, "ps_swizzle");
-    draw.user_data[3] = 14u << 28;  // 2D MSAA: not translated
-    CHECK_THROWS_WITH(gcn::translate(program, o), "image type 14");
+    draw.user_data[3] = (14u << 28) | (3u << 16);  // 2D MSAA of 8 samples: not translated
+    CHECK_THROWS_WITH(gcn::translate(program, o), "multisampled image of 8 samples");
+    draw.user_data[3] = 3u << 28;  // a reserved type: neither
+    CHECK(gcn::translate(program, o).bindings.size() == 1);  // (read as no image: zeros, nothing bound)
 }
 
 namespace {
@@ -536,6 +587,24 @@ TEST_CASE(images_of_every_kind_translate) {
     CHECK(find_binding(stale_load, gcn::ShaderBinding::Kind::Image) == nullptr);
     const auto stale_store = image_shader(mimg(8, 0xF, 8, 2), 0, (6u << 28) | kRgba, "ps_store_not_image");
     CHECK(find_binding(stale_store, gcn::ShaderBinding::Kind::StorageImage) == nullptr);
+
+    // MSAA images (T# types 14 and 15) of one sample (LAST_LEVEL [19:16] = log2 of the samples
+    // = 0) are 2D and 2D array images, sampled, loaded (x, y[, slice], fragment) and stored as
+    // such (Bloodborne stores to and samples type 15). More samples are refused.
+    const auto msaa = image_shader(mimg(32, 0xF, 8, 2), 0, (14u << 28) | kRgba, "ps_msaa_sample");
+    CHECK(find_binding(msaa, gcn::ShaderBinding::Kind::Image) != nullptr && find_binding(msaa, gcn::ShaderBinding::Kind::Image)->view == gcn::ImageView::D2);
+    CHECK(std::find(msaa.audits.begin(), msaa.audits.end(), "a multisampled image (T# type 14 / 15) of one sample, read as a 2D image") != msaa.audits.end());
+    const auto msaa_array = image_shader(mimg(0, 0xF, 8, 2), 4u << 26, (15u << 28) | kRgba, "ps_msaa_array_load");
+    CHECK(find_binding(msaa_array, gcn::ShaderBinding::Kind::Image)->view == gcn::ImageView::D2Array);
+    const auto msaa_store = image_shader(mimg(8, 0xF, 8, 2), 10u << 20, (15u << 28) | kRgba, "ps_msaa_array_store");
+    CHECK(find_binding(msaa_store, gcn::ShaderBinding::Kind::StorageImage)->view == gcn::ImageView::D2Array);
+    CHECK_THROWS_WITH(image_shader(mimg(32, 0xF, 8, 2), 0, (14u << 28) | (2u << 16) | kRgba, "ps_msaa4"), "multisampled image of 4 samples");
+
+    // Gathers on 1D and 3D images are not defined (the ISA lists 2D, 2D array and cube; SPIR-V
+    // rejects OpImageGather on them): refused rather than made into an invalid module.
+    CHECK_THROWS_WITH(image_shader(mimg(87, 2, 8, 2), 0, (10u << 28) | kRgba, "ps_gather_3d"), "gathers on 1D or 3D images");
+    CHECK_THROWS_WITH(image_shader(mimg(87, 2, 8, 2), 0, (12u << 28) | kRgba, "ps_gather_1d_array"), "gathers on 1D or 3D images");
+    image_shader(mimg(87, 2, 8, 2), 0, (13u << 28) | kRgba, "ps_gather_2d_array");  // (valid)
 
     // A depth export (MRTZ, target 8) next to the colour.
     std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 0, 0, 0)};
@@ -743,6 +812,84 @@ TEST_CASE(scalar_bitfield_masks_translate) {
     check_valid(gcn::translate(gcn::decode_program(w.data(), w.size()), o), "cs_s_bfm_b32");
 }
 
+TEST_CASE(dword_copy_programs_are_recognised) {
+    // Bloodborne's buffer copy: s_mov_b32 vcc_hi, 7; s_lshl_b32 s0, s12, 6; v_add_i32 v0, s0, v0;
+    // buffer_load_format_x v1, v0, s[4:7], 0 idxen; v_cmp_gt_u32 vcc, s10, v0;
+    // s_and_saveexec_b64 s[0:1], vcc; s_waitcnt; buffer_store_format_x v1, v0, s[8:11], 0 idxen.
+    const std::vector<uint32_t> w = {0xBEEB03FFu, 0x00000007u, 0x8F00860Cu, 0x4A000000u, 0xE0002000u, 0x80010100u,
+                                     0x7D88000Au, 0xBE80246Au, 0xBF8C0F70u, 0xE0102000u, 0x80020100u, kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.user_sgprs = 12;
+    o.compute_rsrc2 = (12u << 1) | (1u << 7);
+    gcn::DrawValues draw;
+    o.draw = &draw;
+    for (const uint32_t s : {4u, 8u}) {
+        draw.user_data[s + 1] = 4u << 16;  // stride 4
+        draw.user_data[s + 2] = 1024;
+        draw.user_data[s + 3] = 4u | (4u << 12) | (4u << 15);  // x, 32 uint
+    }
+    auto t = gcn::translate(program, o);
+    check_valid(t, "cs_dword_copy");
+    CHECK(t.buffer_copy.is);
+    CHECK_EQ(t.buffer_copy.threads, 64u);
+    CHECK(t.buffer_copy.formatted);
+    CHECK(t.buffer_copy.guarded);
+    CHECK_EQ(t.bindings[t.buffer_copy.src_binding].sgpr, 4u);
+    CHECK_EQ(t.bindings[t.buffer_copy.dst_binding].sgpr, 8u);
+    // Not a copy: another group size than the index's shift, or a stored value that is not the
+    // loaded one (v_add_i32 v1, s0, v1 between them).
+    o.threads[0] = 128;
+    CHECK(!gcn::translate(program, o).buffer_copy.is);
+    o.threads[0] = 64;
+    std::vector<uint32_t> changed = w;
+    changed.insert(changed.begin() + 8, 0x4A020200u);
+    CHECK(!gcn::translate(gcn::decode_program(changed.data(), changed.size()), o).buffer_copy.is);
+}
+
+TEST_CASE(fill_programs_are_recognised) {
+    // Bloodborne's target clear: s_lshl_b32 s0, s12, 6; v_add_i32 v0, s0, v0;
+    // s_buffer_load_dwordx4 s[0:3], s[8:11], 0; v0 = (v0 & 63) + (v0 >> 6) * 128 (by shifts and
+    // a subtraction); v[1:4] = v[6:9] = s[0:3]; v5 = v0 + 64; two buffer_store_format_xyzw to
+    // s[4:7]: each group of 64 threads fills 128 elements.
+    const std::vector<uint32_t> w = {0xBEEB03FFu, 0x0000000Fu, 0x8F00860Cu, 0x4A000000u, 0xC2800900u, 0x2C020086u, 0x4C040280u,
+                                     0x34040486u, 0x4A000500u, 0x34020287u, 0x4A000300u, 0xBF8C007Fu, 0x7E020200u, 0x7E040201u,
+                                     0x7E060202u, 0x7E080203u, 0x4A0A00C0u, 0x7E0C0200u, 0x7E0E0201u, 0x7E100202u, 0x7E120203u,
+                                     0xE01C2000u, 0x80010100u, 0xE01C2000u, 0x80010605u, kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.user_sgprs = 12;
+    o.compute_rsrc2 = (12u << 1) | (1u << 7);
+    gcn::DrawValues draw;
+    o.draw = &draw;
+    draw.user_data[5] = 4u << 16;  // the target: stride 4, 8_8_8_8 unorm
+    draw.user_data[6] = 1024;
+    draw.user_data[7] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (0u << 12) | (10u << 15);
+    draw.user_data[9] = 16u << 16;  // the value: one 16-byte record
+    draw.user_data[10] = 1;
+    draw.user_data[11] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (14u << 15);
+    auto t = gcn::translate(program, o);
+    check_valid(t, "cs_fill");
+    CHECK(t.buffer_fill.is);
+    CHECK(!t.buffer_copy.is);
+    CHECK_EQ(t.buffer_fill.per_group, 128u);
+    CHECK_EQ(t.buffer_fill.components, 4u);
+    CHECK(t.buffer_fill.formatted);
+    CHECK_EQ(t.buffer_fill.value_offset, 0u);
+    CHECK_EQ(t.bindings[t.buffer_fill.dst_binding].sgpr, 4u);
+    CHECK_EQ(t.bindings[t.buffer_fill.value_binding].sgpr, 8u);
+    // With 128 threads a group the two stores would overlap the next group's: not a fill.
+    o.threads[0] = 128;
+    CHECK(!gcn::translate(program, o).buffer_fill.is);
+    // The second store 63 elements on instead of 64 (v_add_i32 v5, 63, v0): a gap.
+    o.threads[0] = 64;
+    std::vector<uint32_t> gap = w;
+    gap[16] = 0x4A0A00BFu;
+    CHECK(!gcn::translate(gcn::decode_program(gap.data(), gap.size()), o).buffer_fill.is);
+}
+
 TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     // buffer_load_format_xyzw v[4:7], v0, s[0:3], 0 idxen, then buffer_store_format_xyzw of
     // v[4:7] to the same V# (Bloodborne's compute shaders).
@@ -762,15 +909,50 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     draw.user_data[2] = 4;
     draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9);  // dfmt 0
     check_valid(gcn::translate(program, o), "cs_unbound_format_load");
-    // 8_8_8_8 unorm / snorm / uint / sint stores pack one dword; uscaled is refused by name.
-    for (const uint32_t nfmt : {0u, 1u, 4u, 5u}) {
+    // 8_8_8_8 unorm / snorm / uscaled / sscaled / uint / sint stores pack one dword.
+    for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u}) {
         draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (10u << 15);
         const auto t = gcn::translate(program, o);
         CHECK(t.writes_memory);
         check_valid(t, "cs_8888_store");
     }
-    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (2u << 12) | (10u << 15);
-    CHECK_THROWS_WITH(gcn::translate(program, o), "typed store of format 10/2");
+    // A store alone (buffer_store_format_xyzw v[4:7], v0, s[0:3], 0 idxen): every packed format
+    // (8, 16, 8_8, 16_16, 10_10_10_2, 2_10_10_10 - God of War -, 8_8_8_8, 16_16_16_16) in every
+    // number format it has; 8-bit float and snorm_ogl are refused by name.
+    std::vector<uint32_t> store_only(w.begin() + 3, w.end());
+    const auto store = gcn::decode_program(store_only.data(), store_only.size());
+    for (const uint32_t dfmt : {1u, 2u, 3u, 5u, 8u, 9u, 10u, 12u}) {
+        for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u, 7u}) {
+            draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (dfmt << 15);
+            const bool half = dfmt == 2 || dfmt == 5 || dfmt == 12;
+            if (nfmt == 7 && !half) {
+                CHECK_THROWS_WITH(gcn::translate(store, o), "typed store of format " + std::to_string(dfmt) + "/7");
+                continue;
+            }
+            const auto t = gcn::translate(store, o);
+            CHECK(t.writes_memory);
+            check_valid(t, ("cs_store_format_" + std::to_string(dfmt) + "_" + std::to_string(nfmt)).c_str());
+        }
+    }
+    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (6u << 12) | (9u << 15);
+    CHECK_THROWS_WITH(gcn::translate(store, o), "typed store of format 9/6");
+    // A load alone of 10_10_10_2 (God of War pixel shader 69c953bf8f34c402 reads one with
+    // buffer_load_format_x) and 2_10_10_10, in every number format; float (no valid pair) reads
+    // as UNORM with an audit.
+    std::vector<uint32_t> load_only(w.begin(), w.begin() + 2);
+    load_only.push_back(kEndpgm);
+    const auto load = gcn::decode_program(load_only.data(), load_only.size());
+    for (const uint32_t dfmt : {8u, 9u}) {
+        for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u, 6u}) {
+            draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (dfmt << 15);
+            check_valid(gcn::translate(load, o), ("cs_load_format_" + std::to_string(dfmt) + "_" + std::to_string(nfmt)).c_str());
+        }
+        draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (dfmt << 15);
+        const auto t = gcn::translate(load, o);  // X: 2 bits (8) or 10 bits (9)
+        const std::string expected = (dfmt == 8 ? "2" : "10") + std::string("-bit fields with number format FLOAT read as UNORM");
+        CHECK(std::find(t.audits.begin(), t.audits.end(), expected) != t.audits.end());
+        check_valid(t, "cs_load_format_float_10");
+    }
     // 10_11_11 and 11_11_10 float (Bloodborne): three small floats packed into one dword.
     for (const uint32_t dfmt : {6u, 7u}) {
         draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (dfmt << 15);
@@ -779,7 +961,64 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
         check_valid(t, dfmt == 6 ? "cs_10_11_11_store" : "cs_11_11_10_store");
     }
     draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (0u << 12) | (6u << 15);
-    CHECK_THROWS_WITH(gcn::translate(program, o), "data format 6/0");  // (unorm: refused by name)
+    CHECK_THROWS_WITH(gcn::translate(program, o), "typed store of format 6/0");  // (unorm stores: refused by name)
+    // Loads alone of the integer and normalized variants (Bloodborne's vertex fetches read
+    // 11_11_10 USCALED): every field converted like any other.
+    for (const uint32_t dfmt : {6u, 7u}) {
+        for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u}) {
+            draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (dfmt << 15);
+            check_valid(gcn::translate(load, o), "cs_packed_11_load");
+        }
+    }
+}
+
+TEST_CASE(format_loads_of_reserved_formats_and_undefined_selects) {
+    // buffer_load_format_xyzw v[4:7], v0, s[0:3], 0 idxen (God of War): data format 15
+    // (reserved) reads zeros like INVALID; channel selects 2 and 3 (undefined) read 0.
+    const uint32_t idxen = 1u << 13, soffset0 = 128u << 24;
+    std::vector<uint32_t> w = {(0x38u << 26) | (3u << 18) | idxen, soffset0 | (0u << 16) | (4u << 8) | 0u, sopp(12, 0x0F70), kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.compute_rsrc2 = 1u << 7;
+    gcn::DrawValues draw;
+    o.draw = &draw;
+    draw.user_data[1] = 16u << 16;
+    draw.user_data[2] = 4;
+    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (15u << 15);
+    check_valid(gcn::translate(program, o), "cs_reserved_format_load");
+    draw.user_data[3] = 4u | (2u << 3) | (3u << 6) | (7u << 9) | (7u << 12) | (14u << 15);  // X, 2, 3, W of 32_32_32_32 float
+    const auto t = gcn::translate(program, o);
+    CHECK(std::find(t.audits.begin(), t.audits.end(), "a descriptor channel select of 2 or 3 (undefined) reads 0") != t.audits.end());
+    check_valid(t, "cs_undefined_select_load");
+}
+
+TEST_CASE(format_loads_of_32_bit_normalized_and_narrow_float_data) {
+    // buffer_load_format_xyzw v[4:7], v0, s[0:3], 0 idxen with Bloodborne's skinned-mesh formats:
+    // 32_32_32_32 unorm / snorm / uscaled / sscaled / snorm_ogl translate; 8_8_8_8 and
+    // 2_10_10_10 with number format FLOAT (no valid pair) read as UNORM, with an audit.
+    const uint32_t idxen = 1u << 13, soffset0 = 128u << 24;
+    std::vector<uint32_t> w = {(0x38u << 26) | (3u << 18) | idxen, soffset0 | (0u << 16) | (4u << 8) | 0u, sopp(12, 0x0F70), kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.compute_rsrc2 = 1u << 7;
+    gcn::DrawValues draw;
+    o.draw = &draw;
+    draw.user_data[1] = 16u << 16;
+    draw.user_data[2] = 4;
+    const uint32_t xyzw = 4u | (5u << 3) | (6u << 6) | (7u << 9);
+    for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 6u}) {
+        draw.user_data[3] = xyzw | (nfmt << 12) | (14u << 15);
+        check_valid(gcn::translate(program, o), "cs_32_bit_normalized_load");
+    }
+    for (const uint32_t dfmt : {10u, 9u}) {
+        draw.user_data[3] = xyzw | (7u << 12) | (dfmt << 15);
+        const auto t = gcn::translate(program, o);
+        const std::string expected = (dfmt == 10 ? "8" : "10") + std::string("-bit fields with number format FLOAT read as UNORM");
+        CHECK(std::find(t.audits.begin(), t.audits.end(), expected) != t.audits.end());
+        check_valid(t, "cs_narrow_float_load");
+    }
 }
 
 // Rectangle lists (primitive 0x11, Bloodborne's final pass): a geometry shader turns each
@@ -802,6 +1041,78 @@ TEST_CASE(rect_list_geometry_shader_is_valid_spirv) {
         t.spirv = code;
         check_valid(t, params == 0 ? "gs_rect_list_0" : params == 1 ? "gs_rect_list_1" : params == 5 ? "gs_rect_list_5" : "gs_rect_list_16");
     }
+}
+
+TEST_CASE(pointers_spilled_to_vgpr_lanes_keep_their_source) {
+    // v_writelane_b32 v3, s0, 0 / v3, s1, 1, later v_readlane_b32 s4, v3, 0 / s5, v3, 1: the
+    // restored pair is still the user-data pointer, and s_load_dwordx4 s[8:11], s[4:5] reads
+    // the table through it at draw time.
+    std::vector<uint32_t> w;
+    append(w, vop3(258, 3, 0, 128 + 0, 0));    // v_writelane_b32 v3, s0, 0
+    append(w, vop3(258, 3, 1, 128 + 1, 0));    // v_writelane_b32 v3, s1, 1
+    append(w, vop3(257, 4, 256 + 3, 128 + 0, 0));  // v_readlane_b32 s4, v3, 0
+    append(w, vop3(257, 5, 256 + 3, 128 + 1, 0));  // v_readlane_b32 s5, v3, 1
+    w.push_back(smrd(2, 8, 2, 0));
+    w.push_back(sopp(12, 0x7F));
+    w.push_back(vop1(1, 0, 8));
+    w.push_back(vop1(1, 1, 11));
+    append(w, exp(0, 0xF, true, true, {0, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    CHECK_EQ(t.loads.size(), 1u);
+    CHECK(t.loads[0].address_lo.kind == gcn::DwordSource::Kind::UserData);
+    CHECK_EQ(t.loads[0].address_lo.index, 0u);
+    CHECK_EQ(t.loads[0].address_hi.index, 1u);
+    check_valid(t, "ps_lane_spill");
+    // Another write to v3 in between: the restored pair is the shader's own.
+    std::vector<uint32_t> c;
+    append(c, vop3(258, 3, 0, 128 + 0, 0));
+    append(c, vop3(258, 3, 1, 128 + 1, 0));
+    c.push_back(vop1(1, 3, 256 + 0));  // v_mov_b32 v3, v0
+    for (std::size_t i = 6; i < w.size(); ++i) c.push_back(w[i]);
+    CHECK_THROWS_WITH(translate_words(c, gcn::ShaderKind::Pixel), "computed by the shader");
+    // The VOP2 forms compilers use (the lane select in the VGPR field): the same.
+    std::vector<uint32_t> v2 = {vop2(2, 3, 0, 128 + 0), vop2(2, 3, 1, 128 + 1), vop2(1, 4, 256 + 3, 128 + 0),
+                                vop2(1, 5, 256 + 3, 128 + 1)};
+    for (std::size_t i = 8; i < w.size(); ++i) v2.push_back(w[i]);
+    const auto t2 = translate_words(v2, gcn::ShaderKind::Pixel);
+    CHECK_EQ(t2.loads.size(), 1u);
+    CHECK_EQ(t2.loads[0].address_hi.index, 1u);
+}
+
+TEST_CASE(branch_targets_take_the_sources_of_their_predecessors) {
+    // 0: s_cbranch_scc0 L; 1: s_load_dwordx4 s[0:3], s[0:1], 0 (overwrites the pointer);
+    // 3: s_branch END; L 4: s_load_dwordx2 s[4:5], s[0:1], 0x2 - reached only from 0, where
+    // s[0:1] is still user data (God of War's pixel shader 0dfee5137a86c57f).
+    std::vector<uint32_t> w = {sopp(4, rel(0, 4)), smrd(2, 0, 0, 0), sopp(12, 0x7F), sopp(2, rel(3, 6)),
+                               smrd(1, 4, 0, 2), sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 5)};
+    append(w, exp(0, 0xF, true, true, {0, 1}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    // Through the user-data pointer, the words lie inside the first load's: it is reused (a
+    // second load through the overwritten s[0:1] would be one through loaded words).
+    CHECK_EQ(t.loads.size(), 1u);
+    CHECK(t.loads[0].address_lo.kind == gcn::DwordSource::Kind::UserData);
+    check_valid(t, "ps_branch_sources");
+}
+
+TEST_CASE(descriptors_built_from_user_data_and_constants) {
+    // s_mov_b32 s8, s0 / s9, s1 / s10, -1 / s11, 0x2000c004, then buffer_load_dword v3, v1,
+    // s[8:11], 0 idxen: the V# is user data and constants, known at draw time (God of War).
+    const uint32_t idxen = 1u << 13, soffset0 = 128u << 24;
+    std::vector<uint32_t> w = {sop1(3, 8, 0), sop1(3, 9, 1), sop1(3, 10, 193), sop1(3, 11, 255), 0x2000c004u,
+                               (0x38u << 26) | (12u << 18) | idxen, soffset0 | (2u << 16) | (3u << 8) | 1u, sopp(12, 0x0F70),
+                               vop1(1, 0, 256 + 3)};
+    append(w, exp(0, 0xF, true, true, {0, 0}));
+    w.push_back(kEndpgm);
+    const auto t = translate_words(w, gcn::ShaderKind::Pixel);
+    const auto b = std::find_if(t.bindings.begin(), t.bindings.end(), [](const gcn::ShaderBinding& x) { return x.kind == gcn::ShaderBinding::Kind::Buffer; });
+    CHECK(b != t.bindings.end());
+    CHECK(b->descriptor[0].kind == gcn::DwordSource::Kind::UserData);
+    CHECK(b->descriptor[2].kind == gcn::DwordSource::Kind::Constant);
+    CHECK_EQ(b->descriptor[2].index, 0xFFFFFFFFu);
+    CHECK_EQ(b->descriptor[3].index, 0x2000c004u);
+    check_valid(t, "ps_constant_descriptor");
 }
 
 int main() { return tf::run_all(); }
@@ -859,6 +1170,26 @@ TEST_CASE(compute_shaders_translate) {
     CHECK(st.writes_memory);
     CHECK(st.bindings.back().kind == gcn::ShaderBinding::Kind::StorageImage);
     check_valid(st, "cs_image_store");
+    // IMAGE_ATOMIC_ADD (MIMG 17) of v2 at (v0, v1), with GLC (bit 13: the value from before
+    // back in v2): a uint image by its T# (type 2D, number format uint), R32ui for the atomic.
+    {
+        std::vector<uint32_t> atomic = {(0x3Cu << 26) | (17u << 18) | (1u << 13) | (1u << 8), (2u << 8) | 0u, kEndpgm};
+        gcn::DrawValues dv;
+        dv.user_data[1] = (4u << 26) | (4u << 20);  // number format uint, data format 32
+        dv.user_data[3] = (9u << 28) | 04u | (05u << 3) | (06u << 6) | (07u << 9);  // 2D, R G B A
+        gcn::TranslateOptions ao = o;
+        ao.draw = &dv;
+        const auto at = gcn::translate(gcn::decode_program(atomic.data(), atomic.size()), ao);
+        CHECK(at.writes_memory);
+        CHECK(at.bindings.back().kind == gcn::ShaderBinding::Kind::StorageImage);
+        CHECK(at.bindings.back().component == gcn::ImageComponent::Uint);
+        CHECK(at.bindings.back().atomic);  // (the renderer binds an R32 view, its stand-in included)
+        check_valid(at, "cs_image_atomic_add");
+        dv.user_data[1] = (7u << 26) | (4u << 20);  // a float image: refused by name
+        CHECK_THROWS_WITH(gcn::translate(gcn::decode_program(atomic.data(), atomic.size()), ao), "atomic on a float image");
+        dv.user_data[1] = (4u << 26) | (10u << 20);  // 8_8_8_8: not one 32-bit channel
+        CHECK_THROWS_WITH(gcn::translate(gcn::decode_program(atomic.data(), atomic.size()), ao), "data format 10");
+    }
     // Integer ops of compute shaders: V_READLANE_B32 (lane in s4), V_MIN3_U32, V_MUL_HI_U32,
     // V_MAD_U64_U32 (VOP3b: v[6:7] = v0 * v1 + v[2:3], carry to s[8:9]).
     std::vector<uint32_t> ints = {vop2(1, 10, 256 + 0, 4)};
@@ -1048,6 +1379,25 @@ TEST_CASE(vertex_shaders_compute_positions_unfused) {
     for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) ml.push_back(x);
     ml.push_back(kEndpgm);
     check_valid(translate_words(ml, gcn::ShaderKind::Pixel), "ps_mad_legacy");
+    // v_cvt_f32_f16 v1, v0 (VOP1 11), then v_lshl_b64 v[2:3], v[0:1], v1 (VOP3 353).
+    std::vector<uint32_t> hs{vop1(11, 1, 256 + 0), vop1(10, 1, 256 + 1)};  // then v_cvt_f16_f32 v1, v1 (VOP1 10)
+    append(hs, vop3(353, 2, 256 + 0, 256 + 1, 0));
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 2, 3, 1})) hs.push_back(x);
+    hs.push_back(kEndpgm);
+    check_valid(translate_words(hs, gcn::ShaderKind::Pixel), "ps_half_and_shift64");
+    // s_brev_b32 s4, s0; s_bitset0_b32 s4, s1 (SOP1 11, 27); v_bfrev_b32 v1, s4 (VOP1 56);
+    // v_cmp_lg_u64 vcc, v[0:1], v[2:3] (VOPC 229); v_cndmask_b32 v1, v1, v0 (VOP2 0).
+    std::vector<uint32_t> bits = {sop1(11, 4, 0), sop1(27, 4, 1), vop1(56, 1, 4), vopc(229, 256 + 0, 2), vop2(0, 1, 256 + 1, 0),
+                                  vop2(34, 1, 4, 1),   // v_bcnt_u32_b32 v1, s4, v1 (VOP2 34)
+                                  vop2(43, 1, 256 + 1, 0),   // v_ldexp_f32 v1, v1, v0 (VOP2 43)
+                                  sop1(3, 124, 129),          // s_mov_b32 m0, 1
+                                  vop1(67, 1, 256 + 0),       // v_movrels_b32 v1, v[0 + m0]
+                                  vop1(66, 2, 256 + 1),       // v_movreld_b32 v[2 + m0], v1
+                                  sop2(31, 6, 0, 1),          // s_lshl_b64 s[6:7], s[0:1], s1 (SOP2 31)
+                                  vop1(14, 1, 6)};            // v_cvt_off_f32_i4 v1, s6 (VOP1 14)
+    for (uint32_t x : exp(0, 0xF, false, true, {1, 1, 1, 1})) bits.push_back(x);
+    bits.push_back(kEndpgm);
+    check_valid(translate_words(bits, gcn::ShaderKind::Pixel), "ps_bit_ops");
     // v_rcp_clamp / v_rcp_legacy / v_rsq_clamp / v_rsq_legacy v1, v0 (40, 41, 44, 45): an
     // infinite result becomes +-max_float or +-0.
     for (const uint32_t op : {40u, 41u, 44u, 45u}) {

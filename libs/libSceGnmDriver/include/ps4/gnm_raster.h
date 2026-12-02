@@ -21,6 +21,29 @@
 
 namespace ps4::gnm {
 
+/// Bytes per pixel of a colour target format (CB_COLORn_INFO.FORMAT [6:2]; 0 when unknown):
+/// 1 8, 2 16, 3 8_8, 4 32, 5 16_16, 6 10_11_11, 7 11_11_10, 8 10_10_10_2, 9 2_10_10_10,
+/// 10 8_8_8_8, 11 32_32, 12 16_16_16_16, 13 32_32_32, 14 32_32_32_32, 16 5_6_5, 17 1_5_5_5,
+/// 18 5_5_5_1, 19 4_4_4_4, 20 8_24, 21 24_8, 22 X24_8_32.
+inline uint32_t color_format_bytes(uint32_t format) {
+    switch (format) {
+        case 1: return 1;
+        case 2: case 3: case 16: case 17: case 18: case 19: return 2;
+        case 4: case 5: case 6: case 7: case 8: case 9: case 10: case 20: case 21: return 4;
+        case 11: case 12: case 22: return 8;
+        case 13: return 12;
+        case 14: return 16;
+        default: return 0;
+    }
+}
+
+/// The address of slice `slice` (CB_COLORn_VIEW.SLICE_START [10:0]) of a colour target at
+/// `base`: slices follow each other, each CB_COLORn_SLICE.TILE_MAX ([21:0]) + 1 tiles of 8x8
+/// pixels. (A cube's six faces, an array's layers.)
+inline uint64_t color_slice_address(uint64_t base, uint32_t slice, uint32_t slice_tile_max, uint32_t format) {
+    return base + uint64_t{slice} * (uint64_t{slice_tile_max & 0x3FFFFFu} + 1) * 64 * color_format_bytes(format);
+}
+
 /// The pixels a draw may touch: [x0, x1) x [y0, y1) of the target (empty when x1 <= x0 or
 /// y1 <= y0).
 struct ScissorRect {

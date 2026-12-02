@@ -764,6 +764,13 @@ TEST_CASE(sceGnmDrawIndex_writes_an_indexed_draw) {
     CHECK_EQ(cmd[2], lo(buffer));
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, indices, 0, 3), "mode 3");
     CHECK_THROWS_WITH(gd::sceGnmDrawIndex(cmd, 10, 6, nullptr, 0, 2), "null index");
+    CHECK_EQ(gd::sceGnmDrawIndexOffset(cmd, 9, 12, 6, 0), PS4_OK);  // sceGnmDrawIndexOffset
+    CHECK_EQ(cmd[0], type3(0x35, 4));
+    CHECK_EQ(cmd[1], 18u);
+    CHECK_EQ(cmd[2], 12u);
+    CHECK_EQ(cmd[3], 6u);
+    CHECK_EQ(cmd[5], type3(kNop, 3));
+    CHECK_THROWS_WITH(gd::sceGnmDrawIndexOffset(cmd, 9, 12, 6, 4), "flags 4");
 }
 
 TEST_CASE(bc1_rows_decode_to_rgba) {
@@ -1096,6 +1103,18 @@ TEST_CASE(indirect_quad_lists_become_indexed_triangle_draws) {
     CHECK_EQ(out[2], 0u);
 }
 
+TEST_CASE(colour_target_slices_follow_each_other) {
+    // Bloodborne's point-light shadow cube: 256x256 16_16 float, SLICE.TILE_MAX 1023 (1024 tiles
+    // of 8x8), each face drawn with VIEW.SLICE_START = face: faces 256 KiB apart.
+    CHECK_EQ(ps4::gnm::color_format_bytes(5), 4u);
+    CHECK_EQ(ps4::gnm::color_format_bytes(12), 8u);
+    CHECK_EQ(ps4::gnm::color_format_bytes(14), 16u);
+    CHECK_EQ(ps4::gnm::color_format_bytes(0), 0u);
+    CHECK_EQ(ps4::gnm::color_slice_address(0x255080000ull, 0, 1023, 5), 0x255080000ull);
+    CHECK_EQ(ps4::gnm::color_slice_address(0x255080000ull, 1, 1023, 5), 0x2550c0000ull);  // as the title's trace shows
+    CHECK_EQ(ps4::gnm::color_slice_address(0x255080000ull, 5, 1023, 5), 0x255080000ull + 5 * 0x40000ull);
+}
+
 TEST_CASE(scissors_are_intersected_within_the_target) {
     // Screen 0..1920 x 0..1080, a generic scissor around a menu panel, the others not programmed.
     const uint32_t screen[2] = {0, (1080u << 16) | 1920u}, none[2] = {0, 0};
@@ -1160,6 +1179,7 @@ TEST_CASE(ten_bit_display_buffers_convert_by_swap) {
 TEST_CASE(tessellation_factor_ring_address_is_mappable) {
     // A fixed, 64 KiB-aligned guest address with room for the title's 0x20000-byte ring, below
     // the 40-bit GPU address limit.
+    CHECK_EQ(ps4::libSceGnmDriver::sceGnmGetGpuCoreClockFrequency(), 800000000ull);  // sceGnmGetGpuCoreClockFrequency
     const uint64_t a = ps4::libSceGnmDriver::sceGnmGetTheTessellationFactorRingBufferBaseAddress();  // sceGnmGetTheTessellationFactorRingBufferBaseAddress
     CHECK_EQ(a % 0x10000, 0u);
     CHECK(a + 0x20000 <= (uint64_t{1} << 40));
@@ -1200,6 +1220,25 @@ TEST_CASE(constant_engine_runs_alongside_the_draw_engine) {
     gd::wait_gpu_idle();
     CHECK_EQ(out[0], 0xAu);
     CHECK_EQ(out[1], 0xBu);
+    // A dump into the draw command buffer itself, ahead of the draw engine: the DE runs the
+    // patched words (the queue runs a copy of what was submitted).
+    static uint32_t out2[1] = {};
+    static uint32_t pdcb[] = {
+        type3(kWaitCe, 1), 0,
+        type3(0x37, 4), 0x500u, lo(&out2[0]), hi(&out2[0]), 0x1u,  // WRITE_DATA to memory: 1, until patched
+    };
+    static uint32_t pccb[] = {
+        type3(kWriteRam, 2), 0x200, 0x77u,
+        type3(kDump, 4), 0x200, 1, lo(&pdcb[6]), hi(&pdcb[6]),
+        type3(kIncCe, 1), 0,
+    };
+    void* pdcbs[1] = {pdcb};
+    uint32_t pdcb_sizes[1] = {sizeof pdcb};
+    void* pccbs[1] = {pccb};
+    uint32_t pccb_sizes[1] = {sizeof pccb};
+    CHECK_EQ(gd::sceGnmSubmitCommandBuffers(1, pdcbs, pdcb_sizes, pccbs, pccb_sizes), PS4_OK);
+    gd::wait_gpu_idle();
+    CHECK_EQ(out2[0], 0x77u);
     // A dump past the end of CE RAM fails loudly.
     static uint32_t bad[] = {type3(kDump, 4), 0xBFFC, 2, lo(slot), hi(slot)};
     void* bads[1] = {bad};

@@ -76,12 +76,21 @@ treat them as ordinary instructions.
 - **Descriptor tables.** Each scalar register's draw-time source is tracked: user data, or a word
   of an `S_LOAD_DWORD*` through a pointer whose own source is known (tables of pointers work).
   Such loads become recipes (`Translation::loads`) that the draw evaluates from guest memory
-  (`evaluate_loads`) and passes in the constants block (240 words). A load of words an earlier
+  (`evaluate_loads`) and passes in the constants block (496 words). A load of words an earlier
   load through the same pointer already read reuses its slots: compilers reload descriptors (the
   test title's light culling loads one V# seven times). A byte offset in an SGPR (rather than
   an immediate) is added at draw time when its own source is known; offset code 255 is a 32-bit
   literal byte offset in the next dword (Sea Islands; Bloodborne's character preview). Registers the shader computes have no source; a descriptor,
-  pointer or table offset built from them throws.
+  pointer or table offset built from them throws. Two more sources count as known: a dword an
+  S_BUFFER_LOAD read at a constant offset through a known V# (made a table load when a pointer or
+  descriptor needs it - Bloodborne loads pointers from constant buffers), and a scalar spilled to
+  a VGPR lane (V_WRITELANE_B32 with a constant lane) and read back with V_READLANE_B32. A table read at an
+  offset the shader computes (a loop index over a light list, the workgroup id) is read at run
+  time instead: the memory from its pointer on (1 MiB, `kTableWindowBytes`) is bound as a buffer
+  through a V# the translator makes up (`DwordSource::Kind::Constant` words), with the address
+  truncated to a dword as the hardware does. With
+  branches, a block starts with the sources all the blocks branching or falling into it agree on
+  (a register they disagree on has none; a loop's back edge is not merged in).
 - **Resources.** Each V# / T# / S# becomes a binding of set 0 (storage buffer, sampled image,
   sampler) described by the sources of its words; the draw binds what the descriptor names.
   Buffer addresses are computed in the shader relative to the bound V# base, with the stride read
@@ -170,6 +179,43 @@ of preparation per draw (debug build); all 742 translations made in a 40-second 
 instructions (IMAGE_SAMPLE on 1D images, IMAGE_LOAD_MIP, IMAGE_SAMPLE_C_LZ, IMAGE_GATHER4_*) and
 the cube-map helpers (V_CUBE*). Offline, `ps4rl_gcn_dis --translate --spv <dir>` translates dumped programs that need no
 draw-time values; every translated program passes `spirv-val`.
+
+**SMRD offsets.** S_LOAD_* / S_BUFFER_LOAD_* take an 8-bit immediate offset in dwords (IMM set),
+an SGPR holding a byte offset (IMM clear), or, on Sea Islands (the PS4's GPU generation), OFFSET
+255 with IMM clear: a 32-bit literal follows the instruction and counts **dwords**, like the
+immediate. (LLVM's AMDGPU backend encodes it so for CI - `getSMRDEncodedLiteralOffset32`, dword
+units on SI/CI, bytes from VI on.) Bloodborne's post-processing reads its constants that way
+(`s_buffer_load_dword s32, s[28:31], 0x2f2`: not even dword-aligned as bytes); read as bytes,
+every pass of its downsample chain scaled the picture by a wrong constant and the world was black.
+
+**Target slices and cubes.** A draw into slice n of an array or cube colour target
+(CB_COLORn_VIEW.SLICE_START) writes the surface n slices on, each CB_COLORn_SLICE.TILE_MAX + 1
+tiles of 8x8 (`color_slice_address`, gnm_raster.h); the renderer keeps it as a target of its own
+at that address. A shader that samples the first face's address as a cube gets the six faces
+copied into one cube-compatible image, again whenever a face was drawn since (Bloodborne's
+point-light shadow cubes, 256x256 16_16 float, were stand-ins before; stats: "cubes assembled").
+
+**Vertex formats.** 32-bit normalized and scaled buffer data converts the whole dword; 8- and
+10-bit fields with number format FLOAT (no valid pair in the ISA's buffer formats, but Bloodborne's
+skinned meshes name them) read as UNORM, with an audit line.
+
+**Fill programs.** A compute program that stores one value, loaded from a buffer, to every
+element of another (`Translation::BufferFill`, found by evaluating the program's registers as
+`kt * thread + kg * group + c` or a loaded component: each group must cover its block of
+elements exactly once) is dispatched as a memory fill when the value is readable now and the
+element is one repeated dword; a colour target at that memory takes the filled bytes (copied
+from the memory: a uniform fill does not depend on the tiling). Bloodborne clears render
+targets and HTILE so; the shader was 95 % of its GPU time (1.5 s of 1.53 s over three
+replayed frames, 76 ms after). `PS4RL_GPU_PROFILE=1` prints the per-program GPU time at the
+end of a replay.
+
+**Copy programs.** A compute program that only copies dwords from one buffer to another
+(`Translation::BufferCopy`: `dst[i] = src[i]`, i = group x * threads + thread x, below dst's
+records) is dispatched as a buffer copy. A render or depth target the source memory holds (the
+copy covers its surface) is copied as an image to a target at the destination: targets live in
+images, not in memory, so the shader's copy carried nothing a later sampler of the destination
+would see. Bloodborne copies its scene, depth and history targets so every frame (the shader
+was also its most expensive dispatch). `PS4RL_TRACE_FRAME` lists each copy with its addresses.
 
 ## Rendering
 
@@ -350,7 +396,10 @@ First version:
 - **NaN rules**: GCN's float min / max ignore a NaN operand, its clamp turns NaN into 0 and its
   float-to-integer conversions give 0 for NaN and saturate; the translation uses NMin / NMax /
   NClamp and explicit checks, since titles rely on max(x, 0) to clean NaNs.
-- **Diagnostics**: `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
+- **Diagnostics**: `PS4RL_VK_VALIDATION=1` enables the Khronos validation layer (Vulkan SDK) and
+  prints its errors and warnings to stderr as `[ps4] VULKAN ...` lines (each message id up to 8
+  times, 400 lines at most), after a line saying validation is on - so a log without such lines
+  means none were raised; `2` adds information messages. `PS4RL_DUMP_TARGETS=<dir>` writes every render and depth target as PNG at flip
   `PS4RL_DUMP_TARGETS_AT` (900) - or, with `PS4RL_DUMP_TARGETS_BEFORE=<program hash>`, mid-frame:
   just before that program's `PS4RL_DUMP_TARGETS_AT`-th draw or dispatch (a G-buffer as the
   lighting pass reads it, before later passes reuse the target); with
@@ -379,6 +428,14 @@ First version:
   disassemble it).
   `PS4RL_TRACE_READERS=<hex address>` names each program that samples or loads the image there
   (with the T#'s formats). Together they find the pass that misdraws.
+  `PS4RL_TRACE_REGS=<first>-<last>[:<from draw>]` (hex register indices) logs each packet
+  writing those registers with its values and the draw count; `PS4RL_TRACE_NULL_UD=1` prints the
+  last VS program / user-data writes at the first draws whose fetch-shader table pointer (s[2:3])
+  is null, with the packets before that draw; `PS4RL_DUMP_DCB=<hex address>:<first>:<count>` prints those
+  dwords of a buffer submitted from that address; `PS4RL_CHECK_PATCHED=1` reports draw command buffer dwords that were 0 when submitted
+  and are set once the GPU is through (placeholders filled after submitting). A failing
+  program's log line names it once each, a pixel shader's with the draw's colour formats and
+  DB_SHADER_CONTROL, and an unreadable table with the draw's user data.
   `PS4RL_TRACE_PROGRAM=<hash>[,<hash>...]` lists what those programs are given: each image
   binding (address, extent, formats, tiling index, type, what was bound - a target, an uploaded
   texture or the reason for a stand-in; again when the outcome changes - and the first bytes of
@@ -709,14 +766,31 @@ First version:
   counters are refused. GCN waves are 64 lanes; this
   GPU's subgroups may be 32, so a wave's lane masks cover half of it (correct for the
   per-subgroup patterns seen so far). IMAGE_STORE writes a GPU-resident image kept with the
-  render targets (keyed by the T# base, 2D so far), so later draws sample what compute wrote;
-  render targets are storage images too where the format allows. A store follows the T#'s
+  render targets (keyed by the T# base), so later draws sample what compute wrote; 1D, 3D and
+  2D-array images a shader writes are kept the same way (`images_1d`, `volumes`: new ones start
+  as zeros, and an array's T# sees its BASE_ARRAY..LAST_ARRAY slices), cube images not yet.
+  Image atomics (IMAGE_ATOMIC_*) need the image to be one 32-bit integer channel and bind an
+  R32 view. Only what shaders write is in such an image: one the CPU or a DMA fills is not seen yet.
+  Render targets are storage images too where the format allows. A store follows the T#'s
   channel select like a read does: each component goes to the memory channel it would be read
   from (a B G R A target's X is channel 2). Not yet: table loads through
   pointers the shader computes, 64-bit floats.
+- **Depth fast clears through HTILE**: a depth buffer with DB_Z_INFO.TILE_SURFACE_ENABLE has a
+  hierarchical-Z buffer (HTILE, one dword per 8x8 tile, at DB_HTILE_DATA_BASE). Titles clear such
+  a depth buffer by writing its HTILE buffer, not by drawing: Bloodborne clears the 0x30000 bytes
+  at its scene depth's HTILE base with a compute shader and never draws a clear, so the depth
+  image here, which has no HTILE, kept old depth and its G-buffer draws (LEQUAL) failed. The
+  renderer learns each depth target's HTILE base from the draws using it; any GPU write
+  (command-processor fill or a shader's buffer stores) that covers at least three quarters of
+  that buffer, and is not more than twice its size (shaders bind gigabyte-wide buffers they
+  barely store to), marks the target cleared, and the next draw on it first clears the image to
+  DB_DEPTH_CLEAR (and DB_STENCIL_CLEAR). Partial (per-tile) HTILE writes are not modelled.
+  Stats: "depth fast clears through HTILE"; `PS4RL_TRACE_HTILE=<n>` names the first n clears.
 - **Constant engine**: a submission's constant command buffer runs alongside its draw command
   buffer (`CommandProcessor::execute_pair`): WRITE_CONST_RAM / LOAD_CONST_RAM fill a 48 KiB CE
-  RAM, DUMP_CONST_RAM writes it to memory in order with the draw engine's work (as WRITE_DATA),
+  RAM, DUMP_CONST_RAM writes it to guest memory at once, in command order (it holds the
+  descriptor tables and constants of the draws that follow, read when they are recorded; on the
+  GPU timeline the draws read stale tables),
   and the counters keep the two in step - the draw engine's WAIT_ON_CE_COUNTER runs the CE
   until it blocks on WAIT_ON_DE_COUNTER_DIFF (it may run that many dumps ahead of the draws
   reading them) or ends; INCREMENT_CE_COUNTER / INCREMENT_DE_COUNTER count. Bloodborne uses
@@ -746,6 +820,84 @@ built in build-release/): 26–27 frames a second, was 10 (synchronous) and 3.8 
 `PS4RL_STATS` line now also reports the renderer's recording, GPU-wait and read-back times.
 Next: present from the renderer's own device instead of reading frames back, import guest memory
 (VK_EXT_external_memory_host) instead of copying buffers, and cache descriptor sets.
+
+## Frame capture and replay
+
+A graphics question asked of a running title costs a run: boot, menus, loading, minutes each
+time. A capture takes one frame's GPU work off the title; `ps4rl_replay` runs it again through
+the same command processor and renderer, with no game process, in seconds.
+
+**Capturing.** `PS4RL_CAPTURE_FRAME=<n>` with `PS4RL_CAPTURE_DIR=<dir>` (a folder outside the
+repository: a capture holds the title's assets and never leaves the machine) records frame n,
+numbered as `PS4RL_DUMP_FRAMES` numbers frames (flips with nothing drawn do not count);
+`PS4RL_CAPTURE_FRAMES=<k>` records frames n-k+1 to n. `PS4RL_CAPTURE_EXIT=1` ends the
+process 3 s after the capture is complete (the frame dumps of the same frames are written
+meanwhile). What is recorded (`src/capture.cpp`, format in `include/ps4/gnm_capture.h`):
+
+- every submission made for those frames, graphics and compute (`sceGnmSubmit*`,
+  `sceGnmDingDong`), with its command words as submitted and their guest addresses, and every
+  indirect buffer its processor ran, as it read it then (titles rebuild command memory each
+  frame: a compute doorbell is one INDIRECT_BUFFER packet, and the buffer it names holds the
+  frame's dispatches);
+- each queue's command-processor state when its first recorded submission starts (registers,
+  CE RAM, index and indirect-argument bases, counters);
+- the order the queues took turns in: a position in one sequence for each submission's start on
+  its queue and for each WAIT_REG_MEM, when the queue went on past it, and whether it held the
+  queue (its value was not there yet) or was met at once. A met wait is a turn too: the other
+  queue's work it waited for ran before it;
+- when the title submits frame n's flip (on its own thread, before the flip goes to the queue):
+  every committed guest mapping libkernel knows and the executable's sections
+  (`sceKernelVirtualQuery`), pages of zeros left out, and the GDS. Pages the renderer's
+  GPU-written shadows own are read through the guest watch, which fetches them.
+  `memory.bin` is written then; `commands.bin` (and a readable `capture.txt`) once the queues
+  have run every recorded submission.
+
+**Replaying.** `ps4rl_replay <capture dir> [<output dir>]` (built next to the libraries; the
+MinGW runtime first on `PATH`). The launcher maps each memory region at its own address before
+it loads any library of ours, so no allocation of theirs can be there first (a region it cannot
+map is named; address-space layout is random, so running again helps), then loads
+libSceGnmDriver and calls its `ps4_gnm_replay`. Every queue gets a command processor with its
+saved state and a thread of its own, and the threads run one at a time, in the live run's
+order: a submission starts when the live run started it (its indirect buffers written back to
+guest memory first), and at each WAIT_REG_MEM its queue hands the turn on until the live run's
+queue went on past it (a wait that held the queue there syncs the renderer first, as there).
+No wait looks at memory, which holds the frame's end. Draws are
+recorded on the queue's own thread (`PS4RL_DRAW_THREAD=0` is the default here), so the renderer
+records the same work in the same order every time. Each flip's display buffer is written as
+`<output dir>/frame_<n>.png` (the live run's frame numbers); the output directory defaults to
+`replay_<date>_<time>_<pid>` in the working directory, so several replays of one capture can
+run at once - the capture itself is only read.
+
+The `PS4RL_*` diagnostics work as in a live run and count frames as the live run did
+(`Renderer::set_frame_number`): `PS4RL_TRACE_FRAME=<n>`, `PS4RL_DUMP_TARGETS_BEFORE`,
+`PS4RL_DUMP_TARGETS_FRAMES`, `PS4RL_TRACE_PROGRAM`, `PS4RL_DUMP_SHADERS`, `PS4RL_SKIP_PROGRAMS`...
+A capture run leaves GPU writes in guest memory (no shadows, unless `PS4RL_GPU_SHADOWS=1`): the
+memory file is guest memory as it is, and bytes only a shadow held - what the GPU wrote in
+earlier frames, such as Bloodborne's exposure and the constants built from it - were missing,
+so a gameplay replay came out black.
+`PS4RL_DUMP_TARGETS` without `_BEFORE` dumps at the last captured frame, or at
+`PS4RL_DUMP_TARGETS_AT` when that names a captured frame. `PS4RL_REPLAY_REPEAT=<r>` replays the
+frames r times in a row (memory as the passes before left it; later passes' PNGs are
+`frame_<n>_r<k>.png`): `PS4RL_SHADER_EXPORT` keeps the frame after the one that arms it, so
+with one captured frame use `PS4RL_SHADER_EXPORT_FRAME=1` and `PS4RL_REPLAY_REPEAT=2`.
+
+**Limits** (said here rather than solved):
+
+- Images the GPU keeps across frames start empty: render targets drawn in earlier frames
+  (history buffers for temporal effects, shadow maps or atlases updated only some frames,
+  exposure adapted over time) read as the renderer's stand-ins, or as whatever guest memory
+  holds at their address. Capturing two or three frames (`PS4RL_CAPTURE_FRAMES`) lets the
+  first ones draw what the last reads.
+- Guest memory is as it was when frame n's flip was submitted, for all captured frames: data
+  the CPU rewrote after submitting it (single-buffered constants of an earlier captured frame)
+  and buffers the GPU carries from frame to frame (particle state, counters) are as the end of
+  frame n left them - by then the GPU had run part of frame n already.
+- The order the queues take turns in is the live run's at the granularity of submissions and
+  of waits: a compute batch the live run recorded between two draws of a
+  graphics submission it did not wait for is recorded after that submission here. Work that
+  depends on such an order was a race in the live run too.
+- Thread stacks are not captured (libkernel does not report them); nothing the GPU reads is
+  expected there.
 
 ## Stages
 

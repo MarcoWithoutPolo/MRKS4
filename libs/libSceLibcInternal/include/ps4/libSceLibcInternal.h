@@ -33,6 +33,9 @@ extern "C" {
 
 PS4_API int32_t PS4_SYSV_ABI sceLibcHeapGetTraceInfo(ps4::libSceLibcInternal::HeapTraceInfo* info);
 
+/// Need_sceLibcInternal: a link-time marker object (data export, zero).
+PS4_API extern int64_t ps4_Need_sceLibcInternal;
+
 }  // extern "C"
 
 PS4_DECLARE_NID_TABLE(libSceLibcInternal);
