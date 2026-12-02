@@ -65,6 +65,7 @@ int32_t posix(int32_t err) {
 int32_t sleep_for(const KernelTimespec* req) {
     if (req == nullptr) return kEFAULT;
     if (req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec >= 1000000000) return kEINVAL;
+    thread_may_block();
     std::this_thread::sleep_for(seconds(req->tv_sec) + nanoseconds(req->tv_nsec));
     return 0;
 }
@@ -123,10 +124,12 @@ int32_t sceKernelNanosleep(const KernelTimespec* req, KernelTimespec* rem) {
     return err == 0 ? PS4_OK : sce(err);
 }
 int32_t usleep(uint32_t microseconds_) {
+    thread_may_block();
     std::this_thread::sleep_for(microseconds(microseconds_));
     return 0;
 }
 int32_t sceKernelSleep(uint32_t seconds_) {
+    thread_may_block();
     std::this_thread::sleep_for(seconds(seconds_));
     return PS4_OK;
 }

@@ -23,6 +23,7 @@ const uint64_t g_process_start_tsc = __rdtsc();
 namespace ps4::libkernel {
 
 int32_t sceKernelUsleep(uint32_t microseconds) {
+    thread_may_block();
     std::this_thread::sleep_for(std::chrono::microseconds(microseconds));
     return PS4_OK;
 }
