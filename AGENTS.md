@@ -11,15 +11,31 @@ relinker never sees them (docs/gpu.md).
 **It is NOT an emulator or VM.** Do not add an interpreter, JIT, CPU loop or instruction
 emulator. Guest x86-64 code runs natively; we only relink and patch it.
 
-## 1. Clean-room policy (non-negotiable)
+## 1. Source policy (non-negotiable)
 
-- NEVER copy code from `reference/` (or any other emulator/SDK) into this repo — not even
-  "small" helpers, macros or comments. Re-derive everything from documented behaviour.
+- Our own code is written from documented behaviour. NEVER copy code from Sony's SDK, firmware,
+  leaked or proprietary material, or from anything whose licence or origin is unclear — not
+  even "small" helpers, macros or comments.
 - `reference/` is **read-only documentation**: use it only for struct layouts, error codes,
   enum values and NID hashes. Record the fact, not the code.
+- **Open-source code may be used when its licence allows it and we follow its terms** (decided
+  by the owner on 2026-12-02; the project is GPL-3.0-or-later):
+  1. The licence must be compatible with ours: MIT, BSD, ISC, zlib, Apache-2.0, LGPL,
+     GPL-2.0-or-later, GPL-3.0. Not: GPL-2.0-only, non-commercial or no-derivatives terms,
+     "source available", or no licence at all.
+  2. It lives whole under `third_party/<name>/` with its licence file and a `README.md` saying
+     where it came from (URL, version or commit), its licence, and what we changed. Never paste
+     pieces of it into our own files. List it in the README's licence section.
+  3. Ask before adding one. A lane asks the main session. The main session may approve
+     permissively licensed code of clear origin (a hardware vendor's or standards body's own
+     release: AMD, Khronos, Mesa). Code from other PS4 emulators or homebrew toolchains needs
+     the owner's yes each time, even when its licence allows it: such a project cannot license
+     what it had no right to publish, and its origin has to be looked at first.
+- Using other projects for *facts* (layouts, register fields, behaviour) needs no permission:
+  write them down in your own words under `docs/spec/` with the source named.
 - NEVER commit copyrighted assets, firmware, keys, game dumps, `.pkg/.self/.prx/.elf/.bin`
   files, or anything extracted from a console. Tests build synthetic inputs in memory.
-- If you are unsure whether something is clean-room, stop and ask the human.
+- If you are unsure whether something is allowed, stop and ask the human.
 
 ## 2. Loud failure rule
 

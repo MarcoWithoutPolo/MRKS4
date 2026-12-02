@@ -190,6 +190,7 @@ struct ShaderBinding {
     uint32_t offset_slot = 0;              // buffers: constant word holding the base's extra offset
     bool written = false;                  // buffers: the shader stores to or atomically updates it
     bool read = false;                     // buffers: the shader loads from it (an atomic update is not a load)
+    bool atomic = false;                   // storage images: used by image atomics, declared R32ui / R32i
 };
 
 struct Translation {
