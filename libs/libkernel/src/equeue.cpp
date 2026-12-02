@@ -156,6 +156,7 @@ int32_t sceKernelWaitEqueue(KernelEqueue* eq, KernelEvent* events, int32_t num, 
             return sce(kETIMEDOUT);
         }
         const auto wake = std::min(next, end);
+        thread_may_block();
         if (wake == clock::time_point::max()) {
             queue->changed.wait(guard);
         } else {
