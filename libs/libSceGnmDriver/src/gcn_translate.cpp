@@ -1679,7 +1679,19 @@ uint32_t Translator::typed_component(const Instruction& in, uint32_t buffer, uin
     const uint32_t word = load_dword(buffer, byte);
     if (bits == 32) {
         if (nfmt == 4 || nfmt == 5 || nfmt == 7) return word;
-        not_translated(in, "32-bit normalized or scaled data");
+        // Normalized and scaled 32-bit integers (Bloodborne's skinned meshes): the whole dword.
+        const uint32_t as_float_u = m_.op(spv::OpConvertUToF, f32_, {word});
+        const uint32_t as_float_s = m_.op(spv::OpConvertSToF, f32_, {to_i(word)});
+        switch (nfmt) {
+            case 0: return to_u(m_.op(spv::OpFDiv, f32_, {as_float_u, f(4294967295.0f)}));
+            case 1: return to_u(ext(GLSLstd450NMax, f32_, {m_.op(spv::OpFDiv, f32_, {as_float_s, f(2147483647.0f)}), f(-1.0f)}));
+            case 2: return to_u(as_float_u);
+            case 3: return to_u(as_float_s);
+            case 6:
+                return to_u(m_.op(spv::OpFDiv, f32_, {m_.op(spv::OpFAdd, f32_, {m_.op(spv::OpFMul, f32_, {as_float_s, f(2.0f)}), f(1.0f)}),
+                                                     f(4294967295.0f)}));
+            default: not_translated(in, "number format " + std::to_string(nfmt));
+        }
     }
     // The component's place in its dword is that of its byte in the bound buffer: a V# base need
     // not be dword-aligned (16-bit attributes two bytes into a dword).
@@ -1703,7 +1715,13 @@ uint32_t Translator::convert_component(const Instruction& in, uint32_t word, uin
                               {m_.op(spv::OpFAdd, f32_, {m_.op(spv::OpFMul, f32_, {m_.op(spv::OpConvertSToF, f32_, {sraw}), f(2.0f)}), f(1.0f)}),
                                f(max_u)}));
         case 7:
-            if (bits != 16) not_translated(in, std::to_string(bits) + "-bit float data");
+            if (bits != 16) {
+                // FLOAT with 8- or 10-bit fields is no valid format pair (Sea Islands ISA, buffer
+                // formats); Bloodborne's vertex fetches name some. Read as UNORM, the
+                // nearest meaning.
+                audit(std::to_string(bits) + "-bit fields with number format FLOAT read as UNORM");
+                return to_u(m_.op(spv::OpFDiv, f32_, {m_.op(spv::OpConvertUToF, f32_, {raw}), f(max_u)}));
+            }
             return to_u(m_.op(spv::OpCompositeExtract, f32_, {ext(GLSLstd450UnpackHalf2x16, v2f_, {raw}), 0}));
         default: not_translated(in, "number format " + std::to_string(nfmt));
     }

@@ -53,6 +53,7 @@ struct ColorTarget {
     uint32_t swap = 0;      // INFO.COMP_SWAP (SurfaceSwap)
     uint32_t tile_index = 0;  // ATTRIB.TILE_MODE_INDEX
     uint32_t blend = 0;     // CB_BLENDn_CONTROL
+    uint32_t slice = 0;     // VIEW.SLICE_START (`address` is that slice's: color_slice_address)
 };
 
 struct RenderState {

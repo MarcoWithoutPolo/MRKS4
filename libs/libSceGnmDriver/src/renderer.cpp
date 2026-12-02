@@ -1401,6 +1401,66 @@ struct Renderer::Impl {
         return t.array_view;
     }
 
+    // A cube sampled from a target drawn face by face: each face is the target of its slice
+    // (CB_COLORn_VIEW.SLICE_START; render_state.cpp places slice n n surfaces on), and the six
+    // are copied into one cube-compatible image whenever one of them changed. (Point-light
+    // shadow cubes: Bloodborne draws each face of its 256x256 R16G16 cubes so.)
+    struct CubeImage {
+        VkImage image = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize bytes = 0;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        uint32_t size = 0;
+        uint64_t versions[6] = {~0ull, ~0ull, ~0ull, ~0ull, ~0ull, ~0ull};
+    };
+    std::map<uint64_t, CubeImage> cubes;  // by the first face's address
+    VkImageView cube_view(uint64_t base, Target& first, gcn::ImageComponent comp) {
+        if (first.depth || first.width != first.height || component_of(first.format) != comp) return VK_NULL_HANDLE;
+        const uint64_t slice = uint64_t{first.pitch} * std::max(first.rows, first.height) * texel_bytes(first.format);
+        if (slice == 0) return VK_NULL_HANDLE;
+        Target* faces[6] = {&first};
+        for (uint32_t k = 1; k < 6; ++k) {
+            const auto it = targets.find(base + k * slice);
+            if (it == targets.end() || it->second.format != first.format || it->second.width != first.width ||
+                it->second.height != first.height) {
+                return VK_NULL_HANDLE;
+            }
+            faces[k] = &it->second;
+        }
+        CubeImage& c = cubes[base];
+        if (c.image != VK_NULL_HANDLE && (c.format != first.format || c.size != first.width)) {
+            retire(c.image, c.view, c.memory, c.bytes);
+            c = CubeImage{};
+        }
+        if (c.image == VK_NULL_HANDLE) {
+            c.format = first.format;
+            c.size = first.width;
+            c.image = make_image_ex(c.format, c.size, c.size, 1, 6, gcn::ImageView::Cube,
+                                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &c.view,
+                                    &c.memory, &c.bytes);
+            end_pass();
+            to_general(c.image, nullptr);
+        }
+        bool changed = false;
+        for (uint32_t k = 0; k < 6; ++k) changed |= c.versions[k] != faces[k]->version;
+        if (changed) {
+            end_pass();
+            barrier();
+            for (uint32_t k = 0; k < 6; ++k) {
+                VkImageCopy region{};
+                region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, k, 1};
+                region.extent = {c.size, c.size, 1};
+                d.vkCmdCopyImage(cmd, faces[k]->image, VK_IMAGE_LAYOUT_GENERAL, c.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+                c.versions[k] = faces[k]->version;
+            }
+            barrier();
+            ++stats.cube_copies;
+        }
+        return c.view;
+    }
+
     // The target as it was before this draw, for a draw that samples what it writes (the GPU
     // reads memory; Vulkan forbids the feedback): copied when the target changed since.
     // Depth targets too: a draw that tests and writes depth may sample the depth drawn before
@@ -5492,6 +5552,7 @@ struct Renderer::Impl {
                     } else if (rt != targets.end() && !written) {
                         if (b.compare) audit("depth compare against a colour target", st.program);
                         view = target_view(rt->second, b.view, b.component, b.compare);
+                        if (view == VK_NULL_HANDLE && b.view == gcn::ImageView::Cube && !b.compare) view = cube_view(base, rt->second, b.component);
                         if (view == VK_NULL_HANDLE) {
                             why = "render target (format " + std::to_string(rt->second.format) + ") seen as view " +
                                   std::to_string(static_cast<int>(b.view)) + ", component " + std::to_string(static_cast<int>(b.component)) +
