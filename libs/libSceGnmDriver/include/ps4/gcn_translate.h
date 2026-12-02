@@ -216,6 +216,21 @@ struct Translation {
         bool guarded = false;    // the store is skipped from dst's record count on
     };
     BufferCopy buffer_copy;
+    /// Compute shaders that do nothing but store one value, loaded from a buffer, to every
+    /// element of another: each group fills `per_group` consecutive elements (indices
+    /// group id x * per_group + 0..per_group-1, by V# stride). Titles clear render targets so,
+    /// through a buffer view of their memory; the renderer fills the memory and clears the
+    /// target instead of running the shader.
+    struct BufferFill {
+        bool is = false;
+        uint32_t value_binding = 0;   // index into `bindings`: the buffer the value is read from
+        uint32_t value_offset = 0;    // bytes into it (four dwords: x, y, z, w)
+        uint32_t dst_binding = 0;     // index into `bindings`
+        uint32_t per_group = 0;       // elements a group stores
+        uint32_t components = 0;      // stored per element: 1 (x) or 4 (x, y, z, w)
+        bool formatted = false;       // BUFFER_STORE_FORMAT_*: converted to the V# format
+    };
+    BufferFill buffer_fill;
     // What the program does that is translated but makes little sense, or is translated only
     // roughly: signs of a decoding or translation mistake to look at before it shows on screen,
     // and the approximations a picture may owe a difference to. One line each.

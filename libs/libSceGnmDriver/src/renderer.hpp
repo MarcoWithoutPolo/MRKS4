@@ -66,6 +66,8 @@ struct RendererStats {
     uint64_t buffer_copies = 0;     // copy programs' dispatches done as buffer copies
     uint64_t target_copies = 0;     // of those, render or depth targets copied with the memory
     uint64_t cube_copies = 0;       // cubes assembled from targets drawn face by face
+    uint64_t buffer_fills = 0;      // fill programs' dispatches done as memory fills
+    uint64_t target_clears = 0;     // of those, colour targets cleared with the memory
     uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
     uint64_t resident_hits = 0;     // bindings served by a video-memory copy made before
     uint64_t ring_copies = 0;       // small read-only buffers on unwatchable pages copied into the upload ring

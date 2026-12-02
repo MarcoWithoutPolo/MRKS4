@@ -164,6 +164,71 @@ struct Target {
     std::map<VkFormat, VkImageView> alias_views;  // the same bits read as another component type
 };
 
+// A float as IEEE half (round to nearest even; overflow to infinity, NaN kept).
+uint16_t half_bits(float x) {
+    uint32_t f;
+    std::memcpy(&f, &x, 4);
+    const uint32_t sign = (f >> 16) & 0x8000u, exp = (f >> 23) & 0xFFu, man = f & 0x7FFFFFu;
+    if (exp == 0xFF) return static_cast<uint16_t>(sign | 0x7C00u | (man != 0 ? 0x200u : 0u));
+    const int e = static_cast<int>(exp) - 127 + 15;
+    if (e >= 31) return static_cast<uint16_t>(sign | 0x7C00u);
+    if (e <= 0) {  // a half denormal, or zero
+        if (e < -10) return static_cast<uint16_t>(sign);
+        const uint32_t m = man | 0x800000u;
+        const uint32_t shift = static_cast<uint32_t>(14 - e);
+        uint32_t h = m >> shift;
+        const uint32_t rest = m & ((1u << shift) - 1), halfway = 1u << (shift - 1);
+        if (rest > halfway || (rest == halfway && (h & 1u))) ++h;
+        return static_cast<uint16_t>(sign | h);
+    }
+    uint32_t h = (static_cast<uint32_t>(e) << 10) | (man >> 13);
+    const uint32_t rest = man & 0x1FFFu;
+    if (rest > 0x1000u || (rest == 0x1000u && (h & 1u))) ++h;  // (a carry into the exponent is right)
+    return static_cast<uint16_t>(sign | h);
+}
+
+// One buffer element of V# data format `dfmt` / number format `nfmt` holding the four dwords
+// `xyzw` as BUFFER_STORE_FORMAT_XYZW stores them (floats converted for the normalized and float
+// formats; integers truncated), into `out` (up to four dwords); its size in bytes, or 0 for a
+// format not handled here.
+uint32_t encode_element(uint32_t dfmt, uint32_t nfmt, const uint32_t xyzw[4], uint32_t out[4]) {
+    auto as_float = [&](unsigned i) {
+        float f;
+        std::memcpy(&f, &xyzw[i], 4);
+        return f;
+    };
+    auto norm = [&](unsigned i, uint32_t bits) -> uint32_t {  // unorm: round(clamp(x) * max)
+        const float x = std::clamp(as_float(i), 0.0f, 1.0f);
+        return static_cast<uint32_t>(x * static_cast<float>((1u << bits) - 1) + 0.5f);
+    };
+    unsigned n = 0, bits = 0;
+    switch (dfmt) {
+        case 4: n = 1, bits = 32; break;   // 32
+        case 5: n = 2, bits = 16; break;   // 16_16
+        case 10: n = 4, bits = 8; break;   // 8_8_8_8
+        case 11: n = 2, bits = 32; break;  // 32_32
+        case 12: n = 4, bits = 16; break;  // 16_16_16_16
+        case 14: n = 4, bits = 32; break;  // 32_32_32_32
+        default: return 0;
+    }
+    // Number formats handled: unorm (0) below 32 bits, uint / sint (4, 5), float (7) of 16 or
+    // 32 bits.
+    if (!(nfmt == 4 || nfmt == 5 || (nfmt == 0 && bits < 32) || (nfmt == 7 && bits >= 16))) return 0;
+    uint32_t parts[4];
+    for (unsigned i = 0; i < n; ++i) {
+        if (nfmt == 0) parts[i] = norm(i, bits);
+        else if (nfmt == 7) parts[i] = bits == 16 ? half_bits(as_float(i)) : xyzw[i];
+        else parts[i] = bits == 32 ? xyzw[i] : xyzw[i] & ((1u << bits) - 1u);
+    }
+    const uint32_t bytes = n * bits / 8;
+    std::memset(out, 0, 16);
+    for (unsigned i = 0; i < n; ++i) {
+        const uint32_t bit = i * bits;
+        out[bit / 32] |= bits == 32 ? parts[i] : parts[i] << (bit % 32);
+    }
+    return bytes;
+}
+
 // Bytes per texel of the formats targets are made with (0 for others). Depth: the depth
 // surface's own (the stencil is a surface of its own on the GPU).
 uint32_t texel_bytes(VkFormat f) {
@@ -2467,6 +2532,91 @@ struct Renderer::Impl {
         return true;
     }
 
+    // A dispatch of a fill program (gcn::Translation::BufferFill) as a memory fill, and a colour
+    // target the memory holds cleared to the same bytes: titles clear targets so, and the bytes
+    // of a target are in its image here. False (the shader runs) when the value is not to be
+    // had now (a GPU write to it is pending) or the element is not one repeated dword.
+    bool fill_dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z) {
+        const gcn::Translation::BufferFill& bf = cs.translation->buffer_fill;
+        if (y != 1 || z != 1) return false;
+        uint32_t vv[4], t[4];
+        for (int k = 0; k < 4; ++k) {
+            vv[k] = source_value(cs, cs.translation->bindings[bf.value_binding].descriptor[k]);
+            t[k] = source_value(cs, cs.translation->bindings[bf.dst_binding].descriptor[k]);
+        }
+        const uint64_t value_base = gcn::buffer_base(vv[0], vv[1]);
+        const uint64_t value_at = value_base + bf.value_offset;
+        if (value_base == 0 || !guest_readable(value_at, 16) || guest_write_pending(value_at, 16)) return false;
+        uint32_t xyzw[4];
+        std::memcpy(xyzw, reinterpret_cast<const void*>(static_cast<uintptr_t>(value_at)), 16);
+        // V#: stride [61:48], SWIZZLE_ENABLE [63], NUM_FORMAT [110:108], DATA_FORMAT [114:111],
+        // ADD_TID_ENABLE [119].
+        const uint32_t stride = (t[1] >> 16) & 0x3FFFu;
+        if ((t[1] >> 31) != 0 || ((t[3] >> 23) & 1u) != 0) return false;
+        uint32_t element[4] = {};
+        uint32_t element_bytes = 0;
+        if (bf.formatted) {
+            const uint32_t dfmt = (t[3] >> 15) & 0xFu, nfmt = (t[3] >> 12) & 7u;
+            if (bf.components == 1 && dfmt != 4) return false;  // (x alone of a wider element)
+            element_bytes = encode_element(dfmt, nfmt, xyzw, element);
+        } else {
+            element_bytes = bf.components * 4;
+            std::memcpy(element, xyzw, element_bytes);
+        }
+        if (element_bytes == 0 || stride != element_bytes) return false;
+        for (uint32_t i = 1; i < element_bytes / 4; ++i) {
+            if (element[i] != element[0]) return false;
+        }
+        if (element_bytes < 4) return false;
+        const uint64_t dst = gcn::buffer_base(t[0], t[1]);
+        const uint64_t n = std::min<uint64_t>(uint64_t{x} * bf.per_group, t[2]);
+        if (dst == 0) return false;
+        if (n == 0) return true;
+        const uint64_t bytes = n * stride;
+        if (!fill_after(dst, element[0], bytes)) return false;
+        const bool cleared = clear_target_from_memory(dst, bytes);
+        ++stats.buffer_fills;
+        static std::set<uint64_t> told;  // (with the renderer's lock)
+        if (told.insert(cs.program).second) {
+            std::fprintf(stderr, "[ps4] GPU: fill program %016llx runs as a memory fill (0x%llx, %llu bytes of %08x%s; said once)\n",
+                         static_cast<unsigned long long>(cs.program), static_cast<unsigned long long>(dst),
+                         static_cast<unsigned long long>(bytes), element[0], cleared ? ", a target cleared with it" : "");
+        }
+        if (frame_traced()) {
+            std::fprintf(stderr, "[ps4] frame %ld: fill 0x%llx, %llu bytes of %08x%s\n", frames_read, static_cast<unsigned long long>(dst),
+                         static_cast<unsigned long long>(bytes), element[0], cleared ? " (a target)" : "");
+        }
+        return true;
+    }
+
+    // After a uniform fill of [address, address + bytes): a colour target there that the fill
+    // covers takes the filled bytes (copied from the memory: every texel is the same, so the
+    // surface's tiling does not matter).
+    bool clear_target_from_memory(uint64_t address, uint64_t bytes) {
+        const auto it = targets.find(address);
+        if (it == targets.end()) return false;
+        Target& t = it->second;
+        const uint32_t texel = texel_bytes(t.format);
+        const uint64_t surface = uint64_t{t.pitch} * std::max(t.rows, t.height) * texel;
+        if (texel == 0 || surface == 0 || bytes < surface || bytes < uint64_t{t.width} * t.height * texel) return false;
+        uint64_t span_bytes = uint64_t{t.width} * t.height * texel;
+        Span s;
+        if (!whole_span(address, span_bytes, &s) || s.offset % std::max<uint32_t>(texel, 4) != 0) return false;
+        end_pass();
+        barrier();
+        VkBufferImageCopy region{};
+        region.bufferOffset = s.offset;
+        region.bufferRowLength = t.width;
+        region.bufferImageHeight = t.height;
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {t.width, t.height, 1};
+        d.vkCmdCopyBufferToImage(cmd, s.buffer, t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        barrier();
+        ++t.version;
+        ++stats.target_clears;
+        return true;
+    }
+
     // After `bytes` of memory were copied from `src` to `dst`: a colour or depth target at `src`
     // that the copy covers gets a twin at `dst` holding the same picture.
     void copy_target_image(uint64_t src, uint64_t dst, uint64_t bytes) {
@@ -2516,6 +2666,7 @@ struct Renderer::Impl {
         dump_before(cs.program, 0);
         if (frame_traced()) trace_pass(cs.program, 0, 0, nullptr);
         if (indirect == 0 && cs.translation->buffer_copy.is && copy_dispatch(cs, x, y, z)) return;
+        if (indirect == 0 && cs.translation->buffer_fill.is && fill_dispatch(cs, x, y, z)) return;
         if (ring_used > kRingBytes / 2 || sets_used + 1 > kMaxSets / 2) flush();
         begin();
         struct Guard {

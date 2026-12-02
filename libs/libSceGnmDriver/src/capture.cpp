@@ -738,6 +738,21 @@ extern "C" PS4_API int ps4_gnm_replay(const char* capture_dir, const char* outpu
             std::fprintf(stderr, "[ps4] replay: frames %llu..%llu replayed in %.2f s%s\n", static_cast<unsigned long long>(rp.cap.first_frame),
                          static_cast<unsigned long long>(rp.cap.last_frame), cap::seconds_since(t1),
                          repeat > 1 ? (" (repetition " + std::to_string(k + 1) + ")").c_str() : "");
+            // PS4RL_GPU_PROFILE=1: GPU time per program over the replayed frames, longest first.
+            const auto profile = r->take_profile(SIZE_MAX);
+            double total_ms = 0;
+            for (const ProgramTime& p : profile) total_ms += p.ms;
+            if (!profile.empty()) std::fprintf(stderr, "[ps4] replay: GPU time %.1f ms (timed draws and dispatches)\n", total_ms);
+            for (std::size_t n = 0; n < profile.size() && n < 25; ++n) {
+                const ProgramTime& p = profile[n];
+                if (p.ps == kComputeMark) {
+                    std::fprintf(stderr, "[ps4] replay:   %7.2f ms in %5llu dispatches: cs_%016llx\n", p.ms, static_cast<unsigned long long>(p.draws),
+                                 static_cast<unsigned long long>(p.vs));
+                } else {
+                    std::fprintf(stderr, "[ps4] replay:   %7.2f ms in %5llu draws: vs_%016llx ps_%016llx\n", p.ms, static_cast<unsigned long long>(p.draws),
+                                 static_cast<unsigned long long>(p.vs), static_cast<unsigned long long>(p.ps));
+                }
+            }
         }
         if (out.frames_written == 0) throw std::runtime_error("no frame was drawn at a display buffer");
         std::fflush(stderr);

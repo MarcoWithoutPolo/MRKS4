@@ -848,6 +848,48 @@ TEST_CASE(dword_copy_programs_are_recognised) {
     CHECK(!gcn::translate(gcn::decode_program(changed.data(), changed.size()), o).buffer_copy.is);
 }
 
+TEST_CASE(fill_programs_are_recognised) {
+    // Bloodborne's target clear: s_lshl_b32 s0, s12, 6; v_add_i32 v0, s0, v0;
+    // s_buffer_load_dwordx4 s[0:3], s[8:11], 0; v0 = (v0 & 63) + (v0 >> 6) * 128 (by shifts and
+    // a subtraction); v[1:4] = v[6:9] = s[0:3]; v5 = v0 + 64; two buffer_store_format_xyzw to
+    // s[4:7]: each group of 64 threads fills 128 elements.
+    const std::vector<uint32_t> w = {0xBEEB03FFu, 0x0000000Fu, 0x8F00860Cu, 0x4A000000u, 0xC2800900u, 0x2C020086u, 0x4C040280u,
+                                     0x34040486u, 0x4A000500u, 0x34020287u, 0x4A000300u, 0xBF8C007Fu, 0x7E020200u, 0x7E040201u,
+                                     0x7E060202u, 0x7E080203u, 0x4A0A00C0u, 0x7E0C0200u, 0x7E0E0201u, 0x7E100202u, 0x7E120203u,
+                                     0xE01C2000u, 0x80010100u, 0xE01C2000u, 0x80010605u, kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.user_sgprs = 12;
+    o.compute_rsrc2 = (12u << 1) | (1u << 7);
+    gcn::DrawValues draw;
+    o.draw = &draw;
+    draw.user_data[5] = 4u << 16;  // the target: stride 4, 8_8_8_8 unorm
+    draw.user_data[6] = 1024;
+    draw.user_data[7] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (0u << 12) | (10u << 15);
+    draw.user_data[9] = 16u << 16;  // the value: one 16-byte record
+    draw.user_data[10] = 1;
+    draw.user_data[11] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (14u << 15);
+    auto t = gcn::translate(program, o);
+    check_valid(t, "cs_fill");
+    CHECK(t.buffer_fill.is);
+    CHECK(!t.buffer_copy.is);
+    CHECK_EQ(t.buffer_fill.per_group, 128u);
+    CHECK_EQ(t.buffer_fill.components, 4u);
+    CHECK(t.buffer_fill.formatted);
+    CHECK_EQ(t.buffer_fill.value_offset, 0u);
+    CHECK_EQ(t.bindings[t.buffer_fill.dst_binding].sgpr, 4u);
+    CHECK_EQ(t.bindings[t.buffer_fill.value_binding].sgpr, 8u);
+    // With 128 threads a group the two stores would overlap the next group's: not a fill.
+    o.threads[0] = 128;
+    CHECK(!gcn::translate(program, o).buffer_fill.is);
+    // The second store 63 elements on instead of 64 (v_add_i32 v5, 63, v0): a gap.
+    o.threads[0] = 64;
+    std::vector<uint32_t> gap = w;
+    gap[16] = 0x4A0A00BFu;
+    CHECK(!gcn::translate(gcn::decode_program(gap.data(), gap.size()), o).buffer_fill.is);
+}
+
 TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     // buffer_load_format_xyzw v[4:7], v0, s[0:3], 0 idxen, then buffer_store_format_xyzw of
     // v[4:7] to the same V# (Bloodborne's compute shaders).

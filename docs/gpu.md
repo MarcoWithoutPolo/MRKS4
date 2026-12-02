@@ -199,6 +199,16 @@ point-light shadow cubes, 256x256 16_16 float, were stand-ins before; stats: "cu
 10-bit fields with number format FLOAT (no valid pair in the ISA's buffer formats, but Bloodborne's
 skinned meshes name them) read as UNORM, with an audit line.
 
+**Fill programs.** A compute program that stores one value, loaded from a buffer, to every
+element of another (`Translation::BufferFill`, found by evaluating the program's registers as
+`kt * thread + kg * group + c` or a loaded component: each group must cover its block of
+elements exactly once) is dispatched as a memory fill when the value is readable now and the
+element is one repeated dword; a colour target at that memory takes the filled bytes (copied
+from the memory: a uniform fill does not depend on the tiling). Bloodborne clears render
+targets and HTILE so; the shader was 95 % of its GPU time (1.5 s of 1.53 s over three
+replayed frames, 76 ms after). `PS4RL_GPU_PROFILE=1` prints the per-program GPU time at the
+end of a replay.
+
 **Copy programs.** A compute program that only copies dwords from one buffer to another
 (`Translation::BufferCopy`: `dst[i] = src[i]`, i = group x * threads + thread x, below dst's
 records) is dispatched as a buffer copy. A render or depth target the source memory holds (the
