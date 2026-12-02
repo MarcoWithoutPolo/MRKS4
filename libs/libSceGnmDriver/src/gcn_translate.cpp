@@ -1630,12 +1630,14 @@ uint32_t Translator::typed_component(const Instruction& in, uint32_t buffer, uin
     // 14 32_32_32_32. NFMT: 0 unorm, 1 snorm, 2 uscaled, 3 sscaled, 4 uint, 5 sint, 6 snorm_ogl,
     // 7 float.
     unsigned components = 0, bits = 0;
-    if (dfmt == 9) {
-        // 2_10_10_10: one dword, components listed from the most significant bit down, so
-        // X [9:0], Y [19:10], Z [29:20], W [31:30] (docs/gpu.md).
-        static const unsigned offsets[4] = {0, 10, 20, 30}, widths[4] = {10, 10, 10, 2};
+    if (dfmt == 8 || dfmt == 9) {
+        // One dword, fields named from the most significant bit down with X lowest (docs/gpu.md):
+        // 2_10_10_10 (9) is X [9:0], Y [19:10], Z [29:20], W [31:30]; 10_10_10_2 (8) is
+        // X [1:0], Y [11:2], Z [21:12], W [31:22].
+        static const unsigned offsets[2][4] = {{0, 2, 12, 22}, {0, 10, 20, 30}};
+        static const unsigned widths[2][4] = {{2, 10, 10, 10}, {10, 10, 10, 2}};
         const uint32_t word = load_dword(buffer, address);
-        return convert_component(in, word, u(offsets[index]), widths[index], nfmt);
+        return convert_component(in, word, u(offsets[dfmt - 8][index]), widths[dfmt - 8][index], nfmt);
     }
     if (dfmt == 6 || dfmt == 7) {
         // 10_11_11 / 11_11_10 float (see the store): X lowest; small unsigned floats with a
@@ -1698,7 +1700,7 @@ uint32_t Translator::convert_component(const Instruction& in, uint32_t word, uin
                               {m_.op(spv::OpFAdd, f32_, {m_.op(spv::OpFMul, f32_, {m_.op(spv::OpConvertSToF, f32_, {sraw}), f(2.0f)}), f(1.0f)}),
                                f(max_u)}));
         case 7:
-            if (bits != 16) not_translated(in, "8-bit float data");
+            if (bits != 16) not_translated(in, std::to_string(bits) + "-bit float data");
             return to_u(m_.op(spv::OpCompositeExtract, f32_, {ext(GLSLstd450UnpackHalf2x16, v2f_, {raw}), 0}));
         default: not_translated(in, "number format " + std::to_string(nfmt));
     }
@@ -1830,6 +1832,18 @@ void Translator::image(const Instruction& in, const std::string& name) {
             case 11: view = ImageView::Cube; break;  // faces addressed by V_CUBEID's face number
             case 12: view = ImageView::D1Array; break;
             case 13: view = ImageView::D2Array; break;
+            case 14:
+            case 15: {
+                // 2D MSAA and 2D MSAA array: LAST_LEVEL [19:16] holds the samples (as log2; Sea
+                // Islands ISA, T#: "for msaa, holds number of samples"). Addresses are those of
+                // 2D (array) images with the fragment index last, which one sample ignores:
+                // such an image is a plain 2D (array) image. More samples are not translated.
+                const uint32_t log2_samples = (specialize(in, words[3], 0x000F0000u) >> 16) & 0xFu;
+                if (log2_samples != 0) not_translated(in, "multisampled image of " + std::to_string(1u << log2_samples) + " samples");
+                view = (w3 >> 28) == 14 ? ImageView::D2 : ImageView::D2Array;
+                audit("a multisampled image (T# type 14 / 15) of one sample, read as a 2D image");
+                break;
+            }
             default: not_translated(in, "image type " + std::to_string(w3 >> 28));
         }
         dst_sel = w3 & 0xFFFu;
@@ -2112,6 +2126,10 @@ void Translator::image(const Instruction& in, const std::string& name) {
         if (base == "IMAGE_GATHER4") {
             // One channel (dmask) of the four texels of the footprint, in the order (0,1),
             // (1,1), (1,0), (0,0) - Vulkan's too. The T# channel select picks the source.
+            // Gathers are defined on 2D, 2D array and cube images only (Sea Islands ISA, image
+            // address table; Vulkan's OpImageGather likewise): others are refused, not made
+            // into a module the driver rejects.
+            if (id.dim != spv::Dim2D && id.dim != spv::DimCube) not_translated(in, "gathers on 1D or 3D images");
             unsigned ch = 0;
             while (ch < 4 && ((in.dmask >> ch) & 1u) == 0) ++ch;
             if (ch == 4 || (in.dmask & ~(1u << ch)) != 0) not_translated(in, "gather with dmask " + std::to_string(in.dmask));
@@ -2259,31 +2277,60 @@ void Translator::buffer_store(const Instruction& in, const std::string& name, ui
     } else {
         not_translated(in);
     }
-    if (dfmt == 2 || dfmt == 5 || dfmt == 12) {
-        // 16-bit components (16, 16_16, 16_16_16_16): uint / sint keep the low 16 bits, float
-        // converts to half. Pairs fill dwords; a single 16-bit store keeps the other half.
-        if (nfmt != 4 && nfmt != 5 && nfmt != 7) not_translated(in, "typed store of format " + std::to_string(dfmt) + "/" + std::to_string(nfmt));
-        const unsigned comps = dfmt == 2 ? 1 : dfmt == 5 ? 2 : 4;
-        count = std::min(count, comps);
-        auto half = [&](unsigned i) {
+    // Packed formats narrower than 32 bits a component: 8 (1), 16 (2), 8_8 (3), 16_16 (5),
+    // 10_10_10_2 (8: X the low two bits), 2_10_10_10 (9: X lowest, W the top two bits),
+    // 8_8_8_8 (10), 16_16_16_16 (12). Each
+    // component is converted by the number format and packed X lowest; components the
+    // instruction does not supply are written as 0 (Sea Islands ISA, MUBUF). A store of fewer
+    // than 32 bits keeps the rest of its dword (two atomics).
+    static const std::map<uint32_t, std::vector<unsigned>> packed_layouts = {
+        {1, {8}}, {2, {16}}, {3, {8, 8}}, {5, {16, 16}}, {8, {2, 10, 10, 10}}, {9, {10, 10, 10, 2}}, {10, {8, 8, 8, 8}}, {12, {16, 16, 16, 16}}};
+    if (const auto layout = packed_layouts.find(dfmt); layout != packed_layouts.end()) {
+        const std::vector<unsigned>& widths = layout->second;
+        // Number formats: 0 unorm, 1 snorm, 2 uscaled, 3 sscaled, 4 uint, 5 sint, 7 float (16-bit
+        // components only: halves). 6 (snorm_ogl) is a read mapping the ISA gives no store for.
+        if (nfmt == 6 || (nfmt == 7 && widths[0] != 16)) {
+            not_translated(in, "typed store of format " + std::to_string(dfmt) + "/" + std::to_string(nfmt));
+        }
+        count = std::min<unsigned>(count, static_cast<unsigned>(widths.size()));
+        // A component's bits (not shifted into place). Normalized and scaled values are clamped
+        // to the range and rounded to nearest even (the ISA gives no rounding for stores; this is
+        // what the 8_8_8_8 path has always done); NaN becomes the low end. Integers keep their
+        // low bits.
+        auto field = [&](unsigned i) {
+            const unsigned b = widths[i];
+            const uint32_t mask = u((1u << b) - 1);
             if (i >= count) return u(0);
+            if (nfmt == 4 || nfmt == 5) return m_.op(spv::OpBitwiseAnd, u32_, {vdata(i), mask});
             if (nfmt == 7) {
                 const uint32_t pair = m_.op(spv::OpCompositeConstruct, v2f_, {to_f(vdata(i)), f(0.0f)});
-                return ext(GLSLstd450PackHalf2x16, u32_, {pair});
+                return m_.op(spv::OpBitwiseAnd, u32_, {ext(GLSLstd450PackHalf2x16, u32_, {pair}), mask});
             }
-            return m_.op(spv::OpBitwiseAnd, u32_, {vdata(i), u(0xFFFFu)});
+            const bool sgn = nfmt == 1 || nfmt == 3, norm = nfmt <= 1;
+            const float top = sgn ? static_cast<float>((1u << (b - 1)) - 1) : static_cast<float>((1u << b) - 1);
+            const float lo = sgn ? (norm ? -1.0f : -top - 1.0f) : 0.0f, hi = norm ? 1.0f : top;
+            uint32_t x = ext(GLSLstd450NClamp, f32_, {to_f(vdata(i)), f(lo), f(hi)});
+            if (norm) x = m_.op(spv::OpFMul, f32_, {x, f(top)});
+            const uint32_t r = ext(GLSLstd450RoundEven, f32_, {x});
+            return m_.op(spv::OpBitwiseAnd, u32_, {to_u(m_.op(spv::OpConvertFToS, i32_, {r})), mask});
         };
+        unsigned total = 0;
+        for (const unsigned b : widths) total += b;
         if_active([&] {
-            if (comps == 1) {
+            std::vector<uint32_t> words((total + 31) / 32, u(0));
+            for (unsigned i = 0, at = 0; i < widths.size(); at += widths[i++]) {
+                const uint32_t v = field(i);
+                words[at / 32] = m_.op(spv::OpBitwiseOr, u32_, {words[at / 32], at % 32 == 0 ? v : m_.op(spv::OpShiftLeftLogical, u32_, {v, u(at % 32)})});
+            }
+            if (total < 32) {
                 const uint32_t shift = m_.op(spv::OpShiftLeftLogical, u32_, {m_.op(spv::OpBitwiseAnd, u32_, {address, u(3)}), u(3)});
                 const uint32_t ptr = buffer_pointer(buffer, address);
-                m_.op(spv::OpAtomicAnd, u32_, {ptr, u(spv::ScopeDevice), u(0), m_.op(spv::OpNot, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {u(0xFFFFu), shift})})});
-                m_.op(spv::OpAtomicOr, u32_, {ptr, u(spv::ScopeDevice), u(0), m_.op(spv::OpShiftLeftLogical, u32_, {half(0), shift})});
+                m_.op(spv::OpAtomicAnd, u32_, {ptr, u(spv::ScopeDevice), u(0), m_.op(spv::OpNot, u32_, {m_.op(spv::OpShiftLeftLogical, u32_, {u((1u << total) - 1), shift})})});
+                m_.op(spv::OpAtomicOr, u32_, {ptr, u(spv::ScopeDevice), u(0), m_.op(spv::OpShiftLeftLogical, u32_, {words[0], shift})});
                 return;
             }
-            for (unsigned k = 0; k < comps / 2; ++k) {
-                const uint32_t word = m_.op(spv::OpBitwiseOr, u32_, {half(2 * k), m_.op(spv::OpShiftLeftLogical, u32_, {half(2 * k + 1), u(16)})});
-                m_.op_void(spv::OpStore, {buffer_pointer(buffer, m_.op(spv::OpIAdd, u32_, {address, u(4 * k)})), word});
+            for (std::size_t k = 0; k < words.size(); ++k) {
+                m_.op_void(spv::OpStore, {buffer_pointer(buffer, m_.op(spv::OpIAdd, u32_, {address, u(4 * static_cast<uint32_t>(k))})), words[k]});
             }
         });
         return;
@@ -2314,28 +2361,6 @@ void Translator::buffer_store(const Instruction& in, const std::string& name, ui
         if_active([&] {
             const uint32_t word = m_.op(spv::OpBitwiseOr, u32_, {small_float(0), m_.op(spv::OpBitwiseOr, u32_, {
                 m_.op(spv::OpShiftLeftLogical, u32_, {small_float(1), u(bits[0])}), m_.op(spv::OpShiftLeftLogical, u32_, {small_float(2), u(bits[0] + bits[1])})})});
-            m_.op_void(spv::OpStore, {buffer_pointer(buffer, address), word});
-        });
-        return;
-    }
-    if (dfmt == 10) {
-        // 8_8_8_8: the four components converted (unorm / snorm scaled and rounded, uint /
-        // sint their low 8 bits) and packed X lowest into one dword; components the
-        // instruction does not supply are written as 0 (Sea Islands ISA, MUBUF).
-        if (nfmt > 5 || nfmt == 2 || nfmt == 3) not_translated(in, "typed store of format 10/" + std::to_string(nfmt));
-        auto byte = [&](unsigned i) {
-            if (i >= count) return u(0);
-            if (nfmt == 4 || nfmt == 5) return m_.op(spv::OpBitwiseAnd, u32_, {vdata(i), u(0xFFu)});
-            const float lo = nfmt == 0 ? 0.0f : -1.0f, scale = nfmt == 0 ? 255.0f : 127.0f;
-            const uint32_t x = ext(GLSLstd450FClamp, f32_, {to_f(vdata(i)), f(lo), f(1.0f)});
-            const uint32_t scaled = ext(GLSLstd450RoundEven, f32_, {m_.op(spv::OpFMul, f32_, {x, f(scale)})});
-            return m_.op(spv::OpBitwiseAnd, u32_, {to_u(m_.op(spv::OpConvertFToS, i32_, {scaled})), u(0xFFu)});
-        };
-        if_active([&] {
-            uint32_t word = byte(0);
-            for (unsigned i = 1; i < 4; ++i) {
-                word = m_.op(spv::OpBitwiseOr, u32_, {word, m_.op(spv::OpShiftLeftLogical, u32_, {byte(i), u(8 * i)})});
-            }
             m_.op_void(spv::OpStore, {buffer_pointer(buffer, address), word});
         });
         return;

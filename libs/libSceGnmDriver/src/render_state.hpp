@@ -17,6 +17,7 @@ inline constexpr uint32_t kDbStencilClear = 0xA00A, kDbDepthClear = 0xA00B, kDbS
 inline constexpr uint32_t kDbDepthBoundsMin = 0xA008, kDbDepthBoundsMax = 0xA009;
 inline constexpr uint32_t kDbStencilReadBase = 0xA013, kDbStencilWriteBase = 0xA015;
 inline constexpr uint32_t kDbStencilControl = 0xA10B, kDbStencilRefMask = 0xA10C, kDbStencilRefMaskBf = 0xA10D;
+inline constexpr uint32_t kDbHtileDataBase = 0xA005;  // 256-byte units
 inline constexpr uint32_t kDbRenderControl = 0xA000, kDbDepthView = 0xA002, kDbZInfo = 0xA010, kDbZReadBase = 0xA012,
                           kDbZWriteBase = 0xA014, kDbDepthSize = 0xA016;
 inline constexpr uint32_t kPaScScreenScissorTl = 0xA00C, kPaScScreenScissorBr = 0xA00D;
@@ -68,6 +69,7 @@ struct RenderState {
     float poly_offset[5] = {};        // clamp, front scale, front offset, back scale, back offset
     uint32_t depth_control = 0;  // DB_DEPTH_CONTROL
     uint32_t z_info = 0;
+    uint64_t htile = 0;  // DB_HTILE_DATA_BASE, when DB_Z_INFO.TILE_SURFACE_ENABLE (bit 29) is set
     uint32_t color_control = 0;
     uint32_t col_format = 0;   // SPI_SHADER_COL_FORMAT
     uint32_t ps_input_ena = 0, ps_input_addr = 0;  // SPI_PS_INPUT_ENA / _ADDR

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "ps4/common.hpp"
 
@@ -126,6 +127,12 @@ using GuestKeyDestructor = void(PS4_SYSV_ABI*)(void*);
 using GuestOnceRoutine = void(PS4_SYSV_ABI*)();
 /// PS4RL_TRACE_THREADS=1: thread creations and starts and mutex destructions are logged.
 PS4_API bool trace_threads();
+/// The calling thread is about to wait, sleep or yield (or it is ending, or a stub failed it in
+/// survey mode). A guest thread's creator waits in pthread_create until the new thread first
+/// does one of these (or 100 ms pass): on the console a new thread of higher priority runs at
+/// once until it blocks, and titles count on it. Call it before blocking, never after: the
+/// creator may hold what the thread waits for. No-op on any other thread or call. Never throws.
+PS4_API void thread_may_block() noexcept;
 /// Runs the calling thread's C++ thread_local destructors (guest code, System V).
 using GuestThreadDtors = void(PS4_SYSV_ABI*)();
 
@@ -342,6 +349,17 @@ inline constexpr int kSigKill = 9, kSigStop = 17;                          // Fr
 /// SIGSTOP stay unblocked. Another `how`: -1 and errno EINVAL. Returns 0.
 PS4_API int32_t sigprocmask(int32_t how, const KernelSigset* set, KernelSigset* old);
 
+/// FreeBSD signal handler values: SIG_DFL, SIG_IGN, SIG_ERR; signals are 1..128.
+using GuestSignalHandler = void(PS4_SYSV_ABI*)(int32_t);
+inline const GuestSignalHandler kSigDfl = nullptr;
+inline const GuestSignalHandler kSigIgn = reinterpret_cast<GuestSignalHandler>(std::uintptr_t{1});
+inline const GuestSignalHandler kSigErr = reinterpret_cast<GuestSignalHandler>(~std::uintptr_t{0});
+inline constexpr int32_t kSigMax = 128;
+/// signal(): records `handler` for `signo` and returns the one recorded before (SIG_DFL at
+/// first). No signal is ever delivered, so nothing calls it. SIGKILL, SIGSTOP or a number
+/// outside 1..128: SIG_ERR and errno EINVAL.
+PS4_API GuestSignalHandler signal(int32_t signo, GuestSignalHandler handler);
+
 /// __error(): the calling thread's errno (set by the POSIX-named functions).
 PS4_API int32_t* errno_location();
 /// _read / _write: as sceKernelRead / Write, but -1 + errno on failure. Descriptors 1 and 2
@@ -350,6 +368,73 @@ PS4_API int64_t posix_read(int32_t fd, void* buf, uint64_t n);
 PS4_API int64_t posix_write(int32_t fd, const void* buf, uint64_t n);
 /// stat: as sceKernelStat, but -1 + errno on failure.
 PS4_API int32_t posix_stat(const char* path, KernelStat* st);
+
+// ---- The process (src/process.cpp) ----
+/// _exit(): ends the process at once with `status` (host stdio is flushed, nothing of the
+/// guest's; a survey summary is written first). Never returns.
+[[noreturn]] PS4_API void posix__exit(int32_t status);
+/// __stack_chk_fail(): the title's stack protector found a corrupted frame. Throws (the guest
+/// entry turns it into a FATAL abort, which is what the console does: it kills the process).
+PS4_API void stack_chk_fail();
+/// sceKernelDebugRaiseException(OnReleaseMode)(error code, argument): a title calls them on its
+/// fatal-error path. Both throw with the two values, so the run stops there and says so.
+PS4_API void sceKernelDebugRaiseException(uint32_t error_code, uint32_t arg);
+PS4_API void sceKernelDebugRaiseExceptionOnReleaseMode(uint32_t error_code, uint32_t arg);
+
+/// FreeBSD struct rusage (amd64, 144 bytes).
+struct KernelRusage {
+    struct Timeval {
+        int64_t tv_sec;
+        int64_t tv_usec;
+    };
+    Timeval ru_utime;
+    Timeval ru_stime;
+    int64_t ru_maxrss;  ///< kilobytes
+    int64_t ru_ixrss, ru_idrss, ru_isrss;
+    int64_t ru_minflt, ru_majflt, ru_nswap;
+    int64_t ru_inblock, ru_oublock;
+    int64_t ru_msgsnd, ru_msgrcv;
+    int64_t ru_nsignals;
+    int64_t ru_nvcsw, ru_nivcsw;
+};
+static_assert(sizeof(KernelRusage) == 144);
+inline constexpr int32_t kRusageSelf = 0, kRusageChildren = -1, kRusageThread = 1;
+/// getrusage(): user / system CPU time of the process (kRusageSelf) or the calling thread
+/// (kRusageThread), peak resident size in KiB and page faults (process only); all zero for
+/// kRusageChildren (a title has no children). Another `who`: -1 + EINVAL; NULL: -1 + EFAULT.
+PS4_API int32_t getrusage(int32_t who, KernelRusage* usage);
+/// sceKernelMlock(): pages stay resident anyway as far as the title can tell, so this only
+/// checks the range: one that wraps around the address space is SCE_KERNEL_ERROR_EINVAL.
+PS4_API int32_t sceKernelMlock(const void* addr, uint64_t len);
+/// Values in [stack, stack + bytes) (8-byte aligned) that point into the executable's code
+/// sections, innermost first, at most max_count: the likely return addresses.
+PS4_API std::vector<uint64_t> code_addresses_on_stack(const void* stack, uint64_t bytes, std::size_t max_count);
+/// sceKernelPrintBacktraceWithModuleInfo(): prints the calling thread's likely return
+/// addresses (code_addresses_on_stack over up to 64 KiB of its stack) to stderr.
+PS4_API void sceKernelPrintBacktraceWithModuleInfo();
+
+// ---- Helpers for the title's libc (src/libc_support.cpp) ----
+/// Elf64_Phdr (56 bytes).
+struct ElfPhdr {
+    uint32_t p_type, p_flags;
+    uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align;
+};
+static_assert(sizeof(ElfPhdr) == 56);
+inline constexpr uint32_t kPtLoad = 1, kPfX = 1;
+/// The leading fields of FreeBSD's struct dl_phdr_info.
+struct DlPhdrInfo {
+    uint64_t dlpi_addr;  ///< load bias: runtime address = p_vaddr + dlpi_addr
+    const char* dlpi_name;
+    const ElfPhdr* dlpi_phdr;
+    uint16_t dlpi_phnum;
+};
+/// __elf_phdr_match_addr: 1 if addr lies in an executable PT_LOAD segment of the module, else 0.
+PS4_API int32_t elf_phdr_match_addr(const DlPhdrInfo* info, uint64_t addr);
+/// __pthread_cxa_finalize: drops the unloading module's fork handlers; none can exist (no
+/// pthread_atfork, no fork), so it does nothing.
+PS4_API void pthread_cxa_finalize(const DlPhdrInfo* info);
+/// _is_signal_return: 0, no frame is a signal trampoline (no signal is ever delivered).
+PS4_API int32_t is_signal_return(uint64_t pc);
 
 // ---- Time (src/time.cpp) ----
 // FreeBSD clock IDs.
@@ -815,6 +900,8 @@ PS4_API int32_t PS4_SYSV_ABI sceKernelIsAddressSanitizerEnabled(void);
 /// __stack_chk_guard: the canary that -fstack-protector code compares on function exit.
 /// Data export; the guest reads it through its GOT. Set once when libkernel loads.
 PS4_API extern uint64_t ps4___stack_chk_guard;
+/// __progname: the program name ("eboot.bin", the argv[0] ps4_start passes). Data export.
+PS4_API extern const char* ps4___progname;
 
 }  // extern "C"
 

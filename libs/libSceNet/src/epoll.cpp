@@ -5,6 +5,7 @@
 // handles (Havok and Fsnio poll with timeout 0; ExtNetwork2 and HavokScript wait milliseconds).
 // Layouts and operation numbers are derived from Bloodborne's calls (see the header).
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -29,7 +30,7 @@ struct Epoll {
 
 std::mutex g_lock;
 std::map<int32_t, std::shared_ptr<Epoll>> g_epolls;
-int32_t g_next_id = 1;
+std::atomic<int32_t> g_next_id{1};
 thread_local int32_t t_errno = 0;
 
 std::shared_ptr<Epoll> find(int32_t eid) {
@@ -44,7 +45,7 @@ int32_t fail(int32_t err) {
     t_errno = err;
     return static_cast<int32_t>(0x80410100u | static_cast<uint32_t>(err));
 }
-int32_t next_id() { return g_next_id++; }  // g_lock held by the caller
+int32_t next_id() { return g_next_id.fetch_add(1); }
 }  // namespace detail
 
 int32_t* sceNetErrnoLoc() { return &t_errno; }
@@ -65,10 +66,25 @@ int32_t sceNetEpollControl(int32_t eid, int32_t op, int32_t id, const EpollEvent
     if (ep == nullptr) return detail::fail(kEBADF);
     if (op != kEpollCtlAdd && op != kEpollCtlMod && op != kEpollCtlDel) return detail::fail(kEINVAL);
     if ((op == kEpollCtlAdd || op == kEpollCtlMod) && event == nullptr) return detail::fail(kEFAULT);
-    // Only sockets can be registered, and the offline stack has created none (sceNetSocket is
-    // not implemented yet), so every id is unknown.
-    (void)id;
-    return detail::fail(kEBADF);
+    // Only sockets can be registered. Offline none ever becomes ready, so a registration is
+    // only remembered (MOD / DEL of one that is not registered: ENOENT, as BSD).
+    if (!detail::socket_exists(id)) return detail::fail(kEBADF);
+    const auto reg = ep->registered.find(id);
+    switch (op) {
+        case kEpollCtlAdd:
+            if (reg != ep->registered.end()) return detail::fail(kEEXIST);
+            ep->registered.emplace(id, *event);
+            break;
+        case kEpollCtlMod:
+            if (reg == ep->registered.end()) return detail::fail(kENOENT);
+            reg->second = *event;
+            break;
+        default:
+            if (reg == ep->registered.end()) return detail::fail(kENOENT);
+            ep->registered.erase(reg);
+            break;
+    }
+    return PS4_OK;
 }
 
 int32_t sceNetEpollWait(int32_t eid, EpollEvent* events, int32_t max_events, int32_t timeout_us) {

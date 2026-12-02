@@ -107,6 +107,10 @@ int32_t sce_error(int32_t err) { return err == 0 ? PS4_OK : static_cast<int32_t>
 // ---- current thread ----------------------------------------------------------------------
 thread_local PthreadThread* t_current = nullptr;
 thread_local std::unique_ptr<PthreadThread> t_adopted;  // main thread / foreign host threads
+// A new guest thread's creator waits on this flag (wait_started) until the thread first
+// blocks: k::thread_may_block() sets it once and forgets it. The thread object owns the flag
+// until the thread ends, so the pointer stays valid as long as it is set.
+thread_local std::atomic<bool>* t_start_gate = nullptr;
 
 PthreadThread* current() {
     if (t_current == nullptr) {
@@ -199,22 +203,30 @@ void* thread_main(void* p) {
 #endif
     auto* t = static_cast<PthreadThread*>(p);
     t_current = t;
-    if (t->started) t->started->store(true, std::memory_order_release);
+    t_start_gate = t->started.get();  // opened by k::thread_may_block()
     if (k::trace_threads()) {
         std::fprintf(stderr, "[ps4] thread '%s' starts (entry %p, arg %p)\n", t->name.c_str(), reinterpret_cast<void*>(t->entry), t->arg);
     }
     void* result = t->entry(t->arg);  // guest code, System V
+    k::thread_may_block();  // a thread that never blocked releases its creator as it ends
     finish(t, result);
     return 0;
 }
 
-// scePthreadCreate returns once the new thread runs. On the console a new thread starts at once
-// (seven cores, most idle), and titles count on it: Bloodborne's movie object waits for its
-// audio thread only if that thread has marked itself running, so skipping the opening movie the
-// moment it starts freed the object under a thread the host had not scheduled yet ("Mutex is
-// not initialized"). The creator yields until the thread has entered its start function (at
-// most 100 ms, then it goes on).
+// scePthreadCreate returns once the new thread first waits, sleeps, yields or ends (at most
+// 100 ms, then it goes on). On the console a new thread starts at once (seven cores, most idle)
+// and one of higher priority runs until it blocks, and titles count on it:
+//  * Bloodborne's movie object waits for its audio thread only if that thread has marked itself
+//    running, so skipping the opening movie the moment it starts freed the object under a thread
+//    the host had not scheduled yet ("Mutex is not initialized").
+//  * God of War's first static constructor creates its 'Async MemMapping Worker' on a static
+//    object whose own constructor, some twenty constructors later, zeroes it: the worker must
+//    have read its entry and argument by then. Waiting only until the thread had started lost
+//    that race whenever anything slowed the new thread (a debugger, PS4RL_TRACE_THREADS).
 void wait_started(const std::atomic<bool>& started) {
+    // Waiting for a child is a wait too: a new thread that creates threads of its own releases
+    // its own creator first, so the 100 ms caps do not add up down a chain of creations.
+    k::thread_may_block();
     const auto give_up = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
     while (!started.load(std::memory_order_acquire)) {
         if (std::chrono::steady_clock::now() > give_up) return;
@@ -234,6 +246,13 @@ bool trace_threads() {
         return v != nullptr && *v != '\0' && *v != '0';
     }();
     return on;
+}
+
+void thread_may_block() noexcept {
+    if (std::atomic<bool>* gate = t_start_gate) {
+        t_start_gate = nullptr;
+        gate->store(true, std::memory_order_release);
+    }
 }
 
 // ---- attributes ------------------------------------------------------------------------------
@@ -368,6 +387,7 @@ int32_t pthread_join(ScePthread thread, void** value) {
         std::unique_lock<std::mutex> lk(thread->lock);
         if (thread->detached || thread->joined || !thread->guest_created) return kEINVAL;
         thread->joined = true;
+        if (!thread->finished) thread_may_block();
         thread->done.wait(lk, [thread] { return thread->finished; });
         if (value != nullptr) *value = thread->result;
     }
@@ -406,6 +426,7 @@ void pthread_exit(void* value) {
     if (!t->guest_created) {
         throw std::runtime_error("scePthreadExit on the main thread is not supported yet");
     }
+    thread_may_block();  // ending without having blocked releases the creator
     finish(t, value);
 #if defined(_WIN32)
     _endthreadex(0);
@@ -467,6 +488,7 @@ int32_t cond_wait_for(ScePthreadCond* cond, ScePthreadMutex* mutex, const std::c
         std::unique_lock<std::mutex> lk(c->lock);
         const uint64_t generation = c->generation;
         ++c->waiters;
+        thread_may_block();
         pthread_mutex_unlock(mutex);  // after taking c->lock: no wakeup can be lost
         auto woken = [c, generation] { return c->generation != generation; };
         if (timeout != nullptr) {
@@ -610,6 +632,7 @@ int32_t pthread_once(ScePthreadOnce* once, GuestOnceRoutine routine) {
     if (__atomic_load_n(&once->state, __ATOMIC_ACQUIRE) == kOnceDone) return 0;
     {
         std::unique_lock<std::mutex> lk(g_once_lock);
+        if (once->state == kOnceRunning) thread_may_block();
         g_once_cv.wait(lk, [once] { return once->state != kOnceRunning; });
         if (once->state == kOnceDone) return 0;
         once->state = kOnceRunning;
@@ -741,8 +764,12 @@ int32_t scePthreadDetach(ScePthread t) { return sce_error(pthread_detach(t)); }
 ScePthread scePthreadSelf() { return pthread_self(); }
 int32_t scePthreadEqual(ScePthread a, ScePthread b) { return a == b ? 1 : 0; }
 void scePthreadExit(void* value) { pthread_exit(value); }
-void scePthreadYield() { std::this_thread::yield(); }
+void scePthreadYield() {
+    thread_may_block();
+    std::this_thread::yield();
+}
 int32_t sched_yield() {
+    thread_may_block();
     std::this_thread::yield();
     return 0;
 }

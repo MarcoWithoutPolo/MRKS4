@@ -33,6 +33,7 @@ RenderState decode_render_state(const std::vector<uint32_t>& regs) {
     for (int i = 0; i < 5; ++i) std::memcpy(&s.poly_offset[i], &regs[reg::kPaSuPolyOffsetClamp + i], 4);
     s.depth_control = regs[reg::kDbDepthControl];
     s.z_info = regs[reg::kDbZInfo];
+    s.htile = (s.z_info & (1u << 29)) != 0 ? static_cast<uint64_t>(regs[reg::kDbHtileDataBase]) << 8 : 0;
     s.color_control = regs[reg::kCbColorControl];
     s.col_format = regs[reg::kSpiShaderColFormat];
     s.ps_input_ena = regs[reg::kSpiPsInputEna];
