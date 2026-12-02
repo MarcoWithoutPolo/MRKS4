@@ -281,14 +281,15 @@ TEST_CASE(table_loads_with_an_sgpr_offset_known_at_draw_time) {
     CHECK_EQ(words[0], 14u);
     draw.user_data[2] = 16;
     check_valid(t, "ps_sgpr_table_offset");
-    // Offset 255 with IMM clear: a 32-bit literal byte offset follows (two dwords).
+    // Offset 255 with IMM clear: a 32-bit literal offset follows (two dwords). Like the 8-bit
+    // immediate it counts dwords: 2 is byte 8.
     const uint32_t by_literal = (0x18u << 27) | (2u << 22) | (4u << 15) | (0u << 9) | 255u;
-    std::vector<uint32_t> lw = {by_literal, 8u, sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 7)};
+    std::vector<uint32_t> lw = {by_literal, 2u, sopp(12, 0x7F), vop1(1, 0, 4), vop1(1, 1, 7)};
     append(lw, exp(0, 0xF, true, true, {0, 1}));
     lw.push_back(kEndpgm);
     const auto lp = gcn::decode_program(lw.data(), lw.size());
     CHECK_EQ(lp[0].size, 2u);
-    CHECK_EQ(lp[0].literal, 8u);
+    CHECK_EQ(lp[0].literal, 2u);
     const auto lt = translate_words(lw, gcn::ShaderKind::Pixel);
     CHECK(!lt.loads[0].has_offset_source);
     CHECK_EQ(lt.loads[0].byte_offset, 8u);
@@ -809,6 +810,42 @@ TEST_CASE(scalar_bitfield_masks_translate) {
     o.kind = gcn::ShaderKind::Compute;
     o.compute_rsrc2 = 1u << 7;
     check_valid(gcn::translate(gcn::decode_program(w.data(), w.size()), o), "cs_s_bfm_b32");
+}
+
+TEST_CASE(dword_copy_programs_are_recognised) {
+    // Bloodborne's buffer copy: s_mov_b32 vcc_hi, 7; s_lshl_b32 s0, s12, 6; v_add_i32 v0, s0, v0;
+    // buffer_load_format_x v1, v0, s[4:7], 0 idxen; v_cmp_gt_u32 vcc, s10, v0;
+    // s_and_saveexec_b64 s[0:1], vcc; s_waitcnt; buffer_store_format_x v1, v0, s[8:11], 0 idxen.
+    const std::vector<uint32_t> w = {0xBEEB03FFu, 0x00000007u, 0x8F00860Cu, 0x4A000000u, 0xE0002000u, 0x80010100u,
+                                     0x7D88000Au, 0xBE80246Au, 0xBF8C0F70u, 0xE0102000u, 0x80020100u, kEndpgm};
+    const auto program = gcn::decode_program(w.data(), w.size());
+    gcn::TranslateOptions o;
+    o.kind = gcn::ShaderKind::Compute;
+    o.user_sgprs = 12;
+    o.compute_rsrc2 = (12u << 1) | (1u << 7);
+    gcn::DrawValues draw;
+    o.draw = &draw;
+    for (const uint32_t s : {4u, 8u}) {
+        draw.user_data[s + 1] = 4u << 16;  // stride 4
+        draw.user_data[s + 2] = 1024;
+        draw.user_data[s + 3] = 4u | (4u << 12) | (4u << 15);  // x, 32 uint
+    }
+    auto t = gcn::translate(program, o);
+    check_valid(t, "cs_dword_copy");
+    CHECK(t.buffer_copy.is);
+    CHECK_EQ(t.buffer_copy.threads, 64u);
+    CHECK(t.buffer_copy.formatted);
+    CHECK(t.buffer_copy.guarded);
+    CHECK_EQ(t.bindings[t.buffer_copy.src_binding].sgpr, 4u);
+    CHECK_EQ(t.bindings[t.buffer_copy.dst_binding].sgpr, 8u);
+    // Not a copy: another group size than the index's shift, or a stored value that is not the
+    // loaded one (v_add_i32 v1, s0, v1 between them).
+    o.threads[0] = 128;
+    CHECK(!gcn::translate(program, o).buffer_copy.is);
+    o.threads[0] = 64;
+    std::vector<uint32_t> changed = w;
+    changed.insert(changed.begin() + 8, 0x4A020200u);
+    CHECK(!gcn::translate(gcn::decode_program(changed.data(), changed.size()), o).buffer_copy.is);
 }
 
 TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {

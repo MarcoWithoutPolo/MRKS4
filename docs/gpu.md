@@ -180,6 +180,22 @@ instructions (IMAGE_SAMPLE on 1D images, IMAGE_LOAD_MIP, IMAGE_SAMPLE_C_LZ, IMAG
 the cube-map helpers (V_CUBE*). Offline, `ps4rl_gcn_dis --translate --spv <dir>` translates dumped programs that need no
 draw-time values; every translated program passes `spirv-val`.
 
+**SMRD offsets.** S_LOAD_* / S_BUFFER_LOAD_* take an 8-bit immediate offset in dwords (IMM set),
+an SGPR holding a byte offset (IMM clear), or, on Sea Islands (the PS4's GPU generation), OFFSET
+255 with IMM clear: a 32-bit literal follows the instruction and counts **dwords**, like the
+immediate. (LLVM's AMDGPU backend encodes it so for CI - `getSMRDEncodedLiteralOffset32`, dword
+units on SI/CI, bytes from VI on.) Bloodborne's post-processing reads its constants that way
+(`s_buffer_load_dword s32, s[28:31], 0x2f2`: not even dword-aligned as bytes); read as bytes,
+every pass of its downsample chain scaled the picture by a wrong constant and the world was black.
+
+**Copy programs.** A compute program that only copies dwords from one buffer to another
+(`Translation::BufferCopy`: `dst[i] = src[i]`, i = group x * threads + thread x, below dst's
+records) is dispatched as a buffer copy. A render or depth target the source memory holds (the
+copy covers its surface) is copied as an image to a target at the destination: targets live in
+images, not in memory, so the shader's copy carried nothing a later sampler of the destination
+would see. Bloodborne copies its scene, depth and history targets so every frame (the shader
+was also its most expensive dispatch). `PS4RL_TRACE_FRAME` lists each copy with its addresses.
+
 ## Rendering
 
 `src/renderer.cpp` turns draws whose shaders translated into Vulkan draws, on the renderer's own
@@ -740,13 +756,15 @@ First version:
   pointers the shader computes, 64-bit floats.
 - **Depth fast clears through HTILE**: a depth buffer with DB_Z_INFO.TILE_SURFACE_ENABLE has a
   hierarchical-Z buffer (HTILE, one dword per 8x8 tile, at DB_HTILE_DATA_BASE). Titles clear such
-  a depth buffer by filling its HTILE buffer, not by drawing: Bloodborne fills 0x30000 bytes at
-  its scene depth's HTILE base and never draws a clear, so the depth image here, which has no
-  HTILE, stayed 0 and its G-buffer draws (LEQUAL) all failed - a black world. The renderer now
-  learns each depth target's HTILE base from the draws using it; a command-processor fill that
-  covers at least three quarters of that buffer marks the target cleared, and the next draw on
-  it first clears the image to DB_DEPTH_CLEAR (and DB_STENCIL_CLEAR). Fills by compute shaders
-  and partial (per-tile) HTILE writes are not modelled. Stats: "depth fast clears through HTILE".
+  a depth buffer by writing its HTILE buffer, not by drawing: Bloodborne clears the 0x30000 bytes
+  at its scene depth's HTILE base with a compute shader and never draws a clear, so the depth
+  image here, which has no HTILE, kept old depth and its G-buffer draws (LEQUAL) failed. The
+  renderer learns each depth target's HTILE base from the draws using it; any GPU write
+  (command-processor fill or a shader's buffer stores) that covers at least three quarters of
+  that buffer, and is not more than twice its size (shaders bind gigabyte-wide buffers they
+  barely store to), marks the target cleared, and the next draw on it first clears the image to
+  DB_DEPTH_CLEAR (and DB_STENCIL_CLEAR). Partial (per-tile) HTILE writes are not modelled.
+  Stats: "depth fast clears through HTILE"; `PS4RL_TRACE_HTILE=<n>` names the first n clears.
 - **Constant engine**: a submission's constant command buffer runs alongside its draw command
   buffer (`CommandProcessor::execute_pair`): WRITE_CONST_RAM / LOAD_CONST_RAM fill a 48 KiB CE
   RAM, DUMP_CONST_RAM writes it to guest memory at once, in command order (it holds the

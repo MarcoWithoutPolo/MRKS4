@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <bit>
+#include <cctype>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -1095,7 +1096,9 @@ void Translator::smrd(const Instruction& in) {
         // An offset in an SGPR (bytes) must be known at draw time too: it is added to the
         // address when the words are read (Bloodborne's character preview indexes a table so).
         std::optional<DwordSource> offset_source;
-        const bool literal_offset = !in.imm && in.offset == op::kLiteral;  // bytes, in the next dword
+        // A 32-bit literal offset (Sea Islands), in the next dword, counts dwords like the 8-bit
+        // immediate (docs/gpu.md, "SMRD offsets").
+        const bool literal_offset = !in.imm && in.offset == op::kLiteral;
         if (!in.imm && !literal_offset) {
             offset_source = source_of(in.offset);
             if (!offset_source) {
@@ -1117,7 +1120,7 @@ void Translator::smrd(const Instruction& in) {
         // Words an earlier load already read (same pointer, a range inside it) reuse its slots:
         // compilers reload descriptors (a tiled-light culling shader loads one V# seven times),
         // and the slots are few.
-        const uint32_t byte_offset = in.imm ? in.offset * 4 : literal_offset ? in.literal : 0;
+        const uint32_t byte_offset = in.imm ? in.offset * 4 : literal_offset ? in.literal * 4 : 0;
         std::string error;
         const auto slot = table_slots(*lo, *hi, byte_offset, count, offset_source, &error);
         if (!slot) not_translated(in, error);
@@ -1129,16 +1132,16 @@ void Translator::smrd(const Instruction& in) {
     }
     const uint32_t buffer = buffer_var(in, in.sbase);
     if (const auto it = buffer_bindings_.find(buffer); it != buffer_bindings_.end()) out_.bindings[it->second].read = true;
-    // Immediate offsets count dwords, SGPR offsets bytes.
-    const uint32_t base = in.imm ? u(in.offset * 4) : read(in, in.offset);
-    // A known V# and a constant offset: the words can be had at draw time too (source_of).
+    // Immediate and literal offsets count dwords, SGPR offsets bytes.
     const bool literal_offset = !in.imm && in.offset == op::kLiteral;
+    const uint32_t base = in.imm ? u(in.offset * 4) : literal_offset ? u(in.literal * 4) : read(in, in.offset);
+    // A known V# and a constant offset: the words can be had at draw time too (source_of).
     const auto v_lo = sources_[in.sbase], v_hi = sources_[in.sbase + 1u];
     for (unsigned i = 0; i < count; ++i) {
         const uint32_t address = m_.op(spv::OpIAdd, u32_, {base, u(4 * i)});
         write_sgpr(in, in.dst + i, load_dword(buffer, address));
         if (v_lo && v_hi && (in.imm || literal_offset) && in.dst + i <= op::kSgprLast) {
-            buffer_words_[in.dst + i] = BufferWord{*v_lo, *v_hi, (in.imm ? in.offset * 4 : in.literal) + 4 * i};
+            buffer_words_[in.dst + i] = BufferWord{*v_lo, *v_hi, (in.imm ? in.offset : in.literal) * 4 + 4 * i};
         }
     }
 }
@@ -3238,9 +3241,115 @@ bool matches(const Translation& t, const DrawValues& draw, const std::vector<uin
     return true;
 }
 
+namespace {
+
+// Translation::BufferCopy: the whole program is (in this order, S_WAITCNT, S_NOP and S_MOV_B32
+// to registers it does not use anywhere)
+//   s_lshl_b32   sA, <group id x>, log2(threads)
+//   v_add_i32    vI, sA, v0
+//   buffer_load_{format_x,dword}  vD, vI, s[R:R+3], 0 idxen
+//  [v_cmp_gt_u32 vcc, s[W+2], vI  (or v_cmp_lt_u32 vI, s[W+2])
+//   s_and_saveexec_b64 sX, vcc]
+//   buffer_store_{format_x,dword} vD, vI, s[W:W+3], 0 idxen
+//   s_endpgm
+Translation::BufferCopy find_buffer_copy(const std::vector<Instruction>& program, const TranslateOptions& o, const Translation& t) {
+    Translation::BufferCopy none;
+    const uint32_t threads = o.threads[0];
+    if (o.kind != ShaderKind::Compute || (o.compute_rsrc2 & (1u << 7)) == 0 || o.threads[1] != 1 || o.threads[2] != 1 || threads == 0 ||
+        (threads & (threads - 1)) != 0) {
+        return none;
+    }
+    uint32_t shift = 0;
+    while ((1u << shift) < threads) ++shift;
+    const uint32_t group_x = o.user_sgprs;  // TGID_X follows the user SGPRs
+    constexpr uint32_t kNone = ~0u;
+    uint32_t step = 0;  // 0 lshl, 1 add, 2 load, 3 cmp or store, 4 saveexec, 5 store, 6 endpgm, 7 done
+    uint32_t sa = kNone, vi = kNone, vd = kNone, rs = kNone, ws = kNone, records = kNone, cond = kNone;
+    bool formatted = false, guarded = false;
+    std::vector<uint32_t> scalar_written;  // SGPRs the program writes (none may be a descriptor's)
+    auto mubuf_ok = [](const Instruction& in) {
+        return (in.flags & kFlagIdxen) != 0 && (in.flags & (kFlagOffen | kFlagAddr64 | kFlagLds | kFlagTfe)) == 0 && in.offset == 0 &&
+               in.soffset == operand::kZero;
+    };
+    auto is = [](const Instruction& in, const char* name) {  // (the ISA tables' names are upper case)
+        std::size_t k = 0;
+        for (; name[k] != '\0' && in.name[k] != '\0'; ++k) {
+            if (std::tolower(static_cast<unsigned char>(in.name[k])) != name[k]) return false;
+        }
+        return name[k] == in.name[k];
+    };
+    for (const Instruction& in : program) {
+        if (is(in, "s_waitcnt") || is(in, "s_nop")) continue;
+        if (is(in, "s_mov_b32")) {
+            scalar_written.push_back(in.dst);
+            continue;
+        }
+        if (step == 0 && is(in, "s_lshl_b32") && in.src[0] == group_x && in.src[1] == operand::kZero + shift && in.dst <= operand::kSgprLast) {
+            sa = in.dst;
+            scalar_written.push_back(sa);
+            step = 1;
+        } else if (step == 1 && is(in, "v_add_i32") && in.format == Format::VOP2 && in.src[0] == sa && in.src[1] == operand::kVgprFirst) {
+            vi = in.dst;
+            step = 2;
+        } else if (step == 2 && (is(in, "buffer_load_format_x") || is(in, "buffer_load_dword")) && mubuf_ok(in) && in.vaddr == vi && in.vdata != vi) {
+            formatted = is(in, "buffer_load_format_x");
+            vd = in.vdata;
+            rs = in.srsrc;
+            step = 3;
+        } else if (step == 3 && in.format == Format::VOPC &&
+                   ((is(in, "v_cmp_gt_u32") && in.src[0] <= operand::kSgprLast && in.src[1] == operand::kVgprFirst + vi) ||
+                    (is(in, "v_cmp_lt_u32") && in.src[0] == operand::kVgprFirst + vi && in.src[1] <= operand::kSgprLast))) {
+            records = is(in, "v_cmp_gt_u32") ? in.src[0] : in.src[1];
+            cond = operand::kVccLo;
+            step = 4;
+        } else if (step == 4 && is(in, "s_and_saveexec_b64") && in.src[0] == cond && in.dst <= operand::kSgprLast) {
+            scalar_written.push_back(in.dst);
+            scalar_written.push_back(in.dst + 1);
+            guarded = true;
+            step = 5;
+        } else if ((step == 3 || step == 5) && (is(in, "buffer_store_format_x") || is(in, "buffer_store_dword")) && mubuf_ok(in) &&
+                   in.vaddr == vi && in.vdata == vd && is(in, "buffer_store_format_x") == formatted) {
+            ws = in.srsrc;
+            step = 6;
+        } else if (step == 6 && is(in, "s_endpgm")) {
+            step = 7;
+        } else {
+            return none;
+        }
+    }
+    if (step != 7 || rs == ws || (guarded && records != ws + 2)) return none;
+    // The descriptors are the program's input: nothing it writes may be one of their SGPRs.
+    for (const uint32_t s : scalar_written) {
+        if ((s >= rs && s < rs + 4) || (s >= ws && s < ws + 4)) return none;
+    }
+    Translation::BufferCopy c;
+    bool src = false, dst = false;
+    for (uint32_t i = 0; i < t.bindings.size(); ++i) {
+        const ShaderBinding& b = t.bindings[i];
+        if (b.kind != ShaderBinding::Kind::Buffer) continue;
+        if (b.sgpr == rs && b.read && !b.written) {
+            c.src_binding = i;
+            src = true;
+        } else if (b.sgpr == ws && b.written && !b.read) {
+            c.dst_binding = i;
+            dst = true;
+        }
+    }
+    if (!src || !dst) return none;
+    c.is = true;
+    c.threads = threads;
+    c.formatted = formatted;
+    c.guarded = guarded;
+    return c;
+}
+
+}  // namespace
+
 Translation translate(const std::vector<Instruction>& program, const TranslateOptions& options) {
     if (program.empty()) throw std::invalid_argument("GCN translate: empty program");
-    return Translator(options).run(program);
+    Translation t = Translator(options).run(program);
+    t.buffer_copy = find_buffer_copy(program, options, t);
+    return t;
 }
 
 std::vector<uint32_t> rect_list_geometry_shader(uint32_t param_exports) {

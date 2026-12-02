@@ -164,6 +164,29 @@ struct Target {
     std::map<VkFormat, VkImageView> alias_views;  // the same bits read as another component type
 };
 
+// Bytes per texel of the formats targets are made with (0 for others). Depth: the depth
+// surface's own (the stencil is a surface of its own on the GPU).
+uint32_t texel_bytes(VkFormat f) {
+    switch (f) {
+        case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT: case VK_FORMAT_R8_SNORM: return 1;
+        case VK_FORMAT_R16_SFLOAT: case VK_FORMAT_R16_UNORM: case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R16_SNORM:
+        case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R8G8_SNORM:
+        case VK_FORMAT_R5G6B5_UNORM_PACK16: case VK_FORMAT_B5G6R5_UNORM_PACK16: case VK_FORMAT_D16_UNORM: return 2;
+        case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_R32_UINT: case VK_FORMAT_R32_SINT: case VK_FORMAT_R16G16_SFLOAT:
+        case VK_FORMAT_R16G16_UNORM: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16_SNORM:
+        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R8G8B8A8_SINT:
+        case VK_FORMAT_R8G8B8A8_SNORM: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB:
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32: case VK_FORMAT_A2B10G10R10_UINT_PACK32: case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+        case VK_FORMAT_B10G11R11_UFLOAT_PACK32: case VK_FORMAT_E5B9G9R9_UFLOAT_PACK32:
+        case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_D32_SFLOAT_S8_UINT: case VK_FORMAT_D24_UNORM_S8_UINT: return 4;
+        case VK_FORMAT_R32G32_SFLOAT: case VK_FORMAT_R32G32_UINT: case VK_FORMAT_R32G32_SINT: case VK_FORMAT_R16G16B16A16_SFLOAT:
+        case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_UINT: case VK_FORMAT_R16G16B16A16_SINT:
+        case VK_FORMAT_R16G16B16A16_SNORM: return 8;
+        case VK_FORMAT_R32G32B32A32_SFLOAT: case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_R32G32B32A32_SINT: return 16;
+        default: return 0;
+    }
+}
+
 // The format of the same texel size and channels read as `comp` (float covers unorm, snorm and
 // float data), or VK_FORMAT_UNDEFINED. Render targets are mutable-format, so a shader may read
 // a target's bits as integers or the reverse, as on the GPU.
@@ -488,6 +511,15 @@ long& trace_textures_budget() {
     return budget;
 }
 bool trace_textures_on() { return trace_textures_budget() > 0; }
+
+// PS4RL_TRACE_HTILE=<n>: the first n fills and depth draws that HTILE fast clears look at.
+bool trace_htile() {
+    static std::atomic<long> budget = [] {
+        const char* v = std::getenv("PS4RL_TRACE_HTILE");
+        return v != nullptr ? std::strtol(v, nullptr, 10) : 0L;
+    }();
+    return budget.load(std::memory_order_relaxed) > 0 && budget.fetch_sub(1, std::memory_order_relaxed) > 0;
+}
 bool trace_textures() { return trace_textures_budget() > 0 && trace_textures_budget()-- > 0; }
 
 // PS4RL_TRACE_PROGRAM=<hash>[,<hash>...]: those programs' image bindings (each binding, address
@@ -2328,10 +2360,102 @@ struct Renderer::Impl {
         if (++runs == at) dump_targets(dir);
     }
 
+    // A dispatch of a copy program (gcn::Translation::BufferCopy) as a buffer copy: no shader
+    // run over megabytes of guest memory, and a render target the source memory holds is copied
+    // to the destination as an image - the bytes of a target are in its image here, not in
+    // memory, so the shader's copy would carry nothing a later sampler of the destination sees.
+    // False (the shader runs) when the descriptors are not a plain dword copy.
+    bool copy_dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z) {
+        const gcn::Translation::BufferCopy& bc = cs.translation->buffer_copy;
+        if (y != 1 || z != 1) return false;
+        uint32_t s[4], t[4];
+        for (int k = 0; k < 4; ++k) {
+            s[k] = source_value(cs, cs.translation->bindings[bc.src_binding].descriptor[k]);
+            t[k] = source_value(cs, cs.translation->bindings[bc.dst_binding].descriptor[k]);
+        }
+        // V#: stride [61:48], SWIZZLE_ENABLE [63], DST_SEL_X [98:96], NUM_FORMAT [110:108],
+        // DATA_FORMAT [114:111], ADD_TID_ENABLE [119].
+        for (const uint32_t* v : {s, t}) {
+            if (((v[1] >> 16) & 0x3FFFu) != 4 || (v[1] >> 31) != 0 || ((v[3] >> 23) & 1u) != 0) return false;
+            if (bc.formatted) {
+                const uint32_t dfmt = (v[3] >> 15) & 0xFu, nfmt = (v[3] >> 12) & 7u;
+                if (dfmt != 4 || (nfmt != 4 && nfmt != 5 && nfmt != 7) || (v[3] & 7u) != 4) return false;  // 32-bit, x from x
+            }
+        }
+        if (bc.formatted && ((s[3] >> 12) & 7u) != ((t[3] >> 12) & 7u)) return false;
+        const uint64_t src = gcn::buffer_base(s[0], s[1]), dst = gcn::buffer_base(t[0], t[1]);
+        const uint64_t n = std::min<uint64_t>(uint64_t{x} * bc.threads, t[2]);  // (a store past dst's records is dropped)
+        if (src == 0 || dst == 0 || n > s[2]) return false;  // (past src's records it would store zeros)
+        if (n == 0) return true;
+        const uint64_t bytes = n * 4;
+        if (!copy_after(dst, src, bytes)) return false;
+        const uint64_t carried = stats.target_copies;
+        copy_target_image(src, dst, bytes);
+        if (frame_traced()) {
+            std::fprintf(stderr, "[ps4] frame %ld: copy 0x%llx -> 0x%llx, %llu bytes%s\n", frames_read, static_cast<unsigned long long>(src),
+                         static_cast<unsigned long long>(dst), static_cast<unsigned long long>(bytes),
+                         stats.target_copies != carried ? " (a target)" : "");
+        }
+        ++stats.buffer_copies;
+        static std::set<uint64_t> told;  // (with the renderer's lock)
+        if (told.insert(cs.program).second) {
+            std::fprintf(stderr, "[ps4] GPU: copy program %016llx runs as a buffer copy (0x%llx -> 0x%llx, %llu bytes%s; said once)\n",
+                         static_cast<unsigned long long>(cs.program), static_cast<unsigned long long>(src),
+                         static_cast<unsigned long long>(dst), static_cast<unsigned long long>(bytes),
+                         stats.target_copies != carried ? ", a target with it" : "");
+        }
+        return true;
+    }
+
+    // After `bytes` of memory were copied from `src` to `dst`: a colour or depth target at `src`
+    // that the copy covers gets a twin at `dst` holding the same picture.
+    void copy_target_image(uint64_t src, uint64_t dst, uint64_t bytes) {
+        for (std::map<uint64_t, Target>* kind : {&targets, &depth_targets}) {
+            const auto from = kind->find(src);
+            if (from == kind->end()) continue;
+            const Target& f = from->second;
+            const uint64_t surface = uint64_t{f.pitch} * std::max(f.rows, f.height) * texel_bytes(f.format);
+            if (surface == 0 || bytes < surface) continue;
+            auto to = kind->find(dst);
+            if (to != kind->end() && (to->second.format != f.format || to->second.width != f.width || to->second.height != f.height)) {
+                park(dst, to->second);
+                kind->erase(to);
+                to = kind->end();
+            }
+            if (to == kind->end()) {
+                Target n;
+                n.format = f.format;
+                n.width = f.width;
+                n.height = f.height;
+                n.pitch = f.pitch;
+                n.rows = f.rows;
+                n.fitted = f.fitted;
+                n.swap = f.swap;
+                if (f.depth) make_depth_image(n);
+                else make_colour_image(n);
+                note_target_base(dst);
+                to = kind->emplace(dst, n).first;
+            }
+            Target& d_t = to->second;
+            end_pass();
+            barrier();
+            VkImageCopy region{};
+            const VkImageAspectFlags aspects = !f.depth ? VK_IMAGE_ASPECT_COLOR_BIT
+                                                        : VK_IMAGE_ASPECT_DEPTH_BIT | (f.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
+            region.srcSubresource = region.dstSubresource = {aspects, 0, 0, 1};
+            region.extent = {f.width, f.height, 1};
+            d.vkCmdCopyImage(cmd, f.image, VK_IMAGE_LAYOUT_GENERAL, d_t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+            barrier();
+            ++d_t.version;
+            ++stats.target_copies;
+        }
+    }
+
     void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
         if (indirect == 0 && (x == 0 || y == 0 || z == 0)) return;
         dump_before(cs.program, 0);
         if (frame_traced()) trace_pass(cs.program, 0, 0, nullptr);
+        if (indirect == 0 && cs.translation->buffer_copy.is && copy_dispatch(cs, x, y, z)) return;
         if (ring_used > kRingBytes / 2 || sets_used + 1 > kMaxSets / 2) flush();
         begin();
         struct Guard {
@@ -2724,6 +2848,7 @@ struct Renderer::Impl {
     void mark_gpu_written(uint64_t address, uint64_t bytes) {
         if (bytes == 0) return;
         trace_writer(address, "a buffer store or command-processor write (bytes, 0)", bytes, 0, bytes);
+        htile_written(address, bytes);
         const bool residents_there = !resident_pages.empty();
         for (uint64_t p = address >> kPageShift; p <= (address + bytes - 1) >> kPageShift; ++p) {
             gpu_written.set(p, epoch + 1);
@@ -3704,6 +3829,8 @@ struct Renderer::Impl {
         bool cleared = false;  // a fill covered it since the last draw using it
     };
     std::map<uint64_t, Htile> htiles;  // by HTILE base
+    // Any GPU write covering most of a known HTILE, and not much more (a command-processor fill,
+    // or a compute shader's buffer stores - Bloodborne clears with one), is taken as a fast clear.
     void htile_written(uint64_t address, uint64_t bytes) {
         if (htiles.empty() || bytes == 0) return;
         auto it = htiles.upper_bound(address + bytes - 1);
@@ -3711,17 +3838,26 @@ struct Renderer::Impl {
             --it;
             const uint64_t lo = std::max(address, it->first), hi = std::min(address + bytes, it->first + it->second.bytes);
             if (it->first + it->second.bytes <= address) break;
-            if (hi > lo && (hi - lo) * 4 >= it->second.bytes * 3) {
+            // (Not a write much larger than it: a shader's buffer binding may span gigabytes it
+            // never stores to.)
+            if (hi > lo && (hi - lo) * 4 >= it->second.bytes * 3 && bytes <= it->second.bytes * 2) {
+                if (!it->second.cleared && trace_htile()) {
+                    std::fprintf(stderr, "[ps4] HTILE trace: write 0x%llx + 0x%llx clears the HTILE at 0x%llx (depth 0x%llx)\n",
+                                 static_cast<unsigned long long>(address), static_cast<unsigned long long>(bytes),
+                                 static_cast<unsigned long long>(it->first), static_cast<unsigned long long>(it->second.depth));
+                }
                 it->second.cleared = true;
                 ++stats.htile_clears;
             }
         }
     }
     bool fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
-        htile_written(address, bytes);
         flush_writebacks();  // (what the CPU may read after this write)
         Span s;
-        if (!whole_span(address, bytes, &s)) return false;
+        if (!whole_span(address, bytes, &s)) {
+            htile_written(address, bytes);  // (filled by the caller instead)
+            return false;
+        }
         before_transfer();
         d.vkCmdFillBuffer(cmd, s.buffer, s.offset, bytes, value);
         shadow_mirror(address, bytes, [&](VkBuffer buf, VkDeviceSize at) { d.vkCmdFillBuffer(cmd, buf, at, bytes, value); });
@@ -5798,6 +5934,10 @@ struct Renderer::Impl {
                 h.bytes = uint64_t{(dt->width + 7) / 8} * ((dt->height + 7) / 8) * 4;
                 if (h.cleared) {
                     h.cleared = false;
+                    if (trace_htile()) {
+                        std::fprintf(stderr, "[ps4] HTILE trace: depth 0x%llx cleared to %g at a draw (%ux%u)\n",
+                                     static_cast<unsigned long long>(s.z_write), s.depth_clear, pass_width, pass_height);
+                    }
                     VkClearAttachment ca{};
                     ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | (has_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
                     ca.clearValue.depthStencil = {std::clamp(s.depth_clear, 0.0f, 1.0f), s.stencil_clear};
@@ -5953,6 +6093,7 @@ struct Renderer::Impl {
                     case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_D32_SFLOAT_S8_UINT: bytes = 4; channels = 1; floats = true; break;
                     case VK_FORMAT_R32G32_SFLOAT: bytes = 8; channels = 2; floats = true; break;
                     case VK_FORMAT_R32G32B32A32_SFLOAT: bytes = 16; channels = 4; floats = true; break;
+                    case VK_FORMAT_B10G11R11_UFLOAT_PACK32: bytes = 4; channels = 3; halves = true; break;  // (decoded below)
                     default: continue;
                 }
                 const VkDeviceSize size = VkDeviceSize{t.width} * t.height * bytes;
@@ -5979,7 +6120,17 @@ struct Renderer::Impl {
                     const uint8_t* p = src + i * bytes;
                     for (uint32_t c = 0; c < channels; ++c) {
                         float x;
-                        if (halves) {
+                        if (t.format == VK_FORMAT_B10G11R11_UFLOAT_PACK32) {
+                            // Unsigned floats, 5 exponent bits: R and G with 6 mantissa bits, B with 5.
+                            uint32_t w;
+                            std::memcpy(&w, p, 4);
+                            const uint32_t bits = c == 0 ? w & 0x7FFu : c == 1 ? (w >> 11) & 0x7FFu : w >> 22;
+                            const uint32_t mb = c == 2 ? 5 : 6;
+                            const uint32_t exp = bits >> mb, man = bits & ((1u << mb) - 1);
+                            x = exp == 0 ? std::ldexp(static_cast<float>(man), -14 - static_cast<int>(mb))
+                              : exp == 31 ? (man ? NAN : INFINITY)
+                                          : std::ldexp(static_cast<float>(man | (1u << mb)), static_cast<int>(exp) - 15 - static_cast<int>(mb));
+                        } else if (halves) {
                             uint16_t h;
                             std::memcpy(&h, p + 2 * c, 2);
                             x = half(h);

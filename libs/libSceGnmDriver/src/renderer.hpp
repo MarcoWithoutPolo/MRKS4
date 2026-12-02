@@ -62,7 +62,9 @@ struct RendererStats {
     uint64_t syncs = 0;             // waits for the GPU at command-processor memory operations
     uint64_t gpu_writes = 0;        // command-processor memory writes done on the GPU instead
     uint64_t occlusion_dumps = 0;   // occlusion counter dumps counted by GPU queries
-    uint64_t htile_clears = 0;      // depth fast clears: fills of a known HTILE buffer
+    uint64_t htile_clears = 0;      // depth fast clears: GPU writes over a known HTILE buffer
+    uint64_t buffer_copies = 0;     // copy programs' dispatches done as buffer copies
+    uint64_t target_copies = 0;     // of those, render or depth targets copied with the memory
     uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
     uint64_t resident_hits = 0;     // bindings served by a video-memory copy made before
     uint64_t ring_copies = 0;       // small read-only buffers on unwatchable pages copied into the upload ring
