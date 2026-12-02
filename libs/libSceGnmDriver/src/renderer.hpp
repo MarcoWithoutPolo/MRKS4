@@ -139,6 +139,9 @@ public:
     void waiting(const std::function<void()>& wait);
     /// Writes every render and depth target as a PNG into `dir` (PS4RL_DUMP_TARGETS).
     void dump_targets(const std::string& dir);
+    /// Frame replay (capture.cpp): the work from here on is frame `frame` for the diagnostics
+    /// that count frames (PS4RL_TRACE_FRAME and those keyed to it), as in the live run.
+    void set_frame_number(long frame);
     /// Waits until every recorded draw and dispatch has run on the GPU (nothing to do when none
     /// is pending). Guest memory the GPU uses in place is then the CPU's again.
     void sync(const char* why);

@@ -55,6 +55,7 @@ ps4rl_add_test(test_spirv libSceGnmDriver)
 ps4rl_add_test(test_gcn_translate libSceGnmDriver)
 ps4rl_add_test(test_gcn_corpus libSceGnmDriver Threads::Threads)  # tools/gcn_corpus.hpp
 ps4rl_add_test(test_gcn_tiling libSceGnmDriver)
+ps4rl_add_test(test_gnm_capture libSceGnmDriver)
 # SPIR-V the tests build is checked with Khronos' validator from the Vulkan SDK when present.
 option(PS4RL_REQUIRE_SPIRV_VAL "Fail configuration when spirv-val (Vulkan SDK) is missing" OFF)
 file(GLOB _ps4rl_vulkan_sdk_bins "C:/VulkanSDK/*/Bin")

@@ -18,6 +18,8 @@
 #include <thread>
 #include <vector>
 
+#include "ps4/gnm_capture.h"
+
 namespace ps4::gnm {
 
 /// Executes PM4 packets. Unknown or unsupported packets throw std::runtime_error naming the
@@ -53,6 +55,10 @@ public:
     /// Base address of indirect draw / dispatch arguments (SET_BASE index 1).
     uint64_t indirect_args() const { return indirect_args_; }
     uint64_t dispatches_skipped() const { return dispatches_skipped_; }
+    /// Frame capture and replay (capture.cpp): the state the processor carries from one
+    /// submission to the next, saved at a capture's start and restored before it is replayed.
+    capture::ProcessorState save_state() const;
+    void restore_state(const capture::ProcessorState& state);
 
 private:
     void execute_at_depth(const uint32_t* dwords, std::size_t count, int depth);
