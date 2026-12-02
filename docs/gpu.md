@@ -738,6 +738,15 @@ First version:
   channel select like a read does: each component goes to the memory channel it would be read
   from (a B G R A target's X is channel 2). Not yet: table loads through
   pointers the shader computes, 64-bit floats.
+- **Depth fast clears through HTILE**: a depth buffer with DB_Z_INFO.TILE_SURFACE_ENABLE has a
+  hierarchical-Z buffer (HTILE, one dword per 8x8 tile, at DB_HTILE_DATA_BASE). Titles clear such
+  a depth buffer by filling its HTILE buffer, not by drawing: Bloodborne fills 0x30000 bytes at
+  its scene depth's HTILE base and never draws a clear, so the depth image here, which has no
+  HTILE, stayed 0 and its G-buffer draws (LEQUAL) all failed - a black world. The renderer now
+  learns each depth target's HTILE base from the draws using it; a command-processor fill that
+  covers at least three quarters of that buffer marks the target cleared, and the next draw on
+  it first clears the image to DB_DEPTH_CLEAR (and DB_STENCIL_CLEAR). Fills by compute shaders
+  and partial (per-tile) HTILE writes are not modelled. Stats: "depth fast clears through HTILE".
 - **Constant engine**: a submission's constant command buffer runs alongside its draw command
   buffer (`CommandProcessor::execute_pair`): WRITE_CONST_RAM / LOAD_CONST_RAM fill a 48 KiB CE
   RAM, DUMP_CONST_RAM writes it to guest memory at once, in command order (it holds the
