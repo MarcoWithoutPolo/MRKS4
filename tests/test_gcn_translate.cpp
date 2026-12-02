@@ -469,8 +469,10 @@ TEST_CASE(image_descriptors_are_specialized) {
     CHECK_EQ(t.specializations[0].mask, 0xF0000FFFu);
     CHECK_EQ(t.specializations[1].mask, 1u << 20);  // the S#'s FORCE_DEGAMMA (clear: no T# format needed)
     check_valid(t, "ps_swizzle");
-    draw.user_data[3] = 14u << 28;  // 2D MSAA: not translated
-    CHECK_THROWS_WITH(gcn::translate(program, o), "image type 14");
+    draw.user_data[3] = (14u << 28) | (3u << 16);  // 2D MSAA of 8 samples: not translated
+    CHECK_THROWS_WITH(gcn::translate(program, o), "multisampled image of 8 samples");
+    draw.user_data[3] = 3u << 28;  // a reserved type: neither
+    CHECK(gcn::translate(program, o).bindings.size() == 1);  // (read as no image: zeros, nothing bound)
 }
 
 namespace {
@@ -584,6 +586,24 @@ TEST_CASE(images_of_every_kind_translate) {
     CHECK(find_binding(stale_load, gcn::ShaderBinding::Kind::Image) == nullptr);
     const auto stale_store = image_shader(mimg(8, 0xF, 8, 2), 0, (6u << 28) | kRgba, "ps_store_not_image");
     CHECK(find_binding(stale_store, gcn::ShaderBinding::Kind::StorageImage) == nullptr);
+
+    // MSAA images (T# types 14 and 15) of one sample (LAST_LEVEL [19:16] = log2 of the samples
+    // = 0) are 2D and 2D array images, sampled, loaded (x, y[, slice], fragment) and stored as
+    // such (Bloodborne stores to and samples type 15). More samples are refused.
+    const auto msaa = image_shader(mimg(32, 0xF, 8, 2), 0, (14u << 28) | kRgba, "ps_msaa_sample");
+    CHECK(find_binding(msaa, gcn::ShaderBinding::Kind::Image) != nullptr && find_binding(msaa, gcn::ShaderBinding::Kind::Image)->view == gcn::ImageView::D2);
+    CHECK(std::find(msaa.audits.begin(), msaa.audits.end(), "a multisampled image (T# type 14 / 15) of one sample, read as a 2D image") != msaa.audits.end());
+    const auto msaa_array = image_shader(mimg(0, 0xF, 8, 2), 4u << 26, (15u << 28) | kRgba, "ps_msaa_array_load");
+    CHECK(find_binding(msaa_array, gcn::ShaderBinding::Kind::Image)->view == gcn::ImageView::D2Array);
+    const auto msaa_store = image_shader(mimg(8, 0xF, 8, 2), 10u << 20, (15u << 28) | kRgba, "ps_msaa_array_store");
+    CHECK(find_binding(msaa_store, gcn::ShaderBinding::Kind::StorageImage)->view == gcn::ImageView::D2Array);
+    CHECK_THROWS_WITH(image_shader(mimg(32, 0xF, 8, 2), 0, (14u << 28) | (2u << 16) | kRgba, "ps_msaa4"), "multisampled image of 4 samples");
+
+    // Gathers on 1D and 3D images are not defined (the ISA lists 2D, 2D array and cube; SPIR-V
+    // rejects OpImageGather on them): refused rather than made into an invalid module.
+    CHECK_THROWS_WITH(image_shader(mimg(87, 2, 8, 2), 0, (10u << 28) | kRgba, "ps_gather_3d"), "gathers on 1D or 3D images");
+    CHECK_THROWS_WITH(image_shader(mimg(87, 2, 8, 2), 0, (12u << 28) | kRgba, "ps_gather_1d_array"), "gathers on 1D or 3D images");
+    image_shader(mimg(87, 2, 8, 2), 0, (13u << 28) | kRgba, "ps_gather_2d_array");  // (valid)
 
     // A depth export (MRTZ, target 8) next to the colour.
     std::vector<uint32_t> w = {vintrp(0, 2, 0, 0, 0), vintrp(1, 2, 0, 0, 0)};
@@ -810,15 +830,47 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     draw.user_data[2] = 4;
     draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9);  // dfmt 0
     check_valid(gcn::translate(program, o), "cs_unbound_format_load");
-    // 8_8_8_8 unorm / snorm / uint / sint stores pack one dword; uscaled is refused by name.
-    for (const uint32_t nfmt : {0u, 1u, 4u, 5u}) {
+    // 8_8_8_8 unorm / snorm / uscaled / sscaled / uint / sint stores pack one dword.
+    for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u}) {
         draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (10u << 15);
         const auto t = gcn::translate(program, o);
         CHECK(t.writes_memory);
         check_valid(t, "cs_8888_store");
     }
-    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (2u << 12) | (10u << 15);
-    CHECK_THROWS_WITH(gcn::translate(program, o), "typed store of format 10/2");
+    // A store alone (buffer_store_format_xyzw v[4:7], v0, s[0:3], 0 idxen): every packed format
+    // (8, 16, 8_8, 16_16, 10_10_10_2, 2_10_10_10 - God of War -, 8_8_8_8, 16_16_16_16) in every
+    // number format it has; 8-bit float and snorm_ogl are refused by name.
+    std::vector<uint32_t> store_only(w.begin() + 3, w.end());
+    const auto store = gcn::decode_program(store_only.data(), store_only.size());
+    for (const uint32_t dfmt : {1u, 2u, 3u, 5u, 8u, 9u, 10u, 12u}) {
+        for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u, 7u}) {
+            draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (dfmt << 15);
+            const bool half = dfmt == 2 || dfmt == 5 || dfmt == 12;
+            if (nfmt == 7 && !half) {
+                CHECK_THROWS_WITH(gcn::translate(store, o), "typed store of format " + std::to_string(dfmt) + "/7");
+                continue;
+            }
+            const auto t = gcn::translate(store, o);
+            CHECK(t.writes_memory);
+            check_valid(t, ("cs_store_format_" + std::to_string(dfmt) + "_" + std::to_string(nfmt)).c_str());
+        }
+    }
+    draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (6u << 12) | (9u << 15);
+    CHECK_THROWS_WITH(gcn::translate(store, o), "typed store of format 9/6");
+    // A load alone of 10_10_10_2 (God of War pixel shader 69c953bf8f34c402 reads one with
+    // buffer_load_format_x) and 2_10_10_10, in every number format but float (no 10-bit
+    // floats: refused by name).
+    std::vector<uint32_t> load_only(w.begin(), w.begin() + 2);
+    load_only.push_back(kEndpgm);
+    const auto load = gcn::decode_program(load_only.data(), load_only.size());
+    for (const uint32_t dfmt : {8u, 9u}) {
+        for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u, 6u}) {
+            draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (dfmt << 15);
+            check_valid(gcn::translate(load, o), ("cs_load_format_" + std::to_string(dfmt) + "_" + std::to_string(nfmt)).c_str());
+        }
+        draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (dfmt << 15);
+        CHECK_THROWS_WITH(gcn::translate(load, o), dfmt == 8 ? "2-bit float data" : "10-bit float data");  // X
+    }
     // 10_11_11 and 11_11_10 float (Bloodborne): three small floats packed into one dword.
     for (const uint32_t dfmt : {6u, 7u}) {
         draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (dfmt << 15);
