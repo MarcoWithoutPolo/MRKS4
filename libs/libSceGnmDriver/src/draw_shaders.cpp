@@ -11,6 +11,7 @@
 #include "renderer.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -185,14 +186,21 @@ struct StageMemo {
     const FetchProgram* fetch_was = nullptr;  // what lay there
     uint32_t user_sgprs = 0;
     int fetch_src = -1;
-    uint32_t words[48] = {};
+    uint32_t words[64] = {};
     uint32_t count = 0;
     std::vector<std::unique_ptr<gcn::Translation>>* entries = nullptr;  // (map nodes: they stay where they are)
 };
-StageMemo g_memo[3];
+StageMemo g_memo[6];  // vertex, pixel, compute; a tessellated draw's LS, HS and domain shader
+
+// A tessellated draw's stage (prepare_stage): which, where its RSRC2 and user data are.
+struct TessStage {
+    gcn::TranslateOptions::Tess stage;
+    uint32_t rsrc2, user_data;  // register indices
+    const TessDraw* draw;
+};
 
 // The registers a stage's key depends on besides its program and user-data count.
-uint32_t key_words(const std::vector<uint32_t>& regs, bool vs, bool cs, uint32_t out[48]) {
+uint32_t key_words(const std::vector<uint32_t>& regs, bool vs, bool cs, uint32_t out[64]) {
     uint32_t n = 0;
     if (cs) {
         out[n++] = regs[kRsrc2Cs];
@@ -210,19 +218,26 @@ uint32_t key_words(const std::vector<uint32_t>& regs, bool vs, bool cs, uint32_t
 
 // Finds or makes the translation of one stage; false (reported once) when it cannot be made.
 bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, const ShaderProgram& program,
-                   PreparedStage* out) {
+                   PreparedStage* out, const TessStage* tess = nullptr) {
+    using Tess = gcn::TranslateOptions::Tess;
     const bool vs = kind == gcn::ShaderKind::Vertex, cs = kind == gcn::ShaderKind::Compute;
-    const uint32_t user_sgprs = (regs[cs ? kRsrc2Cs : vs ? kRsrc2Vs : kRsrc2Ps] >> 1) & 0x1Fu;
-    const gcn::DrawValues draw = draw_values(regs, cs ? kUserDataCs : vs ? kUserDataVs : kUserDataPs);
-    StageMemo& memo = g_memo[vs ? 0 : cs ? 2 : 1];
-    uint32_t now_words[48];
-    const uint32_t now_count = key_words(regs, vs, cs, now_words);
+    const bool fetches = vs || (tess != nullptr && tess->stage == Tess::Local);  // calls a fetch shader
+    const uint32_t user_sgprs = (regs[tess != nullptr ? tess->rsrc2 : cs ? kRsrc2Cs : vs ? kRsrc2Vs : kRsrc2Ps] >> 1) & 0x1Fu;
+    const gcn::DrawValues draw = draw_values(regs, tess != nullptr ? tess->user_data : cs ? kUserDataCs : vs ? kUserDataVs : kUserDataPs);
+    StageMemo& memo = g_memo[tess != nullptr ? 2 + static_cast<uint32_t>(tess->stage) : vs ? 0 : cs ? 2 : 1];
+    uint32_t now_words[64];
+    uint32_t now_count = key_words(regs, vs, cs, now_words);
+    if (tess != nullptr) {  // the draw's tessellation shape
+        now_words[now_count++] = regs[pm4::kVgtLsHsConfig];
+        now_words[now_count++] = regs[pm4::kVgtTfParam];
+        now_words[now_count++] = tess->draw->lds_bytes;
+    }
     if (memo.valid && memo.program == program.hash && memo.user_sgprs == user_sgprs && memo.count == now_count &&
         std::memcmp(memo.words, now_words, now_count * 4) == 0) {
         // The same key as last time, but for the fetch program: its address (user data), and
         // that the words there are still its own.
         bool same = true;
-        if (vs && memo.fetch_src >= 0) {
+        if (fetches && memo.fetch_src >= 0) {
             const uint32_t src = static_cast<uint32_t>(memo.fetch_src);
             same = src + 1 < user_sgprs && memo.fetch == ((static_cast<uint64_t>(draw.user_data[src + 1] & 0xFFFFu) << 32) | draw.user_data[src]) &&
                    memo.fetch_was != nullptr && fetch_there(*memo.fetch_was, memo.fetch);
@@ -248,7 +263,25 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     options.program = program.hash;
     options.user_sgprs = std::min<uint32_t>(user_sgprs, 16);
     options.descriptor_set = vs || cs ? 0 : 1;  // a pipeline gives each graphics stage its own set
-    if (cs) {
+    if (tess != nullptr) {
+        // gcn::TranslateOptions::tess: the LS and HS as compute shaders of one HS threadgroup a
+        // workgroup (no workgroup-id SGPRs, no workgroup LDS: their LDS is a buffer).
+        const TessDraw& t = *tess->draw;
+        options.tess = tess->stage;
+        options.patches = t.patches;
+        options.input_cp = t.input_cp;
+        options.output_cp = t.output_cp;
+        options.lds_bytes = t.lds_bytes;
+        options.tf_param = t.tf_param;
+        if (cs) {
+            options.subgroup_size = host_subgroup_size();
+            options.compute_rsrc2 = 0;
+            options.threads[0] = t.patches * (tess->stage == Tess::Local ? t.input_cp : t.output_cp);
+        }
+        for (const uint32_t v : {static_cast<uint32_t>(tess->stage), t.patches, t.input_cp, t.output_cp, t.lds_bytes, t.tf_param}) {
+            for (int b = 0; b < 4; ++b) key.inputs.push_back(static_cast<int8_t>(v >> (8 * b)));
+        }
+    } else if (cs) {
         options.subgroup_size = host_subgroup_size();
         // COMPUTE_PGM_RSRC2 and NUM_THREAD_FULL [15:0] of COMPUTE_NUM_THREAD_X/Y/Z.
         options.compute_rsrc2 = regs[kRsrc2Cs];
@@ -295,7 +328,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
     }
     try {
         const auto& prog = decoded(program);
-        if (vs) {
+        if (fetches) {
             fetch = fetch_program(program, prog, draw, user_sgprs, &fetch_address);
             if (fetch != nullptr) {
                 options.fetch_program = &fetch->program;
@@ -313,7 +346,7 @@ bool prepare_stage(const std::vector<uint32_t>& regs, gcn::ShaderKind kind, cons
         memo.fetch = fetch_address;
         memo.fetch_was = fetch;
         memo.fetch_src = -1;
-        if (vs) {
+        if (fetches) {
             const auto call = g_vs_calls.find(program.hash);
             if (call != g_vs_calls.end() && call->second >= 0) memo.fetch_src = static_cast<int>(prog[static_cast<std::size_t>(call->second)].src[0]);
         }
@@ -461,21 +494,97 @@ bool guest_readable(uint64_t address, uint64_t bytes) {
 #endif
 }
 
+// PS4RL_TRACE_TESS=1: each distinct (LS, HS, domain shader) of a tessellated draw once, with
+// the registers that shape it (docs/gpu.md); with PS4RL_DUMP_SHADERS their programs are written
+// as ls_ / hs_ / vs_<hash>.bin. (Called with g_lock held.)
+void trace_tessellation(const std::vector<uint32_t>& regs) {
+    static const bool on = [] {
+        const char* v = std::getenv("PS4RL_TRACE_TESS");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    if (!on) return;
+    static std::set<std::tuple<uint64_t, uint64_t, uint64_t>> seen;
+    try {
+        const auto& ls = shader_at(ShaderStage::Local, shader_address(regs[pm4::kSpiShaderPgmLoLs], regs[pm4::kSpiShaderPgmLoLs + 1]));
+        const auto& hs = shader_at(ShaderStage::Hull, shader_address(regs[pm4::kSpiShaderPgmLoHs], regs[pm4::kSpiShaderPgmLoHs + 1]));
+        const auto& ds = shader_at(ShaderStage::Vertex, shader_address(regs[pm4::kSpiShaderPgmLoVs], regs[pm4::kSpiShaderPgmLoVs + 1]));
+        if (!seen.insert({ls.hash, hs.hash, ds.hash}).second || seen.size() > 64) return;
+        std::string user;
+        char item[24];
+        for (uint32_t i = 0; i < 16; ++i) {
+            std::snprintf(item, sizeof item, " %08x", regs[pm4::kSpiShaderPgmLoHs + 4 + i]);
+            user += item;
+        }
+        std::fprintf(stderr,
+                     "[ps4] tessellation: ls %016llx (%u dwords) hs %016llx (%u dwords) ds %016llx (%u dwords): stages 0x%x prim %u "
+                     "LS_HS_CONFIG 0x%x TF_PARAM 0x%x min/max tess %g/%g RSRC1/2 LS 0x%x/0x%x RSRC2 HS 0x%x RSRC2 VS 0x%x; HS user data%s\n",
+                     static_cast<unsigned long long>(ls.hash), static_cast<unsigned>(ls.code.size()), static_cast<unsigned long long>(hs.hash),
+                     static_cast<unsigned>(hs.code.size()), static_cast<unsigned long long>(ds.hash), static_cast<unsigned>(ds.code.size()),
+                     regs[pm4::kVgtShaderStagesEn], regs[0xC242] & 0x3Fu, regs[pm4::kVgtLsHsConfig], regs[pm4::kVgtTfParam],
+                     std::bit_cast<float>(regs[pm4::kVgtHosMaxTessLevel + 1]), std::bit_cast<float>(regs[pm4::kVgtHosMaxTessLevel]),
+                     regs[pm4::kSpiShaderPgmLoLs + 2], regs[pm4::kSpiShaderPgmLoLs + 3], regs[pm4::kSpiShaderPgmLoHs + 3],
+                     regs[pm4::kSpiShaderPgmLoVs + 3], user.c_str());
+    } catch (const std::exception& e) {
+        static int said = 0;
+        if (said++ < 4) std::fprintf(stderr, "[ps4] tessellation: %s\n", e.what());
+    }
+}
+
 bool prepare_draw_shaders(const std::vector<uint32_t>& regs, PreparedDraw* prepared) {
     const std::lock_guard<FastMutex> guard(g_lock);
     const auto start = Clock::now();
     bool ok = true;
-    // Tessellation (LS / HS) and geometry (ES / GS) stages are not translated yet: such a draw
-    // is blocked, not drawn with its last stage alone (VGT_SHADER_STAGES_EN).
+    // VGT_SHADER_STAGES_EN: LS_EN [1:0], HS_EN 2, ES_EN [4:3], GS_EN 5, VS_EN [7:6]. LS -> HS ->
+    // a domain shader in the VS stage (0x45) is drawn with Vulkan's tessellation (docs/gpu.md,
+    // "Tessellation"); geometry shaders (ES / GS) are not translated yet: such a draw is blocked,
+    // not drawn with its last stage alone.
     const uint32_t stages = regs[pm4::kVgtShaderStagesEn];
-    if ((stages & 0x3Fu) != 0) {
-        ++g_blocked_by[(stages & 0x7u) != 0 ? "tessellation (LS / HS stages) is not rendered yet" : "geometry shaders (ES / GS stages) are not rendered yet"];
+    const bool tessellated = (stages & 0x3Fu) == 0x05u && ((stages >> 6) & 3u) == 1u;
+    if ((stages & 0x7u) != 0) trace_tessellation(regs);
+    if ((stages & 0x3Fu) != 0 && !(tessellated && host_tessellation())) {
+        ++g_blocked_by[(stages & 0x38u) != 0 ? "geometry shaders (ES / GS stages) are not rendered yet"
+                       : tessellated         ? "tessellation: the GPU has no tessellation shaders"
+                                             : "tessellation (LS / HS stages) in this combination is not rendered yet"];
         ++g_stats.draws_blocked;
         return false;
     }
+    TessDraw tess;
+    if (tessellated) {
+        // VGT_LS_HS_CONFIG: NUM_PATCHES [7:0], HS_NUM_INPUT_CP [13:8], HS_NUM_OUTPUT_CP [19:14];
+        // RSRC2_LS.LDS_SIZE [15:7] in 512-byte units; OC_LDS_EN (bit 7 of RSRC2_HS and of
+        // RSRC2_VS): HS outputs in the off-chip buffer, not modelled.
+        const uint32_t cfg = regs[pm4::kVgtLsHsConfig];
+        tess.on = true;
+        tess.patches = std::max<uint32_t>(cfg & 0xFFu, 1);
+        tess.input_cp = std::max<uint32_t>((cfg >> 8) & 0x3Fu, 1);
+        tess.output_cp = std::max<uint32_t>((cfg >> 14) & 0x3Fu, 1);
+        tess.lds_bytes = ((regs[pm4::kSpiShaderPgmLoLs + 3] >> 7) & 0x1FFu) * 512;
+        tess.tf_param = regs[pm4::kVgtTfParam];
+        tess.max_level = std::bit_cast<float>(regs[pm4::kVgtHosMaxTessLevel]);
+        tess.min_level = std::bit_cast<float>(regs[pm4::kVgtHosMaxTessLevel + 1]);
+        const bool off_chip = ((regs[pm4::kSpiShaderPgmLoHs + 3] | regs[pm4::kSpiShaderPgmLoVs + 3]) & 0x80u) != 0;
+        if (off_chip || tess.lds_bytes == 0) {
+            ++g_blocked_by[off_chip ? "tessellation with off-chip HS outputs is not rendered yet" : "tessellation without LDS"];
+            ++g_stats.draws_blocked;
+            return false;
+        }
+    }
     try {
+        if (tessellated) {
+            using Tess = gcn::TranslateOptions::Tess;
+            const TessStage ls{Tess::Local, pm4::kSpiShaderPgmLoLs + 3, pm4::kSpiShaderPgmLoLs + 4, &tess};
+            const TessStage hs{Tess::Hull, pm4::kSpiShaderPgmLoHs + 3, pm4::kSpiShaderPgmLoHs + 4, &tess};
+            ok = prepare_stage(regs, gcn::ShaderKind::Compute,
+                               shader_at(ShaderStage::Local, shader_address(regs[pm4::kSpiShaderPgmLoLs], regs[pm4::kSpiShaderPgmLoLs + 1])),
+                               prepared != nullptr ? &prepared->ls : nullptr, &ls);
+            ok = prepare_stage(regs, gcn::ShaderKind::Compute,
+                               shader_at(ShaderStage::Hull, shader_address(regs[pm4::kSpiShaderPgmLoHs], regs[pm4::kSpiShaderPgmLoHs + 1])),
+                               prepared != nullptr ? &prepared->hs : nullptr, &hs) && ok;
+            if (prepared != nullptr) prepared->tess = tess;
+        }
+        const TessStage domain{gcn::TranslateOptions::Tess::Domain, kRsrc2Vs, kUserDataVs, &tess};
         const auto& vs = shader_at(ShaderStage::Vertex, shader_address(regs[pm4::kSpiShaderPgmLoVs], regs[pm4::kSpiShaderPgmLoVs + 1]));
-        ok = prepare_stage(regs, gcn::ShaderKind::Vertex, vs, prepared != nullptr ? &prepared->vs : nullptr);
+        ok = prepare_stage(regs, gcn::ShaderKind::Vertex, vs, prepared != nullptr ? &prepared->vs : nullptr, tessellated ? &domain : nullptr) && ok;
         const uint64_t ps_address = shader_address(regs[pm4::kSpiShaderPgmLoPs], regs[pm4::kSpiShaderPgmLoPs + 1]);
         if (ps_address != 0) {
             ok = prepare_stage(regs, gcn::ShaderKind::Pixel, shader_at(ShaderStage::Pixel, ps_address),

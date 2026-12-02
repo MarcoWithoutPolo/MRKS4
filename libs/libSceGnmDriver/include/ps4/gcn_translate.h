@@ -156,7 +156,29 @@ struct TranslateOptions {
     uint32_t subgroup_size = 64;
     /// The program's hash (PS4RL_SHADER_EXPORT names the program it instruments by it).
     uint64_t program = 0;
+    /// Tessellation (docs/gpu.md, "Tessellation"): a tessellated draw's LS and HS programs run
+    /// as compute shaders (kind Compute: a workgroup per HS threadgroup, an invocation per input
+    /// control point for Local, per output control point for Hull), its domain shader as a
+    /// tessellation evaluation shader (kind Vertex). Their LDS is the storage buffer
+    /// ShaderBinding::Kind::Lds, `lds_bytes` for each HS threadgroup. Local reads its vertex
+    /// index from Kind::Indices (one per control point of the draw); Hull's stores whose offset
+    /// register is the tess factor SGPR go to Kind::TessFactors (patch p's factors at
+    /// p * 4 * factors_per_patch(tf_param) bytes).
+    enum class Tess : uint8_t { None, Local, Hull, Domain };
+    Tess tess = Tess::None;
+    uint32_t lds_bytes = 0;  // LDS of one HS threadgroup (RSRC2_LS.LDS_SIZE * 512)
+    uint32_t patches = 1;    // VGT_LS_HS_CONFIG.NUM_PATCHES: patches a threadgroup
+    uint32_t input_cp = 1;   // HS_NUM_INPUT_CP
+    uint32_t output_cp = 1;  // HS_NUM_OUTPUT_CP
+    uint32_t tf_param = 0;   // VGT_TF_PARAM: TYPE [1:0], PARTITIONING [4:2], TOPOLOGY [7:5]
 };
+
+/// Tess factors a patch has in the tess factor ring: 2 (isoline), 4 (triangle), 6 (quad), from
+/// VGT_TF_PARAM.TYPE.
+inline uint32_t factors_per_patch(uint32_t tf_param) {
+    const uint32_t type = tf_param & 3u;
+    return type == 0 ? 2u : type == 1 ? 4u : 6u;
+}
 
 /// PS4RL_SHADER_EXPORT=<program hash>:<pc>[/<pc>...]:<reg>[,<reg>...][:<step>] (pixel shaders):
 /// at each instruction dword `pc`, the registers (v<n> or s<n>) as they are before it run, with
@@ -179,7 +201,8 @@ enum class ImageComponent : uint8_t { Float, Uint, Sint };
 struct ShaderBinding {
     // Gds: the global data share; StorageImage: an image the shader writes (IMAGE_STORE).
     // Export: the renderer's PS4RL_SHADER_EXPORT buffer (register values for debugging).
-    enum class Kind : uint8_t { Constants, Buffer, Image, Sampler, Gds, StorageImage, Export };
+    // Lds, Indices, TessFactors: a tessellated draw's buffers (TranslateOptions::tess).
+    enum class Kind : uint8_t { Constants, Buffer, Image, Sampler, Gds, StorageImage, Export, Lds, Indices, TessFactors };
     Kind kind;
     uint32_t binding;
     uint32_t sgpr;                         // first SGPR of the descriptor where it was used
@@ -253,5 +276,14 @@ PS4_API bool matches(const Translation& t, const DrawValues& draw, const std::ve
 /// right-angle corner c), for the position and the vertex shader's parameters in
 /// `param_exports` (bit n = parameter n, at location n).
 PS4_API std::vector<uint32_t> rect_list_geometry_shader(uint32_t param_exports);
+
+/// Tessellated draws (TranslateOptions::tess): the vertex stage, which does nothing (the
+/// control points' data is in the LDS buffer the Local and Hull programs filled), and the
+/// tessellation control shader, which hands each patch's factors to the tessellator: read
+/// from the tess factor buffer (descriptor set 2, binding 0) at PrimitiveId * 4 *
+/// factors_per_patch(tf_param) bytes, in the ring's order (edges, then inside; an isoline's
+/// two swapped), clamped to [min_level, max_level]; `output_cp` output vertices.
+PS4_API std::vector<uint32_t> tess_pass_vertex_shader();
+PS4_API std::vector<uint32_t> tess_control_shader(uint32_t tf_param, uint32_t output_cp, float min_level, float max_level);
 
 }  // namespace ps4::gcn
