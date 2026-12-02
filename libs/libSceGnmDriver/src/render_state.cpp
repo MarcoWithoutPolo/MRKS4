@@ -2,6 +2,8 @@
 
 #include "render_state.hpp"
 
+#include "ps4/gnm_raster.h"
+
 #include <cstdio>
 #include <cstring>
 
@@ -24,6 +26,11 @@ RenderState decode_render_state(const std::vector<uint32_t>& regs) {
         c.swap = (info >> 11) & 3u;
         c.tile_index = regs[base + 5] & 0x1Fu;
         c.blend = regs[reg::kCbBlend0Control + t];
+        // CB_COLORn_VIEW.SLICE_START [10:0]: a draw into slice n of an array or cube target
+        // writes the surface n slices on (each SLICE.TILE_MAX + 1 tiles of 8x8): kept as a
+        // target of its own at that address (cube views assemble the six; see the renderer).
+        c.slice = regs[base + 3] & 0x7FFu;
+        c.address = color_slice_address(c.address, c.slice, regs[base + 2], c.format);
     }
     for (int i = 0; i < 6; ++i) std::memcpy(&s.viewport[i], &regs[reg::kPaClVportXscale + i], 4);
     s.vte = regs[reg::kPaClVteCntl];
@@ -33,6 +40,7 @@ RenderState decode_render_state(const std::vector<uint32_t>& regs) {
     for (int i = 0; i < 5; ++i) std::memcpy(&s.poly_offset[i], &regs[reg::kPaSuPolyOffsetClamp + i], 4);
     s.depth_control = regs[reg::kDbDepthControl];
     s.z_info = regs[reg::kDbZInfo];
+    s.htile = (s.z_info & (1u << 29)) != 0 ? static_cast<uint64_t>(regs[reg::kDbHtileDataBase]) << 8 : 0;
     s.color_control = regs[reg::kCbColorControl];
     s.col_format = regs[reg::kSpiShaderColFormat];
     s.ps_input_ena = regs[reg::kSpiPsInputEna];
@@ -71,11 +79,11 @@ std::string describe(const RenderState& s) {
     char b[900];
     const ColorTarget& c = s.targets[0];
     std::snprintf(b, sizeof b,
-                  "prim 0x%x ps_in 0x%x/0x%x mask 0x%x rt0 0x%llx %ux%u fmt %u num %u swap %u tile %u blend 0x%08x col_fmt 0x%x "
+                  "prim 0x%x ps_in 0x%x/0x%x mask 0x%x rt0 0x%llx %ux%u fmt %u num %u swap %u tile %u slice %u blend 0x%08x col_fmt 0x%x "
                   "vp [%g %g %g %g %g %g] vte 0x%x mode 0x%x depth 0x%x stencil 0x%x ref 0x%x/0x%x z_info 0x%x z 0x%llx bounds %g %g color_ctl 0x%x "
                   "poly_offset fmt 0x%x clamp %g front %g %g back %g %g scissor screen %08x %08x offset %08x window %08x %08x generic %08x %08x vport %08x %08x mode0 %08x clip 0x%x",
                   s.primitive, s.ps_input_ena, s.ps_input_addr, s.target_mask, static_cast<unsigned long long>(c.address), c.pitch, c.height, c.format,
-                  c.number, c.swap, c.tile_index, c.blend, s.col_format, s.viewport[0], s.viewport[1], s.viewport[2],
+                  c.number, c.swap, c.tile_index, c.slice, c.blend, s.col_format, s.viewport[0], s.viewport[1], s.viewport[2],
                   s.viewport[3], s.viewport[4], s.viewport[5], s.vte, s.mode, s.depth_control, s.stencil_control, s.stencil_ref,
                   s.stencil_ref_bf, s.z_info, static_cast<unsigned long long>(s.z_write), s.depth_bounds[0], s.depth_bounds[1], s.color_control,
                   s.poly_offset_format, s.poly_offset[0], s.poly_offset[1], s.poly_offset[2], s.poly_offset[3], s.poly_offset[4],

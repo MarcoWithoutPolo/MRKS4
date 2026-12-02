@@ -24,6 +24,9 @@ int32_t sceGnmSubmitDone() {
 
 uint64_t sceGnmGetTheTessellationFactorRingBufferBaseAddress() { return kTessellationFactorRingBase; }
 
+// The GPU's core clock: 800 MHz on the base PS4 (titles scale GPU timestamps by it).
+uint64_t sceGnmGetGpuCoreClockFrequency() { return 800000000ull; }
+
 int32_t sceGnmValidateCommandBuffers() {
     // The system's command-buffer validation (a debugging aid) has nothing to add here: the
     // command processor executes every packet itself and fails loudly on any it cannot (gpu.cpp),
@@ -60,6 +63,10 @@ PS4_API uint64_t PS4_SYSV_ABI sceGnmGetTheTessellationFactorRingBufferBaseAddres
     return ps4::guest_call<&ps4::libSceGnmDriver::sceGnmGetTheTessellationFactorRingBufferBaseAddress>(
         "sceGnmGetTheTessellationFactorRingBufferBaseAddress");
 }
+PS4_API uint64_t PS4_SYSV_ABI sceGnmGetGpuCoreClockFrequency(void) {
+    return ps4::guest_call<&ps4::libSceGnmDriver::sceGnmGetGpuCoreClockFrequency>("sceGnmGetGpuCoreClockFrequency");
+}
+PS4_REGISTER_NID("Fwvh++m9IQI", "sceGnmGetGpuCoreClockFrequency", sceGnmGetGpuCoreClockFrequency);
 PS4_REGISTER_NID("ln33zjBrfjk", "sceGnmGetTheTessellationFactorRingBufferBaseAddress",
                  sceGnmGetTheTessellationFactorRingBufferBaseAddress);
 

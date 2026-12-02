@@ -164,6 +164,94 @@ struct Target {
     std::map<VkFormat, VkImageView> alias_views;  // the same bits read as another component type
 };
 
+// A float as IEEE half (round to nearest even; overflow to infinity, NaN kept).
+uint16_t half_bits(float x) {
+    uint32_t f;
+    std::memcpy(&f, &x, 4);
+    const uint32_t sign = (f >> 16) & 0x8000u, exp = (f >> 23) & 0xFFu, man = f & 0x7FFFFFu;
+    if (exp == 0xFF) return static_cast<uint16_t>(sign | 0x7C00u | (man != 0 ? 0x200u : 0u));
+    const int e = static_cast<int>(exp) - 127 + 15;
+    if (e >= 31) return static_cast<uint16_t>(sign | 0x7C00u);
+    if (e <= 0) {  // a half denormal, or zero
+        if (e < -10) return static_cast<uint16_t>(sign);
+        const uint32_t m = man | 0x800000u;
+        const uint32_t shift = static_cast<uint32_t>(14 - e);
+        uint32_t h = m >> shift;
+        const uint32_t rest = m & ((1u << shift) - 1), halfway = 1u << (shift - 1);
+        if (rest > halfway || (rest == halfway && (h & 1u))) ++h;
+        return static_cast<uint16_t>(sign | h);
+    }
+    uint32_t h = (static_cast<uint32_t>(e) << 10) | (man >> 13);
+    const uint32_t rest = man & 0x1FFFu;
+    if (rest > 0x1000u || (rest == 0x1000u && (h & 1u))) ++h;  // (a carry into the exponent is right)
+    return static_cast<uint16_t>(sign | h);
+}
+
+// One buffer element of V# data format `dfmt` / number format `nfmt` holding the four dwords
+// `xyzw` as BUFFER_STORE_FORMAT_XYZW stores them (floats converted for the normalized and float
+// formats; integers truncated), into `out` (up to four dwords); its size in bytes, or 0 for a
+// format not handled here.
+uint32_t encode_element(uint32_t dfmt, uint32_t nfmt, const uint32_t xyzw[4], uint32_t out[4]) {
+    auto as_float = [&](unsigned i) {
+        float f;
+        std::memcpy(&f, &xyzw[i], 4);
+        return f;
+    };
+    auto norm = [&](unsigned i, uint32_t bits) -> uint32_t {  // unorm: round(clamp(x) * max)
+        const float x = std::clamp(as_float(i), 0.0f, 1.0f);
+        return static_cast<uint32_t>(x * static_cast<float>((1u << bits) - 1) + 0.5f);
+    };
+    unsigned n = 0, bits = 0;
+    switch (dfmt) {
+        case 4: n = 1, bits = 32; break;   // 32
+        case 5: n = 2, bits = 16; break;   // 16_16
+        case 10: n = 4, bits = 8; break;   // 8_8_8_8
+        case 11: n = 2, bits = 32; break;  // 32_32
+        case 12: n = 4, bits = 16; break;  // 16_16_16_16
+        case 14: n = 4, bits = 32; break;  // 32_32_32_32
+        default: return 0;
+    }
+    // Number formats handled: unorm (0) below 32 bits, uint / sint (4, 5), float (7) of 16 or
+    // 32 bits.
+    if (!(nfmt == 4 || nfmt == 5 || (nfmt == 0 && bits < 32) || (nfmt == 7 && bits >= 16))) return 0;
+    uint32_t parts[4];
+    for (unsigned i = 0; i < n; ++i) {
+        if (nfmt == 0) parts[i] = norm(i, bits);
+        else if (nfmt == 7) parts[i] = bits == 16 ? half_bits(as_float(i)) : xyzw[i];
+        else parts[i] = bits == 32 ? xyzw[i] : xyzw[i] & ((1u << bits) - 1u);
+    }
+    const uint32_t bytes = n * bits / 8;
+    std::memset(out, 0, 16);
+    for (unsigned i = 0; i < n; ++i) {
+        const uint32_t bit = i * bits;
+        out[bit / 32] |= bits == 32 ? parts[i] : parts[i] << (bit % 32);
+    }
+    return bytes;
+}
+
+// Bytes per texel of the formats targets are made with (0 for others). Depth: the depth
+// surface's own (the stencil is a surface of its own on the GPU).
+uint32_t texel_bytes(VkFormat f) {
+    switch (f) {
+        case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT: case VK_FORMAT_R8_SNORM: return 1;
+        case VK_FORMAT_R16_SFLOAT: case VK_FORMAT_R16_UNORM: case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R16_SNORM:
+        case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R8G8_SNORM:
+        case VK_FORMAT_R5G6B5_UNORM_PACK16: case VK_FORMAT_B5G6R5_UNORM_PACK16: case VK_FORMAT_D16_UNORM: return 2;
+        case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_R32_UINT: case VK_FORMAT_R32_SINT: case VK_FORMAT_R16G16_SFLOAT:
+        case VK_FORMAT_R16G16_UNORM: case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16_SNORM:
+        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R8G8B8A8_SINT:
+        case VK_FORMAT_R8G8B8A8_SNORM: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB:
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32: case VK_FORMAT_A2B10G10R10_UINT_PACK32: case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+        case VK_FORMAT_B10G11R11_UFLOAT_PACK32: case VK_FORMAT_E5B9G9R9_UFLOAT_PACK32:
+        case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_D32_SFLOAT_S8_UINT: case VK_FORMAT_D24_UNORM_S8_UINT: return 4;
+        case VK_FORMAT_R32G32_SFLOAT: case VK_FORMAT_R32G32_UINT: case VK_FORMAT_R32G32_SINT: case VK_FORMAT_R16G16B16A16_SFLOAT:
+        case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_UINT: case VK_FORMAT_R16G16B16A16_SINT:
+        case VK_FORMAT_R16G16B16A16_SNORM: return 8;
+        case VK_FORMAT_R32G32B32A32_SFLOAT: case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_R32G32B32A32_SINT: return 16;
+        default: return 0;
+    }
+}
+
 // The format of the same texel size and channels read as `comp` (float covers unorm, snorm and
 // float data), or VK_FORMAT_UNDEFINED. Render targets are mutable-format, so a shader may read
 // a target's bits as integers or the reverse, as on the GPU.
@@ -422,6 +510,7 @@ VkFormat target_format(const ColorTarget& c) {
         case 3: return pick(VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_SNORM, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8G8_SRGB, x);
         case 4: return pick(x, x, VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT, x, VK_FORMAT_R32_SFLOAT);
         case 5: return pick(VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT, x, VK_FORMAT_R16G16_SFLOAT);
+        case 6: return pick(x, x, x, x, x, VK_FORMAT_B10G11R11_UFLOAT_PACK32);  // 10_11_11 float (see texture_format)
         case 9: return pick(VK_FORMAT_A2B10G10R10_UNORM_PACK32, x, VK_FORMAT_A2B10G10R10_UINT_PACK32, x, x, x);  // R in bits 9:0
         case 10: return pick(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT,
                              VK_FORMAT_R8G8B8A8_SRGB, x);
@@ -487,6 +576,15 @@ long& trace_textures_budget() {
     return budget;
 }
 bool trace_textures_on() { return trace_textures_budget() > 0; }
+
+// PS4RL_TRACE_HTILE=<n>: the first n fills and depth draws that HTILE fast clears look at.
+bool trace_htile() {
+    static std::atomic<long> budget = [] {
+        const char* v = std::getenv("PS4RL_TRACE_HTILE");
+        return v != nullptr ? std::strtol(v, nullptr, 10) : 0L;
+    }();
+    return budget.load(std::memory_order_relaxed) > 0 && budget.fetch_sub(1, std::memory_order_relaxed) > 0;
+}
 bool trace_textures() { return trace_textures_budget() > 0 && trace_textures_budget()-- > 0; }
 
 // PS4RL_TRACE_PROGRAM=<hash>[,<hash>...]: those programs' image bindings (each binding, address
@@ -541,7 +639,9 @@ void dump_texture(uint64_t base, uint32_t w1, uint32_t w2, uint32_t w3, uint32_t
 }
 
 uint32_t source_value(const PreparedStage& st, const gcn::DwordSource& s) {
-    return s.kind == gcn::DwordSource::Kind::UserData ? st.draw.user_data[s.index & 15] : st.words.at(s.index);
+    return s.kind == gcn::DwordSource::Kind::UserData ? st.draw.user_data[s.index & 15]
+           : s.kind == gcn::DwordSource::Kind::Constant ? s.index
+                                                        : st.words.at(s.index);
 }
 
 }  // namespace
@@ -623,6 +723,7 @@ struct Renderer::Impl {
     VkImageView placeholder_view = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
     VkFramebuffer open_fb = VK_NULL_HANDLE;  // render pass open on this framebuffer
+    uint32_t pass_width = 0, pass_height = 0;  // its render area
     HashMap<std::vector<uint32_t>, VkRenderPass> passes_by_key;
     HashMap<std::vector<uint64_t>, VkFramebuffer> framebuffers;  // views + size -> framebuffer
     std::map<uint64_t, Target> depth_targets;
@@ -729,6 +830,11 @@ struct Renderer::Impl {
             case 3: return {pick(VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_SNORM, none, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8G8_SRGB), 2, 1};
             case 4: return {pick(none, none, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_UINT, VK_FORMAT_R32_SINT, none), 4, 1};
             case 5: return {pick(VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_SINT, none), 4, 1};
+            // 10_11_11 float: X in the low 11 bits, Y the next 11, Z the top 10 (unsigned small
+            // floats) - Vulkan's B10G11R11_UFLOAT (named high to low). Bloodborne's HDR scene.
+            case 6: return {pick(none, none, VK_FORMAT_B10G11R11_UFLOAT_PACK32, none, none, none), 4, 1};
+            // 2_10_10_10: X in the low 10 bits (as the colour target of this format).
+            case 9: return {pick(VK_FORMAT_A2B10G10R10_UNORM_PACK32, none, none, VK_FORMAT_A2B10G10R10_UINT_PACK32, none, none), 4, 1};
             case 10: return {pick(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, none, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_SRGB), 4, 1};
             case 11: return {pick(none, none, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT, none), 8, 1};
             case 12: return {pick(VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT, none), 8, 1};
@@ -762,7 +868,9 @@ struct Renderer::Impl {
     // samples without filling them: zeros) - and refused otherwise. `w` is the T#: width [77:64] + 1, height [91:78] + 1,
     // depth [140:128] + 1 (3D depth, or array slices), pitch [154:141] + 1, data format
     // [57:52], number format [61:58], tiling index [116:120].
+    bool texture_volatile = false;  // texture() copied the texel on the GPU: not to be remembered
     VkImageView texture(uint64_t base, const uint32_t w[8], gcn::ImageView vt) {
+        texture_volatile = false;
         const uint32_t width = (w[2] & 0x3FFFu) + 1, pitch = ((w[4] >> 13) & 0x3FFFu) + 1;
         const uint32_t dfmt = (w[1] >> 20) & 0x3Fu, nfmt = (w[1] >> 26) & 0xFu, tile = (w[3] >> 20) & 0x1Fu;
         const uint32_t depth_field = (w[4] & 0x1FFFu) + 1;
@@ -845,6 +953,31 @@ struct Renderer::Impl {
             to_general(t.image, nullptr);  // the upload below fills it (compressed images cannot be cleared)
         }
         const bool linear = tile == 8;
+        // A one-texel texture in memory the GPU writes (Bloodborne's exposure, which a compute
+        // pass stores every frame): copied from that memory on the GPU timeline at each draw, so
+        // it holds what the GPU wrote before the draw - not the CPU's view at recording. (One
+        // texel sits at the surface's start whatever the tiling; larger ones would need it
+        // undone.)
+        if (width == 1 && height == 1 && slices == 1 && mips == 1 && tf.block == 1 && !decoded_1d && tf.element_bytes >= 4 &&
+            base % tf.element_bytes == 0 && (gpu_written.get(base >> kPageShift) != 0 || shadow_of(base, tf.element_bytes, false) != nullptr)) {
+            uint64_t bytes = tf.element_bytes;
+            Span span = guest_span(base, &bytes);
+            if (Span sh; span.buffer != ring && shadow_span(base, tf.element_bytes, false, &sh)) span = sh;
+            if (span.buffer != ring && bytes >= tf.element_bytes && span.offset % tf.element_bytes == 0) {
+                end_pass();
+                barrier();
+                VkBufferImageCopy copy{};
+                copy.bufferOffset = span.offset;
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                copy.imageExtent = {1, 1, 1};
+                d.vkCmdCopyBufferToImage(cmd, span.buffer, t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+                barrier();
+                t.epoch = ~0ull;  // (again at the next draw)
+                texture_volatile = true;
+                ++stats.gpu_texels;
+                return t.view;
+            }
+        }
         if (t.epoch == epoch) return t.view;
         // PS4RL_DUMP_TEXTURES_ALL=1 (with PS4RL_DUMP_TEXTURES): the textures that are rendered
         // as well, those of 256 texels and more with a mip chain (to study where levels lie).
@@ -1139,12 +1272,100 @@ struct Renderer::Impl {
         return view_1d(it->second, vt, w);
     }
 
-    VkImageView storage_view(const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp) {
+    // 3D and 2D-array images a shader writes (IMAGE_STORE and image atomics through a T# of type
+    // 10 or 13: God of War's light grid, binned by compute passes and read by the lighting).
+    // GPU-resident, by T# base address, like the 1D ones; new ones start as zeros. Only what
+    // shaders write is in them: such an image filled by the CPU or by DMA is not seen yet.
+    struct ImageVolume {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize bytes = 0;
+        VkImageView view = VK_NULL_HANDLE;  // the whole image
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        gcn::ImageView kind = gcn::ImageView::D3;  // D3 or D2Array
+        uint32_t width = 0, height = 0, depth = 1, layers = 1;
+        std::map<uint32_t, VkImageView> ranges;  // 2D arrays: views of slices first..last (first | last << 16)
+    };
+    std::map<uint64_t, ImageVolume> volumes;
+    void retire_volume(ImageVolume& i) {
+        retire(i.image, i.view, i.memory, i.bytes, VK_NULL_HANDLE);
+        for (const auto& [key, view] : i.ranges) retired.push_back({epoch, VK_NULL_HANDLE, view, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE});
+        i.ranges.clear();
+    }
+    // The view of `i` a T# (words w) reads or writes: the whole 3D image, or a 2D array's
+    // BASE_ARRAY..LAST_ARRAY slices.
+    VkImageView view_volume(ImageVolume& i, const uint32_t w[8]) {
+        if (i.kind == gcn::ImageView::D3) return i.view;
+        const uint32_t first = std::min(w[5] & 0x1FFFu, i.layers - 1);
+        const uint32_t last = std::clamp((w[5] >> 13) & 0x1FFFu, first, i.layers - 1);
+        if (first == 0 && last == i.layers - 1) return i.view;
+        auto& view = i.ranges[first | last << 16];
+        if (view == VK_NULL_HANDLE) {
+            VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = i.image;
+            vci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            vci.format = i.format;
+            vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, first, last - first + 1};
+            vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &view), "vkCreateImageView");
+        }
+        return view;
+    }
+    VkImageView storage_view_volume(uint64_t base, const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp, bool atomic) {
+        const uint32_t width = (w[2] & 0x3FFFu) + 1, height = ((w[2] >> 14) & 0x3FFFu) + 1;
+        // T# word 4 DEPTH: a 3D image's depth - 1, an array's last slice; word 5 LAST_ARRAY: the
+        // last slice this T# sees.
+        const uint32_t depth = vt == gcn::ImageView::D3 ? (w[4] & 0x1FFFu) + 1 : 1;
+        const uint32_t layers = vt == gcn::ImageView::D2Array ? std::max(w[4] & 0x1FFFu, (w[5] >> 13) & 0x1FFFu) + 1 : 1;
+        const TexFormat tf = texture_format((w[1] >> 20) & 0x3Fu, (w[1] >> 26) & 0xFu);
+        if (tf.block != 1) throw std::runtime_error("stores to compressed images");
+        VkFormatProperties fp;
+        d.vkGetPhysicalDeviceFormatProperties(d.gpu, tf.format, &fp);
+        if ((fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) == 0) {
+            throw std::runtime_error("format " + std::to_string(tf.format) + " cannot be a storage image");
+        }
+        if (component_of(tf.format) != comp) throw std::runtime_error("storage image component type differs from its format");
+        if (atomic && tf.format != VK_FORMAT_R32_UINT && tf.format != VK_FORMAT_R32_SINT) {
+            throw std::runtime_error("an image atomic on format " + std::to_string(tf.format));
+        }
+        auto it = volumes.find(base);
+        if (it != volumes.end() && (it->second.format != tf.format || it->second.kind != vt || it->second.width != width ||
+                                    it->second.height != height || it->second.depth != depth || it->second.layers < layers)) {
+            retire_volume(it->second);
+            volumes.erase(it);
+            it = volumes.end();
+            ++targets_version;  // (bindings resolved to the old image are no longer good)
+        }
+        if (it == volumes.end()) {
+            ImageVolume i;
+            i.format = tf.format;
+            i.kind = vt;
+            i.width = width;
+            i.height = height;
+            i.depth = depth;
+            i.layers = layers;
+            i.image = make_image_ex(tf.format, width, height, depth, layers, vt,
+                                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                    VK_IMAGE_ASPECT_COLOR_BIT, &i.view, &i.memory, &i.bytes);
+            end_pass();
+            to_general(i.image, VkClearColorValue{});
+            barrier();
+            note_target_base(base);
+            ++targets_version;  // (a texture bound from memory at this address is now this image)
+            it = volumes.emplace(base, i).first;
+        }
+        return view_volume(it->second, w);
+    }
+
+    // `atomic`: the shader declares the image R32ui / R32i (image atomics need a known format),
+    // so the view must be that, the stand-in included.
+    VkImageView storage_view(const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp, bool atomic) {
         const uint64_t base = gcn::image_base(w[0], w[1]);
         const uint32_t width = (w[2] & 0x3FFFu) + 1, height = ((w[2] >> 14) & 0x3FFFu) + 1;
         try {
             if (vt == gcn::ImageView::D1 || vt == gcn::ImageView::D1Array) return storage_view_1d(base, w, vt, comp);
-            if (vt != gcn::ImageView::D2) throw std::runtime_error("stores to non-2D images are not rendered yet");
+            if (vt == gcn::ImageView::D3 || vt == gcn::ImageView::D2Array) return storage_view_volume(base, w, vt, comp, atomic);
+            if (vt != gcn::ImageView::D2) throw std::runtime_error("stores to cube images are not rendered yet");
             const TexFormat tf = texture_format((w[1] >> 20) & 0x3Fu, (w[1] >> 26) & 0xFu);
             if (tf.block != 1) throw std::runtime_error("stores to compressed images");
             VkFormatProperties fp;
@@ -1153,6 +1374,9 @@ struct Renderer::Impl {
                 throw std::runtime_error("format " + std::to_string(tf.format) + " cannot be a storage image");
             }
             if (component_of(tf.format) != comp) throw std::runtime_error("storage image component type differs from its format");
+            if (atomic && (tf.format != VK_FORMAT_R32_UINT && tf.format != VK_FORMAT_R32_SINT)) {
+                throw std::runtime_error("an image atomic on format " + std::to_string(tf.format));
+            }
             const uint32_t pitch = w[4] != 0 ? ((w[4] >> 13) & 0x3FFFu) + 1 : 0;  // (a 4-word descriptor has none)
             auto it = targets.find(base);
             if (it != targets.end() && it->second.format == tf.format) fit(it->second, width, height, pitch);
@@ -1197,15 +1421,16 @@ struct Renderer::Impl {
             if (reasons.size() < 64 && reasons.insert(std::string(e.what()) + where).second) {
                 std::fprintf(stderr, "[ps4] GPU: image store goes to a stand-in: %s%s\n", e.what(), where);
             }
-            return storage_placeholder(vt, comp);
+            return storage_placeholder(vt, comp, atomic);
         }
     }
 
-    VkImageView storage_placeholder(gcn::ImageView vt, gcn::ImageComponent comp) {
-        const uint32_t key = 0x10000u | static_cast<uint32_t>(vt) | (static_cast<uint32_t>(comp) << 4);
+    VkImageView storage_placeholder(gcn::ImageView vt, gcn::ImageComponent comp, bool atomic) {
+        const uint32_t key = 0x10000u | static_cast<uint32_t>(vt) | (static_cast<uint32_t>(comp) << 4) | (atomic ? 0x20000u : 0u);
         const auto it = placeholders.find(key);
         if (it != placeholders.end()) return it->second;
-        const VkFormat format = comp == gcn::ImageComponent::Uint   ? VK_FORMAT_R32G32B32A32_UINT
+        const VkFormat format = atomic ? (comp == gcn::ImageComponent::Sint ? VK_FORMAT_R32_SINT : VK_FORMAT_R32_UINT)
+                                : comp == gcn::ImageComponent::Uint ? VK_FORMAT_R32G32B32A32_UINT
                                 : comp == gcn::ImageComponent::Sint ? VK_FORMAT_R32G32B32A32_SINT
                                                                     : VK_FORMAT_R32G32B32A32_SFLOAT;
         const uint32_t layers = vt == gcn::ImageView::Cube || vt == gcn::ImageView::CubeArray ? 6 : 1;
@@ -1266,6 +1491,66 @@ struct Renderer::Impl {
             vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &t.array_view), "vkCreateImageView");
         }
         return t.array_view;
+    }
+
+    // A cube sampled from a target drawn face by face: each face is the target of its slice
+    // (CB_COLORn_VIEW.SLICE_START; render_state.cpp places slice n n surfaces on), and the six
+    // are copied into one cube-compatible image whenever one of them changed. (Point-light
+    // shadow cubes: Bloodborne draws each face of its 256x256 R16G16 cubes so.)
+    struct CubeImage {
+        VkImage image = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize bytes = 0;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        uint32_t size = 0;
+        uint64_t versions[6] = {~0ull, ~0ull, ~0ull, ~0ull, ~0ull, ~0ull};
+    };
+    std::map<uint64_t, CubeImage> cubes;  // by the first face's address
+    VkImageView cube_view(uint64_t base, Target& first, gcn::ImageComponent comp) {
+        if (first.depth || first.width != first.height || component_of(first.format) != comp) return VK_NULL_HANDLE;
+        const uint64_t slice = uint64_t{first.pitch} * std::max(first.rows, first.height) * texel_bytes(first.format);
+        if (slice == 0) return VK_NULL_HANDLE;
+        Target* faces[6] = {&first};
+        for (uint32_t k = 1; k < 6; ++k) {
+            const auto it = targets.find(base + k * slice);
+            if (it == targets.end() || it->second.format != first.format || it->second.width != first.width ||
+                it->second.height != first.height) {
+                return VK_NULL_HANDLE;
+            }
+            faces[k] = &it->second;
+        }
+        CubeImage& c = cubes[base];
+        if (c.image != VK_NULL_HANDLE && (c.format != first.format || c.size != first.width)) {
+            retire(c.image, c.view, c.memory, c.bytes);
+            c = CubeImage{};
+        }
+        if (c.image == VK_NULL_HANDLE) {
+            c.format = first.format;
+            c.size = first.width;
+            c.image = make_image_ex(c.format, c.size, c.size, 1, 6, gcn::ImageView::Cube,
+                                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &c.view,
+                                    &c.memory, &c.bytes);
+            end_pass();
+            to_general(c.image, nullptr);
+        }
+        bool changed = false;
+        for (uint32_t k = 0; k < 6; ++k) changed |= c.versions[k] != faces[k]->version;
+        if (changed) {
+            end_pass();
+            barrier();
+            for (uint32_t k = 0; k < 6; ++k) {
+                VkImageCopy region{};
+                region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, k, 1};
+                region.extent = {c.size, c.size, 1};
+                d.vkCmdCopyImage(cmd, faces[k]->image, VK_IMAGE_LAYOUT_GENERAL, c.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+                c.versions[k] = faces[k]->version;
+            }
+            barrier();
+            ++stats.cube_copies;
+        }
+        return c.view;
     }
 
     // The target as it was before this draw, for a draw that samples what it writes (the GPU
@@ -2227,10 +2512,188 @@ struct Renderer::Impl {
         if (++runs == at) dump_targets(dir);
     }
 
+    // A dispatch of a copy program (gcn::Translation::BufferCopy) as a buffer copy: no shader
+    // run over megabytes of guest memory, and a render target the source memory holds is copied
+    // to the destination as an image - the bytes of a target are in its image here, not in
+    // memory, so the shader's copy would carry nothing a later sampler of the destination sees.
+    // False (the shader runs) when the descriptors are not a plain dword copy.
+    bool copy_dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z) {
+        const gcn::Translation::BufferCopy& bc = cs.translation->buffer_copy;
+        if (y != 1 || z != 1) return false;
+        uint32_t s[4], t[4];
+        for (int k = 0; k < 4; ++k) {
+            s[k] = source_value(cs, cs.translation->bindings[bc.src_binding].descriptor[k]);
+            t[k] = source_value(cs, cs.translation->bindings[bc.dst_binding].descriptor[k]);
+        }
+        // V#: stride [61:48], SWIZZLE_ENABLE [63], DST_SEL_X [98:96], NUM_FORMAT [110:108],
+        // DATA_FORMAT [114:111], ADD_TID_ENABLE [119].
+        for (const uint32_t* v : {s, t}) {
+            if (((v[1] >> 16) & 0x3FFFu) != 4 || (v[1] >> 31) != 0 || ((v[3] >> 23) & 1u) != 0) return false;
+            if (bc.formatted) {
+                const uint32_t dfmt = (v[3] >> 15) & 0xFu, nfmt = (v[3] >> 12) & 7u;
+                if (dfmt != 4 || (nfmt != 4 && nfmt != 5 && nfmt != 7) || (v[3] & 7u) != 4) return false;  // 32-bit, x from x
+            }
+        }
+        if (bc.formatted && ((s[3] >> 12) & 7u) != ((t[3] >> 12) & 7u)) return false;
+        const uint64_t src = gcn::buffer_base(s[0], s[1]), dst = gcn::buffer_base(t[0], t[1]);
+        const uint64_t n = std::min<uint64_t>(uint64_t{x} * bc.threads, t[2]);  // (a store past dst's records is dropped)
+        if (src == 0 || dst == 0 || n > s[2]) return false;  // (past src's records it would store zeros)
+        if (n == 0) return true;
+        const uint64_t bytes = n * 4;
+        if (!copy_after(dst, src, bytes)) return false;
+        const uint64_t carried = stats.target_copies;
+        copy_target_image(src, dst, bytes);
+        if (frame_traced()) {
+            std::fprintf(stderr, "[ps4] frame %ld: copy 0x%llx -> 0x%llx, %llu bytes%s\n", frames_read, static_cast<unsigned long long>(src),
+                         static_cast<unsigned long long>(dst), static_cast<unsigned long long>(bytes),
+                         stats.target_copies != carried ? " (a target)" : "");
+        }
+        ++stats.buffer_copies;
+        static std::set<uint64_t> told;  // (with the renderer's lock)
+        if (told.insert(cs.program).second) {
+            std::fprintf(stderr, "[ps4] GPU: copy program %016llx runs as a buffer copy (0x%llx -> 0x%llx, %llu bytes%s; said once)\n",
+                         static_cast<unsigned long long>(cs.program), static_cast<unsigned long long>(src),
+                         static_cast<unsigned long long>(dst), static_cast<unsigned long long>(bytes),
+                         stats.target_copies != carried ? ", a target with it" : "");
+        }
+        return true;
+    }
+
+    // A dispatch of a fill program (gcn::Translation::BufferFill) as a memory fill, and a colour
+    // target the memory holds cleared to the same bytes: titles clear targets so, and the bytes
+    // of a target are in its image here. False (the shader runs) when the value is not to be
+    // had now (a GPU write to it is pending) or the element is not one repeated dword.
+    bool fill_dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z) {
+        const gcn::Translation::BufferFill& bf = cs.translation->buffer_fill;
+        if (y != 1 || z != 1) return false;
+        uint32_t vv[4], t[4];
+        for (int k = 0; k < 4; ++k) {
+            vv[k] = source_value(cs, cs.translation->bindings[bf.value_binding].descriptor[k]);
+            t[k] = source_value(cs, cs.translation->bindings[bf.dst_binding].descriptor[k]);
+        }
+        const uint64_t value_base = gcn::buffer_base(vv[0], vv[1]);
+        const uint64_t value_at = value_base + bf.value_offset;
+        if (value_base == 0 || !guest_readable(value_at, 16) || guest_write_pending(value_at, 16)) return false;
+        uint32_t xyzw[4];
+        std::memcpy(xyzw, reinterpret_cast<const void*>(static_cast<uintptr_t>(value_at)), 16);
+        // V#: stride [61:48], SWIZZLE_ENABLE [63], NUM_FORMAT [110:108], DATA_FORMAT [114:111],
+        // ADD_TID_ENABLE [119].
+        const uint32_t stride = (t[1] >> 16) & 0x3FFFu;
+        if ((t[1] >> 31) != 0 || ((t[3] >> 23) & 1u) != 0) return false;
+        uint32_t element[4] = {};
+        uint32_t element_bytes = 0;
+        if (bf.formatted) {
+            const uint32_t dfmt = (t[3] >> 15) & 0xFu, nfmt = (t[3] >> 12) & 7u;
+            if (bf.components == 1 && dfmt != 4) return false;  // (x alone of a wider element)
+            element_bytes = encode_element(dfmt, nfmt, xyzw, element);
+        } else {
+            element_bytes = bf.components * 4;
+            std::memcpy(element, xyzw, element_bytes);
+        }
+        if (element_bytes == 0 || stride != element_bytes) return false;
+        for (uint32_t i = 1; i < element_bytes / 4; ++i) {
+            if (element[i] != element[0]) return false;
+        }
+        if (element_bytes < 4) return false;
+        const uint64_t dst = gcn::buffer_base(t[0], t[1]);
+        const uint64_t n = std::min<uint64_t>(uint64_t{x} * bf.per_group, t[2]);
+        if (dst == 0) return false;
+        if (n == 0) return true;
+        const uint64_t bytes = n * stride;
+        if (!fill_after(dst, element[0], bytes)) return false;
+        const bool cleared = clear_target_from_memory(dst, bytes);
+        ++stats.buffer_fills;
+        static std::set<uint64_t> told;  // (with the renderer's lock)
+        if (told.insert(cs.program).second) {
+            std::fprintf(stderr, "[ps4] GPU: fill program %016llx runs as a memory fill (0x%llx, %llu bytes of %08x%s; said once)\n",
+                         static_cast<unsigned long long>(cs.program), static_cast<unsigned long long>(dst),
+                         static_cast<unsigned long long>(bytes), element[0], cleared ? ", a target cleared with it" : "");
+        }
+        if (frame_traced()) {
+            std::fprintf(stderr, "[ps4] frame %ld: fill 0x%llx, %llu bytes of %08x%s\n", frames_read, static_cast<unsigned long long>(dst),
+                         static_cast<unsigned long long>(bytes), element[0], cleared ? " (a target)" : "");
+        }
+        return true;
+    }
+
+    // After a uniform fill of [address, address + bytes): a colour target there that the fill
+    // covers takes the filled bytes (copied from the memory: every texel is the same, so the
+    // surface's tiling does not matter).
+    bool clear_target_from_memory(uint64_t address, uint64_t bytes) {
+        const auto it = targets.find(address);
+        if (it == targets.end()) return false;
+        Target& t = it->second;
+        const uint32_t texel = texel_bytes(t.format);
+        const uint64_t surface = uint64_t{t.pitch} * std::max(t.rows, t.height) * texel;
+        if (texel == 0 || surface == 0 || bytes < surface || bytes < uint64_t{t.width} * t.height * texel) return false;
+        uint64_t span_bytes = uint64_t{t.width} * t.height * texel;
+        Span s;
+        if (!whole_span(address, span_bytes, &s) || s.offset % std::max<uint32_t>(texel, 4) != 0) return false;
+        end_pass();
+        barrier();
+        VkBufferImageCopy region{};
+        region.bufferOffset = s.offset;
+        region.bufferRowLength = t.width;
+        region.bufferImageHeight = t.height;
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {t.width, t.height, 1};
+        d.vkCmdCopyBufferToImage(cmd, s.buffer, t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        barrier();
+        ++t.version;
+        ++stats.target_clears;
+        return true;
+    }
+
+    // After `bytes` of memory were copied from `src` to `dst`: a colour or depth target at `src`
+    // that the copy covers gets a twin at `dst` holding the same picture.
+    void copy_target_image(uint64_t src, uint64_t dst, uint64_t bytes) {
+        for (std::map<uint64_t, Target>* kind : {&targets, &depth_targets}) {
+            const auto from = kind->find(src);
+            if (from == kind->end()) continue;
+            const Target& f = from->second;
+            const uint64_t surface = uint64_t{f.pitch} * std::max(f.rows, f.height) * texel_bytes(f.format);
+            if (surface == 0 || bytes < surface) continue;
+            auto to = kind->find(dst);
+            if (to != kind->end() && (to->second.format != f.format || to->second.width != f.width || to->second.height != f.height)) {
+                park(dst, to->second);
+                kind->erase(to);
+                to = kind->end();
+            }
+            if (to == kind->end()) {
+                Target n;
+                n.format = f.format;
+                n.width = f.width;
+                n.height = f.height;
+                n.pitch = f.pitch;
+                n.rows = f.rows;
+                n.fitted = f.fitted;
+                n.swap = f.swap;
+                if (f.depth) make_depth_image(n);
+                else make_colour_image(n);
+                note_target_base(dst);
+                to = kind->emplace(dst, n).first;
+            }
+            Target& d_t = to->second;
+            end_pass();
+            barrier();
+            VkImageCopy region{};
+            const VkImageAspectFlags aspects = !f.depth ? VK_IMAGE_ASPECT_COLOR_BIT
+                                                        : VK_IMAGE_ASPECT_DEPTH_BIT | (f.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
+            region.srcSubresource = region.dstSubresource = {aspects, 0, 0, 1};
+            region.extent = {f.width, f.height, 1};
+            d.vkCmdCopyImage(cmd, f.image, VK_IMAGE_LAYOUT_GENERAL, d_t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+            barrier();
+            ++d_t.version;
+            ++stats.target_copies;
+        }
+    }
+
     void dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
         if (indirect == 0 && (x == 0 || y == 0 || z == 0)) return;
         dump_before(cs.program, 0);
         if (frame_traced()) trace_pass(cs.program, 0, 0, nullptr);
+        if (indirect == 0 && cs.translation->buffer_copy.is && copy_dispatch(cs, x, y, z)) return;
+        if (indirect == 0 && cs.translation->buffer_fill.is && fill_dispatch(cs, x, y, z)) return;
         if (ring_used > kRingBytes / 2 || sets_used + 1 > kMaxSets / 2) flush();
         begin();
         struct Guard {
@@ -2623,6 +3086,7 @@ struct Renderer::Impl {
     void mark_gpu_written(uint64_t address, uint64_t bytes) {
         if (bytes == 0) return;
         trace_writer(address, "a buffer store or command-processor write (bytes, 0)", bytes, 0, bytes);
+        htile_written(address, bytes);
         const bool residents_there = !resident_pages.empty();
         for (uint64_t p = address >> kPageShift; p <= (address + bytes - 1) >> kPageShift; ++p) {
             gpu_written.set(p, epoch + 1);
@@ -3589,10 +4053,49 @@ struct Renderer::Impl {
         ++stats.gpu_writes;
         return true;
     }
+    // ---- depth fast clears through HTILE ----
+    // A depth buffer with TILE_SURFACE_ENABLE has a hierarchical-Z buffer (HTILE: one dword
+    // per 8x8 tile, at DB_HTILE_DATA_BASE). Titles clear such a depth buffer by filling its
+    // HTILE buffer, not by drawing (Bloodborne's scene depth): the tiles then read as
+    // DB_DEPTH_CLEAR. The depth image here has no HTILE, so a fill that covers most of a known
+    // HTILE buffer marks its depth target cleared, and the next draw using that target clears
+    // the image to DB_DEPTH_CLEAR (and DB_STENCIL_CLEAR) first. Known: from the draws that used
+    // the target with HTILE on.
+    struct Htile {
+        uint64_t depth = 0;   // the depth buffer's address
+        uint64_t bytes = 0;   // 4 per 8x8 tile
+        bool cleared = false;  // a fill covered it since the last draw using it
+    };
+    std::map<uint64_t, Htile> htiles;  // by HTILE base
+    // Any GPU write covering most of a known HTILE, and not much more (a command-processor fill,
+    // or a compute shader's buffer stores - Bloodborne clears with one), is taken as a fast clear.
+    void htile_written(uint64_t address, uint64_t bytes) {
+        if (htiles.empty() || bytes == 0) return;
+        auto it = htiles.upper_bound(address + bytes - 1);
+        while (it != htiles.begin()) {
+            --it;
+            const uint64_t lo = std::max(address, it->first), hi = std::min(address + bytes, it->first + it->second.bytes);
+            if (it->first + it->second.bytes <= address) break;
+            // (Not a write much larger than it: a shader's buffer binding may span gigabytes it
+            // never stores to.)
+            if (hi > lo && (hi - lo) * 4 >= it->second.bytes * 3 && bytes <= it->second.bytes * 2) {
+                if (!it->second.cleared && trace_htile()) {
+                    std::fprintf(stderr, "[ps4] HTILE trace: write 0x%llx + 0x%llx clears the HTILE at 0x%llx (depth 0x%llx)\n",
+                                 static_cast<unsigned long long>(address), static_cast<unsigned long long>(bytes),
+                                 static_cast<unsigned long long>(it->first), static_cast<unsigned long long>(it->second.depth));
+                }
+                it->second.cleared = true;
+                ++stats.htile_clears;
+            }
+        }
+    }
     bool fill_after(uint64_t address, uint32_t value, uint64_t bytes) {
         flush_writebacks();  // (what the CPU may read after this write)
         Span s;
-        if (!whole_span(address, bytes, &s)) return false;
+        if (!whole_span(address, bytes, &s)) {
+            htile_written(address, bytes);  // (filled by the caller instead)
+            return false;
+        }
         before_transfer();
         d.vkCmdFillBuffer(cmd, s.buffer, s.offset, bytes, value);
         shadow_mirror(address, bytes, [&](VkBuffer buf, VkDeviceSize at) { d.vkCmdFillBuffer(cmd, buf, at, bytes, value); });
@@ -5159,7 +5662,7 @@ struct Renderer::Impl {
                     for (std::size_t k = 0; k < b.descriptor.size() && k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
                     trace_writer(gcn::image_base(tw[0], tw[1]), "compute (cs hash, 0)", st.program, 0);
                     access_image(gcn::image_base(tw[0], tw[1]), true);
-                    images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component), VK_IMAGE_LAYOUT_GENERAL};
+                    images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component, b.atomic), VK_IMAGE_LAYOUT_GENERAL};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                     w.pImageInfo = &images[i];
                     break;
@@ -5214,13 +5717,20 @@ struct Renderer::Impl {
                     VkImageView from_memory_view = VK_NULL_HANDLE;  // the view texture() gave, if it was asked
                     const auto one_d = (b.view == gcn::ImageView::D1 || b.view == gcn::ImageView::D1Array) && !b.compare ? images_1d.find(base)
                                                                                                                          : images_1d.end();
+                    const auto volume = (b.view == gcn::ImageView::D3 || b.view == gcn::ImageView::D2Array) && !b.compare ? volumes.find(base)
+                                                                                                                          : volumes.end();
                     if (one_d != images_1d.end() && component_of(one_d->second.format) == b.component) {
                         uint32_t tw[8] = {};  // (words 5: its slices)
                         if (b.descriptor.size() >= 8) tw[5] = source_value(st, b.descriptor[5]);
                         view = view_1d(one_d->second, b.view, tw);  // a 1D image a shader wrote (storage_view_1d)
+                    } else if (volume != volumes.end() && volume->second.kind == b.view && component_of(volume->second.format) == b.component) {
+                        uint32_t tw[8] = {};
+                        if (b.descriptor.size() >= 8) tw[5] = source_value(st, b.descriptor[5]);
+                        view = view_volume(volume->second, tw);  // a 3D or 2D-array image a shader wrote (storage_view_volume)
                     } else if (rt != targets.end() && !written) {
                         if (b.compare) audit("depth compare against a colour target", st.program);
                         view = target_view(rt->second, b.view, b.component, b.compare);
+                        if (view == VK_NULL_HANDLE && b.view == gcn::ImageView::Cube && !b.compare) view = cube_view(base, rt->second, b.component);
                         if (view == VK_NULL_HANDLE) {
                             why = "render target (format " + std::to_string(rt->second.format) + ") seen as view " +
                                   std::to_string(static_cast<int>(b.view)) + ", component " + std::to_string(static_cast<int>(b.component)) +
@@ -5279,7 +5789,9 @@ struct Renderer::Impl {
                     // Remembered only as a 1D-tiled texture read from memory (kept until its
                     // memory changes): targets, linear textures (read every submission) and
                     // stand-ins are looked up every time.
-                    if (!(from_memory_view == view && view != VK_NULL_HANDLE && tile == 13)) draft_ok = false;
+                    if (!(from_memory_view == view && view != VK_NULL_HANDLE && tile == 13) || (from_memory_view != VK_NULL_HANDLE && texture_volatile)) {
+                        draft_ok = false;
+                    }
                     if (view == VK_NULL_HANDLE) {
                         char at[24];
                         std::snprintf(at, sizeof at, " at 0x%llx", static_cast<unsigned long long>(base));
@@ -5623,6 +6135,8 @@ struct Renderer::Impl {
             rb.renderPass = pass(at);
             rb.framebuffer = fb;
             rb.renderArea = {{0, 0}, {w, h}};
+            pass_width = w;
+            pass_height = h;
             ++stats.passes;
             d.vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
             if (d.vkCmdSetCheckpointNV != nullptr) checkpoint("pass %ux%u, %u colour, target 0x%llx", w, h, at.count, static_cast<unsigned long long>(s.targets[0].address));
@@ -5650,6 +6164,29 @@ struct Renderer::Impl {
         const VkRect2D scissor = clip.empty() ? VkRect2D{{0, 0}, {0, 0}}
                                               : VkRect2D{{clip.x0, clip.y0},
                                                          {static_cast<uint32_t>(clip.x1 - clip.x0), static_cast<uint32_t>(clip.y1 - clip.y0)}};
+        if (at.depth != VK_FORMAT_UNDEFINED && s.htile != 0) {
+            // (See htile_written.) The target is known with its HTILE from here on; a fill
+            // since the last draw using it cleared the whole surface.
+            const Target* dt = nullptr;
+            if (const auto f = depth_targets.find(s.z_write); f != depth_targets.end()) dt = &f->second;
+            if (dt != nullptr) {
+                Htile& h = htiles[s.htile];
+                h.depth = s.z_write;
+                h.bytes = uint64_t{(dt->width + 7) / 8} * ((dt->height + 7) / 8) * 4;
+                if (h.cleared) {
+                    h.cleared = false;
+                    if (trace_htile()) {
+                        std::fprintf(stderr, "[ps4] HTILE trace: depth 0x%llx cleared to %g at a draw (%ux%u)\n",
+                                     static_cast<unsigned long long>(s.z_write), s.depth_clear, pass_width, pass_height);
+                    }
+                    VkClearAttachment ca{};
+                    ca.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | (has_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
+                    ca.clearValue.depthStencil = {std::clamp(s.depth_clear, 0.0f, 1.0f), s.stencil_clear};
+                    VkClearRect cr{{{0, 0}, {pass_width, pass_height}}, 0, 1};
+                    d.vkCmdClearAttachments(cmd, 1, &ca, 1, &cr);
+                }
+            }
+        }
         if ((depth_clear || stencil_clear) && at.depth != VK_FORMAT_UNDEFINED && !clip.empty()) {
             // DB_RENDER_CONTROL.DEPTH_CLEAR_ENABLE / STENCIL_CLEAR_ENABLE: the draw writes
             // DB_DEPTH_CLEAR / DB_STENCIL_CLEAR.
@@ -5797,6 +6334,7 @@ struct Renderer::Impl {
                     case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_D32_SFLOAT_S8_UINT: bytes = 4; channels = 1; floats = true; break;
                     case VK_FORMAT_R32G32_SFLOAT: bytes = 8; channels = 2; floats = true; break;
                     case VK_FORMAT_R32G32B32A32_SFLOAT: bytes = 16; channels = 4; floats = true; break;
+                    case VK_FORMAT_B10G11R11_UFLOAT_PACK32: bytes = 4; channels = 3; halves = true; break;  // (decoded below)
                     default: continue;
                 }
                 const VkDeviceSize size = VkDeviceSize{t.width} * t.height * bytes;
@@ -5823,7 +6361,17 @@ struct Renderer::Impl {
                     const uint8_t* p = src + i * bytes;
                     for (uint32_t c = 0; c < channels; ++c) {
                         float x;
-                        if (halves) {
+                        if (t.format == VK_FORMAT_B10G11R11_UFLOAT_PACK32) {
+                            // Unsigned floats, 5 exponent bits: R and G with 6 mantissa bits, B with 5.
+                            uint32_t w;
+                            std::memcpy(&w, p, 4);
+                            const uint32_t bits = c == 0 ? w & 0x7FFu : c == 1 ? (w >> 11) & 0x7FFu : w >> 22;
+                            const uint32_t mb = c == 2 ? 5 : 6;
+                            const uint32_t exp = bits >> mb, man = bits & ((1u << mb) - 1);
+                            x = exp == 0 ? std::ldexp(static_cast<float>(man), -14 - static_cast<int>(mb))
+                              : exp == 31 ? (man ? NAN : INFINITY)
+                                          : std::ldexp(static_cast<float>(man | (1u << mb)), static_cast<int>(exp) - 15 - static_cast<int>(mb));
+                        } else if (halves) {
                             uint16_t h;
                             std::memcpy(&h, p + 2 * c, 2);
                             x = half(h);
@@ -6138,7 +6686,14 @@ struct Renderer::Impl {
             }
             shadow_budget = best / 5 * 2;
             if (const char* mb = std::getenv("PS4RL_SHADOW_MB")) shadow_budget = std::strtoull(mb, nullptr, 10) << 20;
-            shadows_on = (v == nullptr || *v != '0') && best >= (2ull << 30) && shadow_budget >= kShadowWindow / 4;
+            // A frame capture (PS4RL_CAPTURE_FRAME) writes guest memory as it is: bytes only a
+            // shadow holds (what the GPU wrote in earlier frames, an exposure the replay then
+            // starts from) would be missing from it, so capture runs leave GPU writes in guest
+            // memory unless PS4RL_GPU_SHADOWS=1 asks otherwise.
+            const char* capture = std::getenv("PS4RL_CAPTURE_FRAME");
+            const bool capturing = capture != nullptr && *capture != '\0' && std::strtol(capture, nullptr, 10) >= 0;
+            const bool wanted = v != nullptr ? *v != '0' : !capturing;
+            shadows_on = wanted && best >= (2ull << 30) && shadow_budget >= kShadowWindow / 4;
             if (shadows_on) ps4::libkernel::guest_watch::set_owner(&Renderer::fetch_owned);
         }
         for (Slot& sl : slots) {
@@ -6300,6 +6855,12 @@ void Renderer::dispatch(const PreparedStage& cs, uint32_t x, uint32_t y, uint32_
             std::fprintf(stderr, "[ps4] GPU: dispatch not run: %s\n", e.what());
         }
     }
+}
+
+void Renderer::set_frame_number(long frame) {
+    settle();
+    const std::lock_guard<FastRecursiveMutex> guard(impl_->lock);
+    impl_->frames_read = frame;
 }
 
 void Renderer::dump_targets(const std::string& dir) {

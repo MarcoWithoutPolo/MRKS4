@@ -100,6 +100,19 @@ target_link_libraries(ps4rl_at9_wav PRIVATE ps4rl_build_flags libSceAjm)
 add_executable(ps4rl_gcn_dis tools/gcn_dis.cpp)
 target_link_libraries(ps4rl_gcn_dis PRIVATE ps4rl_build_flags libSceGnmDriver)
 
+# Replay a frame capture (PS4RL_CAPTURE_FRAME) offline (tools/replay.cpp). It maps the capture's
+# guest memory before loading libSceGnmDriver, so it does not link it: only its header-only
+# capture format.
+add_executable(ps4rl_replay tools/replay.cpp)
+target_include_directories(ps4rl_replay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/libs/libSceGnmDriver/include)
+target_link_libraries(ps4rl_replay PRIVATE ps4rl_build_flags ${CMAKE_DL_LIBS})
+add_dependencies(ps4rl_replay libSceGnmDriver)
+
+# Local check: rank what the shader translator cannot do yet over folders of dumped shaders
+# (tools/gcn_corpus.cpp; the survey itself is tools/gcn_corpus.hpp, tested by test_gcn_corpus).
+add_executable(ps4rl_gcn_corpus tools/gcn_corpus.cpp)
+target_link_libraries(ps4rl_gcn_corpus PRIVATE ps4rl_build_flags libSceGnmDriver Threads::Threads)
+
 # ---------------------------------------------------------------------------
 # Zydis x86-64 disassembler (MIT) - confirms patch sites before rewriting.
 # Offline builds: -DFETCHCONTENT_SOURCE_DIR_ZYDIS=<path to a zydis checkout with submodules>

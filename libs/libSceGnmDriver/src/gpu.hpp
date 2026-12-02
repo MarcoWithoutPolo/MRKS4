@@ -18,6 +18,8 @@
 #include <thread>
 #include <vector>
 
+#include "ps4/gnm_capture.h"
+
 namespace ps4::gnm {
 
 /// Executes PM4 packets. Unknown or unsupported packets throw std::runtime_error naming the
@@ -33,11 +35,16 @@ public:
     /// A draw command buffer with its constant command buffer: the constant engine runs the
     /// latter alongside, as far as the CE / DE counters let it (it fills a ring the draws read,
     /// and must not run ahead of them by more than the ring holds), and to its end after.
-    void execute_pair(const uint32_t* ccb, std::size_t ccb_count, const uint32_t* dcb, std::size_t dcb_count);
+    /// `dcb_guest`: where the title wrote the draw command buffer, when `dcb` is a copy of it:
+    /// CE dumps into that memory reach the copy too (Bloodborne's constant engine writes the
+    /// draws' table pointers into the draw command buffer ahead of the draw engine).
+    void execute_pair(const uint32_t* ccb, std::size_t ccb_count, const uint32_t* dcb, std::size_t dcb_count,
+                      const uint32_t* dcb_guest = nullptr);
     /// A scout looks ahead of the queue's own processor (GpuQueue::scout): it follows the
     /// registers through the same commands and tells the renderer which compute programs they
     /// dispatch (Renderer::compile_ahead), and does nothing else - no draw, no write, no wait.
     void scout_only() { scout_ = true; }
+    bool scout() const { return scout_; }
 
     /// Register file value (dword register index, e.g. 0xA000 + n for context registers).
     uint32_t reg(uint32_t index) const { return regs_.at(index); }
@@ -48,6 +55,10 @@ public:
     /// Base address of indirect draw / dispatch arguments (SET_BASE index 1).
     uint64_t indirect_args() const { return indirect_args_; }
     uint64_t dispatches_skipped() const { return dispatches_skipped_; }
+    /// Frame capture and replay (capture.cpp): the state the processor carries from one
+    /// submission to the next, saved at a capture's start and restored before it is replayed.
+    capture::ProcessorState save_state() const;
+    void restore_state(const capture::ProcessorState& state);
 
 private:
     void execute_at_depth(const uint32_t* dwords, std::size_t count, int depth);
@@ -58,6 +69,15 @@ private:
     static std::string where(const uint32_t* dwords, std::size_t count, std::size_t at, int depth);
     void packet(uint32_t op, const uint32_t* body, uint32_t n, int depth);
     void set_regs(uint32_t base, const uint32_t* body, uint32_t n, const char* what);
+    // PS4RL_TRACE_NULL_UD=1: the last register writes to the VS program / user data and the
+    // stage enables, printed at the first draws whose VS has a fetch shader but a null s[2:3].
+    void note_reg_write(const char* what, uint32_t first, const uint32_t* values, uint32_t count);
+    void check_null_user_data();
+    std::vector<std::string> reg_history_;
+    const uint32_t* cur_dwords_ = nullptr;  // the buffer the processor is in, and where (diagnostics)
+    std::size_t cur_pos_ = 0;
+    int cur_depth_ = 0;
+    std::size_t reg_history_next_ = 0;
     void wait_reg_mem(const uint32_t* body, uint32_t n);
     void driver_command(uint32_t command);
     void dma_data(const uint32_t* body, uint32_t n);
@@ -87,6 +107,9 @@ private:
     uint64_t ce_counter_ = 0, de_counter_ = 0;
     const uint32_t* ce_dwords_ = nullptr;
     std::size_t ce_count_ = 0, ce_pos_ = 0;
+    uint64_t de_guest_ = 0;         // the submitted draw command buffer in guest memory
+    uint32_t* de_copy_ = nullptr;   // and the copy the draw engine runs
+    std::size_t de_count_ = 0;
 };
 
 /// One hardware queue: jobs run in submission order on the queue's own thread, the way a GPU

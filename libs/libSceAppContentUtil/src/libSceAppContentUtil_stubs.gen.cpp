@@ -13,12 +13,33 @@ PS4_REGISTER_STUB("AS45QoYHjc4", "_Z5dummyv", ps4__Z5dummyv);
 namespace { int64_t impl_sceAppContentAddcontEnqueueDownload() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentAddcontEnqueueDownload", "7gxh+5QubhY"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentAddcontEnqueueDownload() { return ::ps4::guest_call<&impl_sceAppContentAddcontEnqueueDownload>("sceAppContentAddcontEnqueueDownload"); }
 PS4_REGISTER_STUB("7gxh+5QubhY", "sceAppContentAddcontEnqueueDownload", sceAppContentAddcontEnqueueDownload);
+namespace { int64_t impl_sceAppContentAddcontEnqueueDownloadByEntitlemetId() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentAddcontEnqueueDownloadByEntitlemetId", "kJmjt81mXKQ"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentAddcontEnqueueDownloadByEntitlemetId() { return ::ps4::guest_call<&impl_sceAppContentAddcontEnqueueDownloadByEntitlemetId>("sceAppContentAddcontEnqueueDownloadByEntitlemetId"); }
+PS4_REGISTER_STUB("kJmjt81mXKQ", "sceAppContentAddcontEnqueueDownloadByEntitlemetId", sceAppContentAddcontEnqueueDownloadByEntitlemetId);
 namespace { int64_t impl_sceAppContentAddcontMount() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentAddcontMount", "VANhIWcqYak"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentAddcontMount() { return ::ps4::guest_call<&impl_sceAppContentAddcontMount>("sceAppContentAddcontMount"); }
 PS4_REGISTER_STUB("VANhIWcqYak", "sceAppContentAddcontMount", sceAppContentAddcontMount);
+namespace { int64_t impl_sceAppContentAddcontMountByEntitlemetId() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentAddcontMountByEntitlemetId", "efX3lrPwdKA"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentAddcontMountByEntitlemetId() { return ::ps4::guest_call<&impl_sceAppContentAddcontMountByEntitlemetId>("sceAppContentAddcontMountByEntitlemetId"); }
+PS4_REGISTER_STUB("efX3lrPwdKA", "sceAppContentAddcontMountByEntitlemetId", sceAppContentAddcontMountByEntitlemetId);
+namespace { int64_t impl_sceAppContentAddcontShrink() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentAddcontShrink", "D3H+cjfzzFY"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentAddcontShrink() { return ::ps4::guest_call<&impl_sceAppContentAddcontShrink>("sceAppContentAddcontShrink"); }
+PS4_REGISTER_STUB("D3H+cjfzzFY", "sceAppContentAddcontShrink", sceAppContentAddcontShrink);
 namespace { int64_t impl_sceAppContentAddcontUnmount() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentAddcontUnmount", "3rHWaV-1KC4"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentAddcontUnmount() { return ::ps4::guest_call<&impl_sceAppContentAddcontUnmount>("sceAppContentAddcontUnmount"); }
 PS4_REGISTER_STUB("3rHWaV-1KC4", "sceAppContentAddcontUnmount", sceAppContentAddcontUnmount);
+namespace { int64_t impl_sceAppContentAppParamGetString() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentAppParamGetString", "+OlXCu8qxUk"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentAppParamGetString() { return ::ps4::guest_call<&impl_sceAppContentAppParamGetString>("sceAppContentAppParamGetString"); }
+PS4_REGISTER_STUB("+OlXCu8qxUk", "sceAppContentAppParamGetString", sceAppContentAppParamGetString);
+namespace { int64_t impl_sceAppContentDownload0Expand() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentDownload0Expand", "gpGZDB4ZlrI"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentDownload0Expand() { return ::ps4::guest_call<&impl_sceAppContentDownload0Expand>("sceAppContentDownload0Expand"); }
+PS4_REGISTER_STUB("gpGZDB4ZlrI", "sceAppContentDownload0Expand", sceAppContentDownload0Expand);
+namespace { int64_t impl_sceAppContentDownload0Shrink() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentDownload0Shrink", "S5eMvWnbbXg"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentDownload0Shrink() { return ::ps4::guest_call<&impl_sceAppContentDownload0Shrink>("sceAppContentDownload0Shrink"); }
+PS4_REGISTER_STUB("S5eMvWnbbXg", "sceAppContentDownload0Shrink", sceAppContentDownload0Shrink);
+namespace { int64_t impl_sceAppContentDownload1Expand() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentDownload1Expand", "B5gVeVurdUA"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentDownload1Expand() { return ::ps4::guest_call<&impl_sceAppContentDownload1Expand>("sceAppContentDownload1Expand"); }
+PS4_REGISTER_STUB("B5gVeVurdUA", "sceAppContentDownload1Expand", sceAppContentDownload1Expand);
 namespace { int64_t impl_sceAppContentDownloadDataFormat() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentDownloadDataFormat", "CN7EbEV7MFU"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentDownloadDataFormat() { return ::ps4::guest_call<&impl_sceAppContentDownloadDataFormat>("sceAppContentDownloadDataFormat"); }
 PS4_REGISTER_STUB("CN7EbEV7MFU", "sceAppContentDownloadDataFormat", sceAppContentDownloadDataFormat);
@@ -31,9 +52,36 @@ PS4_REGISTER_STUB("5bvvbUSiFs4", "sceAppContentGetAddcontDownloadProgress", sceA
 namespace { int64_t impl_sceAppContentGetAddcontInfo() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentGetAddcontInfo", "m47juOmH0VE"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentGetAddcontInfo() { return ::ps4::guest_call<&impl_sceAppContentGetAddcontInfo>("sceAppContentGetAddcontInfo"); }
 PS4_REGISTER_STUB("m47juOmH0VE", "sceAppContentGetAddcontInfo", sceAppContentGetAddcontInfo);
+namespace { int64_t impl_sceAppContentGetAddcontInfoByEntitlementId() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentGetAddcontInfoByEntitlementId", "z9hgjLd1SGA"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentGetAddcontInfoByEntitlementId() { return ::ps4::guest_call<&impl_sceAppContentGetAddcontInfoByEntitlementId>("sceAppContentGetAddcontInfoByEntitlementId"); }
+PS4_REGISTER_STUB("z9hgjLd1SGA", "sceAppContentGetAddcontInfoByEntitlementId", sceAppContentGetAddcontInfoByEntitlementId);
+namespace { int64_t impl_sceAppContentGetAddcontInfoListByIroTag() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentGetAddcontInfoListByIroTag", "3wUaDTGmjcQ"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentGetAddcontInfoListByIroTag() { return ::ps4::guest_call<&impl_sceAppContentGetAddcontInfoListByIroTag>("sceAppContentGetAddcontInfoListByIroTag"); }
+PS4_REGISTER_STUB("3wUaDTGmjcQ", "sceAppContentGetAddcontInfoListByIroTag", sceAppContentGetAddcontInfoListByIroTag);
+namespace { int64_t impl_sceAppContentGetDownloadedStoreCountry() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentGetDownloadedStoreCountry", "TCqT7kPuGx0"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentGetDownloadedStoreCountry() { return ::ps4::guest_call<&impl_sceAppContentGetDownloadedStoreCountry>("sceAppContentGetDownloadedStoreCountry"); }
+PS4_REGISTER_STUB("TCqT7kPuGx0", "sceAppContentGetDownloadedStoreCountry", sceAppContentGetDownloadedStoreCountry);
 namespace { int64_t impl_sceAppContentGetEntitlementKey() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentGetEntitlementKey", "XTWR0UXvcgs"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentGetEntitlementKey() { return ::ps4::guest_call<&impl_sceAppContentGetEntitlementKey>("sceAppContentGetEntitlementKey"); }
 PS4_REGISTER_STUB("XTWR0UXvcgs", "sceAppContentGetEntitlementKey", sceAppContentGetEntitlementKey);
+namespace { int64_t impl_sceAppContentGetRegion() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentGetRegion", "74-1x3lyZK8"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentGetRegion() { return ::ps4::guest_call<&impl_sceAppContentGetRegion>("sceAppContentGetRegion"); }
+PS4_REGISTER_STUB("74-1x3lyZK8", "sceAppContentGetRegion", sceAppContentGetRegion);
+namespace { int64_t impl_sceAppContentRequestPatchInstall() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentRequestPatchInstall", "bVtF7v2uqT0"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentRequestPatchInstall() { return ::ps4::guest_call<&impl_sceAppContentRequestPatchInstall>("sceAppContentRequestPatchInstall"); }
+PS4_REGISTER_STUB("bVtF7v2uqT0", "sceAppContentRequestPatchInstall", sceAppContentRequestPatchInstall);
+namespace { int64_t impl_sceAppContentSmallSharedDataFormat() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentSmallSharedDataFormat", "9Gq5rOkWzNU"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentSmallSharedDataFormat() { return ::ps4::guest_call<&impl_sceAppContentSmallSharedDataFormat>("sceAppContentSmallSharedDataFormat"); }
+PS4_REGISTER_STUB("9Gq5rOkWzNU", "sceAppContentSmallSharedDataFormat", sceAppContentSmallSharedDataFormat);
+namespace { int64_t impl_sceAppContentSmallSharedDataGetAvailableSpaceKb() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentSmallSharedDataGetAvailableSpaceKb", "xhb-r8etmAA"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentSmallSharedDataGetAvailableSpaceKb() { return ::ps4::guest_call<&impl_sceAppContentSmallSharedDataGetAvailableSpaceKb>("sceAppContentSmallSharedDataGetAvailableSpaceKb"); }
+PS4_REGISTER_STUB("xhb-r8etmAA", "sceAppContentSmallSharedDataGetAvailableSpaceKb", sceAppContentSmallSharedDataGetAvailableSpaceKb);
+namespace { int64_t impl_sceAppContentSmallSharedDataMount() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentSmallSharedDataMount", "QuApZnMo9MM"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentSmallSharedDataMount() { return ::ps4::guest_call<&impl_sceAppContentSmallSharedDataMount>("sceAppContentSmallSharedDataMount"); }
+PS4_REGISTER_STUB("QuApZnMo9MM", "sceAppContentSmallSharedDataMount", sceAppContentSmallSharedDataMount);
+namespace { int64_t impl_sceAppContentSmallSharedDataUnmount() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentSmallSharedDataUnmount", "EqMtBHWu-5M"); } }
+extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentSmallSharedDataUnmount() { return ::ps4::guest_call<&impl_sceAppContentSmallSharedDataUnmount>("sceAppContentSmallSharedDataUnmount"); }
+PS4_REGISTER_STUB("EqMtBHWu-5M", "sceAppContentSmallSharedDataUnmount", sceAppContentSmallSharedDataUnmount);
 namespace { int64_t impl_sceAppContentTemporaryDataFormat() { PS4_UNIMPLEMENTED("libSceAppContentUtil", "sceAppContentTemporaryDataFormat", "a5N7lAG0y2Q"); } }
 extern "C" PS4_API int64_t PS4_SYSV_ABI sceAppContentTemporaryDataFormat() { return ::ps4::guest_call<&impl_sceAppContentTemporaryDataFormat>("sceAppContentTemporaryDataFormat"); }
 PS4_REGISTER_STUB("a5N7lAG0y2Q", "sceAppContentTemporaryDataFormat", sceAppContentTemporaryDataFormat);

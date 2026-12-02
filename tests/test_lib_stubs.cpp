@@ -54,15 +54,15 @@ TEST_CASE(video_out_stubs_fail_loudly) {
 TEST_CASE(gnm_driver_stubs_fail_loudly) {
     std::size_t n = 0;
     const auto* t = ps4_libSceGnmDriver_nid_table(&n);
-    // 41 NIDs from the reference database plus 57 named in docs/nids_extra.csv (confirmed with tools/nid.py).
-    check_all_stubs(t, n, 98, "sceGnmSubmitCommandBuffers", "zwY0YV91TTI",
+    // 41 NIDs from the reference database plus 61 named in docs/nids_extra.csv (confirmed with tools/nid.py).
+    check_all_stubs(t, n, 102, "sceGnmSubmitCommandBuffers", "zwY0YV91TTI",
                     {"sceGnmSubmitDone", "sceGnmSubmitCommandBuffers", "sceGnmSubmitAndFlipCommandBuffers", "sceGnmMapComputeQueue", "sceGnmDingDong", "sceGnmUnmapComputeQueue",
                      "sceGnmDispatchInitDefaultHardwareState", "sceGnmDrawInitDefaultHardwareState350",
-                     "sceGnmDrawInitToDefaultContextState400", "sceGnmSetVsShader", "sceGnmSetLsShader", "sceGnmSetHsShader", "sceGnmSetEsShader", "sceGnmSetGsShader", "sceGnmSetPsShader350",
+                     "sceGnmDrawInitToDefaultContextState400", "sceGnmSetVsShader", "sceGnmSetLsShader", "sceGnmGetGpuCoreClockFrequency", "sceGnmSetHsShader", "sceGnmSetEsShader", "sceGnmSetGsShader", "sceGnmSetPsShader350",
                      "sceGnmDrawIndexAuto", "sceGnmInsertWaitFlipDone",
                      "sceGnmUpdateVsShader", "sceGnmUpdatePsShader350",
                      "sceGnmSetCsShaderWithModifier", "sceGnmDispatchDirect",
-                     "sceGnmDrawIndirect", "sceGnmDrawIndex", "sceGnmDrawIndexIndirect",
+                     "sceGnmDrawIndirect", "sceGnmDrawIndex", "sceGnmDrawIndexOffset", "sceGnmDrawIndexIndirect",
                      "sceGnmGetTheTessellationFactorRingBufferBaseAddress", "sceGnmValidateCommandBuffers",
                      "sceGnmDrawInitDefaultHardwareState200", "sceGnmSetCsShader",
                      "sceGnmInsertPushMarker", "sceGnmInsertSetMarker", "sceGnmInsertPopMarker",

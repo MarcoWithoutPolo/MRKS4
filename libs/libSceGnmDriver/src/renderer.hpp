@@ -62,6 +62,13 @@ struct RendererStats {
     uint64_t syncs = 0;             // waits for the GPU at command-processor memory operations
     uint64_t gpu_writes = 0;        // command-processor memory writes done on the GPU instead
     uint64_t occlusion_dumps = 0;   // occlusion counter dumps counted by GPU queries
+    uint64_t htile_clears = 0;      // depth fast clears: GPU writes over a known HTILE buffer
+    uint64_t buffer_copies = 0;     // copy programs' dispatches done as buffer copies
+    uint64_t target_copies = 0;     // of those, render or depth targets copied with the memory
+    uint64_t cube_copies = 0;       // cubes assembled from targets drawn face by face
+    uint64_t gpu_texels = 0;        // one-texel textures copied from GPU-written memory at their draw
+    uint64_t buffer_fills = 0;      // fill programs' dispatches done as memory fills
+    uint64_t target_clears = 0;     // of those, colour targets cleared with the memory
     uint64_t cached_bytes = 0;      // read-only buffer bytes copied into video memory
     uint64_t resident_hits = 0;     // bindings served by a video-memory copy made before
     uint64_t ring_copies = 0;       // small read-only buffers on unwatchable pages copied into the upload ring
@@ -138,6 +145,9 @@ public:
     void waiting(const std::function<void()>& wait);
     /// Writes every render and depth target as a PNG into `dir` (PS4RL_DUMP_TARGETS).
     void dump_targets(const std::string& dir);
+    /// Frame replay (capture.cpp): the work from here on is frame `frame` for the diagnostics
+    /// that count frames (PS4RL_TRACE_FRAME and those keyed to it), as in the live run.
+    void set_frame_number(long frame);
     /// Waits until every recorded draw and dispatch has run on the GPU (nothing to do when none
     /// is pending). Guest memory the GPU uses in place is then the CPU's again.
     void sync(const char* why);

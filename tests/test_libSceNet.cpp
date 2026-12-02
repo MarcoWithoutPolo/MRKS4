@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 #include "ps4/libSceNet.h"
@@ -84,6 +85,88 @@ TEST_CASE(sceNetEpoll_objects_wait_out_their_timeout_offline) {
     CHECK_EQ(net::sceNetEpollDestroy(b), static_cast<int32_t>(0x80410109u));
     CHECK_EQ(net::sceNetEpollAbort(b, 0), static_cast<int32_t>(0x80410109u));
     CHECK_EQ(net::sceNetEpollDestroy(a), PS4_OK);
+}
+
+TEST_CASE(byte_order_and_address_text) {
+    CHECK_EQ(net::sceNetHtons(0x1234), uint16_t{0x3412});
+    CHECK_EQ(net::sceNetNtohs(0x3412), uint16_t{0x1234});
+    CHECK_EQ(net::sceNetHtonl(0x11223344u), 0x44332211u);
+    CHECK_EQ(net::sceNetNtohl(0x44332211u), 0x11223344u);
+
+    uint32_t a = 0;
+    CHECK_EQ(net::sceNetInetPton(net::kAfInet, "192.168.1.20", &a), 1);
+    const uint8_t* b = reinterpret_cast<const uint8_t*>(&a);
+    CHECK(b[0] == 192 && b[1] == 168 && b[2] == 1 && b[3] == 20);  // network order in memory
+    CHECK_EQ(net::sceNetInetPton(net::kAfInet, "256.1.1.1", &a), 0);
+    CHECK_EQ(net::sceNetInetPton(net::kAfInet, "1.2.3", &a), 0);
+    CHECK_EQ(net::sceNetInetPton(net::kAfInet, "1.2.3.4x", &a), 0);
+    CHECK_EQ(net::sceNetInetPton(99, "1.2.3.4", &a), static_cast<int32_t>(0x8041012Fu));  // EAFNOSUPPORT
+    CHECK_THROWS_WITH(net::sceNetInetPton(net::kAfInet6, "::1", &a), "not modelled");
+
+    char text[16];
+    CHECK_EQ(net::sceNetInetPton(net::kAfInet, "10.0.0.255", &a), 1);
+    CHECK(net::sceNetInetNtop(net::kAfInet, &a, text, sizeof text) == text);
+    CHECK_EQ(std::string(text), std::string("10.0.0.255"));
+    *net::sceNetErrnoLoc() = 0;
+    CHECK(net::sceNetInetNtop(net::kAfInet, &a, text, 10) == nullptr);  // needs 11 bytes
+    CHECK_EQ(*net::sceNetErrnoLoc(), net::kENOSPC);
+}
+
+TEST_CASE(sockets_exist_offline_but_reach_nothing) {
+    const int32_t tcp = net::sceNetSocket("FsnioTCPSocket", net::kAfInet, net::kSockStream, 0);
+    const int32_t udp = net::sceNetSocket("extnetwork2_udp", net::kAfInet, net::kSockDgram, 0);
+    CHECK(tcp > 0 && udp > 0 && tcp != udp);
+    CHECK_EQ(net::sceNetSocket("x", 99, net::kSockStream, 0), static_cast<int32_t>(0x8041012Fu));  // EAFNOSUPPORT
+    CHECK_EQ(net::sceNetSocket("x", net::kAfInet, 42, 0), static_cast<int32_t>(0x80410129u));     // EPROTOTYPE
+
+    net::SockaddrIn remote{16, net::kAfInet, net::sceNetHtons(443), 0, {}};
+    CHECK_EQ(net::sceNetInetPton(net::kAfInet, "203.0.113.5", &remote.sin_addr), 1);
+    CHECK_EQ(net::sceNetConnect(tcp, &remote, sizeof remote), static_cast<int32_t>(0x80410133u));  // ENETUNREACH
+    CHECK_EQ(*net::sceNetErrnoLoc(), net::kENETUNREACH);
+    net::SockaddrIn local = remote;
+    CHECK_EQ(net::sceNetInetPton(net::kAfInet, "127.0.0.1", &local.sin_addr), 1);
+    CHECK_EQ(net::sceNetConnect(tcp, &local, sizeof local), static_cast<int32_t>(0x8041013Du));  // ECONNREFUSED
+    CHECK_EQ(net::sceNetConnect(udp, &local, sizeof local), PS4_OK);  // datagram: default peer only
+    CHECK_EQ(net::sceNetConnect(udp, &remote, sizeof remote), static_cast<int32_t>(0x80410133u));
+    CHECK_EQ(net::sceNetConnect(tcp, &remote, 8), static_cast<int32_t>(0x80410116u));   // EINVAL
+    CHECK_EQ(net::sceNetConnect(tcp, nullptr, 16), static_cast<int32_t>(0x8041010Eu));  // EFAULT
+
+    char buf[64];
+    CHECK_EQ(net::sceNetRecv(tcp, buf, sizeof buf, 0), static_cast<int32_t>(0x80410139u));  // ENOTCONN
+    CHECK_EQ(net::sceNetRecv(udp, buf, sizeof buf, net::kMsgDontwait), static_cast<int32_t>(0x80410123u));  // EAGAIN
+    CHECK_THROWS_WITH(net::sceNetRecv(udp, buf, sizeof buf, 0), "would wait forever offline");
+
+    // An epoll can hold a socket; it never becomes ready.
+    const int32_t ep = net::sceNetEpollCreate("sockets", 0);
+    net::EpollEvent in{net::kEpollIn, 0, 0, 7};
+    CHECK_EQ(net::sceNetEpollControl(ep, net::kEpollCtlAdd, udp, &in), PS4_OK);
+    CHECK_EQ(net::sceNetEpollControl(ep, net::kEpollCtlAdd, udp, &in), static_cast<int32_t>(0x80410111u));  // EEXIST
+    CHECK_EQ(net::sceNetEpollControl(ep, net::kEpollCtlMod, udp, &in), PS4_OK);
+    CHECK_EQ(net::sceNetEpollControl(ep, net::kEpollCtlDel, tcp, nullptr), static_cast<int32_t>(0x80410102u));  // ENOENT
+    net::EpollEvent ev[2]{};
+    CHECK_EQ(net::sceNetEpollWait(ep, ev, 2, 0), 0);
+    CHECK_EQ(net::sceNetEpollControl(ep, net::kEpollCtlDel, udp, nullptr), PS4_OK);
+    CHECK_EQ(net::sceNetEpollDestroy(ep), PS4_OK);
+
+    CHECK_EQ(net::sceNetSocketClose(tcp), PS4_OK);
+    CHECK_EQ(net::sceNetSocketClose(tcp), static_cast<int32_t>(0x80410109u));  // EBADF
+    CHECK_EQ(net::sceNetConnect(tcp, &remote, sizeof remote), static_cast<int32_t>(0x80410109u));
+    CHECK_EQ(net::sceNetSocketClose(udp), PS4_OK);
+}
+
+TEST_CASE(resolver_converts_numeric_names_and_has_no_dns) {
+    const int32_t r = net::sceNetResolverCreate("resolver", 1, 0);
+    CHECK(r > 0);
+    CHECK_THROWS_WITH(net::sceNetResolverCreate("r", 1, 4), "not modelled");
+    uint32_t a = 0;
+    CHECK_EQ(net::sceNetResolverStartNtoa(r, "192.0.2.7", &a, 0, 0, 0), PS4_OK);
+    CHECK_EQ(a, net::sceNetHtonl(0xC0000207u));
+    CHECK_EQ(net::sceNetResolverStartNtoa(r, "example.com", &a, 1000000, 3, 0), static_cast<int32_t>(0x804101E1u));
+    CHECK_EQ(*net::sceNetErrnoLoc(), net::kResolverENodns);
+    CHECK_EQ(net::sceNetResolverStartNtoa(r, nullptr, &a, 0, 0, 0), static_cast<int32_t>(0x80410116u));
+    CHECK_EQ(net::sceNetResolverDestroy(r), PS4_OK);
+    CHECK_EQ(net::sceNetResolverDestroy(r), static_cast<int32_t>(0x80410109u));
+    CHECK_EQ(net::sceNetResolverStartNtoa(r, "192.0.2.7", &a, 0, 0, 0), static_cast<int32_t>(0x80410109u));
 }
 
 int main() { return tf::run_all(); }
