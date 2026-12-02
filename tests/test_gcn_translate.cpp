@@ -838,11 +838,11 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
         check_valid(t, "cs_8888_store");
     }
     // A store alone (buffer_store_format_xyzw v[4:7], v0, s[0:3], 0 idxen): every packed format
-    // (8, 16, 8_8, 16_16, 2_10_10_10 - God of War -, 8_8_8_8, 16_16_16_16) in every number
-    // format it has; 8-bit float and snorm_ogl are refused by name.
+    // (8, 16, 8_8, 16_16, 10_10_10_2, 2_10_10_10 - God of War -, 8_8_8_8, 16_16_16_16) in every
+    // number format it has; 8-bit float and snorm_ogl are refused by name.
     std::vector<uint32_t> store_only(w.begin() + 3, w.end());
     const auto store = gcn::decode_program(store_only.data(), store_only.size());
-    for (const uint32_t dfmt : {1u, 2u, 3u, 5u, 9u, 10u, 12u}) {
+    for (const uint32_t dfmt : {1u, 2u, 3u, 5u, 8u, 9u, 10u, 12u}) {
         for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u, 7u}) {
             draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (dfmt << 15);
             const bool half = dfmt == 2 || dfmt == 5 || dfmt == 12;
@@ -857,6 +857,20 @@ TEST_CASE(format_buffer_accesses_of_unbound_and_8_bit_buffers) {
     }
     draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (6u << 12) | (9u << 15);
     CHECK_THROWS_WITH(gcn::translate(store, o), "typed store of format 9/6");
+    // A load alone of 10_10_10_2 (God of War pixel shader 69c953bf8f34c402 reads one with
+    // buffer_load_format_x) and 2_10_10_10, in every number format but float (no 10-bit
+    // floats: refused by name).
+    std::vector<uint32_t> load_only(w.begin(), w.begin() + 2);
+    load_only.push_back(kEndpgm);
+    const auto load = gcn::decode_program(load_only.data(), load_only.size());
+    for (const uint32_t dfmt : {8u, 9u}) {
+        for (const uint32_t nfmt : {0u, 1u, 2u, 3u, 4u, 5u, 6u}) {
+            draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (nfmt << 12) | (dfmt << 15);
+            check_valid(gcn::translate(load, o), ("cs_load_format_" + std::to_string(dfmt) + "_" + std::to_string(nfmt)).c_str());
+        }
+        draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (dfmt << 15);
+        CHECK_THROWS_WITH(gcn::translate(load, o), dfmt == 8 ? "2-bit float data" : "10-bit float data");  // X
+    }
     // 10_11_11 and 11_11_10 float (Bloodborne): three small floats packed into one dword.
     for (const uint32_t dfmt : {6u, 7u}) {
         draw.user_data[3] = 4u | (5u << 3) | (6u << 6) | (7u << 9) | (7u << 12) | (dfmt << 15);
