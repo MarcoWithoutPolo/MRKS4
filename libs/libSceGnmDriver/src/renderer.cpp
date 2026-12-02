@@ -735,6 +735,8 @@ struct Renderer::Impl {
             // 10_11_11 float: X in the low 11 bits, Y the next 11, Z the top 10 (unsigned small
             // floats) - Vulkan's B10G11R11_UFLOAT (named high to low). Bloodborne's HDR scene.
             case 6: return {pick(none, none, VK_FORMAT_B10G11R11_UFLOAT_PACK32, none, none, none), 4, 1};
+            // 2_10_10_10: X in the low 10 bits (as the colour target of this format).
+            case 9: return {pick(VK_FORMAT_A2B10G10R10_UNORM_PACK32, none, none, VK_FORMAT_A2B10G10R10_UINT_PACK32, none, none), 4, 1};
             case 10: return {pick(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SNORM, none, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_SRGB), 4, 1};
             case 11: return {pick(none, none, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT, none), 8, 1};
             case 12: return {pick(VK_FORMAT_R16G16B16A16_UNORM, VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_SINT, none), 8, 1};
@@ -1145,12 +1147,100 @@ struct Renderer::Impl {
         return view_1d(it->second, vt, w);
     }
 
-    VkImageView storage_view(const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp) {
+    // 3D and 2D-array images a shader writes (IMAGE_STORE and image atomics through a T# of type
+    // 10 or 13: God of War's light grid, binned by compute passes and read by the lighting).
+    // GPU-resident, by T# base address, like the 1D ones; new ones start as zeros. Only what
+    // shaders write is in them: such an image filled by the CPU or by DMA is not seen yet.
+    struct ImageVolume {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkDeviceSize bytes = 0;
+        VkImageView view = VK_NULL_HANDLE;  // the whole image
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        gcn::ImageView kind = gcn::ImageView::D3;  // D3 or D2Array
+        uint32_t width = 0, height = 0, depth = 1, layers = 1;
+        std::map<uint32_t, VkImageView> ranges;  // 2D arrays: views of slices first..last (first | last << 16)
+    };
+    std::map<uint64_t, ImageVolume> volumes;
+    void retire_volume(ImageVolume& i) {
+        retire(i.image, i.view, i.memory, i.bytes, VK_NULL_HANDLE);
+        for (const auto& [key, view] : i.ranges) retired.push_back({epoch, VK_NULL_HANDLE, view, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE});
+        i.ranges.clear();
+    }
+    // The view of `i` a T# (words w) reads or writes: the whole 3D image, or a 2D array's
+    // BASE_ARRAY..LAST_ARRAY slices.
+    VkImageView view_volume(ImageVolume& i, const uint32_t w[8]) {
+        if (i.kind == gcn::ImageView::D3) return i.view;
+        const uint32_t first = std::min(w[5] & 0x1FFFu, i.layers - 1);
+        const uint32_t last = std::clamp((w[5] >> 13) & 0x1FFFu, first, i.layers - 1);
+        if (first == 0 && last == i.layers - 1) return i.view;
+        auto& view = i.ranges[first | last << 16];
+        if (view == VK_NULL_HANDLE) {
+            VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = i.image;
+            vci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+            vci.format = i.format;
+            vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, first, last - first + 1};
+            vk::check(d.vkCreateImageView(d.device, &vci, nullptr, &view), "vkCreateImageView");
+        }
+        return view;
+    }
+    VkImageView storage_view_volume(uint64_t base, const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp, bool atomic) {
+        const uint32_t width = (w[2] & 0x3FFFu) + 1, height = ((w[2] >> 14) & 0x3FFFu) + 1;
+        // T# word 4 DEPTH: a 3D image's depth - 1, an array's last slice; word 5 LAST_ARRAY: the
+        // last slice this T# sees.
+        const uint32_t depth = vt == gcn::ImageView::D3 ? (w[4] & 0x1FFFu) + 1 : 1;
+        const uint32_t layers = vt == gcn::ImageView::D2Array ? std::max(w[4] & 0x1FFFu, (w[5] >> 13) & 0x1FFFu) + 1 : 1;
+        const TexFormat tf = texture_format((w[1] >> 20) & 0x3Fu, (w[1] >> 26) & 0xFu);
+        if (tf.block != 1) throw std::runtime_error("stores to compressed images");
+        VkFormatProperties fp;
+        d.vkGetPhysicalDeviceFormatProperties(d.gpu, tf.format, &fp);
+        if ((fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) == 0) {
+            throw std::runtime_error("format " + std::to_string(tf.format) + " cannot be a storage image");
+        }
+        if (component_of(tf.format) != comp) throw std::runtime_error("storage image component type differs from its format");
+        if (atomic && tf.format != VK_FORMAT_R32_UINT && tf.format != VK_FORMAT_R32_SINT) {
+            throw std::runtime_error("an image atomic on format " + std::to_string(tf.format));
+        }
+        auto it = volumes.find(base);
+        if (it != volumes.end() && (it->second.format != tf.format || it->second.kind != vt || it->second.width != width ||
+                                    it->second.height != height || it->second.depth != depth || it->second.layers < layers)) {
+            retire_volume(it->second);
+            volumes.erase(it);
+            it = volumes.end();
+            ++targets_version;  // (bindings resolved to the old image are no longer good)
+        }
+        if (it == volumes.end()) {
+            ImageVolume i;
+            i.format = tf.format;
+            i.kind = vt;
+            i.width = width;
+            i.height = height;
+            i.depth = depth;
+            i.layers = layers;
+            i.image = make_image_ex(tf.format, width, height, depth, layers, vt,
+                                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                    VK_IMAGE_ASPECT_COLOR_BIT, &i.view, &i.memory, &i.bytes);
+            end_pass();
+            to_general(i.image, VkClearColorValue{});
+            barrier();
+            note_target_base(base);
+            ++targets_version;  // (a texture bound from memory at this address is now this image)
+            it = volumes.emplace(base, i).first;
+        }
+        return view_volume(it->second, w);
+    }
+
+    // `atomic`: the shader declares the image R32ui / R32i (image atomics need a known format),
+    // so the view must be that, the stand-in included.
+    VkImageView storage_view(const uint32_t w[8], gcn::ImageView vt, gcn::ImageComponent comp, bool atomic) {
         const uint64_t base = gcn::image_base(w[0], w[1]);
         const uint32_t width = (w[2] & 0x3FFFu) + 1, height = ((w[2] >> 14) & 0x3FFFu) + 1;
         try {
             if (vt == gcn::ImageView::D1 || vt == gcn::ImageView::D1Array) return storage_view_1d(base, w, vt, comp);
-            if (vt != gcn::ImageView::D2) throw std::runtime_error("stores to non-2D images are not rendered yet");
+            if (vt == gcn::ImageView::D3 || vt == gcn::ImageView::D2Array) return storage_view_volume(base, w, vt, comp, atomic);
+            if (vt != gcn::ImageView::D2) throw std::runtime_error("stores to cube images are not rendered yet");
             const TexFormat tf = texture_format((w[1] >> 20) & 0x3Fu, (w[1] >> 26) & 0xFu);
             if (tf.block != 1) throw std::runtime_error("stores to compressed images");
             VkFormatProperties fp;
@@ -1159,6 +1249,9 @@ struct Renderer::Impl {
                 throw std::runtime_error("format " + std::to_string(tf.format) + " cannot be a storage image");
             }
             if (component_of(tf.format) != comp) throw std::runtime_error("storage image component type differs from its format");
+            if (atomic && (tf.format != VK_FORMAT_R32_UINT && tf.format != VK_FORMAT_R32_SINT)) {
+                throw std::runtime_error("an image atomic on format " + std::to_string(tf.format));
+            }
             const uint32_t pitch = w[4] != 0 ? ((w[4] >> 13) & 0x3FFFu) + 1 : 0;  // (a 4-word descriptor has none)
             auto it = targets.find(base);
             if (it != targets.end() && it->second.format == tf.format) fit(it->second, width, height, pitch);
@@ -1203,15 +1296,16 @@ struct Renderer::Impl {
             if (reasons.size() < 64 && reasons.insert(std::string(e.what()) + where).second) {
                 std::fprintf(stderr, "[ps4] GPU: image store goes to a stand-in: %s%s\n", e.what(), where);
             }
-            return storage_placeholder(vt, comp);
+            return storage_placeholder(vt, comp, atomic);
         }
     }
 
-    VkImageView storage_placeholder(gcn::ImageView vt, gcn::ImageComponent comp) {
-        const uint32_t key = 0x10000u | static_cast<uint32_t>(vt) | (static_cast<uint32_t>(comp) << 4);
+    VkImageView storage_placeholder(gcn::ImageView vt, gcn::ImageComponent comp, bool atomic) {
+        const uint32_t key = 0x10000u | static_cast<uint32_t>(vt) | (static_cast<uint32_t>(comp) << 4) | (atomic ? 0x20000u : 0u);
         const auto it = placeholders.find(key);
         if (it != placeholders.end()) return it->second;
-        const VkFormat format = comp == gcn::ImageComponent::Uint   ? VK_FORMAT_R32G32B32A32_UINT
+        const VkFormat format = atomic ? (comp == gcn::ImageComponent::Sint ? VK_FORMAT_R32_SINT : VK_FORMAT_R32_UINT)
+                                : comp == gcn::ImageComponent::Uint ? VK_FORMAT_R32G32B32A32_UINT
                                 : comp == gcn::ImageComponent::Sint ? VK_FORMAT_R32G32B32A32_SINT
                                                                     : VK_FORMAT_R32G32B32A32_SFLOAT;
         const uint32_t layers = vt == gcn::ImageView::Cube || vt == gcn::ImageView::CubeArray ? 6 : 1;
@@ -5165,7 +5259,7 @@ struct Renderer::Impl {
                     for (std::size_t k = 0; k < b.descriptor.size() && k < 8; ++k) tw[k] = source_value(st, b.descriptor[k]);
                     trace_writer(gcn::image_base(tw[0], tw[1]), "compute (cs hash, 0)", st.program, 0);
                     access_image(gcn::image_base(tw[0], tw[1]), true);
-                    images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component), VK_IMAGE_LAYOUT_GENERAL};
+                    images[i] = {VK_NULL_HANDLE, storage_view(tw, b.view, b.component, b.atomic), VK_IMAGE_LAYOUT_GENERAL};
                     w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                     w.pImageInfo = &images[i];
                     break;
@@ -5220,10 +5314,16 @@ struct Renderer::Impl {
                     VkImageView from_memory_view = VK_NULL_HANDLE;  // the view texture() gave, if it was asked
                     const auto one_d = (b.view == gcn::ImageView::D1 || b.view == gcn::ImageView::D1Array) && !b.compare ? images_1d.find(base)
                                                                                                                          : images_1d.end();
+                    const auto volume = (b.view == gcn::ImageView::D3 || b.view == gcn::ImageView::D2Array) && !b.compare ? volumes.find(base)
+                                                                                                                          : volumes.end();
                     if (one_d != images_1d.end() && component_of(one_d->second.format) == b.component) {
                         uint32_t tw[8] = {};  // (words 5: its slices)
                         if (b.descriptor.size() >= 8) tw[5] = source_value(st, b.descriptor[5]);
                         view = view_1d(one_d->second, b.view, tw);  // a 1D image a shader wrote (storage_view_1d)
+                    } else if (volume != volumes.end() && volume->second.kind == b.view && component_of(volume->second.format) == b.component) {
+                        uint32_t tw[8] = {};
+                        if (b.descriptor.size() >= 8) tw[5] = source_value(st, b.descriptor[5]);
+                        view = view_volume(volume->second, tw);  // a 3D or 2D-array image a shader wrote (storage_view_volume)
                     } else if (rt != targets.end() && !written) {
                         if (b.compare) audit("depth compare against a colour target", st.program);
                         view = target_view(rt->second, b.view, b.component, b.compare);

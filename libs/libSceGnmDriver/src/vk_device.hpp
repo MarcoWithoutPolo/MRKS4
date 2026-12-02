@@ -3,7 +3,9 @@
 //
 // The Vulkan driver is loaded at run time (vulkan-1.dll / libvulkan.so.1), like the presenter
 // in libSceVideoOut does, so the build needs only the Khronos headers. With
-// PS4RL_VK_VALIDATION=1 the Khronos validation layer is enabled (Vulkan SDK).
+// PS4RL_VK_VALIDATION=1 the Khronos validation layer is enabled (Vulkan SDK); its errors and
+// warnings are printed to stderr as "[ps4] VULKAN ..." lines, after a line saying it is on
+// (2: information messages too).
 
 #include <cstdint>
 #include <string>
