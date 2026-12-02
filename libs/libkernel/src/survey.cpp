@@ -3,8 +3,6 @@
 
 #include "ps4/survey.h"
 
-#include "ps4/libkernel.h"  // thread_may_block
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -373,8 +371,6 @@ PS4_KERNEL_API int ps4_survey_enabled(void) {
 
 PS4_KERNEL_API void ps4_survey_hit(const char* library, const char* function, const char* nid,
                                    const char* entry) {
-    // A failed call is where a new thread's run stops matching the console: let its creator go.
-    ps4::libkernel::thread_may_block();
     try {
         const char* fn = function != nullptr ? function : "?";
         const std::string key = library != nullptr

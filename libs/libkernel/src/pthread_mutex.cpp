@@ -130,7 +130,6 @@ int32_t pthread_mutex_lock(ScePthreadMutex* mutex) {
         }
         return kEDEADLK;  // ERRORCHECK, ADAPTIVE
     }
-    if (m->count != 0) thread_may_block();  // before blocking: the creator may hold this mutex
     m->released.wait(lk, [m] { return m->count == 0; });
     m->owner = self;
     m->count = 1;

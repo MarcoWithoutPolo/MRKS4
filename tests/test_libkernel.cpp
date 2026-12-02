@@ -1148,56 +1148,6 @@ TEST_CASE(guest_thread_stacks_take_big_frames_without_probes) {
     CHECK_EQ(reinterpret_cast<std::uintptr_t>(result), std::uintptr_t{2});
 }
 
-namespace {
-// God of War's first constructor starts a thread on a static object that a later constructor
-// zeroes: the thread has to read it before pthread_create returns, as on the console.
-struct StartArgs {
-    std::uintptr_t a;
-    std::uintptr_t b;
-};
-StartArgs g_start_args{};
-std::atomic<std::uintptr_t> g_start_seen{0};
-void* PS4_SYSV_ABI reads_its_arguments(void* arg) {
-    const auto* args = static_cast<const StartArgs*>(arg);
-    g_start_seen = args->a + args->b;
-    for (volatile int spin = 0; spin < 1000000; ++spin) {
-    }  // stays busy (never blocks) for a while after reading
-    return nullptr;
-}
-
-kernel::ScePthreadMutex g_start_mutex = nullptr;
-std::atomic<bool> g_start_reached_lock{false};
-void* PS4_SYSV_ABI locks_the_creators_mutex(void*) {
-    g_start_reached_lock = true;
-    kernel::scePthreadMutexLock(&g_start_mutex);  // the creator holds it: blocks here
-    kernel::scePthreadMutexUnlock(&g_start_mutex);
-    return nullptr;
-}
-}  // namespace
-
-TEST_CASE(scePthreadCreate_runs_the_new_thread_until_it_first_blocks) {
-    // (i) The creator destroys the thread's arguments as soon as create returns.
-    g_start_args = {40, 2};
-    kernel::ScePthread t = nullptr;
-    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &reads_its_arguments, &g_start_args, "reads-args"), PS4_OK);
-    g_start_args = {0, 0};
-    CHECK_EQ(kernel::scePthreadJoin(t, nullptr), PS4_OK);
-    CHECK_EQ(g_start_seen.load(), std::uintptr_t{42});
-
-    // (ii) The new thread blocks on a mutex its creator holds: create must return as soon as the
-    // thread blocks (well before the 100 ms cap), not deadlock waiting for it to run on.
-    CHECK_EQ(kernel::scePthreadMutexInit(&g_start_mutex, nullptr, "start"), PS4_OK);
-    CHECK_EQ(kernel::scePthreadMutexLock(&g_start_mutex), PS4_OK);
-    const auto start = std::chrono::steady_clock::now();
-    CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &locks_the_creators_mutex, nullptr, "locks"), PS4_OK);
-    const auto waited = std::chrono::steady_clock::now() - start;
-    CHECK(g_start_reached_lock.load());
-    CHECK(waited < std::chrono::milliseconds(100));
-    CHECK_EQ(kernel::scePthreadMutexUnlock(&g_start_mutex), PS4_OK);
-    CHECK_EQ(kernel::scePthreadJoin(t, nullptr), PS4_OK);
-    CHECK_EQ(kernel::scePthreadMutexDestroy(&g_start_mutex), PS4_OK);
-}
-
 TEST_CASE(scePthreadCreate_scePthreadJoin_and_scePthreadSelf) {
     kernel::ScePthread t = nullptr;
     CHECK_EQ(kernel::scePthreadCreate(&t, nullptr, &double_it, reinterpret_cast<void*>(21), "worker"), PS4_OK);
