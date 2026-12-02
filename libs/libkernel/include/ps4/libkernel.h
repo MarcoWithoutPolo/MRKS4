@@ -127,6 +127,12 @@ using GuestKeyDestructor = void(PS4_SYSV_ABI*)(void*);
 using GuestOnceRoutine = void(PS4_SYSV_ABI*)();
 /// PS4RL_TRACE_THREADS=1: thread creations and starts and mutex destructions are logged.
 PS4_API bool trace_threads();
+/// The calling thread is about to wait, sleep or yield (or it is ending, or a stub failed it in
+/// survey mode). A guest thread's creator waits in pthread_create until the new thread first
+/// does one of these (or 100 ms pass): on the console a new thread of higher priority runs at
+/// once until it blocks, and titles count on it. Call it before blocking, never after: the
+/// creator may hold what the thread waits for. No-op on any other thread or call. Never throws.
+PS4_API void thread_may_block() noexcept;
 /// Runs the calling thread's C++ thread_local destructors (guest code, System V).
 using GuestThreadDtors = void(PS4_SYSV_ABI*)();
 
