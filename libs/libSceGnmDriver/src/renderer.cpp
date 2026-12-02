@@ -868,7 +868,9 @@ struct Renderer::Impl {
     // samples without filling them: zeros) - and refused otherwise. `w` is the T#: width [77:64] + 1, height [91:78] + 1,
     // depth [140:128] + 1 (3D depth, or array slices), pitch [154:141] + 1, data format
     // [57:52], number format [61:58], tiling index [116:120].
+    bool texture_volatile = false;  // texture() copied the texel on the GPU: not to be remembered
     VkImageView texture(uint64_t base, const uint32_t w[8], gcn::ImageView vt) {
+        texture_volatile = false;
         const uint32_t width = (w[2] & 0x3FFFu) + 1, pitch = ((w[4] >> 13) & 0x3FFFu) + 1;
         const uint32_t dfmt = (w[1] >> 20) & 0x3Fu, nfmt = (w[1] >> 26) & 0xFu, tile = (w[3] >> 20) & 0x1Fu;
         const uint32_t depth_field = (w[4] & 0x1FFFu) + 1;
@@ -951,6 +953,31 @@ struct Renderer::Impl {
             to_general(t.image, nullptr);  // the upload below fills it (compressed images cannot be cleared)
         }
         const bool linear = tile == 8;
+        // A one-texel texture in memory the GPU writes (Bloodborne's exposure, which a compute
+        // pass stores every frame): copied from that memory on the GPU timeline at each draw, so
+        // it holds what the GPU wrote before the draw - not the CPU's view at recording. (One
+        // texel sits at the surface's start whatever the tiling; larger ones would need it
+        // undone.)
+        if (width == 1 && height == 1 && slices == 1 && mips == 1 && tf.block == 1 && !decoded_1d && tf.element_bytes >= 4 &&
+            base % tf.element_bytes == 0 && (gpu_written.get(base >> kPageShift) != 0 || shadow_of(base, tf.element_bytes, false) != nullptr)) {
+            uint64_t bytes = tf.element_bytes;
+            Span span = guest_span(base, &bytes);
+            if (Span sh; span.buffer != ring && shadow_span(base, tf.element_bytes, false, &sh)) span = sh;
+            if (span.buffer != ring && bytes >= tf.element_bytes && span.offset % tf.element_bytes == 0) {
+                end_pass();
+                barrier();
+                VkBufferImageCopy copy{};
+                copy.bufferOffset = span.offset;
+                copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                copy.imageExtent = {1, 1, 1};
+                d.vkCmdCopyBufferToImage(cmd, span.buffer, t.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+                barrier();
+                t.epoch = ~0ull;  // (again at the next draw)
+                texture_volatile = true;
+                ++stats.gpu_texels;
+                return t.view;
+            }
+        }
         if (t.epoch == epoch) return t.view;
         // PS4RL_DUMP_TEXTURES_ALL=1 (with PS4RL_DUMP_TEXTURES): the textures that are rendered
         // as well, those of 256 texels and more with a mip chain (to study where levels lie).
@@ -5762,7 +5789,9 @@ struct Renderer::Impl {
                     // Remembered only as a 1D-tiled texture read from memory (kept until its
                     // memory changes): targets, linear textures (read every submission) and
                     // stand-ins are looked up every time.
-                    if (!(from_memory_view == view && view != VK_NULL_HANDLE && tile == 13)) draft_ok = false;
+                    if (!(from_memory_view == view && view != VK_NULL_HANDLE && tile == 13) || (from_memory_view != VK_NULL_HANDLE && texture_volatile)) {
+                        draft_ok = false;
+                    }
                     if (view == VK_NULL_HANDLE) {
                         char at[24];
                         std::snprintf(at, sizeof at, " at 0x%llx", static_cast<unsigned long long>(base));
