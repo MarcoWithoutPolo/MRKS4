@@ -474,16 +474,25 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
             sync_renderer("WAIT_REG_MEM");  // (as the live run did once it found the wait unmet)
             capture::wait_turn();
             return;
+        case capture::WaitPoint::Turn:
+            capture::wait_turn();
+            return;
     }
     // Met already: go on, as the GPU's command processor does (it waits for memory, not for
     // earlier work). Otherwise the value may come from GPU work recorded before (a label
     // written on the GPU), so that runs first.
-    if (done()) return;
+    if (done()) {
+        capture::waited(false);
+        return;
+    }
     // A label the GPU will write before anything recorded from here on (end-of-pipe, EOS,
     // WRITE_DATA on the GPU timeline): met for the work that follows.
     if (Renderer* r = Renderer::existing(); r != nullptr) {
         uint32_t pending = 0;
-        if (r->pending_write(address, &pending) && met(pending)) return;
+        if (r->pending_write(address, &pending) && met(pending)) {
+            capture::waited(false);
+            return;
+        }
     }
     sync_renderer("WAIT_REG_MEM");
     const auto start = std::chrono::steady_clock::now();
@@ -504,7 +513,7 @@ void CommandProcessor::wait_reg_mem(const uint32_t* body, uint32_t n) {
             sleep();
         }
     }
-    capture::waited();  // (a capture records when the queue went on)
+    capture::waited(true);  // (a capture records when the queue went on)
 }
 
 void CommandProcessor::end_of_pipe(uint32_t data_sel, uint32_t int_sel, uint64_t address, uint32_t lo, uint32_t hi) {
@@ -711,6 +720,7 @@ void CommandProcessor::packet(uint32_t op, const uint32_t* body, uint32_t n, int
             const uint64_t address = (static_cast<uint64_t>(body[1] & 0xFFFFu) << 32) | (body[0] & ~3u);
             const uint32_t size = body[2] & 0xFFFFFu;
             if (scout_ && !guest_readable(address, uint64_t{size} * 4)) return;  // (not what the queue will run)
+            if (!scout_) capture::indirect(address, gpu_pointer<const uint32_t>(address), size);
             execute_at_depth(gpu_pointer<const uint32_t>(address), size, depth + 1);
             current_op_ = op;
             return;

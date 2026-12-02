@@ -81,6 +81,32 @@ std::string occupant(uint64_t base) {
 #endif
 }
 
+#if defined(_WIN32)
+// A fault no handler of ours takes (the guest watch's handler takes its own pages first) is
+// said, with the module it happened in, instead of the process vanishing without a word.
+LONG WINAPI unhandled(EXCEPTION_POINTERS* e) {
+    const EXCEPTION_RECORD& r = *e->ExceptionRecord;
+    char module[MAX_PATH] = "?";
+    HMODULE m = nullptr;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCSTR>(r.ExceptionAddress), &m) && m != nullptr) {
+        GetModuleFileNameA(m, module, sizeof module);
+    }
+    std::fprintf(stderr, "[ps4] replay: CRASH: exception 0x%08lx at 0x%llx (%s + 0x%llx), thread %lu", r.ExceptionCode,
+                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(r.ExceptionAddress)), module,
+                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(r.ExceptionAddress) - reinterpret_cast<uintptr_t>(m)),
+                 GetCurrentThreadId());
+    if (r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r.NumberParameters >= 2) {
+        std::fprintf(stderr, ", %s 0x%llx (not in the capture?)", r.ExceptionInformation[0] == 1 ? "writing" : "reading",
+                     static_cast<unsigned long long>(r.ExceptionInformation[1]));
+    }
+    std::fprintf(stderr, "\n");
+    std::fflush(stderr);
+    TerminateProcess(GetCurrentProcess(), 3);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -88,6 +114,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: ps4rl_replay <capture dir> [<output dir>]\n");
         return 2;
     }
+#if defined(_WIN32)
+    SetUnhandledExceptionFilter(unhandled);
+#endif
     const auto t0 = std::chrono::steady_clock::now();
     const std::string dir = argv[1];
     std::string out;

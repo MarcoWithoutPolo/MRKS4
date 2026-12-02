@@ -100,7 +100,10 @@ struct Live {
     std::atomic<bool> armed{true};
     uint64_t flips = 0;                  // flips submitted
     std::atomic<uint64_t> not_drawn{0};  // of them, with nothing drawn (not frames)
-    uint64_t seq = 0;                    // schedule positions handed out
+    // Schedule positions handed out. Atomic, so a queue thread never takes `lock` while it
+    // holds the renderer (compute jobs do throughout): the title thread may fault on a page
+    // the renderer owns while it holds `lock`, and the fetch needs the renderer.
+    std::atomic<uint64_t> seq{0};
     std::vector<Token> records;          // in submission order
     std::map<uint64_t, std::size_t> queues;  // queue key -> index in cap.queues
     std::vector<bool> state_saved;
@@ -255,18 +258,20 @@ void write_summary(const std::string& path, const Capture& c) {
     std::fprintf(f, "ps4-relinker frame capture, format %u\nframes %llu..%llu\n", kVersion,
                  static_cast<unsigned long long>(c.first_frame), static_cast<unsigned long long>(c.last_frame));
     for (std::size_t q = 0; q < c.queues.size(); ++q) {
-        std::size_t jobs = 0, words = 0, waits = 0;
+        std::size_t jobs = 0, words = 0, waits = 0, held = 0;
         for (const Job& j : c.jobs) {
             if (j.queue != q) continue;
             ++jobs;
             waits += j.waits.size();
+            for (const Wait& w : j.waits) held += w.held ? 1 : 0;
             for (const auto& [ccb, dcb] : j.pairs) words += ccb.words.size() + dcb.words.size();
         }
         if (c.queues[q].graphics) {
-            std::fprintf(f, "queue %zu: graphics, %zu submissions, %zu command dwords, %zu waits that held it\n", q, jobs, words, waits);
+            std::fprintf(f, "queue %zu: graphics, %zu submissions, %zu command dwords, %zu waits (%zu held it)\n", q, jobs, words, waits,
+                         held);
         } else {
-            std::fprintf(f, "queue %zu: compute pipe %u queue %u, %zu doorbells, %zu command dwords, %zu waits that held it\n", q,
-                         c.queues[q].pipe, c.queues[q].queue, jobs, words, waits);
+            std::fprintf(f, "queue %zu: compute pipe %u queue %u, %zu doorbells, %zu command dwords, %zu waits (%zu held it)\n", q,
+                         c.queues[q].pipe, c.queues[q].queue, jobs, words, waits, held);
         }
     }
     for (const Job& j : c.jobs) {
@@ -355,7 +360,6 @@ Token graphics(const std::vector<std::pair<Words, Words>>& pairs, const Flip* fl
             Queue q;
             q.graphics = true;
             token = record(L, 0, q);
-            for (const auto& [ccb, dcb] : pairs) token->job.pairs.emplace_back(buffer_of(ccb), buffer_of(dcb));
             if (flip != nullptr) {
                 token->job.flip = true;
                 token->job.frame = frame;
@@ -376,6 +380,11 @@ Token graphics(const std::vector<std::pair<Words, Words>>& pairs, const Flip* fl
             std::fprintf(stderr, "[ps4] capture: recording frames %llu..%ld into %s\n", static_cast<unsigned long long>(frame + 1), cfg.frame,
                          cfg.dir.c_str());
         }
+    }
+    // The command words are guest memory: read without `lock` (see Live::seq). The record is
+    // ours until the queue runs it, after this returns.
+    if (token != nullptr) {
+        for (const auto& [ccb, dcb] : pairs) token->job.pairs.emplace_back(buffer_of(ccb), buffer_of(dcb));
     }
     if (snapshot) write_memory_now(L, frame);
     return token;
@@ -412,7 +421,7 @@ Running::Running(const Token& token, const CommandProcessor& cp) : token_(token)
         L.cap.queues[q].state = cp.save_state();
         L.state_saved[q] = true;
     }
-    token_->job.start = L.seq++;
+    token_->job.start = L.seq.fetch_add(1);
     t_ctx = Context{};
     t_ctx.live = token_.get();
 }
@@ -428,11 +437,19 @@ Running::~Running() {
     }
 }
 
-void waited() {
+void waited(bool held) {
     if (t_ctx.live == nullptr) return;
-    Live& L = live();
-    const std::lock_guard<std::mutex> g(L.lock);
-    t_ctx.live->job.waits.push_back({t_ctx.current, L.seq++});
+    // (no lock: see Live::seq; the record is only this thread's while its submission runs)
+    t_ctx.live->job.waits.push_back({t_ctx.current, live().seq.fetch_add(1), held});
+}
+
+void indirect(uint64_t address, const uint32_t* words, uint32_t count) {
+    if (t_ctx.live == nullptr || count == 0) return;
+    // (only this queue's thread touches its record until the submission is through)
+    Buffer b;
+    b.guest = address;
+    b.words.assign(words, words + count);
+    t_ctx.live->job.indirect.push_back(std::move(b));
 }
 
 // ---- Replay -------------------------------------------------------------------------------
@@ -455,7 +472,12 @@ struct ReplayJob {
     Replay* replay = nullptr;
     std::size_t index = 0;
     std::size_t start = 0;                                // its first segment
-    std::vector<std::pair<uint32_t, std::size_t>> waits;  // (wait ordinal, segment)
+    struct Point {
+        uint32_t ordinal;
+        std::size_t seg;
+        bool held;
+    };
+    std::vector<Point> waits;
 };
 
 struct Replay {
@@ -485,7 +507,7 @@ struct Replay {
             jobs[j].replay = this;
             jobs[j].index = j;
             jobs[j].start = at[cap.jobs[j].start];
-            for (const Wait& w : cap.jobs[j].waits) jobs[j].waits.emplace_back(w.ordinal, at[w.resume]);
+            for (const Wait& w : cap.jobs[j].waits) jobs[j].waits.push_back({w.ordinal, at[w.resume], w.held});
         }
     }
     void reset() {
@@ -521,8 +543,8 @@ struct Replay {
     void job_done(const ReplayJob& job) {
         {
             const std::lock_guard<std::mutex> g(lock);
-            for (const auto& [ordinal, s] : job.waits) {
-                if (!segs[s].reached) segs[s].skipped = true;
+            for (const ReplayJob::Point& w : job.waits) {
+                if (!segs[w.seg].reached) segs[w.seg].skipped = true;
             }
         }
         advance();
@@ -586,6 +608,12 @@ void run_queue(Replay& rp, Renderer& r, std::size_t q, CommandProcessor& cp, Out
         t_ctx = Context{};
         t_ctx.replay = &rj;
         try {
+            // Command memory as this submission's processor read it in the live run.
+            for (const Buffer& b : job.indirect) {
+                const uint64_t bytes = b.words.size() * uint64_t{4};
+                if (!guest_readable(b.guest, bytes)) throw std::runtime_error("indirect buffer " + hex(b.guest) + " is not in the capture");
+                std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(b.guest)), b.words.data(), static_cast<std::size_t>(bytes));
+            }
             if (queue.graphics) {
                 for (const auto& [ccb, dcb] : job.pairs) {
                     std::vector<uint32_t> words = dcb.words;  // (the constant engine may write into it)
@@ -628,10 +656,10 @@ WaitPoint wait_point() {
     }
     if (t_ctx.replay == nullptr) return WaitPoint::Live;
     const uint32_t ordinal = t_ctx.waits++;
-    for (const auto& [o, s] : t_ctx.replay->waits) {
-        if (o == ordinal) {
-            t_ctx.blocked = s;
-            return WaitPoint::Blocked;
+    for (const ReplayJob::Point& w : t_ctx.replay->waits) {
+        if (w.ordinal == ordinal) {
+            t_ctx.blocked = w.seg;
+            return w.held ? WaitPoint::Blocked : WaitPoint::Turn;
         }
     }
     return WaitPoint::Met;

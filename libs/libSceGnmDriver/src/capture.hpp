@@ -66,13 +66,17 @@ private:
     Token token_;
 };
 
-/// At every WAIT_REG_MEM a queue's processor runs. Live: counts the wait. Replay: whether it
-/// is met at once or held its queue in the live run (then sync and wait_turn).
-enum class WaitPoint { Live, Met, Blocked };
+/// At every WAIT_REG_MEM a queue's processor runs. Live: counts the wait. Replay: Met when the
+/// live run did not record it (go on), Turn when it was met at once there (wait_turn), Blocked
+/// when it held its queue there (sync the renderer as the live run did, then wait_turn).
+enum class WaitPoint { Live, Met, Turn, Blocked };
 WaitPoint wait_point();
-/// Replay, WaitPoint::Blocked: hands the turn on and waits until the schedule resumes this queue.
+/// Replay, WaitPoint::Turn or Blocked: hands the turn on and waits until the schedule resumes
+/// this queue.
 void wait_turn();
-/// Live: the wait wait_point counted held the queue, and it goes on now.
-void waited();
+/// Live: the wait wait_point counted goes on now; `held`: it was not met at once.
+void waited(bool held);
+/// Live: the processor is about to run the indirect buffer of `count` dwords at `address`.
+void indirect(uint64_t address, const uint32_t* words, uint32_t count);
 
 }  // namespace ps4::gnm::capture

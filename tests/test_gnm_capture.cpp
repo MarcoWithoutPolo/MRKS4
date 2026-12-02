@@ -183,7 +183,8 @@ TEST_CASE(commands_file_round_trips_queues_submissions_and_schedule) {
     draw.start = 0;
     draw.pairs.push_back({cap::Buffer{0x2'0000'8000ull, {0xC0001000u, 0}}, cap::Buffer{0x2'0000'9000ull, {0xC0012900u, 1, 2, 3}}});
     draw.pairs.push_back({cap::Buffer{}, cap::Buffer{0x2'0000'A000ull, {0x80000000u}}});
-    draw.waits = {{0, 2}, {3, 4}};
+    draw.waits = {{0, 2, false}, {3, 4, true}};
+    draw.indirect.push_back(cap::Buffer{0x2'0001'0000ull, {0xC0002F00u, 7}});
     cap::Job doorbell;
     doorbell.queue = 1;
     doorbell.start = 1;
@@ -236,6 +237,12 @@ TEST_CASE(commands_file_round_trips_queues_submissions_and_schedule) {
     CHECK_EQ(r.jobs[0].waits.size(), std::size_t{2});
     CHECK_EQ(r.jobs[0].waits[1].ordinal, uint32_t{3});
     CHECK_EQ(r.jobs[0].waits[1].resume, uint64_t{4});
+    CHECK(!r.jobs[0].waits[0].held);
+    CHECK(r.jobs[0].waits[1].held);
+    CHECK_EQ(r.jobs[0].indirect.size(), std::size_t{1});
+    CHECK_EQ(r.jobs[0].indirect[0].guest, uint64_t{0x2'0001'0000ull});
+    CHECK(r.jobs[0].indirect[0].words == draw.indirect[0].words);
+    CHECK(r.jobs[1].indirect.empty());
     CHECK_EQ(r.jobs[1].queue, uint32_t{1});
     CHECK_EQ(r.jobs[1].start, uint64_t{1});
     CHECK_EQ(r.jobs[1].ring_offset, uint32_t{40});
