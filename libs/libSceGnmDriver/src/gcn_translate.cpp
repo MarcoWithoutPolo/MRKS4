@@ -1630,12 +1630,14 @@ uint32_t Translator::typed_component(const Instruction& in, uint32_t buffer, uin
     // 14 32_32_32_32. NFMT: 0 unorm, 1 snorm, 2 uscaled, 3 sscaled, 4 uint, 5 sint, 6 snorm_ogl,
     // 7 float.
     unsigned components = 0, bits = 0;
-    if (dfmt == 9) {
-        // 2_10_10_10: one dword, components listed from the most significant bit down, so
-        // X [9:0], Y [19:10], Z [29:20], W [31:30] (docs/gpu.md).
-        static const unsigned offsets[4] = {0, 10, 20, 30}, widths[4] = {10, 10, 10, 2};
+    if (dfmt == 8 || dfmt == 9) {
+        // One dword, fields named from the most significant bit down with X lowest (docs/gpu.md):
+        // 2_10_10_10 (9) is X [9:0], Y [19:10], Z [29:20], W [31:30]; 10_10_10_2 (8) is
+        // X [1:0], Y [11:2], Z [21:12], W [31:22].
+        static const unsigned offsets[2][4] = {{0, 2, 12, 22}, {0, 10, 20, 30}};
+        static const unsigned widths[2][4] = {{2, 10, 10, 10}, {10, 10, 10, 2}};
         const uint32_t word = load_dword(buffer, address);
-        return convert_component(in, word, u(offsets[index]), widths[index], nfmt);
+        return convert_component(in, word, u(offsets[dfmt - 8][index]), widths[dfmt - 8][index], nfmt);
     }
     if (dfmt == 6 || dfmt == 7) {
         // 10_11_11 / 11_11_10 float (see the store): X lowest; small unsigned floats with a
@@ -1698,7 +1700,7 @@ uint32_t Translator::convert_component(const Instruction& in, uint32_t word, uin
                               {m_.op(spv::OpFAdd, f32_, {m_.op(spv::OpFMul, f32_, {m_.op(spv::OpConvertSToF, f32_, {sraw}), f(2.0f)}), f(1.0f)}),
                                f(max_u)}));
         case 7:
-            if (bits != 16) not_translated(in, "8-bit float data");
+            if (bits != 16) not_translated(in, std::to_string(bits) + "-bit float data");
             return to_u(m_.op(spv::OpCompositeExtract, f32_, {ext(GLSLstd450UnpackHalf2x16, v2f_, {raw}), 0}));
         default: not_translated(in, "number format " + std::to_string(nfmt));
     }
@@ -2276,12 +2278,13 @@ void Translator::buffer_store(const Instruction& in, const std::string& name, ui
         not_translated(in);
     }
     // Packed formats narrower than 32 bits a component: 8 (1), 16 (2), 8_8 (3), 16_16 (5),
-    // 2_10_10_10 (9: X lowest, W the top two bits), 8_8_8_8 (10), 16_16_16_16 (12). Each
+    // 10_10_10_2 (8: X the low two bits), 2_10_10_10 (9: X lowest, W the top two bits),
+    // 8_8_8_8 (10), 16_16_16_16 (12). Each
     // component is converted by the number format and packed X lowest; components the
     // instruction does not supply are written as 0 (Sea Islands ISA, MUBUF). A store of fewer
     // than 32 bits keeps the rest of its dword (two atomics).
     static const std::map<uint32_t, std::vector<unsigned>> packed_layouts = {
-        {1, {8}}, {2, {16}}, {3, {8, 8}}, {5, {16, 16}}, {9, {10, 10, 10, 2}}, {10, {8, 8, 8, 8}}, {12, {16, 16, 16, 16}}};
+        {1, {8}}, {2, {16}}, {3, {8, 8}}, {5, {16, 16}}, {8, {2, 10, 10, 10}}, {9, {10, 10, 10, 2}}, {10, {8, 8, 8, 8}}, {12, {16, 16, 16, 16}}};
     if (const auto layout = packed_layouts.find(dfmt); layout != packed_layouts.end()) {
         const std::vector<unsigned>& widths = layout->second;
         // Number formats: 0 unorm, 1 snorm, 2 uscaled, 3 sscaled, 4 uint, 5 sint, 7 float (16-bit
